@@ -22,13 +22,13 @@ Podweft brings a development team's tasks, Bot handoffs and usage into Orca's na
 
 Screenshots use fictional projects and the bundled role templates. No production sessions or accounts are shown.
 
-![Task timeline for seven example requests](docs/images/board.png)
+![Task timeline for seven example requests](docs/images/board-en.png)
 
 **Follow a team from structure to delivery.** The organization chart shows who is assigned to each group. The workflow editor shows parallel stages and approval points.
 
 | Organization | Workflow |
 | --- | --- |
-| ![Team hierarchy](docs/images/organization.png) | ![Workflow editor](docs/images/workflow.png) |
+| ![Team hierarchy](docs/images/organization-en.png) | ![Workflow editor](docs/images/workflow-en.png) |
 
 ### What works on a fresh install
 
