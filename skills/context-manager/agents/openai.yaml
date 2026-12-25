@@ -1,0 +1,4 @@
+interface:
+  display_name: "需求上下文隔离"
+  short_description: "在 Orca 研发团队跨会话派发或接手任务时组织精简上下文、处理旧回执、盲审与交接。"
+  default_prompt: "使用 $context-manager 为独立测试人员整理一份隔离的复验交接信息。"

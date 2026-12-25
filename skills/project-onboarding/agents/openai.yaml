@@ -1,0 +1,4 @@
+interface:
+  display_name: "存量模块接手"
+  short_description: "在已有仓库首次接手业务模块、接续旧需求或发现旧聊天缺失时，定位真实版本、相关实现和已有交付。"
+  default_prompt: "使用 $project-onboarding 处理当前存量模块接手任务，按授权核实实际情况并说明结论。"

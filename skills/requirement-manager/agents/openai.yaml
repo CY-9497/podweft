@@ -1,0 +1,4 @@
+interface:
+  display_name: "研发需求管理"
+  short_description: "在 Orca 研发团队受理新需求、补充范围、插单或调整优先级时，区分新单与原需求变更并登记。"
+  default_prompt: "使用 $requirement-manager 把新需求与原任务补充分开，记录优先级和验收标准。"

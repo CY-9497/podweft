@@ -1,0 +1,4 @@
+interface:
+  display_name: "研发流程调度"
+  short_description: "在 Orca 研发团队组织跨角色协作，规划、派工、监控回执和复验，管理同时进行的多个需求。"
+  default_prompt: "使用 $rd-orchestrator 调度团队处理一个需求，自动维护事项与进度。"

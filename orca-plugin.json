@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 2,
+  "id": "podweft",
+  "name": "Podweft",
+  "version": "0.1.0",
+  "description": "研发团队的任务看板、协作回放、共享 Skill 与流程配置。",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "contributes": {
+    "commands": [
+      {
+        "id": "podweft.open",
+        "title": "Podweft · 打开任务看板"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "podweft",
+        "text": "Podweft",
+        "command": "podweft.open",
+        "tooltip": "在右侧面板打开 Podweft 任务看板",
+        "icon": "branch"
+      }
+    ],
+    "panels": [
+      {
+        "id": "podweft",
+        "title": "Podweft",
+        "icon": "branch",
+        "entry": "src/sidebar.html",
+        "whenHidden": "keep"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

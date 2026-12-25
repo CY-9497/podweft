@@ -1,0 +1,3 @@
+interface:
+  display_name: "研发审批与增量变更"
+  short_description: "按规模在原需求会话发起人工审批、核实答复并管理增量变更"

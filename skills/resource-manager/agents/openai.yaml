@@ -1,0 +1,4 @@
+interface:
+  display_name: "研发资源协调"
+  short_description: "在 Orca 研发任务派工前协调工作区、文件、浏览器、账号和服务，处理并发冲突与安全释放。"
+  default_prompt: "使用 $resource-manager 检查这两个需求能否并行，列出冲突与安排。"

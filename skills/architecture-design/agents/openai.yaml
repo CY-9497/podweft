@@ -1,0 +1,3 @@
+interface:
+  display_name: "项目架构设计"
+  short_description: "面向真实业务权衡技术选型、模块分层、设计模式、泛型与公共抽象"

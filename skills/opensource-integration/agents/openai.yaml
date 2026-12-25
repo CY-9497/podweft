@@ -1,0 +1,4 @@
+interface:
+  display_name: "开源项目接入评估"
+  short_description: "判断现有产品如何借鉴、接入或替换开源模块，核对源码、技术边界、许可与首版范围。用于开源调研、已有方案改版和技术"
+  default_prompt: "使用 $opensource-integration 处理当前开源项目接入评估任务，按授权核实实际情况并说明结论。"

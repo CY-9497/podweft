@@ -1,0 +1,3 @@
+interface:
+  display_name: "页面原型设计"
+  short_description: "对照现有设计和同类业务页面制作含状态与交互的可验收原型"

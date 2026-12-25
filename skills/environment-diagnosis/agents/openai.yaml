@@ -1,0 +1,4 @@
+interface:
+  display_name: "环境与服务排查"
+  short_description: "需要区分本机与远程环境、查 Jenkins 构建、K8s 工作负载、Nacos 有效配置、日志或上游依赖时使用"
+  default_prompt: "使用 $environment-diagnosis 处理当前环境与服务排查任务，按授权核实实际情况并说明结论。"

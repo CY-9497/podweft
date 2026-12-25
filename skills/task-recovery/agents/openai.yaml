@@ -1,0 +1,4 @@
+interface:
+  display_name: "研发任务恢复"
+  short_description: "在 Orca 研发需求暂停、取消、恢复、超时或模型受限时，核实在途执行，避免重复派工。"
+  default_prompt: "使用 $task-recovery 核对暂停任务的实际状态，再从安全点恢复。"

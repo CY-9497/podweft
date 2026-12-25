@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研发总览 · Orca</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f8;color:#182e3a;font:14px/1.6 "Segoe UI","Microsoft Yahei",sans-serif}main{max-width:1700px;margin:auto;padding:32px 4%}header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{font-size:26px;letter-spacing:1px;margin:4px 0}small,label,.meta{font-size:12px;color:#536976}button,input,select{background:white;border:1px solid #cbd6dc;border-radius:8px;padding:9px 13px;color:inherit;font:inherit;max-width:100%}button{cursor:pointer}button:hover{background:#e5edfa}nav{justify-content:flex-start;margin:25px 0}input{flex:1;min-width:140px}.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}section{min-width:0;border-top:3px solid var(--tone);padding:10px 0}h2{font-size:15px;margin:0 0 12px;display:flex;justify-content:space-between}article{background:white;border:1px solid #e0e5e9;border-radius:12px;padding:15px;margin:0 0 13px;box-shadow:0 3px 8px #1e374506;overflow-wrap:anywhere}h3{font-size:16px;margin:7px 0}p{margin:9px 0}b{color:#006957}em{color:#a23f09;font-style:normal;font-size:12px}.blank{border:1px dashed #cbd6dc;text-align:center;color:#768590;border-radius:10px;padding:32px 8px}aside{padding:18px 20px;background:#e4f1ee;border-radius:10px;margin:8px 0 18px}footer{margin-top:30px;color:#57707b;font-size:12px}.tag{color:#25608b;font-weight:600;letter-spacing:1px}.meta{margin-top:8px}summary{cursor:pointer} @media(max-width:1000px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){.board{grid-template-columns:1fr}main{padding:20px}}
+</style><main>
+<header><div><small class="tag">ORCA　/　研发总负责人</small><h1>研发需求总览</h1><div id="status" role="status"></div></div><button id="refresh">刷新进度</button></header>
+<nav><input type="search" id="search" placeholder="搜索需求编号、项目、标题或负责人" aria-label="搜索需求">
+<select id="priority" aria-label="优先级"><option value="">所有优先级</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select>
+<select id="attention" aria-label="需要关注"><option value="">全部事项</option><option value="decision">需要我决策</option><option value="pending">待同步到 Orca</option><option value="fix">返工及裁决</option></select></nav>
+<aside id="empty">还没有登记需求。向研发总负责人说明目标和项目后，使用团队流程登记的需求会显示在这里。</aside>
+<div class="board" id="board"></div>
+<footer>仅显示本机研发团队已登记的需求。每次调度写入后更新文件，点击刷新查看最新进度。原生事项同步状态以最近一次核对为准。</footer>
+</main>
+<script id="items" type="application/json">__SNAPSHOT__</script>
+<script>
+const by=id=>document.getElementById(id), data=JSON.parse(by('items').textContent);
+function elem(root,tag,value,cls){const x=document.createElement(tag);if(cls)x.className=cls;x.textContent=value;root.append(x);return x}
+const columns=[['排队与方案',['queued','plan'],'#658297'],['执行与验收',['build','test','fix'],'#346aa9'],['等待与决策',['decision','paused','blocked','escalate'],'#be7629'],['已结束',['canceled','done'],'#12806b']];
+function draw(){
+const q=by('search').value.toLowerCase().trim(),p=by('priority').value,a=by('attention').value;
+const chosen=data.filter(t=>(!p||t.priority===p)&&(!a||(a==='pending'?t.pending:a==='fix'?['fix','escalate'].includes(t.stage):t.stage===a))&&[t.title,t.project,t.summary,'#'+t.item].join(' ').toLowerCase().includes(q));
+by('empty').hidden=!!data.length;by('board').replaceChildren();
+by('status').textContent='显示 '+chosen.length+' / '+data.length+' 项　·　待决策 '+data.filter(t=>t.stage==='decision').length+'　·　待同步 '+data.filter(t=>t.pending).length;
+for(const [title,stages,color] of columns){
+const list=chosen.filter(t=>stages.includes(t.stage)),lane=elem(by('board'),'section','');lane.style.setProperty('--tone',color);
+elem(elem(lane,'h2',title),'span',list.length);
+if(!list.length)elem(lane,'div','暂无事项','blank');
+for(const t of list){
+const c=elem(lane,'article',''),r=elem(c,'div','','row');
+elem(r,'small','#'+t.item+'　'+t.project);if(t.pending)elem(r,'em','待同步');
+elem(c,'h3',t.title);elem(c,'b',t.summary);elem(c,'p',t.next);
+if(t.resources.length||t.candidate){const d=elem(c,'details','');elem(d,'summary','版本及占用资源');elem(d,'div',[t.candidate,...t.resources].filter(Boolean).join(' · '),'meta')}
+elem(c,'div',new Date(t.updated).toLocaleString('zh-CN'),'meta');
+}}}
+for(const id of ['priority','search','attention'])by(id).oninput=draw;
+by('refresh').onclick=()=>location.reload();draw();
+</script></html>

@@ -1,0 +1,4 @@
+interface:
+  display_name: "存量系统故障定位"
+  short_description: "处理报错、功能退化、性能瓶颈及跨模块异常，收敛原因与修复归属，按需使用环境排障。"
+  default_prompt: "使用 $fault-diagnosis 处理当前存量系统故障定位任务，按授权核实实际情况并说明结论。"
