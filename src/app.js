@@ -41,20 +41,20 @@ function render() {
   const title = [1, 7].includes(page) && selected ? selected.title : tr(nav[page])
   const subtitle = [
     '本机协调台账 · 各团队共用当前事项记录',
-    selected ? `${selected.project} · ${selected.phase} · ${dt(selected.updated)}` : '暂无选择',
+    selected ? `${selected.project} · ${tr(selected.phase)} · ${dt(selected.updated)}` : '暂无选择',
     '分组不转发任务 · 绑定只保存在插件',
     '保存团队的目标岗位与现有 Bot 绑定',
     '编辑团队流程模板 · 不触发实际派工',
     '团队配置、本机挂载和内置 Skill 版本',
     '本机项目、账号池与资源占用',
-    selected ? selected.project + ' · 效能分析' : '按真实派工与本机可归属用量统计',
+    selected ? selected.project + ' · ' + tr('效能分析') : '按真实派工与本机可归属用量统计',
     '跨项目查看任务状态与执行时间',
   ][page]
   $('#app').innerHTML =
-    `<aside>${brand}${B(esc(teams[team]) + ' ' + I('chev'), 'teams', 'team')}${[8, 1, 2, 3, 4, 5, 6, 7].map((i) => ([8, 2, 6].includes(i) ? `<label>${tr(i === 8 ? '工作空间' : i === 2 ? '团队设计' : '管理')}</label>` : '') + `<button title="${tr(nav[i])}" aria-label="${tr(nav[i])}" data-a="go:${i}" class="${page === i ? 'current' : ''}">${I(ico[i])}<span>${tr(nav[i])}</span></button>`).join('')}<div class="grow"></div><div class="foot"><i class="light"></i>　本机 · Podweft 0.1</div></aside>
- <main><header class="bar line"><div class="row">${B(esc(teams[team]) + I('chev'), 'teams', 'ghost')}<span class="pathtext"> / ${tr(nav[page])}</span></div><div class="controls">${B(language === 'zh' ? 'EN' : '中文', 'language', 'ghost')}${B('刷新', 'refresh', 'ghost', 'reset')}${B('', 'theme', 'ghost', 'moon')}</div></header>
- <article>${stale ? `<div class="rule">配置保存失败或其他窗口已更新，当前更改未保存。${B('重新读取', 'reloadConfig', 'tiny')}</div>` : ''}${loadNotice ? `<div class="rule">${esc(loadNotice)}</div>` : ''}
- <div class="bar intro"><div><h1>${esc(title)}</h1><p>${esc(tr(subtitle))}</p></div><div class="controls">${page === 1 || page === 7 ? selectedPicker() : page === 5 ? chip(allSkills.length + ' 个内置 Skill', 'ok') : ''}</div></div>
+    `<aside>${brand}${B(esc(tr(teams[team])) + ' ' + I('chev'), 'teams', 'team')}${[8, 1, 2, 3, 4, 5, 6, 7].map((i) => ([8, 2, 6].includes(i) ? `<label>${tr(i === 8 ? '工作空间' : i === 2 ? '团队设计' : '管理')}</label>` : '') + `<button title="${tr(nav[i])}" aria-label="${tr(nav[i])}" data-a="go:${i}" class="${page === i ? 'current' : ''}">${I(ico[i])}<span>${tr(nav[i])}</span></button>`).join('')}<div class="grow"></div><div class="foot"><i class="light"></i>　本机 · Podweft 0.1</div></aside>
+ <main><header class="bar line"><div class="row">${B(esc(tr(teams[team])) + I('chev'), 'teams', 'ghost')}<span class="pathtext"> / ${tr(nav[page])}</span></div><div class="controls">${B(language === 'zh' ? 'EN' : '中文', 'language', 'ghost')}${B('刷新', 'refresh', 'ghost', 'reset')}${B('', 'theme', 'ghost', 'moon')}</div></header>
+ <article>${stale ? `<div class="rule">配置保存失败或其他窗口已更新，当前更改未保存。${B('重新读取', 'reloadConfig', 'tiny')}</div>` : ''}${loadNotice ? `<div class="rule">${esc(tr(loadNotice))}</div>` : ''}
+ <div class="bar intro"><div><h1>${esc(title)}</h1><p>${esc(tr(subtitle))}</p></div><div class="controls">${page === 1 || page === 7 ? selectedPicker() : page === 5 ? chip(allSkills.length + ui(' 个内置 Skill', ' bundled Skills'), 'ok') : ''}</div></div>
  ${loading ? '<div class="box pad" role="status">正在加载「' + tr(nav[page]) + '」…</div>' : [null, report, Org.screen, Org.screen, wf, matrix, resourceView, metrics, boardView][page]()}</article></main>`
   if (page === 1) edges()
   if (page === 6) {
@@ -87,7 +87,7 @@ function loadMountNames() {
     .then((rows) => {
       sharedMounts = rows
       const tag = $('.affected')
-      if (page === 5 && capTab === 2 && tag) tag.textContent = '已挂载　' + affectedBots()
+      if (page === 5 && capTab === 2 && tag) tag.textContent = tr('已挂载') + ' ' + tr(affectedBots())
     })
     .catch(() => {
       sharedMounts = null
@@ -105,7 +105,9 @@ function getBots(force = false) {
   if (!force && rosterReady) return Promise.resolve()
   if (force && botsPromise) return botsPromise.then(() => getBots(true))
   if (!botsPromise)
-    botsPromise = ask(force ? 'bots' : 'directory', { refresh: force })
+    botsPromise = (
+      force ? ask('bots', { refresh: true }) : ask('directory').catch(() => ask('bots', { refresh: true }))
+    )
       .then((bots) => {
         const initial = !rosterReady
         botList = bots
@@ -275,6 +277,10 @@ async function click(e) {
   const [a, raw, arg] = b.dataset.a.split(':'),
     n = Number(raw)
   if (guard(a === 'language' ? 'refresh' : a)) return
+  if (['setup', 'starterOffer', 'starterSkills', 'starterSave'].includes(a)) {
+    if (!guard('teams')) return setupAction(a)
+    return
+  }
   if (a === 'language') {
     if (draft || formBusy || modal.open) return
     language = (await ask('language', { language: language === 'zh' ? 'en' : 'zh' })).language
@@ -401,14 +407,21 @@ async function click(e) {
     case 'teams':
       return dialog(
         '团队配置',
-        teams
-          .map((name, i) =>
-            B(esc(name) + (team === i ? ' · 当前' : ''), 'team:' + i, team === i ? 'pick' : '', 'tree'),
-          )
-          .join('') +
-          `<form class="stack" id="duplicate"><input required maxlength="38" name="name" placeholder="新团队名称"><button>复制当前团队</button></form><p>团队之间独立保存目标配置。原生 Bot 和本机调度规则保持原状。</p>`,
+        B(ui('一键组建研发团队', 'Set up team'), 'setup', 'primary', 'tree') +
+          teams
+            .map((name, i) =>
+              B(
+                esc(tr(name)) + (team === i ? ui(' · 当前', ' · current') : ''),
+                'team:' + i,
+                team === i ? 'pick' : '',
+                'tree',
+              ),
+            )
+            .join('') +
+          `<form class="stack" id="duplicate"><input required maxlength="38" name="name" placeholder="${tr('新团队名称')}"><button>${tr('复制当前团队')}</button></form><p>${tr('团队之间独立保存目标配置。原生 Bot 和本机调度规则保持原状。')}</p>`,
       )
     case 'team':
+      await ask('chooseTeam', { index: n })
       team = n
       cfg = templates[n]
       modal.close()
@@ -490,7 +503,7 @@ async function click(e) {
     case 'resetMatrix':
       return dialog(
         '恢复默认能力',
-        `<p>仅重置「${esc(teams[team])}」的内置岗位勾选，保留自定义岗位、Skill 正文、Bot 目录或其他团队。</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'resetMatrixYes', 'primary')}</div>`,
+        `<p>${language === 'en' ? 'Reset default role assignments for this team? Custom roles, Skill files and Bot folders stay unchanged.' : `仅重置「${esc(tr(teams[team]))}」的内置岗位勾选，保留自定义岗位、Skill 正文、Bot 目录或其他团队。`}</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'resetMatrixYes', 'primary')}</div>`,
       )
     case 'resetMatrixYes':
       Model.reset(cfg, grants)
@@ -510,7 +523,7 @@ async function click(e) {
     case 'resetSkill':
       return dialog(
         '恢复单个 Skill',
-        `<p>仅还原插件内的 ${esc(skillDetail.id)}，将丢弃该项自定义内容及未保存编辑。本机共享文件和其他 Skill 不变。</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'restore', 'primary')}</div>`,
+        `<p>${language === 'en' ? 'Reset this plugin Skill and discard unsaved edits? Local files remain unchanged.' : `仅还原插件内的 ${esc(skillDetail.id)}，将丢弃该项自定义内容及未保存编辑。本机共享文件和其他 Skill 不变。`}</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'restore', 'primary')}</div>`,
       )
     case 'restore':
       modal.close()
@@ -521,7 +534,7 @@ async function click(e) {
       if (!sharedMounts) return toast('未能读取共享目录，请刷新后重试')
       return dialog(
         '应用到本机共享目录',
-        `<p>将写入 ~/.agents/skills/${esc(skillDetail.id)}/SKILL.md。${skillDetail.local === null ? '首次安装还会复制配套文件。' : '原文件内容会替换，配套脚本保持原状。'}</p><p>当前已识别的共享岗位为 ${esc(affectedBots())}。后续派工需核对指南版本。</p><div class="endrow">${B('取消', 'close')}${B('确认写入共享目录', 'writeLocal', 'primary')}</div>`,
+        `<p>${language === 'en' ? `Write ~/.agents/skills/${esc(skillDetail.id)}/SKILL.md? First installation copies supporting files. Existing scripts are preserved. Linked Bots · ${esc(tr(affectedBots()))}` : `将写入 ~/.agents/skills/${esc(skillDetail.id)}/SKILL.md。${skillDetail.local === null ? '首次安装还会复制配套文件。' : '原文件内容会替换，配套脚本保持原状。'}</p><p>当前已识别的共享岗位为 ${esc(affectedBots())}。后续派工需核对指南版本。`}</p><div class="endrow">${B('取消', 'close')}${B('确认写入共享目录', 'writeLocal', 'primary')}</div>`,
       )
     case 'writeLocal':
       modal.close()
@@ -538,11 +551,17 @@ document.addEventListener('submit', (e) => {
     if (!name || teams.includes(name)) return
     teams.push(name)
     cfg = structuredClone(cfg)
+    delete cfg.starter
     templates.push(cfg)
     team = teams.length - 1
     modal.close()
     showFlow(0)
+    const copyIndex = team
     persist()
+      .then(() => {
+        if (!stale && team === copyIndex) return ask('chooseTeam', { index: copyIndex })
+      })
+      .catch(handleError)
     render()
   }
 })
@@ -623,7 +642,7 @@ async function boot() {
   first.defs = defaults(first)
   teams.splice(0, teams.length, ...(state.settings?.teams || ['研发团队']))
   templates.splice(0, templates.length, ...(state.settings?.templates || [first]).map(upgradeTeam))
-  team = 0
+  team = state.selected >= 0 && state.selected < templates.length ? state.selected : 0
   cfg = templates[team]
   showFlow(0)
   loading = true

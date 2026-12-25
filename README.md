@@ -40,10 +40,10 @@ Workflow edits are saved as configuration. They do not dispatch tasks, change Bo
 
 Use Orca Desktop with the Orca CLI and Python 3.11 available to the worker. Tested with Orca 1.4.321 on Windows. Review the source and bundled Skills before granting access.
 
-For a published repository, replace `OWNER` with the GitHub account or organization. To install from a reviewed local checkout, use the second command instead. Enable one copy at a time.
+For a private repository, sign Git into an account with read access on the Orca host. To install from a reviewed local checkout, use the second command instead. Enable one copy at a time.
 
 ```powershell
-orca plugin install OWNER/podweft --json
+orca plugin install CY-9497/podweft --json
 # Local checkout
 orca plugin install . --json
 ```
@@ -51,6 +51,15 @@ orca plugin install . --json
 If Orca returns `approval_required`, review the publisher, code and permissions before using the exact approval command Orca provides. Podweft runs a **trusted worker** with your operating system user's access. It invokes the local CLI and Python, reads local session metadata and can write configuration, Skill files and directory links.
 
 Click **Podweft** in the status bar or choose **Podweft · 打开任务看板** in the command palette. The board opens in the native right sidebar. Use the sidebar toggle to hide it. If the board is empty, check the local coordinator first. If multiple copies are active, disable the extra copy before opening the board.
+
+### Set up eight core Bots
+
+Open **Set up team** from the first-run board or the team menu. **Create team template** saves a separate Podweft team, an empty ledger if needed and five workflows. The template covers the engineering lead, analyst, architect, frontend, backend, QA, operations and technical writing. It excludes project advisors.
+
+1. Podweft links unambiguous, active matches by native name. The coordinator uses Chinese Bot names even in English mode. Existing bindings are preserved.
+2. On an empty Orca installation, create one Codex Bot named **研发总负责人** first. Choose an active host and click **Send creation request** to ask it for the missing Bot cards in a new chat. This may use model credits. If delivery is uncertain, check the chat before using the copyable fallback or retrying.
+3. Accept each native Orca creation card. Return and click **Refresh and link roles**. A sent request does not prove that Bots were created.
+4. **Install and link missing Skills** adds missing shared Skill folders and links for matching Bots. Existing files are kept. Links affect all teams sharing that Bot. Wait for active tasks to finish. Reload existing Bot chats if necessary.
 
 ### Working with the team
 
@@ -120,14 +129,23 @@ Podweft 是 Orca 原生右侧面板里的研发协作工作台。从一周的任
 3. 在资源中心配置环境和项目，按需添加账号，再将岗位绑定到已有 Bot。
 4. 由兼容的调度器登记真实需求，时间线才会出现记录。安装插件不会自动创建 Bot、导入模拟数据或启动派工。
 
+### 一键组建研发团队
+
+在首次使用的看板或左上角团队菜单中进入「一键组建研发团队」。点击「一键建立团队」会保存独立的 Podweft 团队和五套流程，并在台账不存在时创建空台账。模板只含研发总负责人、需求分析师、架构师、前端工程师、后端工程师、测试工程师、实施运维工程师和文档工程师，不含项目顾问。
+
+1. 名称唯一且可用的 Bot 将自动绑定。暂停、同名冲突和已有绑定保持不变。调度器使用中文岗位名，切换界面语言不会改名。
+2. 全新机器请先在 Orca 创建一个名为「研发总负责人」的 Codex Bot。选择发起 Bot，点击「发送创建申请」，由它在新聊天中为缺少的岗位申请创建卡片。此操作可能消耗模型额度。发送结果未确认时请先检查聊天，再决定是否复制提示词或重新申请。
+3. 在 Orca 逐张确认卡片。回到建队界面点击「刷新并绑定岗位」。以实际 Bot 清单为准。
+4. 按需点击「安装并挂载缺失能力」，只补充缺失目录和链接，已有文件保留。同一 Bot 的其他团队也会看到这些链接。在途任务结束后再安装，已打开的聊天可能需要重载。
+
 ### 安装与打开
 
 需要 Orca 桌面端 1.4.291 及以上、Orca CLI 和 Python 3.11。已在 Windows 上使用 Orca 1.4.321 验证。安装前请审查源码、内置 Skill 和 Worker 权限。
 
-仓库发布后，将 `OWNER` 替换为 GitHub 用户名或组织名。已下载源码时可选择本地安装。以下方式任选其一，同一时间只启用一份 Podweft。
+私有仓库需要先在 Orca 所在机器上为 Git 登录有读取权限的 GitHub 账号。已下载源码时可选择本地安装。以下方式任选其一，同一时间只启用一份 Podweft。
 
 ```powershell
-orca plugin install OWNER/podweft --json
+orca plugin install CY-9497/podweft --json
 # 在本地源码根目录安装
 orca plugin install . --json
 ```

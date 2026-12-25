@@ -226,3 +226,91 @@ test('the board follows the active publisher and refuses ambiguous copies', asyn
     main.boardKey(async () => ({ plugins: [plugin('local', 'running'), plugin('org', 'running')] })),
   )
 })
+import { core, inventory, installSkills, propose } from './provision.mjs'
+const sampleBots = () => core.map(([name], i) => ({ name, id: 'bot-' + i, skills: [] }))
+test('starter is additive, repeatable and excludes advisors and ambiguous or paused Bots', () => {
+  const bots = sampleBots()
+  bots[1].paused = true
+  bots.push({ ...bots[3], id: 'duplicate' })
+  const rows = inventory(bots)
+  assert.equal(rows[1].state, 'paused')
+  assert.equal(rows[3].state, 'ambiguous')
+  const current = { teams: ['Custom'], templates: [{ roles: [] }] }
+  const next = Model.starter(current, rows, () => ({
+    roles: [...rows, { id: 'r8', name: 'Advisor' }].map(({ id, name }) => ({
+      id,
+      name,
+      bot: '',
+      on: true,
+      group: 'g',
+    })),
+    groups: [{ id: 'g' }, { id: 'advisors' }],
+  }))
+  assert.equal(current.teams.length, 1)
+  assert.equal(next.settings.templates[1].roles.length, 8)
+  assert.equal(next.settings.templates[1].groups.length, 1)
+  assert.equal(next.bound, 6)
+  next.settings.templates[1].roles[2].bot = 'manual'
+  const refreshed = Model.starter(next.settings, inventory(sampleBots()), () => {
+    throw Error('unexpected clone')
+  })
+  assert.equal(refreshed.settings.teams.length, 2)
+  assert.equal(refreshed.bound, 7)
+  assert.equal(refreshed.settings.templates[1].roles[2].bot, 'manual')
+})
+test('one confirmed handoff requests only missing native cards and partial acceptance does not duplicate them', async () => {
+  const bots = sampleBots().slice(0, 1),
+    storage = new Map(),
+    sent = []
+  const run = async (...args) => {
+    if (args[0] === 'bot') return { bots }
+    sent.push(args)
+  }
+  const input = {
+    host: bots[0].id,
+    confirmed: true,
+    missing: inventory(bots)
+      .slice(1)
+      .map((r) => r.id),
+  }
+  await rejects(() => propose(run, storage, { ...input, confirmed: false }))
+  assert.equal((await propose(run, storage, input)).sent, 7)
+  const args = sent[0]
+  assert.equal(args[args.indexOf('--chat') + 1], 'new')
+  assert.equal(args.at(-1).split('orca bot create --offer').length - 1, 7)
+  assert.equal(args.at(-1).includes('--name "研发总负责人"'), false)
+  bots.push(sampleBots()[1])
+  assert.equal((await propose(run, storage, input)).changed, true)
+  assert.equal((await propose(run, storage, { ...input, missing: input.missing.slice(1) })).pending, true)
+  assert.equal(sent.length, 1)
+})
+test('fresh local Skill installation preserves overrides and becomes a no-op on the next run', () =>
+  fixture(async (home, api) => {
+    const bots = sampleBots()
+    const team = {
+      starter: true,
+      roles: inventory(bots).map((r) => ({
+        ...r,
+        on: true,
+        skills: r.id === 'r0' ? Object.keys(catalog) : ['context-manager'],
+      })),
+    }
+    for (const bot of bots) {
+      const dir = join(home, '.orca', 'bots', bot.id)
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'bot.json'), JSON.stringify(bot))
+    }
+    const mount = (input) => setMount(home, input)
+    const result = await installSkills({ team, bots, api, mount, confirmed: true })
+    assert.equal(result.failed.length, 0)
+    assert.equal(result.installed, 15)
+    assert.equal(result.linked, 22)
+    const id = 'context-manager'
+    const path = join(home, '.agents', 'skills', id, 'SKILL.md')
+    const text = (await readFile(path, 'utf8')) + '\nlocal edit'
+    await writeFile(path, text)
+    const retry = await installSkills({ team, bots: await mounts(home), api, mount, confirmed: true })
+    assert.equal(retry.existing, 22)
+    assert.equal(retry.linked, 0)
+    assert.equal(await readFile(path, 'utf8'), text)
+  }))

@@ -118,9 +118,9 @@ export function library(home, storage) {
     } else throw Error('invalid operation')
     return read(id)
   }
-  async function apply({ id, rev, confirmed }) {
+  async function apply({ id, rev, confirmed, missingOnly }) {
     const value = await read(id)
-    if (!confirmed || rev !== value.rev) return { conflict: true }
+    if (!confirmed || rev !== value.rev || (missingOnly && value.local !== null)) return { conflict: true }
     const text = check(id, value.text),
       target = pathFor(active, id)
     await mkdir(active, { recursive: true })

@@ -46,7 +46,7 @@ const Org = (() => {
     '" class="' +
     c +
     '" ' +
-    (title ? 'title="' + esc(title) + '" aria-label="' + esc(title) + '"' : '') +
+    (title ? 'title="' + esc(tr(title)) + '" aria-label="' + esc(tr(title)) + '"' : '') +
     '>' +
     (i ? I(i) : '') +
     tr(s) +
@@ -60,9 +60,9 @@ const Org = (() => {
     '<input type="search" id="' +
     id +
     '" aria-label="' +
-    hint +
+    tr(hint) +
     '" placeholder="' +
-    hint +
+    tr(hint) +
     '" value="' +
     esc(v) +
     '"></div>'
@@ -90,10 +90,13 @@ const Org = (() => {
     return btn(
       avatar(r) +
         '<span><b>' +
-        esc(r.name) +
-        '</b><small>团队入口 · ' +
+        esc(tr(r.name)) +
+        '</b><small>' +
+        tr('团队入口') +
+        ' · ' +
         r.skills.length +
-        ' 项能力</small></span>',
+        ui(' 项能力', ' Skills') +
+        '</small></span>',
       'role:r0',
       'root ' + (chosen === r.id ? 'chosen' : ''),
     )
@@ -110,9 +113,9 @@ const Org = (() => {
       '">' +
       avatar(r) +
       '<span><b>' +
-      esc(r.name) +
+      esc(tr(r.name)) +
       '</b><small>' +
-      (r.on ? (r.bot ? r.skills.length + ' 项能力' : '未绑定 Bot') : '已停用') +
+      (r.on ? (r.bot ? r.skills.length + ui(' 项能力', ' Skills') : tr('未绑定 Bot')) : tr('已停用')) +
       '</small></span>' +
       dot(r) +
       '</button>'
@@ -131,7 +134,7 @@ const Org = (() => {
       '" style="--c:' +
       g.color +
       '">' +
-      btn(I('folder') + '<b>' + esc(g.name) + '</b><em>' + count(g.id) + '</em>', 'group:' + g.id) +
+      btn(I('folder') + '<b>' + esc(tr(g.name)) + '</b><em>' + count(g.id) + '</em>', 'group:' + g.id) +
       btn('', 'fold:' + g.id, '', folded ? 'right' : 'chev', folded ? '展开' : '折叠') +
       '</div>' +
       (folded
@@ -218,7 +221,7 @@ const Org = (() => {
         (chosen === r.id ? 'selected' : '') +
         '">' +
         avatar(r) +
-        esc(r.name) +
+        esc(tr(r.name)) +
         '<span style="margin-left:auto">' +
         dot(r) +
         '</span></button>'
@@ -246,7 +249,7 @@ const Org = (() => {
         g.id +
         '">' +
         I('folder') +
-        esc(g.name) +
+        esc(tr(g.name)) +
         '<small>' +
         count(g.id) +
         '</small></button></div>' +
@@ -264,11 +267,11 @@ const Org = (() => {
       '<div class="list">' +
       (q
         ? db.groups
-            .filter((g) => g.name.toLowerCase().includes(q))
-            .map((g) => btn(esc(path(g.id).join(' / ')), 'group:' + g.id, 'ghost', 'folder'))
+            .filter((g) => (g.name + ' ' + tr(g.name)).toLowerCase().includes(q))
+            .map((g) => btn(esc(path(g.id).map(tr).join(' / ')), 'group:' + g.id, 'ghost', 'folder'))
             .join('') +
             db.roles
-              .filter((r) => (r.name + ' ' + botName(r.bot)).toLowerCase().includes(q))
+              .filter((r) => (r.name + ' ' + tr(r.name) + ' ' + botName(r.bot)).toLowerCase().includes(q))
               .map((r) => row(r, 0))
               .join('') || empty('没有匹配项')
         : row(role('r0'), 0) +
@@ -283,16 +286,22 @@ const Org = (() => {
       g = kind === 'group',
       lead = chosen === 'r0'
     const field = (name, content, wide = '') =>
-      '<div class="field ' + wide + '"><span>' + name + '</span>' + content + '</div>'
+      '<div class="field ' + wide + '"><span>' + tr(name) + '</span>' + content + '</div>'
     const inp = (id, v, ph = '') =>
-      '<input data-bind="' + id + '" maxlength="42" value="' + esc(v || '') + '" placeholder="' + ph + '">'
+      '<input data-bind="' +
+      id +
+      '" maxlength="42" value="' +
+      esc(v || '') +
+      '" placeholder="' +
+      tr(ph) +
+      '">'
     const picker = (id, label, ic) =>
-      btn('<span>' + I(ic) + esc(label) + '</span>' + I('chev'), 'pick:' + id, 'chooser')
+      btn('<span>' + I(ic) + esc(tr(label)) + '</span>' + I('chev'), 'pick:' + id, 'chooser')
     let body = ''
     if (g) {
       body =
         field('分组名称', inp('name', d.name, '输入分组名称')) +
-        field('上级分组', picker('parent', path(d.parent).join(' / ') || '团队根节点', 'tree')) +
+        field('上级分组', picker('parent', path(d.parent).map(tr).join(' / ') || '团队根节点', 'tree')) +
         field(
           '分组颜色',
           '<div class="row">' +
@@ -328,25 +337,33 @@ const Org = (() => {
             '</div>' +
             '</div>'
           : '') +
-        '<div class="tip">组织层级仅用于分类。负责人直接联系执行岗位，分组不转发任务。</div>'
+        '<div class="tip">' +
+        tr('组织层级仅用于分类。负责人直接联系执行岗位，分组不转发任务。') +
+        '</div>'
     } else if (sub === 0) {
       body =
         field('岗位名称', inp('name', d.name, '填写岗位名称')) +
         field(
           '所属分组',
           lead
-            ? '<span class="tag">团队入口</span>'
-            : picker('group', path(d.group).join(' / ') || '选择分组', 'folder'),
+            ? '<span class="tag">' + tr('团队入口') + '</span>'
+            : picker('group', path(d.group).map(tr).join(' / ') || '选择分组', 'folder'),
         ) +
         field('绑定 Orca Bot', picker('bot', botName(d.bot), 'bot'), 'wide') +
         field(
           '岗位职责',
-          '<textarea data-bind="duty" placeholder="描述工作范围与交付要求">' + esc(d.duty) + '</textarea>',
+          '<textarea data-bind="duty" placeholder="' +
+            tr('描述工作范围与交付要求') +
+            '">' +
+            esc(d.duty) +
+            '</textarea>',
           'wide',
         ) +
-        '<div class="bar wide"><span class="sub">已配置 ' +
+        '<div class="bar wide"><span class="sub">' +
+        ui('已配置 ', 'Assigned ') +
         d.skills.length +
-        ' 项能力</span>' +
+        ui(' 项能力', ' Skills') +
+        '</span>' +
         btn('管理能力', 'sub:1', 'ghost hot', 'skill') +
         '</div>'
     } else if (sub === 1) {
@@ -370,7 +387,9 @@ const Org = (() => {
       body =
         field(
           '交付标准',
-          '<textarea data-bind="delivery" placeholder="填写交付物、验收条件和回执要求">' +
+          '<textarea data-bind="delivery" placeholder="' +
+            tr('填写交付物、验收条件和回执要求') +
+            '">' +
             esc(d.delivery || '') +
             '</textarea>',
           'wide',
@@ -387,7 +406,7 @@ const Org = (() => {
                   '" ' +
                   (d.peers?.includes(r.id) ? 'checked' : '') +
                   '>' +
-                  esc(r.name) +
+                  esc(tr(r.name)) +
                   '</label>',
               )
               .join('') +
@@ -400,7 +419,7 @@ const Org = (() => {
       '<section class="panel inspector ' +
       (drawer ? 'open' : '') +
       '"><div class="cap bar"><h3>' +
-      (g ? '分组设置' : '岗位详情') +
+      tr(g ? '分组设置' : '岗位详情') +
       '</h3><div class="row">' +
       (!g && !lead && role(chosen) ? btn('', 'copy', 'ghost', 'copy', '复制岗位') : '') +
       btn('', 'cancel', 'ghost close', 'close', '关闭').replace('class=', 'style="display:none" class=') +
@@ -408,18 +427,25 @@ const Org = (() => {
       '<div class="identity">' +
       (g ? '<span class="avatar" style="--c:' + d.color + '">' + I('folder') + '</span>' : avatar(d)) +
       '<div><h2>' +
-      esc(d.name || (g ? '新增分组' : '新增岗位')) +
+      esc(tr(d.name || (g ? '新增分组' : '新增岗位'))) +
       '</h2><small>' +
       esc(
         g
-          ? (group(chosen) ? count(chosen) : 0) + ' 个岗位 · ' + child(chosen).length + ' 个子分组'
+          ? (group(chosen) ? count(chosen) : 0) +
+              ui(' 个岗位 · ', ' roles · ') +
+              child(chosen).length +
+              ui(' 个子分组', ' subgroups')
           : lead
             ? '团队入口'
-            : path(d.group).join(' / ') || '尚未分组',
+            : path(d.group).map(tr).join(' / ') || '尚未分组',
       ) +
       '</small></div>' +
       (!g && !lead
-        ? '<button class="switch" role="switch" aria-label="本团队启用" title="本团队启用" aria-checked="' +
+        ? '<button class="switch" role="switch" aria-label="' +
+          tr('本团队启用') +
+          '" title="' +
+          tr('本团队启用') +
+          '" aria-checked="' +
           d.on +
           '" data-act="switch"></button>'
         : '') +
@@ -465,11 +491,11 @@ const Org = (() => {
     const treeMode = customMode ?? (mobile.matches ? 1 : 0)
     const stats =
       db.groups.length +
-      ' 个分组　·　' +
+      ui(' 个分组　·　', ' groups · ') +
       db.roles.length +
-      ' 个岗位　·　' +
+      ui(' 个岗位　·　', ' roles · ') +
       db.roles.filter((r) => r.on).length +
-      ' 个启用'
+      ui(' 个启用', ' active')
     let head =
       '<div class="bar headline"><small>' +
       stats +
@@ -502,7 +528,11 @@ const Org = (() => {
         : '') +
       '</div>' +
       (view || listMode ? directory() : chart()) +
-      '<div class="orgFoot bar"><div class="row"><i class="dot"></i> 已启用　<i class="dot off"></i> 未启用或未绑定</div>' +
+      '<div class="orgFoot bar"><div class="row"><i class="dot"></i> ' +
+      ui('已启用', 'Active') +
+      '　<i class="dot off"></i> ' +
+      ui('未启用或未绑定', 'Disabled or unlinked') +
+      '</div>' +
       (!view && !listMode
         ? '<div class="row">' +
           btn('', 'minus', 'ghost', 'minus', '缩小') +
@@ -556,8 +586,8 @@ const Org = (() => {
           .filter((g) => g.id !== chosen)
           .map(
             (g) =>
-              (g.name.toLowerCase().includes(q)
-                ? option(g.id, q ? path(g.id).join(' / ') : g.name, q ? 0 : level)
+              ((g.name + ' ' + tr(g.name)).toLowerCase().includes(q)
+                ? option(g.id, q ? path(g.id).map(tr).join(' / ') : g.name, q ? 0 : level)
                 : '') + branch(g.id, level + 1),
           )
           .join('')
@@ -661,7 +691,9 @@ const Org = (() => {
         esc(msg) +
         '</p><div class="endrow">' +
         B('返回', 'close') +
-        '<button class="primary" id="confirmOrg">确认</button></div>',
+        '<button class="primary" id="confirmOrg">' +
+        tr('确认') +
+        '</button></div>',
     )
     document.getElementById('confirmOrg').onclick = () => {
       modal.close()
@@ -673,10 +705,17 @@ const Org = (() => {
       if (dirty()) return toast('请先保存或取消修改')
       return confirmAction(
         '恢复默认分组',
-        '恢复四个默认分组及内置岗位归属。自定义岗位移入「待分组」，保留岗位职责、Bot 绑定和能力设置。',
+        ui(
+          '恢复默认分组及内置岗位归属。自定义岗位移入「待分组」，保留岗位职责、Bot 绑定和能力设置。',
+          'Restore default groups. Custom roles move to Unassigned. Responsibilities, Bot bindings and Skills are preserved.',
+        ),
         () => {
           const base = upgradeTeam({ ...seed(), defs: [] })
-          db.groups = base.groups
+          db.groups = db.starter
+            ? base.groups.filter((g) =>
+                db.roles.some((r) => base.roles.find((o) => o.id === r.id)?.group === g.id),
+              )
+            : base.groups
           const extra = { id: 'g-custom', name: '待分组', color: pal[5], parent: '' }
           for (const r of db.roles) {
             const orig = base.roles.find((o) => o.id === r.id)

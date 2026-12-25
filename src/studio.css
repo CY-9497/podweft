@@ -1334,3 +1334,22 @@ body #status .toast {
 .usageSplit .insight {
   padding: 10px;
 }
+.setupRows {
+  display: grid;
+  gap: 6px;
+}
+.setupRows .bar {
+  border-bottom: 1px solid var(--line);
+  padding: 7px 0;
+  flex-wrap: wrap;
+}
+#modal .setupRows span {
+  overflow-wrap: anywhere;
+}
+#modal select#setupHost {
+  width: 100%;
+}
+#modal textarea[readonly] {
+  width: 100%;
+  min-height: 100px;
+}

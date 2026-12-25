@@ -116,6 +116,29 @@ const Model = {
       }
     return { ...rest, schema: 2, groups: nodes, roles }
   },
+  starter(current, rows, create) {
+    const settings = structuredClone(current)
+    let index = settings.templates.findIndex((t) => t.starter === true)
+    if (index < 0) {
+      const team = create()
+      team.starter = true
+      team.roles = team.roles.filter((r) => rows.some((x) => x.id === r.id))
+      team.groups = team.groups.filter((g) => team.roles.some((r) => r.group === g.id))
+      index = settings.templates.push(team) - 1
+      let name = 'Podweft'
+      for (let i = 2; settings.teams.includes(name); i++) name = 'Podweft ' + i
+      settings.teams.push(name)
+    }
+    const roles = settings.templates[index].roles
+    let bound = 0
+    for (const row of rows) {
+      const role = roles.find((r) => r.id === row.id)
+      if (!role || row.state !== 'ready' || role.name !== row.name || !role.on) continue
+      if (!role.bot) role.bot = row.bot
+      if (role.bot === row.bot) bound++
+    }
+    return { settings, index, bound }
+  },
   canMove(groups, id, parent) {
     const visited = new Set([id])
     while (parent) {

@@ -1,120 +1,3 @@
-let language = 'zh'
-const englishLabels = new Map(
-  Object.entries({
-    运行工作台: 'Runs',
-    组织架构: 'Organization',
-    岗位配置: 'Roles',
-    流程编排: 'Workflows',
-    能力中心: 'Skills',
-    资源中心: 'Resources',
-    效能分析: 'Efficiency',
-    任务看板: 'Task board',
-    刷新: 'Refresh',
-    工作空间: 'Workspace',
-    团队设计: 'Team design',
-    管理: 'Manage',
-    '分组不转发任务 · 绑定只保存在插件': 'Groups organize roles. Bindings stay in Podweft.',
-    '保存团队的目标岗位与现有 Bot 绑定': 'Map roles to existing Bots',
-    '编辑团队流程模板 · 不触发实际派工': 'Edit templates without dispatching tasks',
-    '团队配置、本机挂载和内置 Skill 版本': 'Team access, local mounts and bundled Skills',
-    '本机项目、账号池与资源占用': 'Projects, accounts and allocations',
-    按真实派工与本机可归属用量统计: 'Usage linked to recorded assignments',
-    跨项目查看任务状态与执行时间: 'Track work and timing across projects',
-    暂无选择: 'No request selected',
-    '开始使用 Podweft': 'Welcome to Podweft',
-    '可以先探索团队模板和内置 Skill。要管理本机资源，请先创建空台账。':
-      'Explore team templates and Skills, or create an empty ledger to manage local resources.',
-    查看组织架构: 'Explore roles',
-    浏览能力中心: 'Browse Skills',
-    本机调度台账: 'Local ledger',
-    创建空台账: 'Create empty ledger',
-    台账已就绪: 'Ledger ready',
-    '前往资源中心配置环境和项目，按需添加账号。调度器登记首个需求后，时间线将在这里显示。':
-      'Set up environments and projects. The timeline appears when the coordinator registers a request.',
-    配置资源: 'Set up resources',
-    绑定岗位: 'Assign Bots',
-    全部需求: 'All',
-    待开始: 'Queued',
-    进行中: 'Active',
-    待处理: 'Attention',
-    已结束: 'Closed',
-    时间线: 'Timeline',
-    需求列表: 'Requests',
-    重置: 'Reset',
-    一周: 'Week',
-    两周: 'Two weeks',
-    本周: 'Today',
-    全部项目: 'All projects',
-    筛选项目: 'Filter projects',
-    搜索需求: 'Search requests',
-    搜索需求或进展: 'Search requests or progress',
-    首页: 'First',
-    上一页: 'Previous',
-    下一页: 'Next',
-    末页: 'Last',
-    协作图: 'Handoffs',
-    并行时序: 'Parallel runs',
-    交付记录: 'Deliveries',
-    切换需求: 'Switch request',
-    查看协作图: 'View handoffs',
-    运行状态: 'Run status',
-    运行动态: 'Activity',
-    项目与分支: 'Projects',
-    共享资源池: 'Pools',
-    账号管理: 'Accounts',
-    环境与构建: 'Environments',
-    资源占用: 'Allocations',
-    管理账号: 'Manage accounts',
-    '＋ 新增项目': '＋ Project',
-    '＋ 新增账号': '＋ Account',
-    '＋ 新增环境': '＋ Environment',
-    '＋ 新增资源池': '＋ Pool',
-    新增分组: 'Add group',
-    新增岗位: 'Add role',
-    恢复默认: 'Reset',
-    恢复默认分组: 'Reset groups',
-    团队矩阵: 'Team matrix',
-    本机挂载: 'Local mounts',
-    'Skill 管理': 'Manage Skills',
-    基本信息: 'Basics',
-    能力配置: 'Skills',
-    协作规范: 'Collaboration',
-    保存: 'Save',
-    保存岗位: 'Save role',
-    编辑: 'Edit',
-    关闭: 'Close',
-    取消: 'Cancel',
-    删除: 'Delete',
-    复制: 'Copy',
-    复制为新流程: 'Duplicate',
-    编辑流程: 'Edit flow',
-    删除流程: 'Delete flow',
-    节点设置: 'Step settings',
-    岗位用量占比: 'Token share by role',
-    执行观察与建议: 'Findings and suggestions',
-    岗位与会话明细: 'Roles and sessions',
-    需求跨度: 'Elapsed time',
-    工具调用: 'Tool calls',
-    派工次数: 'Assignments',
-    '累计 Token': 'Total tokens',
-    输入: 'Input',
-    输出: 'Output',
-    其中推理: 'Reasoning',
-    '按已统计 Token 排序': 'Sorted by measured tokens',
-    按项目或进展搜索: 'Search by project or progress',
-    请先选择需求: 'Select a request first',
-    切换主题: 'Toggle theme',
-    恢复内置版本: 'Reset to bundled version',
-    保存到插件: 'Save in plugin',
-    应用到本机: 'Apply locally',
-    取本机内容: 'Load local copy',
-    查看: 'View',
-    播放: 'Play',
-    暂停: 'Pause',
-    从头开始: 'Restart',
-  }),
-)
-const tr = (label) => (language === 'en' ? (englishLabels.get(label) ?? label) : label)
 const $ = (s) => document.querySelector(s),
   esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const icons = {
@@ -146,16 +29,16 @@ const icons = {
 const I = (k) =>
     `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[k]}"/></svg>`,
   B = (s, a, c = '', i = '') => `<button class="${c}" data-a="${a}">${i ? I(i) : ''}${tr(s)}</button>`,
-  chip = (s, c = '') => `<span class="chip ${c}"><i class="light"></i>${s}</span>`,
+  chip = (s, c = '') => `<span class="chip ${c}"><i class="light"></i>${tr(s)}</span>`,
   opt = (arr, k) =>
-    arr.map((s, i) => `<option value="${i}" ${k === i ? 'selected' : ''}>${esc(s)}</option>`).join(''),
+    arr.map((s, i) => `<option value="${i}" ${k === i ? 'selected' : ''}>${esc(tr(s))}</option>`).join(''),
   tabs = (arr, k, a) =>
     `<div class="tabs">${arr.map((s, i) => B(s, a + ':' + i, k === i ? 'sel' : '')).join('')}</div>`,
   facts = (rows) =>
-    `<div class="facts">${rows.map(([a, b]) => `<span>${a}</span><b>${b}</b>`).join('')}</div>`,
+    `<div class="facts">${rows.map(([a, b]) => `<span>${tr(a)}</span><b>${b}</b>`).join('')}</div>`,
   progress = (n) => `<div class="progress"><i style="width:${n}%"></i></div>`,
   stats = (rows) =>
-    `<div class="stats">${rows.map(([a, b, c]) => `<div class="box stat"><p>${tr(a)}</p><strong>${b}</strong><small>${c}</small></div>`).join('')}</div>`
+    `<div class="stats">${rows.map(([a, b, c]) => `<div class="box stat"><p>${tr(a)}</p><strong>${b}</strong><small>${tr(c)}</small></div>`).join('')}</div>`
 const brand = `<div class="row brand"><svg viewBox="0 0 48 44" fill="none"><path d="M3 9c13-1 17 7 22 16C29 12 33 5 46 4c-1 14-8 20-19 23L22 40l-8-2 6-11C8 25 4 19 3 9Z" fill="#68e1cd"/><path d="M1 21c7 0 17 12 29 0C40 11 43 14 47 13c-7 3-10 12-17 16C17 36 10 24 1 26Z" fill="#8aaaff"/><path d="M5 30c11 0 16 12 33-1-8 13-22 10-33 1Z" fill="#fff"/></svg><b>Podweft</b></div>`
 const nav = [
     '',
@@ -328,7 +211,7 @@ const modal = $('#modal')
 function dialog(title, body) {
   modal.innerHTML =
     '<div class="bar line pad15"><h2>' +
-    esc(title) +
+    esc(tr(title)) +
     '</h2>' +
     B('关闭', 'close', 'ghost') +
     '</div><div class="stack pad15">' +
@@ -349,16 +232,21 @@ const dt = (s) =>
 const duration = (s) =>
   s == null
     ? '—'
-    : s >= 3600
-      ? Math.floor(s / 3600) + ' 小时 ' + Math.floor((s % 3600) / 60) + ' 分'
-      : s >= 60
-        ? Math.floor(s / 60) + ' 分 ' + Math.floor(s % 60) + ' 秒'
-        : s + ' 秒'
+    : language === 'en'
+      ? (s >= 3600 ? Math.floor(s / 3600) + 'h ' : '') +
+        (s >= 60 ? Math.floor((s % 3600) / 60) + 'm ' : '') +
+        Math.floor(s % 60) +
+        's'
+      : s >= 3600
+        ? Math.floor(s / 3600) + ' 小时 ' + Math.floor((s % 3600) / 60) + ' 分'
+        : s >= 60
+          ? Math.floor(s / 60) + ' 分 ' + Math.floor(s % 60) + ' 秒'
+          : s + ' 秒'
 const excerpt = (s, n = 80) => esc(s?.length > n ? s.slice(0, n) + '…' : s || '暂无说明')
-const empty = (t) => '<div class="emptyrow">' + esc(t) + '</div>'
+const empty = (t) => '<div class="emptyrow">' + esc(tr(t)) + '</div>'
 function toast(t) {
   clearTimeout(notice)
-  $('#status').innerHTML = `<div class="toast">${esc(t)}</div>`
+  $('#status').innerHTML = `<div class="toast">${esc(tr(t))}</div>`
   notice = setTimeout(() => ($('#status').innerHTML = ''), 2700)
 }
 const themes = ['#7492ff', '#9670ec', '#4c84ee', '#11b59c', '#ed9b44', '#bc79ea', '#51bcdf', '#dc84bd'],

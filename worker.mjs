@@ -1,3 +1,4 @@
+import { inventory, propose, installSkills } from './provision.mjs'
 import { execFile } from 'node:child_process'
 import { watch } from 'node:fs'
 import { homedir } from 'node:os'
@@ -92,6 +93,33 @@ export default function activate(orca) {
     if (reads.size > 15) reads.delete(reads.keys().next().value)
     return cell.pending
   }
+  handle('setupPreview', async () => {
+    const { bots } = await orcaCli('bot', 'list')
+    const rows = inventory(bots)
+    const last = await orca.storage.get('setup-pending')
+    const pending = rows.some((r) => r.state === 'missing' && last?.key?.includes(r.id))
+    return { rows, hosts: bots.filter((b) => !b.paused).map(({ name, id }) => ({ name, id })), pending }
+  })
+  handle('setupOffer', (input) => serial(() => propose(orcaCli, orca.storage, input)))
+  handle('setupSkills', (input) =>
+    serial(async () => {
+      const saved = await orca.storage.get('configuration')
+      if (!saved || saved.version !== input.version || input.confirmed !== true)
+        throw Error('refresh required')
+      if ((await local('available')) !== true) return { busy: true }
+      const [{ bots }, dirs] = await Promise.all([orcaCli('bot', 'list'), mounts(home)])
+      const result = await installSkills({
+        team: saved.settings.templates[input.team],
+        bots: bots.map((b) => ({ ...b, skills: dirs.find((d) => d.id === b.id)?.skills || [] })),
+        api,
+        mount: (payload) => setMount(home, payload),
+        confirmed: true,
+      })
+      reads.delete('directory')
+      botCache = null
+      return result
+    }),
+  )
   handle('initialize', () =>
     serial(async () => {
       const result = await local('initialize')
@@ -203,7 +231,15 @@ export default function activate(orca) {
     if (['zh', 'en'].includes(input?.language)) await orca.storage.set('language', input.language)
     return { language: (await orca.storage.get('language')) === 'en' ? 'en' : 'zh' }
   })
-  handle('settings', async () => (await orca.storage.get('configuration')) || { version: 0 })
+  handle('settings', async () => ({
+    ...((await orca.storage.get('configuration')) || { version: 0 }),
+    selected: (await orca.storage.get('selectedTeam')) ?? 0,
+  }))
+  handle('chooseTeam', async ({ index }) => {
+    if (!Number.isSafeInteger(index) || index < 0) throw Error('invalid team')
+    await orca.storage.set('selectedTeam', index)
+    return { selected: index }
+  })
   handle('save', ({ version, settings }) =>
     serial(async () => {
       const current = await orca.storage.get('configuration')
