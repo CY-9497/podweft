@@ -1,4 +1,7 @@
-let language = 'zh'
+export let language = 'zh'
+export function setLanguage(next: string) {
+  language = next === 'en' ? 'en' : 'zh'
+}
 const englishLabels = new Map(
   Object.entries({
     运行工作台: 'Runs',
@@ -93,7 +96,7 @@ const englishLabels = new Map(
     岗位用量占比: 'Token share by role',
     执行观察与建议: 'Findings and suggestions',
     岗位与会话明细: 'Roles and sessions',
-    需求跨度: 'Elapsed time',
+    需求跨度: 'Active time',
     工具调用: 'Tool calls',
     派工次数: 'Assignments',
     '累计 Token': 'Total tokens',
@@ -103,7 +106,6 @@ const englishLabels = new Map(
     '按已统计 Token 排序': 'Sorted by measured tokens',
     按项目或进展搜索: 'Search by project or progress',
     请先选择需求: 'Select a request first',
-    切换主题: 'Toggle theme',
     恢复内置版本: 'Reset to bundled version',
     保存到插件: 'Save in plugin',
     应用到本机: 'Apply locally',
@@ -444,6 +446,10 @@ const englishLabels = new Map(
     暂无交付记录: 'No deliveries',
     暂无派工: 'No assignments',
     各轮执行区间: 'Execution windows',
+    分段: 'Segments',
+    全程: 'Full span',
+    '空档处分段，段内共用时间轴。点击各轮查看派工与回执。': 'Each segment has its own time scale. Select a row to inspect the assignment.',
+    '全程共用时间轴，包含空档。': 'All rounds share one time scale, including gaps.',
     '岗位 · 轮次': 'Role · round',
     执行时长: 'Duration',
     在途: 'Running',
@@ -469,7 +475,9 @@ const englishLabels = new Map(
     在协作图中定位: 'Show in graph',
     先处理阻塞: 'Resolve blockers first',
     暂无足够执行记录: 'Insufficient history',
-    含等待时间: 'Includes waiting',
+    '不含等待时间 · 并行去重': 'Excludes idle time and overlaps',
+    '不含等待时间 · 部分记录': 'Excludes idle time · partial history',
+    无可归属的执行时段: 'No attributable execution time',
     没有可归属的运行记录: 'No attributable runs',
     '缺少可归属的用量，请查看下方会话明细': 'No attributable usage. See sessions below.',
     未关联原会话: 'No linked chat',
@@ -511,7 +519,8 @@ const englishLabels = new Map(
     暂无说明: 'No description',
     '暂时无法读取本机配置，请检查调度台账和配置文件': 'Check the local ledger and configuration files',
     '操作未完成，请检查本机配置、文件和权限后再试。': 'Check local settings, files and permissions.',
-    '本机台账不可用，请检查 Python 和调度目录。': 'Check Python and the local coordinator folder.',
+    '本机台账不可用，请检查本机调度目录和 SQLite 文件。':
+      'Check the local coordinator folder and SQLite file.',
     '读取未完成，请点击刷新': 'Refresh to retry',
     '配置保存失败或其他窗口已更新，当前更改未保存。': 'Settings changed elsewhere or failed to save.',
     正在读取本机目录: 'Reading local folders',
@@ -554,4 +563,11 @@ for (const [key, value] of Object.entries({
 }))
   englishLabels.set(key, value)
 englishLabels.set('挂载', 'Link')
-const tr = (label) => (language === 'en' ? (englishLabels.get(label) ?? label) : label)
+englishLabels.set('已结束·未验收', 'Closed without acceptance')
+englishLabels.set('恢复用例定义', 'Restored test definitions')
+englishLabels.set('本机', 'Local')
+englishLabels.set(
+  '初始化失败，请检查本机调度目录写入权限。',
+  'Initialization failed. Check write access to the coordinator folder.',
+)
+export const tr = (label: string) => (language === 'en' ? (englishLabels.get(label) ?? label) : label)

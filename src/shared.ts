@@ -1,6 +1,8 @@
+import { state } from './ui/state'
+import { tr, language } from './ui/i18n'
 const $ = (s) => document.querySelector(s),
   esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-const icons = {
+const icons: Record<string, string> = {
   board: 'M3 4h18v16H3zM7 8h6m-3 4h7m-4 4h5',
   overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   run: 'M4 5h6v5H4zM14 14h6v5h-6zM10 7h7v4M14 17H7v-4',
@@ -18,8 +20,6 @@ const icons = {
   right: 'M9 5l7 7-7 7',
   play: 'M6 4l13 8-13 8z',
   pause: 'M8 5v14M16 5v14',
-  moon: 'M21 13A9 9 0 0111 3a9 9 0 1010 10z',
-  sun: 'M12 7a5 5 0 100 10 5 5 0 000-10M12 1v2M12 21v2M3 12H1M23 12h-2M4 4l2 2M18 18l2 2M4 20l2-2M18 6l2-2',
   clock: 'M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l4 2',
   chev: 'M6 9l6 6 6-6',
   reset: 'M3 4v6h6M3 10a9 9 0 119 11',
@@ -61,36 +61,12 @@ const names = [
     '实施运维工程师',
     '文档工程师',
     '需求分析师',
-    '平台一技术顾问',
-    '平台二技术顾问',
   ],
-  kind = ['lead', 'design', 'front', 'back', 'qa', 'res', 'doc', 'doc', 'design', 'design'],
-  colors = [
-    '#5274f4',
-    '#9470e1',
-    '#5376f0',
-    '#0aa996',
-    '#d98935',
-    '#a575d9',
-    '#369bba',
-    '#bf6bb2',
-    '#d68839',
-    '#d68839',
-  ],
+  kind = ['lead', 'design', 'front', 'back', 'qa', 'res', 'doc', 'doc'],
+  colors = ['#5274f4', '#9470e1', '#5376f0', '#0aa996', '#d98935', '#a575d9', '#369bba', '#bf6bb2'],
   avatar = (r) => `<span class="avatar" style="--c:${colors[r]}">${I(kind[r])}</span>`
-const groups = ['团队入口', '需求与设计', '技术研发', '质量与交付', '项目顾问'],
-  duties = [
-    '受理、协调、验收与裁决',
-    '核实技术选型与代码落点',
-    '实现页面和真实交互，牵头页面联调',
-    '完成接口、数据和运行逻辑，牵头接口联调',
-    '按用户路径执行独立黑盒测试',
-    '本机服务版本核对与按需更新',
-    '编写用户手册和交付说明',
-    '梳理业务范围与验收条件',
-    '旧平台历史能力咨询',
-    '新平台技术方案咨询',
-  ]
+const groups = ['团队入口', '需求与设计', '技术研发', '质量与交付'],
+  duties = Array(names.length).fill('')
 const grants = [
   [
     'approval-manager',
@@ -149,20 +125,8 @@ const grants = [
   ['context-manager', 'environment-diagnosis', 'fault-diagnosis', 'resource-manager', 'task-recovery'],
   ['context-manager', 'progress-report'],
   ['context-manager', 'project-onboarding', 'prototype-design', 'requirement-manager'],
-  [],
-  [],
 ]
-let page = 8,
-  team = 0,
-  flow = 0,
-  notice,
-  view = 0,
-  step = 0,
-  speed = 1,
-  timer = null,
-  zoom = 1,
-  full = false,
-  more = false
+let notice
 const scenarios = ['完整研发', '小改合批', '专项黑盒测试', '原型设计', '接口修复'],
   forms = [
     '需求分析',
@@ -183,11 +147,13 @@ const scenarios = ['完整研发', '小改合批', '专项黑盒测试', '原型
     [1, 3, 8],
     [5, 6, 7, 8],
   ]
-function seed() {
+
+function seed(): Record<string, any> {
   return {
-    groups: [0, 1, 2, 2, 3, 3, 3, 1, 4, 4],
+    groups: [0, 1, 2, 2, 3, 3, 3, 1],
     owners: names.map(() => null),
-    duties: [...duties],
+    duties: duties.map((fallback, i) => state.roleTemplates[language][i]?.duty || fallback),
+    defaultsByRole: state.roleTemplates[language],
     skills: grants.map((a) => [...a]),
     flows: routes.map(() => [7, 2, 1, 0, 2, 3, 2, 4, 0, 3]),
     enabled: names.map(() => true),
@@ -195,19 +161,33 @@ function seed() {
 }
 const templates = [],
   teams = []
-let cfg,
-  botList = [],
-  allSkills = [],
-  data = [],
-  selected = null,
-  resourceData = null,
-  version = 0,
-  capTab = 0,
-  resourceTab = 0,
-  skillDetail = null,
-  skillDraft = ''
+
 const ask = (key, values = {}) => orca.plugin.request('pw.' + key, values)
 const modal = $('#modal')
+// Older Chromium builds lack native dialog light dismissal.
+if (!('closedBy' in HTMLDialogElement.prototype)) {
+  for (const panel of document.querySelectorAll('dialog')) {
+    let startedOutside = false
+    const outside = (event) => {
+      const box = panel.getBoundingClientRect()
+      return (
+        event.target === panel &&
+        (event.clientX < box.left ||
+          event.clientX >= box.right ||
+          event.clientY < box.top ||
+          event.clientY >= box.bottom)
+      )
+    }
+    panel.addEventListener('pointerdown', (event) => {
+      startedOutside = event.button === 0 && outside(event)
+    })
+    panel.addEventListener('click', (event) => {
+      const dismiss = startedOutside && outside(event)
+      startedOutside = false
+      if (dismiss && panel.dispatchEvent(new Event('cancel', { cancelable: true }))) panel.close()
+    })
+  }
+}
 function dialog(title, body) {
   modal.innerHTML =
     '<div class="bar line pad15"><h2>' +
@@ -242,7 +222,6 @@ const duration = (s) =>
         : s >= 60
           ? Math.floor(s / 60) + ' 分 ' + Math.floor(s % 60) + ' 秒'
           : s + ' 秒'
-const excerpt = (s, n = 80) => esc(s?.length > n ? s.slice(0, n) + '…' : s || '暂无说明')
 const empty = (t) => '<div class="emptyrow">' + esc(tr(t)) + '</div>'
 function toast(t) {
   clearTimeout(notice)
@@ -267,4 +246,42 @@ function face(r) {
 }
 function docIcon(s) {
   return `<span class="file"><svg viewBox="0 0 28 34" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M4 2h13l8 8v19q0 3-3 3H5q-3 0-3-3V5q0-3 2-3Z" fill="currentColor" fill-opacity=".07"/><path d="M17 2v6q0 2 2 2h6"/><path d="${['M8 21h.1M13.5 21h.1M19 21h.1', 'M8 20l4 4 7-8', 'M14 15v6m0 4v.3'][s]}" stroke-width="2.6"/></svg></span>`
+}
+export {
+  chip,
+  esc,
+  duration,
+  B,
+  tabs,
+  dt,
+  empty,
+  dialog,
+  $,
+  stroke,
+  I,
+  face,
+  names,
+  themes,
+  docIcon,
+  opt,
+  facts,
+  stats,
+  progress,
+  forms,
+  scenarios,
+  routes,
+  modal,
+  avatar,
+  kind,
+  toast,
+  ask,
+  teams,
+  templates,
+  icons,
+  seed,
+  nav,
+  ico,
+  brand,
+  groups,
+  grants,
 }

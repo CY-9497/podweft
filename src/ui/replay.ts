@@ -1,0 +1,307 @@
+import { defineComponent, h, Fragment, type PropType } from 'vue'
+import { Model } from '../model'
+import { tr } from './i18n'
+type Round = ReturnType<typeof Model.timeline>[number]
+export interface ReplayState {
+  feed: Round[]
+  step: number
+  view: number
+  zoom: number
+  speed: number
+  playing: boolean
+  live: boolean
+  fullAxis: boolean
+  full: boolean
+  more: boolean
+  phase: string
+  title: string
+  language: string
+  logType: number
+  history: Record<string, string>[]
+  date: (s: string) => string
+  duration: (seconds: number) => string
+  symbol: (k: string) => string
+  face: (n: number) => string
+  artifact: (s: number) => string
+  names: string[]
+  themes: string[]
+  stroke: string[]
+}
+const div = (cls: string, children: any) => h('div', { class: cls }, children)
+const raw = (svg: string) => h('span', { style: 'display:contents', innerHTML: svg })
+const button = (a: string, label: string, cls = 'ghost') =>
+  h('button', { 'data-a': a, class: cls }, tr(label))
+const brief = (s: string, n: number) => (s?.length > n ? s.slice(0, n) + '…' : s || tr('暂无说明'))
+function graph(s: ReplayState, items: Round[]) {
+  const latest = new Map<number, Round>()
+  for (const e of items) if (e.kind !== 'verdict') latest.set(e.id, e)
+  const nodes = [...latest.values()],
+    en = s.language === 'en'
+  const cap = (symbol: string, column: number, text: string, count?: number) =>
+    h('div', { class: 'cap', style: { gridColumn: column } }, [
+      raw(s.symbol(symbol)),
+      text,
+      count != null ? h('em', count) : null,
+    ])
+  const stat = (n: number, name: string) => h('span', [h('b', n), ' ' + tr(name)])
+  return h(Fragment, [
+    div('fabric', [
+      h(
+        'div',
+        {
+          class: 'loom',
+          style: {
+            zoom: s.zoom,
+            gridTemplateRows: '25px repeat(' + (nodes.length || 1) + ',minmax(96px,1fr))',
+          },
+        },
+        [
+          h('svg', { class: 'paths' }, [
+            h(
+              'defs',
+              s.stroke.map((k) =>
+                h(
+                  'marker',
+                  {
+                    id: k,
+                    markerWidth: 7,
+                    markerHeight: 7,
+                    orient: 'auto-start-reverse',
+                    refX: 6.5,
+                    refY: 3.5,
+                  },
+                  [h('path', { d: 'M0 0L7 3.5 0 7 2 3.5Z', fill: 'var(--' + k + ')' })],
+                ),
+              ),
+            ),
+          ]),
+          cap('lead', 1, en ? 'Lead' : '需求协调'),
+          cap('bot', 3, en ? 'Sessions' : '执行会话', nodes.length),
+          cap('doc', 5, en ? 'Progress and outcomes' : '处理进展与结果'),
+          h('button', { class: 'leadbox', 'data-a': 'owner', style: { gridRow: '2/-1' } }, [
+            div('row bar', [raw(s.face(0)), h('span', { class: 'smallstate' }, tr(s.phase))]),
+            h('h2', tr('研发总负责人')),
+            h('p', s.title),
+            div('leadnumbers', [
+              stat(items.filter((e) => e.sent).length, '派工'),
+              stat(items.filter((e) => e.kind === 'reply').length, '回执'),
+            ]),
+          ]),
+          ...nodes.map((e, i) => {
+            const status = e.sent ? 0 : e.issue ? 2 : 1,
+              role = Math.max(1, s.names.indexOf(e.role))
+            const attr = {
+              'data-rid': e.id,
+              'data-a': 'event:' + e.index,
+              style: { gridRow: i + 2, '--state': 'var(--' + s.stroke[status] + ')', '--c': s.themes[role] },
+            }
+            return h(Fragment, { key: e.id }, [
+              h('button', { ...attr, 'data-state': status, class: 'member' + (e.sent ? ' working' : '') }, [
+                raw(s.face(role)),
+                div('grow', [
+                  div('bar', [
+                    h('h3', tr(e.role)),
+                    h('span', { class: 'turn' }, [e.round + (en ? ' rounds' : ' 轮'), raw(s.symbol('chev'))]),
+                  ]),
+                  h('p', brief(e.work, 58)),
+                  div('roleline', [h('span', { class: 'tint' }, tr(e.label)), ' · ' + s.date(e.ts)]),
+                ]),
+              ]),
+              h('button', { ...attr, class: 'artifact' }, [
+                raw(s.artifact(status)),
+                div('grow', [
+                  h('h3', (e.task || '') + ' · ' + tr(e.sent ? '已派发' : e.label)),
+                  h('p', brief(e.sent ? tr('等待该岗位的进度或终态回执') : e.note || '', 80)),
+                ]),
+                raw(s.symbol('right')),
+              ]),
+            ])
+          }),
+          nodes.length ? null : div('empty', tr('尚无已绑定的岗位派工')),
+        ],
+      ),
+    ]),
+    div('ledger', [
+      en ? 'Blue · assigned　Green · reply　Orange · check' : '蓝色派工　绿色回执　橙色待核实',
+      h('span', { class: 'grow' }),
+      tr('点击岗位查看轮次和原会话'),
+    ]),
+  ])
+}
+function receipts(s: ReplayState) {
+  const rows = s.feed.filter((e) => !e.sent && e.kind !== 'alert').reverse()
+  return h(Fragment, [
+    div('pad15 bar', [
+      h('h2', tr('全部交付记录')),
+      h(
+        'small',
+        rows.length +
+          (s.language === 'en' ? ' records including interruptions and reviews' : ' 条 · 包含中断与验收结论'),
+      ),
+    ]),
+    ...rows.map((e) =>
+      h('button', { class: 'receiptrow', 'data-a': 'event:' + e.index, key: e.index }, [
+        h('small', s.date(e.ts)),
+        h('b', tr(e.role)),
+        h('span', [
+          h('span', { class: 'chip ' + (e.issue ? 'warn' : 'ok') }, [
+            h('i', { class: 'light' }),
+            tr(e.label),
+          ]),
+        ]),
+        h('span', { class: 'delivertext' }, [h('b', e.result || e.task || ''), h('p', e.note || '')]),
+        raw(s.symbol('right')),
+      ]),
+    ),
+    rows.length ? null : div('emptyrow', tr('暂无交付记录')),
+  ])
+}
+function lanes(s: ReplayState, items: Round[]) {
+  const following = s.live && !s.playing && s.step === s.feed.length - 1
+  const groups = Model.intervalGroups(items, !s.fullAxis, following ? Date.now() : undefined)
+  if (!groups.length) return div('emptyrow', tr('暂无派工'))
+  const stamp = (ms: number) => s.date(new Date(ms).toISOString())
+  return h('section', { class: 'runIntervals' + (s.fullAxis ? ' wholeAxis' : '') }, [
+    div('bar wfHeader', [
+      h('h3', tr('各轮执行区间')),
+      div('tabs', [
+        button('axis:0', '分段', !s.fullAxis ? 'sel' : ''),
+        button('axis:1', '全程', s.fullAxis ? 'sel' : ''),
+      ]),
+    ]),
+    h(
+      'p',
+      { class: 'wfNote' },
+      tr(s.fullAxis ? '全程共用时间轴，包含空档。' : '空档处分段，段内共用时间轴。点击各轮查看派工与回执。'),
+    ),
+    ...groups.map((group) =>
+      h('div', { class: 'wfGroup', key: group.runs[0].row.index }, [
+        div('wf axis', [
+          h('span', tr('岗位 · 轮次')),
+          h('div', [h('span', stamp(group.from)), h('span', stamp(group.to))]),
+          h('span', tr('执行时长')),
+        ]),
+        ...group.runs.map(({ row, end, start, width, from, to }) => {
+          const elapsed = s.duration(Math.floor((to - from) / 1000))
+          const timing = end ? elapsed : tr('在途') + (to > from ? ' · ' + elapsed : '')
+          const label = end?.issue ? tr(end.label) + ' · ' + timing : timing
+          const tip = [
+            tr(row.role),
+            s.language === 'en' ? 'Round ' + row.round : '第 ' + row.round + ' 轮',
+            s.date(row.ts) + ' — ' + (end ? s.date(end.ts) : tr('在途')),
+            label,
+          ].join(' · ')
+          return h(
+            'button',
+            {
+              key: row.index,
+              class: 'wf ' + (end?.issue ? 'issue' : end ? 'done' : 'pending'),
+              'data-a': 'event:' + row.index,
+              title: tip + '\n' + brief(row.work, 80),
+            },
+            [
+              h('span', { class: 'wfRole' }, tr(row.role) + ' · ' + row.round),
+              h('span', { class: 'wfTrack' }, [
+                h('i', { style: { '--start': start + '%', '--width': width + '%' } }),
+              ]),
+              h('span', { class: 'wfTime' }, label),
+            ],
+          )
+        }),
+      ]),
+    ),
+  ])
+}
+function playback(s: ReplayState) {
+  const max = s.feed.length - 1
+  if (max <= 0) return null
+  const pct = (n: number) => (100 * n) / max + '%'
+  const control = (name: string, icon: string, cls: string, tip: string) =>
+    h('button', { 'data-a': name, title: tr(tip), 'aria-label': tr(tip), class: cls }, [raw(s.symbol(icon))])
+  return div('row play', [
+    control('play', s.playing ? 'pause' : 'play', 'primary', s.playing ? '暂停' : '播放'),
+    control('restart', 'reset', 'ghost', '从头开始'),
+    div('seekrail', [
+      h(
+        'div',
+        { class: 'filament', style: { '--pos': pct(s.step) } },
+        s.feed.map((e, i) =>
+          h('i', { key: i, class: 'notch' + (e.issue ? ' issue' : ''), style: { left: pct(i) } }),
+        ),
+      ),
+      h('input', { type: 'range', id: 'range', min: 0, max, value: s.step, 'aria-label': tr('回放进度') }),
+      h('div', { class: 'timehint', hidden: true }),
+    ]),
+    h('small', { class: 'mono' }, s.date(s.feed[s.step]?.ts)),
+    h(
+      'select',
+      { id: 'speed', 'aria-label': tr('回放速度'), value: s.speed },
+      [0.5, 1, 2, 4].map((v) => h('option', { value: v }, v + '×')),
+    ),
+    button('end', '最新'),
+  ])
+}
+function log(s: ReplayState) {
+  const events = s.history
+    .filter((e) => !s.logType || ['attach', 'release', 'verdict'][s.logType - 1] === e.op)
+    .slice(0, s.more ? 75 : 5)
+  return h('section', { class: 'events box' }, [
+    div('bar tools', [
+      h('h2', [tr('运行动态') + '　', h('small', tr('最近日志'))]),
+      div('controls', [
+        h(
+          'select',
+          { id: 'logType', value: s.logType },
+          ['全部', '派工', '回执', '裁决'].map((k, i) => h('option', { value: i }, tr(k))),
+        ),
+        button('more', s.more ? '收起' : '展开'),
+      ]),
+    ]),
+    ...events.map((e) =>
+      div('record', [
+        h('small', s.date(e.ts)),
+        h('b', e.name),
+        h('small', tr(e.role)),
+        h('span', e.note || e.info),
+      ]),
+    ),
+    events.length ? null : div('emptyrow', tr('暂无记录')),
+  ])
+}
+export const Replay = defineComponent({
+  name: 'RunReplay',
+  props: { state: { type: Object as PropType<ReplayState>, required: true } },
+  setup(props) {
+    return () => {
+      const s = props.state,
+        rows = s.feed.slice(0, s.step + 1)
+      const tabs = div(
+        'tabs',
+        ['协作图', '并行时序', '交付记录'].map((v, i) => button('view:' + i, v, s.view === i ? 'sel' : '')),
+      )
+      const zoom =
+        s.view === 0
+          ? [button('minus', '−'), h('small', Math.round(s.zoom * 100) + '%'), button('plus', '＋')]
+          : []
+      return h(Fragment, [
+        div('board', [
+          h('section', { class: 'box' }, [
+            div('bar tools line', [
+              tabs,
+              div('controls', [
+                ...zoom,
+                h('button', { 'data-a': 'ghostFull', class: 'ghost' }, [
+                  raw(s.symbol('zoom')),
+                  tr(s.full ? '还原' : '全景'),
+                ]),
+              ]),
+            ]),
+            s.view === 2 ? receipts(s) : s.view === 1 ? lanes(s, rows) : graph(s, rows),
+            s.view === 2 ? null : playback(s),
+          ]),
+        ]),
+        s.view === 2 ? null : log(s),
+      ])
+    }
+  },
+})

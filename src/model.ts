@@ -1,5 +1,49 @@
-const Model = {
-  timeline(card) {
+export interface BoardItem {
+  item: number
+  stage: string
+  title: string
+  project: string
+  phase: string
+  updated: string
+  closed: boolean
+  active: number
+  attempts: number
+  attention?: boolean
+  approval?: string
+  wait?: number
+  next?: string
+  created?: string
+  execution?: string
+}
+interface Group {
+  id: string
+  parent: string
+}
+type Team = {
+  starter?: boolean
+  roles: { id: string; name: string; group: string; on: boolean; bot: string; skills: string[] }[]
+  groups: Group[]
+}
+type Incoming = { id: string; name: string; bot: string; state: string }
+type Event = {
+  kind: 'send' | 'reply' | 'alert' | 'unknown' | 'stopped' | 'verdict'
+  ts: string
+  send?: number
+  role?: string
+  task?: string
+  chat?: string
+  result?: string
+  note?: string
+}
+interface Activity {
+  ts: string
+  sent: boolean
+  index: number
+  sendIndex?: number
+  kind: Event['kind']
+}
+export const Model = {
+  timeline(card: { flow: Event[]; coordinator?: string }) {
     const list = [],
       bySend = new Map(),
       sessions = new Map(),
@@ -12,7 +56,8 @@ const Model = {
       const key = e.kind === 'verdict' ? 'lead' : source.chat || 'missing-' + (sent ? index : e.send)
       if (!sessions.has(key)) sessions.set(key, sessions.size + 1)
       if (sent) rounds.set(key, (rounds.get(key) || 0) + 1)
-      const issue = ['alert', 'unknown', 'stopped'].includes(e.kind) || ['FAIL', 'BLOCKED'].includes(e.result)
+      const issue =
+        ['alert', 'unknown', 'stopped'].includes(e.kind) || ['FAIL', 'BLOCKED'].includes(e.result || '')
       const label = {
         send: '派工',
         reply: '回执',
@@ -43,36 +88,61 @@ const Model = {
     }
     return list
   },
-  intervals(rows) {
-    const ends = new Map()
-    let from = Infinity,
-      until = -Infinity
+  intervals<T extends Activity>(rows: T[]) {
+    return Model.intervalGroups(rows, false)[0]?.runs ?? []
+  },
+  intervalGroups<T extends Activity>(rows: T[], compact = true, liveUntil?: number) {
+    const ends = new Map<number | undefined, T>()
+    let cursor = -Infinity
     for (const row of rows) {
       const time = Date.parse(row.ts)
-      if (Number.isFinite(time)) {
-        from = Math.min(from, time)
-        until = Math.max(until, time)
-      }
+      if (Number.isFinite(time)) cursor = Math.max(cursor, time)
       if (['reply', 'stopped', 'unknown'].includes(row.kind)) ends.set(row.sendIndex, row)
     }
-    const position = (time) =>
-      until > from && Number.isFinite(time) ? (100 * (time - from)) / (until - from) : 0
-    return rows
-      .filter((row) => row.sent)
-      .map((row) => {
-        const end = ends.get(row.index)
-        const start = position(Date.parse(row.ts))
-        const stop = position(end ? Date.parse(end.ts) : until)
-        return { row, end, start, width: Math.max(0, stop - start) }
-      })
+    const now = liveUntil != null && Number.isFinite(liveUntil) ? Math.max(cursor, liveUntil) : cursor
+    type Run = { row: T; end: T | undefined; from: number; to: number; start: number; width: number }
+    const groups: { from: number; to: number; runs: Run[] }[] = []
+    const runs: Run[] = []
+    for (const row of rows) {
+      if (!row.sent) continue
+      const end = ends.get(row.index)
+      const from = Date.parse(row.ts),
+        until = end ? Date.parse(end.ts) : now
+      if (!Number.isFinite(from)) continue
+      const to = Number.isFinite(until) ? Math.max(from, until) : from
+      runs.push({ row, end, from, to, start: 0, width: 0 })
+    }
+    // Never split concurrent work across two axes. At an idle boundary a new
+    // scale keeps both short jobs and long, multi-day histories readable.
+    for (const run of runs.sort((a, b) => a.from - b.from)) {
+      let group = groups.at(-1)
+      if (
+        !group ||
+        (compact && run.from >= group.to && (run.from - group.to >= 15 * 60_000 || group.runs.length >= 6))
+      ) {
+        group = { from: run.from, to: run.to, runs: [] }
+        groups.push(group)
+      }
+      group.to = Math.max(group.to, run.to)
+      group.runs.push(run)
+    }
+    for (const group of groups) {
+      const span = group.to - group.from
+      if (!span) continue
+      for (const run of group.runs) {
+        run.start = (100 * (run.from - group.from)) / span
+        run.width = (100 * (run.to - run.from)) / span
+      }
+    }
+    return groups
   },
-  slice(rows, index, limit) {
+  slice<T>(rows: T[], index: number, limit: number) {
     const pageCount = Math.max(1, Math.ceil(rows.length / limit))
     index = Math.max(0, Math.min(pageCount - 1, index))
     const start = index * limit
     return { rows: rows.slice(start, start + limit), start, pageCount, index }
   },
-  find(data, query, project) {
+  find(data: BoardItem[], query: string, project: string) {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
     const name = project.trim().toLowerCase()
     return data.filter((t) => {
@@ -81,7 +151,10 @@ const Model = {
       return terms.every((k) => text.includes(k))
     })
   },
-  bucket(c) {
+  boardRows(cards: BoardItem[], mode: number) {
+    return mode === 0 ? cards.filter((card) => card.stage !== 'canceled') : cards
+  },
+  bucket(c: BoardItem) {
     return c.closed
       ? 3
       : c.attention || c.approval || c.wait || ['blocked', 'decision', 'escalate', 'paused'].includes(c.stage)
@@ -91,9 +164,14 @@ const Model = {
           : 1
   },
   palette: ['#7553ce', '#365dda', '#038676', '#bc691f', '#c24881', '#476278'],
-  upgrade(saved, names, icons, labels) {
-    if (saved.schema === 2) return saved
-    const { groups, owners, enabled, duties, skills, flows, ...rest } = structuredClone(saved)
+  upgrade(
+    saved: Record<string, any>,
+    names: string[],
+    icons: string[],
+    labels: string[],
+  ): import('./ui/state').Team {
+    if (saved.schema === 2) return saved as import('./ui/state').Team
+    const { groups, owners, enabled, duties, skills, flows, defaultsByRole, ...rest } = structuredClone(saved)
     const nodes = labels.slice(1).map((name, i) => ({
       id: 'g' + (i + 1),
       name,
@@ -107,6 +185,8 @@ const Model = {
       bot: owners[i] || '',
       on: enabled[i] !== false,
       duty: duties[i] || '',
+      delivery: defaultsByRole?.[i]?.delivery || '',
+      peers: [...(defaultsByRole?.[i]?.peers || [])],
       skills: skills[i] || [],
       icon: icons[i],
     }))
@@ -114,9 +194,9 @@ const Model = {
       for (const step of flow.steps.flat()) {
         if (typeof step.owner === 'number') step.owner = 'r' + step.owner
       }
-    return { ...rest, schema: 2, groups: nodes, roles }
+    return { ...rest, defs: rest.defs, schema: 2, groups: nodes, roles }
   },
-  starter(current, rows, create) {
+  starter(current: { teams: string[]; templates: Team[] }, rows: Incoming[], create: () => Team) {
     const settings = structuredClone(current)
     let index = settings.templates.findIndex((t) => t.starter === true)
     if (index < 0) {
@@ -139,7 +219,7 @@ const Model = {
     }
     return { settings, index, bound }
   },
-  canMove(groups, id, parent) {
+  canMove(groups: Group[], id: string, parent: string) {
     const visited = new Set([id])
     while (parent) {
       if (visited.has(parent)) return false
@@ -150,7 +230,7 @@ const Model = {
     }
     return true
   },
-  reset(config, baseline) {
+  reset(config: { roles?: Team['roles']; skills?: string[][] }, baseline: string[][]) {
     if (config.roles) {
       for (const r of config.roles) {
         const match = /^r(\d+)$/.exec(r.id)
@@ -161,4 +241,3 @@ const Model = {
     config.skills = baseline.map((ids) => [...ids])
   },
 }
-if (typeof module !== 'undefined') module.exports = Model

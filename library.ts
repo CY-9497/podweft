@@ -1,3 +1,4 @@
+import type { Storage, Input, Mount } from './host/types'
 import {
   readFile,
   readdir,
@@ -32,19 +33,19 @@ export const catalog = {
   'progress-report': '进度汇报',
   'opensource-integration': '开源集成',
 }
-const digest = (text) => createHash('sha256').update(text).digest('hex')
-const normalize = (text) => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
-const pathFor = (folder, id) => join(folder, id, 'SKILL.md')
-const valid = (id) => typeof id === 'string' && Object.hasOwn(catalog, id)
-async function maybe(f) {
+const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+const normalize = (text: string) => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
+const pathFor = (folder: string, id: string) => join(folder, id, 'SKILL.md')
+const valid = (id: unknown) => typeof id === 'string' && Object.hasOwn(catalog, id)
+async function maybe(f: string) {
   try {
     return normalize(await readFile(f, 'utf8'))
   } catch (e) {
-    if (e.code === 'ENOENT') return null
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw e
   }
 }
-export function check(id, raw) {
+export function check(id: string, raw: unknown) {
   if (!valid(id) || typeof raw !== 'string' || raw.length > 58000) throw Error('invalid skill')
   const text = normalize(raw)
   const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text)
@@ -59,7 +60,7 @@ export function check(id, raw) {
     throw Error('invalid metadata')
   return text
 }
-export async function mounts(home) {
+export async function mounts(home: string) {
   const dir = join(home, '.orca', 'bots'),
     rows = []
   for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -85,9 +86,9 @@ export async function mounts(home) {
   return rows
 }
 
-export function library(home, storage) {
+export function library(home: string, storage: Storage) {
   const active = join(home, '.agents', 'skills')
-  async function read(id) {
+  async function read(id: string) {
     if (!valid(id)) throw Error('unknown')
     const builtin = check(id, await maybe(pathFor(root, id)))
     const f = pathFor(active, id)
@@ -107,7 +108,7 @@ export function library(home, storage) {
       rev: digest(JSON.stringify([builtin, local, text])),
     }
   }
-  async function update({ id, rev, op, text }) {
+  async function update({ id, rev, op, text }: { id: string; rev: string; op: string; text: string }) {
     const current = await read(id)
     if (!rev || rev !== current.rev) return { conflict: true }
     if (op === 'reset') await storage.delete('skill.' + id)
@@ -118,7 +119,7 @@ export function library(home, storage) {
     } else throw Error('invalid operation')
     return read(id)
   }
-  async function apply({ id, rev, confirmed, missingOnly }) {
+  async function apply({ id, rev, confirmed, missingOnly }: Input) {
     const value = await read(id)
     if (!confirmed || rev !== value.rev || (missingOnly && value.local !== null)) return { conflict: true }
     const text = check(id, value.text),
@@ -146,7 +147,7 @@ export function library(home, storage) {
   return { read, update, apply }
 }
 // Only change one exact directory link. Never traverse or delete a bot-owned skill.
-export async function setMount(home, { botId, id, attach, confirmed }) {
+export async function setMount(home: string, { botId, id, attach, confirmed }: Mount) {
   if (!valid(id) || confirmed !== true || typeof attach !== 'boolean' || typeof botId !== 'string')
     throw Error('invalid request')
   const agents = join(home, '.orca', 'bots')

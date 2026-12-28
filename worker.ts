@@ -1,0 +1,403 @@
+import { roleProfiles } from './host/profiles'
+import { inventory, propose, installSkills } from './host/provision'
+import { syncDuty } from './host/role-sync'
+import { execFile } from 'node:child_process'
+import { watch, existsSync, type FSWatcher } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { Host, Panels, Role, Bot } from './host/types'
+import { locations, withDb, initialize, any, type Row, type Cli } from './engine/store'
+import { readCards, snapshot, openChat } from './engine/ledger'
+import { resourceView, saveResources } from './engine/resources'
+import { Invalid } from './engine/config'
+import { nativeEvent } from './engine/native'
+import { promisify } from 'node:util'
+import { library, catalog, mounts, setMount } from './library'
+
+const execute = promisify(execFile)
+const cli =
+  process.env.ORCA_CLI_COMMAND ||
+  join(
+    process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    'Programs/orca/resources/bin/orca.exe',
+  )
+const options = { encoding: 'utf8' as const, windowsHide: true, timeout: 18000, maxBuffer: 16 * 1024 * 1024 }
+async function orcaCli(...argv: string[]) {
+  const result = JSON.parse((await execute(cli, [...argv, '--json'], options)).stdout)
+  if (!result.ok) throw Error('Orca CLI unavailable')
+  return result.result
+}
+const checkItem = (item: number) => {
+  if (!Number.isSafeInteger(item) || item <= 0) throw Error('invalid item')
+  return item
+}
+export async function boardKey(run: Cli) {
+  const plugins: Row[] = (await run('plugin', 'list')).plugins
+  const matches = plugins.filter(
+    (p) =>
+      p.pluginKey?.endsWith('.podweft') &&
+      p.commands?.some((c: Row) => c.id === 'podweft.open') &&
+      p.panels?.some((v: Row) => v.id === 'podweft'),
+  )
+  const running = matches.filter((p) => p.status === 'running')
+  const candidates = running.length ? running : matches
+  if (candidates.length !== 1) throw Error('请在 Orca 插件设置中仅启用一份 Podweft')
+  return candidates[0].pluginKey
+}
+export async function showBoard(run: Cli, panels: Pick<Panels, 'post'>, key: string) {
+  const result = await run('plugin', 'open', key, '--panel', 'podweft')
+  if (result?.opened === false) throw Error('无法打开 Podweft 右侧面板')
+  // A new panel already boots the board. A kept panel needs explicit navigation.
+  await panels.post('pw.showBoard', {})
+  return { opened: true }
+}
+let dispose: (() => void) | undefined
+export default function activate(orca: Host) {
+  return start(orca, locations(homedir(), process.env.APPDATA), orcaCli)
+}
+export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli) {
+  const home = paths.home
+  let timer: NodeJS.Timeout | undefined,
+    itemTimer: NodeJS.Timeout | undefined,
+    watcher: FSWatcher | undefined,
+    itemWatcher: FSWatcher | undefined
+  let initial: NodeJS.Timeout | undefined
+  let stopped = false
+  dispose = () => {
+    stopped = true
+    clearTimeout(initial)
+    clearTimeout(timer)
+    clearTimeout(itemTimer)
+    watcher?.close()
+    itemWatcher?.close()
+  }
+  function available() {
+    return !existsSync(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)))
+  }
+  function freeze() {
+    try {
+      snapshot(paths)
+    } catch {
+      orca.log('用量快照暂不可用')
+    }
+  }
+  let queue: Promise<unknown> = Promise.resolve()
+  let pendingBots: Promise<Bot[]> | null = null,
+    botCache: Bot[] | null = null,
+    checkedAt = 0
+  function serial<T>(work: () => Promise<T>) {
+    const result = queue.then(work)
+    queue = result.catch(() => {})
+    return result
+  }
+  const api = library(home, orca.storage)
+  const handle = (key: string, fn: (payload: any) => unknown) => orca.panels.handle('pw.' + key, fn)
+  const notify = (event: string, data: Row) => Promise.resolve(orca.panels.post(event, data)).catch(() => {})
+  const reads = new Map<string, { time: number; ready: boolean; pending: Promise<unknown> }>()
+  function cached(key: string, force: boolean, request: () => Promise<unknown>) {
+    const old = reads.get(key)
+    if (!force && old && (!old.ready || Date.now() - old.time < 15000)) return old.pending
+    const cell = { time: Date.now(), ready: false, pending: Promise.resolve<unknown>(null) }
+    cell.pending = request().then(
+      (value) => {
+        cell.ready = true
+        return value
+      },
+      (err) => {
+        if (reads.get(key) === cell) reads.delete(key)
+        throw err
+      },
+    )
+    reads.set(key, cell)
+    if (reads.size > 15) reads.delete(reads.keys().next().value!)
+    return cell.pending
+  }
+  handle('setupPreview', async () => {
+    const bots: Bot[] = (await run('bot', 'list')).bots
+    const rows = inventory(bots)
+    const last = await orca.storage.get('setup-pending')
+    const pending = rows.some((r) => r.state === 'missing' && last?.key?.includes(r.id))
+    return { rows, hosts: bots.filter((b) => !b.paused).map(({ name, id }) => ({ name, id })), pending }
+  })
+  handle('setupOffer', (input) => serial(() => propose(run, orca.storage, input)))
+  handle('setupSkills', (input) =>
+    serial(async () => {
+      const saved = await orca.storage.get('configuration')
+      if (!saved || saved.version !== input.version || input.confirmed !== true)
+        throw Error('refresh required')
+      if (!available()) return { busy: true }
+      const [{ bots }, dirs] = await Promise.all([run('bot', 'list'), mounts(home)])
+      const result = await installSkills({
+        team: saved.settings.templates[input.team],
+        bots: bots.map((b: Bot) => ({ ...b, skills: dirs.find((d) => d.id === b.id)?.skills || [] })),
+        api,
+        mount: (payload) => setMount(home, payload),
+        confirmed: true,
+      })
+      reads.delete('directory')
+      botCache = null
+      return result
+    }),
+  )
+  handle('initialize', () =>
+    serial(async () => {
+      const result = initialize(paths)
+      watchLedger()
+      reads.clear()
+      return result
+    }),
+  )
+  handle('list', (input) => cached('list', input?.force, async () => readCards(paths, 'list')))
+  handle('run', ({ item, force }) =>
+    cached('run:' + checkItem(item), force, async () => readCards(paths, 'run', item)),
+  )
+  handle('detail', ({ item }) => readCards(paths, 'detail', checkItem(item)))
+  handle('resources', () => {
+    try {
+      return resourceView(paths)
+    } catch (e) {
+      if (e instanceof Invalid) return { error: e.message }
+      throw Error('无法读取资源配置')
+    }
+  })
+  handle('resource-save', (payload) =>
+    serial(async () => {
+      if (payload?.confirmed !== true || !['project', 'pool', 'env', 'account'].includes(payload.kind))
+        throw Error('invalid operation')
+      let reply
+      try {
+        reply = saveResources(paths, payload)
+      } catch (e) {
+        if (e instanceof Invalid) return { error: e.message }
+        throw Error('本机配置保存失败，请刷新后重试')
+      }
+      if (reply.saved) notify('pw.resourcesChanged', {})
+      return reply
+    }),
+  )
+  handle('directory', () =>
+    cached('directory', false, async () => {
+      const rows = await mounts(home)
+      if (!rows.length) throw Error('无法读取本机岗位目录')
+      return rows.map((r) => ({ ...r, known: true }))
+    }),
+  )
+  handle('shared', () => mounts(home).then((rows) => rows.map(({ name, shared }) => ({ name, shared }))))
+  handle('bots', async (payload) => {
+    if (!payload?.refresh && botCache && Date.now() - checkedAt < 15000) return botCache
+    if (pendingBots) return pendingBots
+    pendingBots = (async () => {
+      const [available, bots] = await Promise.all([run('bot', 'list'), mounts(home)])
+      botCache = available.bots.map(({ id, name, paused }: Bot) => {
+        const mapped = bots.find((b) => b.id === id && b.name === name)
+        return {
+          id,
+          name,
+          paused,
+          known: !!mapped,
+          skills: mapped?.skills || [],
+          shared: mapped?.shared || [],
+        }
+      })
+      checkedAt = Date.now()
+      return botCache!
+    })().finally(() => {
+      pendingBots = null
+    })
+    return pendingBots
+  })
+  handle('catalog', async () =>
+    Promise.all(
+      Object.entries(catalog).map(async ([id, name]) => {
+        try {
+          const value = await api.read(id)
+          return {
+            id,
+            name,
+            custom: value.custom,
+            local: value.local === null ? '缺失' : value.text === value.local ? '一致' : '有差异',
+          }
+        } catch {
+          return { id, name, local: '待核实' }
+        }
+      }),
+    ),
+  )
+  handle('read', ({ id }) => api.read(id))
+  handle('update', (payload) => serial(() => api.update(payload)))
+  handle('apply', (payload) =>
+    serial(async () => {
+      if (payload.confirmed !== true) throw Error('confirm required')
+      if (!available()) return { busy: true }
+      return api.apply(payload)
+    }),
+  )
+  handle('mount', (payload) =>
+    serial(async () => {
+      const saved = await orca.storage.get('configuration')
+      const team = saved?.settings?.templates?.[payload.team]
+      const roles =
+        team?.roles ??
+        team?.owners?.map((bot: string, i: number) => ({
+          id: 'r' + i,
+          bot,
+          on: team.enabled[i],
+          skills: team.skills[i],
+        }))
+      const role = roles?.find((r: Role) => r.id === payload.role)
+      if (
+        !role ||
+        saved.version !== payload.version ||
+        !role.on ||
+        !role.bot ||
+        role.bot !== payload.botId ||
+        role.skills.includes(payload.id) !== payload.attach ||
+        roles.some((r: Role) => r.on && r.bot === role.bot && r.skills.includes(payload.id)) !==
+          payload.attach
+      )
+        return { conflict: true }
+      if (!available()) return { busy: true }
+      const native = await run('bot', 'list')
+      if (!native.bots.some((b: Bot) => b.id === payload.botId && !b.paused)) throw Error('unknown bot')
+      const result = await setMount(home, payload)
+      botCache = null
+      reads.delete('directory')
+      return result
+    }),
+  )
+  handle('language', async (input) => {
+    if (['zh', 'en'].includes(input?.language)) await orca.storage.set('language', input.language)
+    return { language: (await orca.storage.get('language')) === 'en' ? 'en' : 'zh' }
+  })
+  handle('settings', async () => ({
+    profiles: { zh: roleProfiles('zh'), en: roleProfiles('en') },
+    ...((await orca.storage.get('configuration')) || { version: 0 }),
+    selected: (await orca.storage.get('selectedTeam')) ?? 0,
+  }))
+  handle('roleDuty', (input) =>
+    serial(async () => {
+      const saved = await orca.storage.get('configuration')
+      const role = saved?.settings?.templates?.[input.team]?.roles?.find((r: Role) => r.id === input.role)
+      const writing = input.action === 'apply'
+      if (
+        (saved?.version ?? 0) !== input.version ||
+        !input.botId ||
+        (saved && role?.bot !== input.botId) ||
+        (writing && !role)
+      )
+        return { conflict: true }
+      const bots: Bot[] = (await run('bot', 'list')).bots
+      const bot = bots.find((b) => b.id === input.botId)
+      if (!bot) throw Error('unknown bot')
+      if (writing && !available()) return { busy: true }
+      return syncDuty(home, bot, { ...input, duty: role?.duty })
+    }),
+  )
+  handle('chooseTeam', async ({ index }) => {
+    if (!Number.isSafeInteger(index) || index < 0) throw Error('invalid team')
+    await orca.storage.set('selectedTeam', index)
+    return { selected: index }
+  })
+  handle('save', ({ version, settings }) =>
+    serial(async () => {
+      const current = await orca.storage.get('configuration')
+      if (version !== (current?.version || 0)) return { conflict: true }
+      if (
+        !Array.isArray(settings?.teams) ||
+        !Array.isArray(settings?.templates) ||
+        settings.teams.length !== settings.templates.length
+      )
+        throw Error('invalid settings')
+      const next = { version: version + 1, settings }
+      await orca.storage.set('configuration', next)
+      return { version: next.version }
+    }),
+  )
+  handle('chat', async ({ item, chat }) => {
+    if (typeof chat !== 'string' || !/^[a-f0-9-]{36}$/i.test(chat)) return { opened: false }
+    return { opened: await openChat(paths, checkItem(item), chat, run) }
+  })
+  let key: string | undefined
+  const openBoard = async () => {
+    key ??= await boardKey(run)
+    return showBoard(run, orca.panels, key!)
+  }
+  handle('studio', openBoard)
+  handle('teamView', async ({ section }) => {
+    if (!['organization', 'roles', 'skills', 'metrics'].includes(section)) throw Error('unknown section')
+    await orca.panels.post('pw.showTeam', { section })
+    return { section }
+  })
+  orca.commands.register('podweft.open', async () => {
+    await openBoard()
+  })
+  function watchLedger() {
+    if (watcher) return
+    try {
+      watcher = watch(join(home, '.orca-rd'), { persistent: false }, (_, file) => {
+        if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || '')) return
+        reads.clear()
+        clearTimeout(initial)
+        if (timer) return
+        timer = setTimeout(() => {
+          timer = undefined
+          notify('pw.changed', {})
+          freeze()
+        }, 650)
+      })
+      initial = setTimeout(freeze, 800)
+      watcher.on('error', () => {
+        watcher?.close()
+        watcher = undefined
+      })
+    } catch {
+      /* The panel also offers a refresh button before initial setup. */
+    }
+  }
+  watchLedger()
+  let reconciling = false,
+    changedAgain = false
+  async function reconcileNative() {
+    if (stopped) return
+    if (reconciling) {
+      changedAgain = true
+      return
+    }
+    reconciling = true
+    try {
+      do {
+        changedAgain = false
+        const result = await nativeEvent(paths, run)
+        if (result.unavailable || result.held?.length)
+          orca.log('原生事项仍有占用或证据不足，保留工作区待核实。')
+        if (result.released?.length) {
+          reads.clear()
+          notify('pw.changed', {})
+        }
+      } while (changedAgain && !stopped)
+    } catch {
+      orca.log('原生事项核对或通知结果待确认。请在原负责人会话核实后再续办。')
+    } finally {
+      reconciling = false
+    }
+  }
+  try {
+    itemWatcher = watch(paths.cache, { persistent: false }, (_, file) => {
+      if (!/^bot-items\.sqlite(?:-wal|-journal)?$/.test(file || '')) return
+      reads.clear()
+      if (itemTimer) return
+      itemTimer = setTimeout(() => {
+        itemTimer = undefined
+        notify('pw.changed', {})
+        void reconcileNative()
+      }, 650)
+    })
+    itemWatcher.on('error', () => itemWatcher?.close())
+  } catch {
+    // Manual refresh also checks the current native status.
+  }
+}
+export function deactivate() {
+  dispose?.()
+  dispose = undefined
+}

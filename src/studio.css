@@ -441,13 +441,19 @@ body[data-sidebar] h1 {
   font-size: 18px;
 }
 body[data-sidebar] aside {
-  position: static;
+  position: sticky;
+  inset: 0 auto auto;
+  z-index: 10;
+  border-bottom: 1px solid var(--line);
   flex-direction: row;
   align-items: center;
   overflow: auto;
   padding: 4px 6px;
   width: 100%;
   gap: 1px;
+}
+html:has(body[data-sidebar]) {
+  scroll-padding-top: 52px;
 }
 body[data-sidebar] aside .brand,
 body[data-sidebar] aside .foot,
@@ -1349,7 +1355,79 @@ body #status .toast {
 #modal select#setupHost {
   width: 100%;
 }
+.dutyActions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.dutyDiff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+.dutyDiff pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 36vh;
+  overflow: auto;
+  font: inherit;
+  line-height: 1.65;
+  padding: 10px;
+  background: var(--base);
+  border-radius: 8px;
+}
+.dutyDiff mark {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: inherit;
+}
 #modal textarea[readonly] {
   width: 100%;
   min-height: 100px;
+}
+
+.profileGuide {
+  display: grid;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.profileGuide h4 {
+  margin: 5px 0 0;
+  font-size: 14px;
+  color: var(--accent);
+}
+.profileGuide p {
+  margin: 0;
+  line-height: 1.7;
+  white-space: pre-line;
+}
+#orgDesign textarea[data-bind='duty'] {
+  min-height: clamp(128px, 26vh, 275px);
+  line-height: 1.65;
+  resize: vertical;
+}
+
+/* Keep the total and its count together even in narrow Orca panels. */
+@media (max-width: 700px) {
+  .tally {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  }
+  .tally button {
+    min-width: 0;
+    gap: 6px;
+    padding-inline: 9px;
+  }
+  .tally button:first-child {
+    grid-column: 1 / -1;
+  }
+  .tally .status-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tally strong {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
 }

@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowJs": false,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "types": ["node"]
+  },
+  "include": [
+    "engine/**/*.ts",
+    "scheduler/**/*.ts",
+    "src/ui/**/*.ts",
+    "worker.ts",
+    "tests/**/*.ts",
+    "src/model.ts",
+    "host/**/*.ts"
+  ]
+}

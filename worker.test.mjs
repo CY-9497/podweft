@@ -1,11 +1,54 @@
-import { assert, mountWorker, test } from 'orca/testing'
+import { test, assert } from 'vitest'
+import { start, deactivate } from './worker.ts'
+import { locations } from './engine/store'
+import { Model } from './src/model.ts'
+import { skillGuide as guides } from './src/ui/guides'
 import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import * as main from './worker.mjs'
-import { catalog, library, setMount, mounts, check } from './library.mjs'
-import { createRequire } from 'node:module'
-const Model = createRequire(import.meta.url)('./src/model.js')
+import * as main from './worker.ts'
+import { syncDuty } from './host/role-sync'
+import { catalog, library, setMount, mounts, check } from './library.ts'
+test('English reading guides cover the bundled catalog without changing Skill IDs', () => {
+  assert.equal(Object.keys(guides).sort().join(), Object.keys(catalog).sort().join())
+  for (const [name, summary] of Object.values(guides)) {
+    assert.equal(name.length > 0 && summary.length > 40, true)
+  }
+})
+test('role sync preserves Bot-specific sections, detects concurrent edits and requires confirmation', () =>
+  fixture(async (home) => {
+    const bot = { id: 'test', name: 'Test' }
+    const dir = join(home, '.orca', 'bots', 'fixture')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'bot.json'), JSON.stringify(bot))
+    const file = join(dir, 'SOUL.md')
+    const prefix = '\uFEFF# Test\r\n\r\n'
+    const suffix = '\r\n\r\n## How I work\r\nKeep\r\n## Never\r\nKeep this too'
+    const initial = prefix + 'one\r\n\r\ntwo' + suffix
+    await writeFile(file, initial)
+    const preview = await syncDuty(home, bot, { action: 'preview' })
+    assert.equal(preview.duty, 'one\n\ntwo')
+    const req = { action: 'apply', rev: preview.rev, confirmed: true, duty: 'updated\nbody' }
+    await rejects(() => syncDuty(home, bot, { ...req, confirmed: false }))
+    await rejects(() => syncDuty(home, { ...bot, paused: true }, req))
+    await rejects(() => syncDuty(home, bot, { ...req, duty: '## Never' }))
+    assert.equal(await readFile(file, 'utf8'), initial)
+    assert.equal((await syncDuty(home, bot, req)).saved, true)
+    assert.equal(await readFile(file, 'utf8'), prefix + 'updated\r\nbody' + suffix)
+    assert.equal((await syncDuty(home, bot, req)).conflict, true)
+    await writeFile(file, 'no title')
+    await rejects(() => syncDuty(home, bot, { action: 'preview' }))
+  }))
+test('timeline excludes cancellations before filtering and pagination, history retains them', () => {
+  const cards = [{ stage: 'canceled', closed: true }, { stage: 'done', closed: true }, { stage: 'build' }]
+  assert.equal(
+    Model.boardRows(cards, 0)
+      .map((c) => c.stage)
+      .join(','),
+    'done,build',
+  )
+  assert.equal(Model.boardRows(cards, 1).length, 3)
+})
 async function rejects(action) {
   let failed = false
   try {
@@ -98,29 +141,51 @@ test('same role with distinct chats stays distinct, replies bind to original sen
   assert.equal(rows[5].issue, true)
 })
 test('Orca host mock stores only versioned profiles and skill-specific overrides', async () => {
-  const w = await mountWorker(main)
-  assert.equal((await w.request('pw.language', {})).language, 'zh')
-  assert.equal((await w.request('pw.language', { language: 'en' })).language, 'en')
-  assert.equal((await w.request('pw.language', {})).language, 'en')
-  const source = await w.request('pw.read', { id: 'fault-diagnosis' })
-  const edit = await w.request('pw.update', {
-    id: source.id,
-    rev: source.rev,
-    op: 'save',
-    text: source.text + '\nNew',
+  await fixture(async (home) => {
+    const handlers = new Map()
+    start(
+      {
+        storage: new Map(),
+        panels: { handle: (k, f) => handlers.set(k, f), post() {} },
+        commands: { register() {} },
+        log() {},
+      },
+      locations(home),
+      async () => {
+        throw Error('No live CLI in tests')
+      },
+    )
+    const w = { request: async (k, x) => handlers.get(k)(x) }
+    try {
+      assert.equal((await w.request('pw.language', {})).language, 'zh')
+      assert.equal((await w.request('pw.language', { language: 'en' })).language, 'en')
+      assert.equal((await w.request('pw.language', {})).language, 'en')
+      const source = await w.request('pw.read', { id: 'fault-diagnosis' })
+      const edit = await w.request('pw.update', {
+        id: source.id,
+        rev: source.rev,
+        op: 'save',
+        text: source.text + '\nNew',
+      })
+      assert.equal(edit.custom, true)
+      const reset = await w.request('pw.update', { id: edit.id, rev: edit.rev, op: 'reset' })
+      assert.equal(reset.text, source.builtin)
+      const payload = { version: 0, settings: { teams: ['test'], templates: [{}] } }
+      assert.equal((await w.request('pw.save', payload)).version, 1)
+      assert.equal((await w.request('pw.save', payload)).conflict, true)
+      await rejects(() => w.request('pw.resource-save', { kind: 'pool', confirmed: false }))
+      await rejects(() => w.request('pw.resource-save', { kind: 'unknown', confirmed: true }))
+      await rejects(() => w.request('pw.run', { item: 0 }))
+      await rejects(() => w.request('pw.detail', { item: -1 }))
+      await rejects(() => w.request('pw.apply', { id: 'fault-diagnosis', confirmed: false }))
+      assert.equal((await w.request('pw.chat', { item: 1, chat: 'not-a-chat' })).opened, false)
+      assert.equal((await w.request('pw.list', {})).missing, true)
+      assert.equal((await w.request('pw.initialize', {})).created, true)
+      assert.deepEqual((await w.request('pw.list', { force: true })).cards, [])
+    } finally {
+      deactivate()
+    }
   })
-  assert.equal(edit.custom, true)
-  const reset = await w.request('pw.update', { id: edit.id, rev: edit.rev, op: 'reset' })
-  assert.equal(reset.text, source.builtin)
-  const payload = { version: 0, settings: { teams: ['test'], templates: [{}] } }
-  assert.equal((await w.request('pw.save', payload)).version, 1)
-  assert.equal((await w.request('pw.save', payload)).conflict, true)
-  await rejects(() => w.request('pw.resource-save', { kind: 'pool', confirmed: false }))
-  await rejects(() => w.request('pw.resource-save', { kind: 'unknown', confirmed: true }))
-  await rejects(() => w.request('pw.run', { item: 0 }))
-  await rejects(() => w.request('pw.detail', { item: -1 }))
-  await rejects(() => w.request('pw.apply', { id: 'fault-diagnosis', confirmed: false }))
-  assert.equal((await w.request('pw.chat', { item: 1, chat: 'not-a-chat' })).opened, false)
 })
 test('all tickets remain searchable beyond the old cap; paging clamps after filtering', () => {
   const rows = Array.from({ length: 1251 }, (_, i) => ({
@@ -226,7 +291,52 @@ test('the board follows the active publisher and refuses ambiguous copies', asyn
     main.boardKey(async () => ({ plugins: [plugin('local', 'running'), plugin('org', 'running')] })),
   )
 })
-import { core, inventory, installSkills, propose } from './provision.mjs'
+import { core, inventory, installSkills, propose } from './host/provision'
+import { roleProfiles } from './host/profiles'
+test('localized role templates preserve native routing, delivery and peer links', async () => {
+  for (const language of ['zh', 'en']) {
+    const profiles = roleProfiles(language)
+    assert.equal(profiles.length, 8)
+    const bots = [{ name: 'Host', id: 'host' }]
+    let body = ''
+    const run = async (...args) => {
+      if (args[0] === 'bot') return { bots }
+      body = args.at(-1)
+    }
+    await propose(run, new Map(), {
+      host: 'host',
+      missing: profiles.map((p) => p.id),
+      confirmed: true,
+      language,
+    })
+    for (const [i, p] of profiles.entries()) {
+      assert.equal(p.name, core[i][0])
+      assert.equal(p.duty.includes(p.delivery), true)
+      assert.equal(p.duty.split('\n\n').length >= 6, true)
+      assert.equal(p.purpose.includes('\n'), false)
+      assert.equal(body.includes(p.duty), false)
+      assert.equal(
+        p.peers.every((k) => k !== p.id && profiles.some((r) => r.id === k)),
+        true,
+      )
+      assert.equal(
+        body.includes(
+          '--name "' +
+            p.name +
+            '" --purpose "' +
+            p.purpose +
+            '" --does "' +
+            p.summary +
+            '" --reports "' +
+            p.delivery +
+            '"',
+        ),
+        true,
+      )
+      assert.equal(/[\u4e00-\u9fff]/.test(p.duty), language === 'zh')
+    }
+  }
+})
 const sampleBots = () => core.map(([name], i) => ({ name, id: 'bot-' + i, skills: [] }))
 test('starter is additive, repeatable and excludes advisors and ambiguous or paused Bots', () => {
   const bots = sampleBots()

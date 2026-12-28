@@ -1,28 +1,39 @@
-let feed = [],
-  mode = 0,
-  query = '',
-  statusFilter = -1,
-  week = 0,
-  span = 7,
-  filterProject = '',
-  sel = 0,
-  logType = 0
-const statuses = ['待开始', '进行中', '待处理', '已结束'],
-  hues = ['#8090ac', 'var(--accent)', 'var(--amber)', 'var(--teal)']
-const dateOf = (s) => new Date(s).getTime(),
-  shortDate = (s) => (s ? dt(s).split(' ')[0] : '—')
+import { state } from './ui/state'
+import {
+  chip,
+  esc,
+  duration,
+  B,
+  tabs,
+  dt,
+  empty,
+  dialog,
+  $,
+  stroke,
+  I,
+  face,
+  names,
+  themes,
+  docIcon,
+  facts,
+  stats,
+  progress,
+} from './shared'
+import { ui } from './setup'
+import { render } from './app'
+import { Model } from './model'
+import { tr, language } from './ui/i18n'
 const stageBadge = (t) =>
   chip(esc(tr(t.phase)), ['dim', '', 'warn', t.stage === 'done' ? 'ok' : 'dim'][Model.bucket(t)])
 const fmt = (s) => (Number.isFinite(s) ? s.toLocaleString('zh-CN') : tr('未采集'))
 const stop = () => {
-  clearInterval(timer)
-  timer = null
+  clearInterval(state.timer)
+  state.timer = null
 }
-const recent = () => feed.slice(0, step + 1)
-const elapsed = (start, end) => duration(Math.max(0, (dateOf(end) - dateOf(start)) / 1000))
+const recent = () => state.feed.slice(0, state.step + 1)
 
 const positions = new Map()
-function part(rows, key, limit = 15) {
+function part<T extends Record<string, any>>(rows: T[], key: string, limit = 15) {
   const result = Model.slice(rows, positions.get(key) || 0, limit)
   const { start, pageCount, index } = result
   const control = (label, i, disabled) =>
@@ -36,210 +47,96 @@ function part(rows, key, limit = 15) {
 function resetPages() {
   positions.clear()
 }
-function filters() {
-  const projects = [...new Set(data.map((t) => t.project).filter(Boolean))]
-  return `<div class="controls searchrow"><input id="filterProject" type="search" list="projectNames" placeholder="${tr('全部项目')}" aria-label="${tr('筛选项目')}" value="${esc(filterProject)}"><datalist id="projectNames">${projects
-    .filter((n) => n.toLowerCase().includes(filterProject.toLowerCase()))
-    .slice(0, 30)
-    .map((p) => `<option value="${esc(p)}"></option>`)
-    .join(
-      '',
-    )}</datalist><input id="findTask" type="search" aria-label="${tr('搜索需求')}" placeholder="${tr('搜索需求或进展')}" value="${esc(query)}">${B('重置', 'clear', 'ghost')}</div>`
-}
-function taskList(rows) {
-  const partList = part(rows, 'requests')
-  return `<div class="requests"><div class="reqline head"><span>${ui('需求与进展', 'Requests')} · ${rows.length}</span><span>${tr('项目')}</span><span>${tr('当前阶段')}</span><span>${tr('派工')}</span><span>${tr('最近更新')}</span></div>${partList.rows.map((t) => `<button class="reqline" data-a="open:${t.item}"><span><b>${esc(t.title)}</b><small>${esc(t.next || t.execution || '—')}</small></span><span>${esc(t.project || '—')}</span><span>${stageBadge(t)}</span><span>${t.attempts} ${ui('次', '')}</span><small>${dt(t.updated)}</small></button>`).join('') || empty('没有匹配的需求，请调整筛选条件。')}</div>${partList.pager}`
-}
-function boardView() {
+function emptyBoard() {
   const wizard = B(ui('一键组建研发团队', 'Set up team'), 'setup', 'primary', 'tree')
-  if (firstRun)
+  if (state.firstRun)
     return `<section class="box pad stack"><h2>${tr('开始使用 Podweft')}</h2>
   <p>${tr('可以先探索团队模板和内置 Skill。要管理本机资源，请先创建空台账。')}</p>
   <div class="controls">${wizard}${B('查看组织架构', 'go:2')}${B('浏览能力中心', 'go:5')}</div>
   <h3>${tr('本机调度台账')}</h3>
   <p>${language === 'en' ? 'Creates ~/.orca-rd/state.sqlite only if absent. No Bots, accounts or tasks are created. A compatible coordinator supplies live tasks.' : '将在用户目录创建 ~/.orca-rd/state.sqlite，已有文件保持不变。不会创建 Bot、导入账号或发起派工。配置资源后，实际任务由配套调度器写入。'}</p>
   <div class="controls">${B('创建空台账', 'initialize', 'primary')}</div></section>`
-  if (!data.length && !loadNotice)
+  if (!state.data.length && !state.loadNotice)
     return `<section class="box pad stack"><h2>${tr('台账已就绪')}</h2><p>${tr('前往资源中心配置环境和项目，按需添加账号。调度器登记首个需求后，时间线将在这里显示。')}</p><div class="controls">${wizard}${B('配置资源', 'go:6', 'primary')}${B('绑定岗位', 'go:3')}</div></section>`
-  const list = Model.find(data, query, filterProject)
-  const rows = list.filter((t) => statusFilter < 0 || Model.bucket(t) === statusFilter)
-  return `<div class="tally">${[-1, 1, 2, 0, 3].map((s) => `<button style="--hue:${hues[s < 0 ? 1 : s]}" class="${statusFilter === s ? 'activecard' : ''}" data-a="status:${s}">${s < 0 ? I('overview') : '<span class="light"></span>'}${tr(s < 0 ? '全部需求' : statuses[s])}<strong>${s < 0 ? list.length : list.filter((t) => Model.bucket(t) === s).length}</strong></button>`).join('')}</div>
- <section class="box schedule"><div class="bar line filterbar">${tabs(['时间线', '需求列表'], mode, 'mode')}${filters()}</div>
- ${mode === 0 ? timeline(rows) : taskList(rows)}</section>`
 }
-function timeline(rows) {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const days = Array.from({ length: span + 1 }, (_, i) => {
-    const d = new Date(today)
-    d.setDate(d.getDate() + week * 7 - ((today.getDay() + 6) % 7) + i)
-    return d
-  })
-  const end = +days.pop(),
-    from = +days[0],
-    now = Date.now()
-  const visible = rows.filter(
-    (t) => dateOf(t.created || t.updated) < end && (t.closed ? dateOf(t.updated) : now) >= from,
-  )
-  const view = part(visible, 'dates', 12)
-  const cls = (d) => (+d === +today ? 'today' : [0, 6].includes(d.getDay()) ? 'weekend' : '')
-  return `<div class="bar period line"><div class="controls">${B('‹', 'week:-1', 'ghost')}<b>${shortDate(from)} — ${shortDate(end - 1)}</b>${B('›', 'week:1', 'ghost')}${B('本周', 'week:0', 'tiny')}</div>${tabs(['一周', '两周'], span === 7 ? 0 : 1, 'span')}</div>
- <div class="scroller"><div class="planGrid calendar${span === 14 ? ' fortnight' : ''}" style="--days:${span};--axis:${span * 79}px"><div class="lefthead">${language === 'en' ? visible.length + ' requests in view' : '本时段 · ' + visible.length + ' 项需求'}</div><div class="days">${days.map((d) => `<span class="${cls(d)}">${language === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] : '周' + '日一二三四五六'[d.getDay()]}<b>${d.getDate()}</b></span>`).join('')}</div>
- ${view.rows
-   .map((t) => {
-     const start = dateOf(t.created || t.updated),
-       finish = t.closed ? dateOf(t.updated) : now
-     const pos = (x) => Math.max(0, Math.min(100, ((x - from) * 100) / (end - from)))
-     const a = pos(start),
-       b = pos(finish),
-       w = Math.max(0, b - a)
-     const tip = esc(t.title + ' · ' + t.phase + ' · ' + dt(start) + ' — ' + (t.closed ? dt(finish) : '当前'))
-     const brief = w < (100 / span) * 0.32
-     const color = hues[Model.bucket(t)]
-     return `<button class="taskname" data-a="open:${t.item}" title="${tip}"><span><b>${esc(t.title)}</b><small>${esc(t.project || '—')}</small></span></button>
-  <div class="slot" style="--hue:${color};--begin:${a}%;--finish:${b}%">${days.map((d) => `<i class="${cls(d)}"></i>`).join('')}
-  <button class="rangebar ${brief ? 'point' : ''}" data-a="open:${t.item}" title="${tip}" aria-label="${tip}"><span></span></button>
-  <button class="rangeLabel ${(a + b) / 2 >= 50 ? 'before' : ''}" data-a="open:${t.item}" title="${tip}">${esc(tr(t.phase))}</button></div>`
-   })
-   .join(
-     '',
-   )}</div></div>${visible.length ? '' : empty('本时段没有匹配需求。可切换日期或查看需求列表。')}${view.pager}<div class="boardhint">${ui('圆点表示短时任务，横线表示需求跨度。悬停查看起止时间，点击查看协作记录。', 'Dots mark short requests. Hover for dates or click to review a run.')}</div>`
-}
-let pickQuery = '',
-  pickStatus = 0
+
 function pickerRows() {
-  const matches = Model.find(data, pickQuery, '').filter(
-    (t) => !pickStatus || (pickStatus === 1 ? !t.closed : t.closed),
+  const matches = Model.find(state.data, state.pickQuery, '').filter(
+    (t) => !state.pickStatus || (state.pickStatus === 1 ? !t.closed : t.closed),
   )
   const partList = part(matches, 'pick', 8)
-  return `<div class="bar"><small>匹配 ${matches.length} 项需求</small>${tabs(['全部', '未结束', '已结束'], pickStatus, 'pickStatus')}</div>${partList.rows.map((t) => `<button class="taskLink ${t.item === selected?.item ? 'pick' : ''}" data-a="pickTicket:${t.item}"><div><b>${esc(t.title)}</b><small>${esc(t.project)} · ${dt(t.updated)}</small></div>${stageBadge(t)}</button>`).join('') || empty('没有匹配的需求')}${partList.pager}`
+  return `<div class="bar"><small>匹配 ${matches.length} 项需求</small>${tabs(['全部', '未结束', '已结束'], state.pickStatus, 'pickStatus')}</div>${partList.rows.map((t) => `<button class="taskLink ${t.item === state.selected?.item ? 'pick' : ''}" data-a="pickTicket:${t.item}"><div><b>${esc(t.title)}</b><small>${esc(t.project)} · ${dt(t.updated)}</small></div>${stageBadge(t)}</button>`).join('') || empty('没有匹配的需求')}${partList.pager}`
 }
 function showPicker() {
   positions.delete('pick')
-  pickQuery = ''
-  pickStatus = 0
+  state.pickQuery = ''
+  state.pickStatus = 0
   dialog(
     '切换需求',
     `<input type="search" id="pickSearch" aria-label="${tr('搜索需求')}" placeholder="${tr('输入需求、项目或进展')}"><div id="pickRows">${pickerRows()}</div>`,
   )
   $('#pickSearch').focus()
 }
-function graph() {
-  const latest = new Map()
-  for (const e of recent()) if (e.kind !== 'verdict') latest.set(e.id, e)
-  const nodes = [...latest.values()],
-    num = recent().filter((e) => e.sent).length
-  return `<div class="fabric"><div class="loom" style="zoom:${zoom};grid-template-rows:25px repeat(${nodes.length || 1},minmax(96px,1fr))"><svg class="paths"><defs>${stroke.map((k) => `<marker id="${k}" markerWidth="7" markerHeight="7" orient="auto-start-reverse" refX="6.5" refY="3.5"><path d="M0 0L7 3.5 0 7 2 3.5Z" fill="var(--${k})"/></marker>`).join('')}</defs></svg>
- <div class="cap">${I('lead')}${ui('需求协调', 'Lead')}</div><div class="cap" style="grid-column:3">${I('bot')}${ui('执行会话', 'Sessions')} <em>${nodes.length}</em></div><div class="cap" style="grid-column:5">${I('doc')}${ui('处理进展与结果', 'Progress and outcomes')}</div>
- <button class="leadbox" data-a="owner" style="grid-row:2/-1"><div class="row bar">${face(0)}<span class="smallstate">${esc(tr(selected.phase))}</span></div><h2>${tr('研发总负责人')}</h2><p>${esc(selected.title)}</p><div class="leadnumbers"><span><b>${num}</b> ${tr('派工')}</span><span><b>${recent().filter((e) => e.kind === 'reply').length}</b> ${tr('回执')}</span></div></button>
- ${
-   nodes
-     .map((e, i) => {
-       const s = e.sent ? 0 : e.issue ? 2 : 1,
-         r = Math.max(1, names.indexOf(e.role)),
-         style = 'grid-row:' + (i + 2) + ';--state:var(--' + stroke[s] + ');--c:' + themes[r]
-       return `<button data-rid="${e.id}" data-state="${s}" data-a="event:${e.index}" class="member ${s === 0 ? 'working' : ''}" style="${style}">${face(r)}<div class="grow"><div class="bar"><h3>${esc(tr(e.role))}</h3><span class="turn">${e.round} ${ui('轮', 'rounds')} ${I('chev')}</span></div><p>${excerpt(e.work, 58)}</p><div class="roleline"><span class="tint">${esc(tr(e.label))}</span> · ${dt(e.ts)}</div></div></button>
- <button data-rid="${e.id}" data-a="event:${e.index}" class="artifact" style="${style}">${docIcon(s)}<div class="grow"><h3>${esc(e.task)} · ${e.sent ? tr('已派发') : esc(tr(e.label))}</h3><p>${excerpt(e.sent ? e.checkpoint || '等待该岗位的进度或终态回执' : e.note, 80)}</p></div>${I('right')}</button>`
-     })
-     .join('') || '<div class="empty">' + tr('尚无已绑定的岗位派工') + '</div>'
- }
- </div></div><div class="ledger">${ui('蓝色派工　绿色回执　橙色待核实', 'Blue · assigned　Green · reply　Orange · check')} <span class="grow"></span>${tr('点击岗位查看轮次和原会话')}</div>`
-}
-function receipts() {
-  const rows = feed.filter((e) => !e.sent && e.kind !== 'alert')
-  return `<div class="pad15 bar"><h2>${tr('全部交付记录')}</h2><small>${rows.length} ${ui('条 · 包含中断与验收结论', 'records including interruptions and reviews')}</small></div>${
-    rows
-      .reverse()
-      .map(
-        (e) =>
-          `<button class="receiptrow" data-a="event:${e.index}"><small>${dt(e.ts)}</small><b>${esc(tr(e.role))}</b><span>${chip(esc(tr(e.label)), e.issue ? 'warn' : 'ok')}</span><span class="delivertext"><b>${esc(e.result || e.task || '')}</b><p>${esc(e.note)}</p></span>${I('right')}</button>`,
-      )
-      .join('') || empty('暂无交付记录')
-  }`
-}
-function lanes() {
-  const rows = recent(),
-    intervals = Model.intervals(rows)
-  if (!intervals.length) return empty('暂无派工')
-  return `<section class="runIntervals"><div class="bar"><h3>${tr('各轮执行区间')}</h3><small>${intervals.length} ${tr('派工次数')}</small></div>
-  <div class="wf axis"><span>${tr('岗位 · 轮次')}</span><div><span>${dt(rows[0].ts)}</span><span>${dt(rows.at(-1).ts)}</span></div><span>${tr('执行时长')}</span></div>
-  ${intervals
-    .map(({ row, end, start, width }) => {
-      const timing = end ? elapsed(row.ts, end.ts) : tr('在途')
-      const label = end?.issue ? end.label + ' · ' + timing : timing
-      const tip =
-        row.role +
-        ui(' · 第 ', ' · Round ') +
-        row.round +
-        ui(' 轮　', ' ') +
-        dt(row.ts) +
-        ' — ' +
-        (end ? dt(end.ts) : '在途') +
-        '　' +
-        label
-      return `<button class="wf ${end?.issue ? 'issue' : end ? 'done' : 'pending'}" data-a="event:${row.index}" title="${esc(tip)}&#10;${excerpt(row.work)}">
-      <span class="wfRole">${esc(tr(row.role))} · ${row.round}</span>
-      <span class="wfTrack"><i style="--start:${start}%;--width:${width}%"></i></span>
-      <span class="wfTime">${esc(label)}</span>
-    </button>`
-    })
-    .join('')}
-  <p>${tr('按当前回放范围展示。点击任意一行查看该轮派工与回执。')}</p></section>`
-}
-function player() {
-  let max = feed.length - 1
-  if (max <= 0) return ''
-  return `<div class="row play">${B('', 'play', 'primary', timer ? 'pause' : 'play')}${B('', 'restart', 'ghost', 'reset')}<div class="seekrail"><div class="filament" style="--pos:${(step * 100) / max}%">${feed.map((e, i) => `<i class="notch ${e.issue ? 'issue' : ''}" style="left:${(100 * i) / max}%"></i>`).join('')}</div><input type="range" id="range" min="0" max="${max}" value="${step}" aria-label="${tr('回放进度')}"><div hidden class="timehint"></div></div><small class="mono">${dt(feed[step]?.ts)}</small><select id="speed" aria-label="${tr('回放速度')}">${[0.5, 1, 2, 4].map((s) => `<option value="${s}" ${s === speed ? 'selected' : ''}>${s}×</option>`).join('')}</select>${B('最新', 'end', 'ghost')}</div>`
-}
 function play() {
-  if (timer) {
+  if (state.timer) {
     stop()
     return
   }
-  if (step >= feed.length - 1) step = 0
-  timer = setInterval(() => {
-    step++
-    if (step >= feed.length - 1) stop()
+  if (state.step >= state.feed.length - 1) state.step = 0
+  state.timer = window.setInterval(() => {
+    state.step++
+    if (state.step >= state.feed.length - 1) stop()
     render()
-  }, 1700 / speed)
+  }, 1700 / state.speed)
+}
+function replay() {
+  const c = state.selected
+  if (!c) return
+  const { feed, step, view, zoom, speed, full, more, logType } = state
+  return {
+    feed,
+    step,
+    view,
+    zoom,
+    speed,
+    full,
+    more,
+    logType,
+    playing: !!state.timer,
+    live: !!c.active && !c.closed,
+    fullAxis: state.fullAxis,
+    phase: c.phase,
+    title: c.title,
+    language,
+    history: c.history,
+    date: dt,
+    duration,
+    symbol: I,
+    face,
+    artifact: docIcon,
+    names,
+    themes,
+    stroke,
+  }
 }
 function report() {
-  if (!selected) return empty('从看板选择一项需求查看协作记录。')
-  const events = selected.history.filter(
-    (e) => !logType || ['attach', 'release', 'verdict'][logType - 1] === e.op,
-  )
-  return `<div class="board"><section class="box"><div class="bar tools line">${tabs(['协作图', '并行时序', '交付记录'], view, 'view')}<div class="controls">${view === 0 ? B('−', 'minus', 'ghost') + `<small>${Math.round(zoom * 100)}%</small>` + B('＋', 'plus', 'ghost') : ''}${B(full ? '还原' : '全景', 'ghostFull', 'ghost', 'zoom')}</div></div>
- ${[graph, lanes, receipts][view]()}${view === 2 ? '' : player()}</section></div>
- ${
-   view === 2
-     ? ''
-     : `<section class="events box"><div class="bar tools"><h2>${tr('运行动态')}　<small>${tr('最近日志')}</small></h2><div class="controls"><select id="logType">${opt(['全部', '派工', '回执', '裁决'], logType)}</select>${B(more ? '收起' : '展开', 'more', 'ghost')}</div></div>
- ${
-   events
-     .slice(0, more ? 75 : 5)
-     .map(
-       (e) =>
-         `<div class="record"><small>${dt(e.ts)}</small><b>${esc(e.name)}</b><small>${esc(tr(e.role))}</small><span>${esc(e.note || e.info)}</span></div>`,
-     )
-     .join('') || empty('暂无记录')
- }</section>`
- }`
+  return empty('从看板选择一项需求查看协作记录。')
 }
 function details(n) {
-  const e = feed.find((e) => e.index === n),
+  const e = state.feed.find((e) => e.index === n),
     d = $('#drawer')
-  sel = n
-  const p = selected.roles.find((r) => r.chat && r.chat === (e ? e.chat : selected.coordinator))
-  const rows = e ? (view === 2 ? feed : recent()).filter((x) => x.id === e.id) : []
+  state.sel = n
+  const p = state.selected.roles.find((r) => r.chat && r.chat === (e ? e.chat : state.selected.coordinator))
+  const rows = e ? (state.view === 2 ? state.feed : recent()).filter((x) => x.id === e.id) : []
   d.innerHTML = `<div class="bar line pad15"><h2>${tr(e ? '会话与交付' : '需求详情')}</h2>${B('关闭', 'dismiss', 'ghost')}</div>
- <div class="inspect"><h2>${esc(e?.role || selected.title)}</h2>${
+ <div class="inspect"><h2>${esc(e?.role || state.selected.title)}</h2>${
    e
      ? `<div class="note">${dt(e.ts)} · ${esc(tr(e.label))}<p>${esc(e.work)}</p><p>${esc(e.note)}</p></div>`
      : facts([
-         ['当前阶段', esc(tr(selected.phase))],
-         ['最近更新', dt(selected.updated)],
-         ['验收', esc(selected.verdict || '暂无结论')],
-       ]) + `<p>${esc(selected.next)}</p>`
+         ['当前阶段', esc(tr(state.selected.phase))],
+         ['最近更新', dt(state.selected.updated)],
+         ['验收', esc(state.selected.verdict || '暂无结论')],
+       ]) + `<p>${esc(state.selected.next)}</p>`
  }
  ${p?.openable ? B('打开原会话', 'chat', 'primary', 'bot') : chip('原会话不可定位', 'dim')}
  ${e ? B('在协作图中定位', 'locate:' + n, 'tiny') : ''}
@@ -254,8 +151,8 @@ function details(n) {
   d.scrollTop = 0
 }
 function metrics() {
-  if (!selected) return empty('请先选择需求')
-  const s = selected,
+  if (!state.selected) return empty('请先选择需求')
+  const s = state.selected,
     roles = s.roles || [],
     indexed = roles.filter((r) => r.activity),
     used = roles.filter((r) => r.usage)
@@ -384,7 +281,12 @@ function metrics() {
   }
   const list = part(roles, 'metrics' + s.item, 10)
   return `<div class="stack">${stats([
-    ['需求跨度', duration(s.elapsed), '含等待时间'],
+    [
+      '需求跨度',
+      duration(s.timing?.seconds),
+      s.timing?.seconds == null ? '无可归属的执行时段' :
+        s.timing.partial ? '不含等待时间 · 部分记录' : '不含等待时间 · 并行去重',
+    ],
     ['派工次数', s.attempts, ui('验收未通过 ' + s.fails + ' 次', s.fails + ' failed checks')],
     [
       '工具调用',
@@ -462,7 +364,7 @@ function edges() {
   for (let [i, b] of nodes.entries()) {
     const r = +b.dataset.rid,
       [u, v, l] = rect(b),
-      [X, Y] = rect(c.querySelector('.artifact[data-rid="' + r + '"]')),
+      [X] = rect(c.querySelector('.artifact[data-rid="' + r + '"]')),
       s = Number(b.dataset.state),
       p = x + w,
       mid = y + (i - (n - 1) / 2) * Math.min(39, h / (n + 1)),
@@ -489,6 +391,21 @@ function highlight(r) {
 }
 for (const name of ['mouseover', 'focusin', 'mouseout', 'focusout'])
   document.addEventListener(name, (e) => {
-    const el = name === 'mouseover' || name === 'focusin' ? e.target : e.relatedTarget
-    highlight(el?.closest?.('[data-rid]')?.dataset.rid)
+    const el = name === 'mouseover' || name === 'focusin' ? e.target : (e as FocusEvent).relatedTarget
+    highlight(el instanceof Element ? el.closest<HTMLElement>('[data-rid]')?.dataset.rid : undefined)
   })
+export {
+  replay,
+  stop,
+  positions,
+  part,
+  report,
+  metrics,
+  emptyBoard,
+  edges,
+  pickerRows,
+  showPicker,
+  resetPages,
+  play,
+  details,
+}

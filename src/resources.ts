@@ -1,15 +1,35 @@
+import { state } from './ui/state'
+import {
+  I,
+  esc,
+  B,
+  chip,
+  empty,
+  tabs,
+  progress,
+  avatar,
+  facts,
+  dt,
+  toast,
+  dialog,
+  $,
+  ask,
+  modal,
+} from './shared'
+import { positions, part } from './runs'
+import { ui } from './setup'
+import { field } from './team'
+import { refresh, render } from './app'
+import { tr } from './ui/i18n'
 const sections = ['项目与分支', '共享资源池', '账号管理', '环境与构建', '资源占用']
 const types = ['project', 'pool', 'account', 'env'],
   labels = ['项目', '资源池', '账号', '环境']
-let poolFilter = '',
-  accountFilter = '',
-  accountSearch = '',
-  formBusy = false
+
 function resourceRows(r, tab) {
   return [r.projects, r.pools, r.accounts, r.envs, r.jobs][tab]
 }
 function poolName(key) {
-  return resourceData.pools.find((p) => p.key === key)?.name || key || '未绑定'
+  return state.resourceData.pools.find((p) => p.key === key)?.name || key || '未绑定'
 }
 const openedPools = new Set(),
   shutPools = new Set()
@@ -21,13 +41,15 @@ function resetAccounts() {
 function poolTree(r, selected) {
   const grouped = new Map()
   for (const a of selected) {
-    if (accountFilter && accountFilter !== a.state) continue
+    if (state.accountFilter && state.accountFilter !== a.state) continue
     if (!grouped.has(a.pool)) grouped.set(a.pool, [])
     grouped.get(a.pool).push(a)
   }
-  const searching = !!(accountFilter || accountSearch.trim())
+  const searching = !!(state.accountFilter || state.accountSearch.trim())
   const shown = part(
-    r.pools.filter((p) => (!poolFilter || p.key === poolFilter) && (!searching || grouped.has(p.key))),
+    r.pools.filter(
+      (p) => (!state.poolFilter || p.key === state.poolFilter) && (!searching || grouped.has(p.key)),
+    ),
     'poolTree',
     10,
   )
@@ -37,7 +59,7 @@ function poolTree(r, selected) {
         const i = r.pools.indexOf(p),
           rows = grouped.get(p.key) || [],
           group = part(rows, 'pool' + i, 8)
-        const open = openedPools.has(p.key) || ((searching || poolFilter) && !shutPools.has(p.key))
+        const open = openedPools.has(p.key) || ((searching || state.poolFilter) && !shutPools.has(p.key))
         return `<section class="pooltree"><div class="poolHead"><button class="opener ghost" aria-expanded="${!!open}" data-a="expandPool:${i}">${I('right')}<span><b>${esc(p.name)}</b><small>${esc(p.domain)}${p.name === p.key ? '' : ' · ' + esc(p.key)}</small></span></button><small>${rows.length} 个账号　·　${rows.filter((a) => a.state === '占用中').length} 占用中</small>${p.web ? B('＋ 新增账号', 'poolAdd:' + i, 'tiny') : ''}</div>
  ${
    open
@@ -66,26 +88,26 @@ function poolTree(r, selected) {
   )
 }
 function resourceView() {
-  const r = resourceData
+  const r = state.resourceData
   if (!r || r.error) return empty(r?.error || '暂时无法读取本机配置，请检查调度台账和配置文件')
-  if (!r.pools.some((p) => p.key === poolFilter)) poolFilter = ''
+  if (!r.pools.some((p) => p.key === state.poolFilter)) state.poolFilter = ''
   const add =
-    resourceTab === 4
+    state.resourceTab === 4
       ? B('管理账号', 'rtab:2', 'tiny', 'bot')
-      : B('＋ 新增' + labels[resourceTab], 'addResource', 'primary')
-  const head = `<div class="bar tools line">${tabs(sections, resourceTab, 'rtab')}${add}</div>`
+      : B('＋ 新增' + labels[state.resourceTab], 'addResource', 'primary')
+  const head = `<div class="bar tools line">${tabs(sections, state.resourceTab, 'rtab')}${add}</div>`
   const selected = r.accounts.filter(
     (a) =>
-      (!poolFilter || a.pool === poolFilter) &&
+      (!state.poolFilter || a.pool === state.poolFilter) &&
       [a.login, a.alias, a.title, a.role]
         .join(' ')
         .toLowerCase()
-        .includes(accountSearch.trim().toLowerCase()),
+        .includes(state.accountSearch.trim().toLowerCase()),
   )
   const states = ['', '占用中', '可用', '停用', '待核实']
   const meter = (name, n, max) =>
     `<div><div class="bar"><small>${name}</small><b>${n} / ${max}</b></div>${progress(max ? Math.min(100, (n * 100) / max) : 0)}</div>`
-  const listing = part(resourceRows(r, resourceTab), 'res' + resourceTab, 12)
+  const listing = part(resourceRows(r, state.resourceTab), 'res' + state.resourceTab, 12)
   const body = [
     () =>
       listing.rows
@@ -122,8 +144,8 @@ function resourceView() {
  <div class="controls">${B('管理账号', 'poolAccounts:' + (listing.start + i), 'tiny', 'bot')}${p.web ? B('＋ 新增账号', 'poolAdd:' + (listing.start + i), 'tiny ghost') : ''}</div></div>`
         })
         .join(''),
-    () => `<div class="acctStrip">${states.map((s, i) => `<button class="${accountFilter === s ? 'pick' : ''}" data-a="accountFilter:${i}">${tr(s || '全部账号')}<b>${selected.filter((a) => !s || a.state === s).length}</b></button>`).join('')}</div>
- <div class="bar"><div class="controls"><select aria-label="${tr('筛选站点')}" id="accountSite"><option value="">${tr('全部资源池')}</option>${r.pools.map((p) => `<option value="${esc(p.key)}" ${p.key === poolFilter ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><input type="search" placeholder="${tr('账号、用途、岗位')}" aria-label="${tr('搜索账号')}" id="accountSearch" value="${esc(accountSearch)}">${B('清除', 'clearAccount', 'ghost')}</div>${B('资源占用', 'rtab:4', 'tiny')}</div>
+    () => `<div class="acctStrip">${states.map((s, i) => `<button class="${state.accountFilter === s ? 'pick' : ''}" data-a="accountFilter:${i}">${tr(s || '全部账号')}<b>${selected.filter((a) => !s || a.state === s).length}</b></button>`).join('')}</div>
+ <div class="bar"><div class="controls"><select aria-label="${tr('筛选站点')}" id="accountSite"><option value="">${tr('全部资源池')}</option>${r.pools.map((p) => `<option value="${esc(p.key)}" ${p.key === state.poolFilter ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><input type="search" placeholder="${tr('账号、用途、岗位')}" aria-label="${tr('搜索账号')}" id="accountSearch" value="${esc(state.accountSearch)}">${B('清除', 'clearAccount', 'ghost')}</div>${B('资源占用', 'rtab:4', 'tiny')}</div>
  ${poolTree(r, selected)}<p>${tr('同一认证域中同名账号共享占用与停用状态。密码仅在新增或更换时输入。')}</p>`,
     () =>
       listing.rows
@@ -169,11 +191,11 @@ function resourceView() {
    })
    .join('')}</div>`,
   ]
-  return `<section class="box resbox">${head}<div class="stack pad15"><div class="bar"><small>${tr(['按项目维护工作区、分支和默认环境', '每个登录站点对应一个资源池，跨站点共用统一认证域', '所有账号均可编辑。修改资料不会释放正在使用的账号。', '保存本机连接参数，不会触发构建、部署或远程更新', '显示当前分配，未登录的执行者不会占用账号'][resourceTab])}</small>${resourceTab === 1 ? chip(ui('全机并行上限 ', 'Worker limit ') + r.limit, 'dim') : ''}</div>
- <div class="${resourceTab === 2 || resourceTab === 4 ? 'stack' : 'assetGrid'}">${body[resourceTab]() || empty('暂无配置，请点击上方新增。')}</div>${[0, 1, 3].includes(resourceTab) ? listing.pager : ''}</div></section>`
+  return `<section class="box resbox">${head}<div class="stack pad15"><div class="bar"><small>${tr(['按项目维护工作区、分支和默认环境', '每个登录站点对应一个资源池，跨站点共用统一认证域', '所有账号均可编辑。修改资料不会释放正在使用的账号。', '保存本机连接参数，不会触发构建、部署或远程更新', '显示当前分配，未登录的执行者不会占用账号'][state.resourceTab])}</small>${state.resourceTab === 1 ? chip(ui('全机并行上限 ', 'Worker limit ') + r.limit, 'dim') : ''}</div>
+ <div class="${state.resourceTab === 2 || state.resourceTab === 4 ? 'stack' : 'assetGrid'}">${body[state.resourceTab]() || empty('暂无配置，请点击上方新增。')}</div>${[0, 1, 3].includes(state.resourceTab) ? listing.pager : ''}</div></section>`
 }
 function infoAccount(i) {
-  const a = resourceData.accounts[i]
+  const a = state.resourceData.accounts[i]
   if (!a) return toast('未匹配到站点账号，请刷新后查看')
   dialog(
     '账号详情',
@@ -189,14 +211,14 @@ function infoAccount(i) {
   )
 }
 function resourceForm(tab, i = -1, clone = false, build = false, toggle = false) {
-  const r = resourceData,
+  const r = state.resourceData,
     orig = resourceRows(r, tab)[i],
     fresh = !orig || clone
   const title = tr(fresh ? '新增' : '编辑') + ui('', ' ') + tr(labels[tab])
   const init = [
     { remote: 'origin' },
     { domain: r.domain, browsers: 2, idle: 20 },
-    { pool: poolFilter || r.pools.find((p) => p.web)?.key || '' },
+    { pool: state.poolFilter || r.pools.find((p) => p.web)?.key || '' },
     {},
   ]
   const d = { ...init[tab], ...orig, workers: r.limit }
@@ -368,11 +390,13 @@ function resourceForm(tab, i = -1, clone = false, build = false, toggle = false)
   update()
   f.addEventListener('submit', async (e) => {
     e.preventDefault()
-    if (formBusy) return
-    formBusy = true
+    if (state.formBusy) return
+    state.formBusy = true
     const error = f.querySelector('.errorline'),
       button = f.querySelector('[type=submit]')
-    const fields = Object.fromEntries(new FormData(f))
+    const fields: Record<string, string | boolean> = Object.fromEntries(
+      Array.from(new FormData(f), ([k, v]) => [k, String(v)]),
+    )
     if (tab === 2 && d.pending && !fields.review) fields.review = 'keep'
     for (const key of ['on', 'confirmDomain']) fields[key] = fields[key] === 'on'
     button.disabled = true
@@ -393,23 +417,23 @@ function resourceForm(tab, i = -1, clone = false, build = false, toggle = false)
       }
       f.reset()
       modal.close()
-      resourceTab = tab
+      state.resourceTab = tab
       if (tab === 2) {
-        accountSearch = accountFilter = ''
-        poolFilter = fields.pool
+        state.accountSearch = state.accountFilter = ''
+        state.poolFilter = String(fields.pool)
         resetAccounts()
       }
       toast(tr('已保存') + ui('', ' ') + tr(labels[tab]))
       await refresh()
-      if (!resourceData || resourceData.error) return
+      if (!state.resourceData || state.resourceData.error) return
       if (tab === 2) {
-        const site = resourceData.pools.findIndex((p) => p.key === fields.pool)
-        const row = resourceData.accounts
+        const site = state.resourceData.pools.findIndex((p) => p.key === fields.pool)
+        const row = state.resourceData.accounts
           .filter((a) => a.pool === fields.pool)
-          .findIndex((a) => a.login === fields.login.trim())
+          .findIndex((a) => a.login === String(fields.login).trim())
         if (site >= 0 && row >= 0) positions.set('pool' + site, Math.floor(row / 8))
       } else if (fresh) {
-        const rows = resourceRows(resourceData, tab)
+        const rows = resourceRows(state.resourceData, tab)
         positions.set('res' + tab, Math.floor(Math.max(0, rows.length - 1) / 12))
       }
       render()
@@ -418,20 +442,20 @@ function resourceForm(tab, i = -1, clone = false, build = false, toggle = false)
       error.hidden = false
     } finally {
       button.disabled = false
-      formBusy = false
+      state.formBusy = false
     }
   })
 }
 function resourceAction(a, n) {
-  const r = resourceData
+  const r = state.resourceData
   switch (a) {
     case 'firstPool':
       modal.close()
       return resourceForm(1)
     case 'addResource':
-      return resourceForm(resourceTab)
+      return resourceForm(state.resourceTab)
     case 'editResource':
-      return resourceForm(resourceTab, n)
+      return resourceForm(state.resourceTab, n)
     case 'editBuild':
       return resourceForm(3, n, false, true)
     case 'cloneEnv':
@@ -461,34 +485,34 @@ function resourceAction(a, n) {
     }
     case 'accountFilter':
       resetAccounts()
-      accountFilter = ['', '占用中', '可用', '停用', '待核实'][n]
+      state.accountFilter = ['', '占用中', '可用', '停用', '待核实'][n]
       break
     case 'clearAccount':
       resetAccounts()
-      accountFilter = accountSearch = poolFilter = ''
+      state.accountFilter = state.accountSearch = state.poolFilter = ''
       break
     case 'configPool':
       return resourceForm(1, n)
     case 'poolAdd': {
-      const previous = poolFilter
-      poolFilter = r.pools[n].key
+      const previous = state.poolFilter
+      state.poolFilter = r.pools[n].key
       try {
         return resourceForm(2)
       } finally {
-        poolFilter = previous
+        state.poolFilter = previous
       }
     }
     case 'poolAccounts':
       resetAccounts()
-      poolFilter = r.pools[n].key
-      resourceTab = 2
-      accountFilter = accountSearch = ''
+      state.poolFilter = r.pools[n].key
+      state.resourceTab = 2
+      state.accountFilter = state.accountSearch = ''
       break
     case 'projectAcct':
       resetAccounts()
-      poolFilter = r.projects[n].pool
-      resourceTab = 2
-      accountFilter = accountSearch = ''
+      state.poolFilter = r.projects[n].pool
+      state.resourceTab = 2
+      state.accountFilter = state.accountSearch = ''
       break
     case 'projectEnv':
       return resourceForm(
@@ -503,16 +527,20 @@ function resourceAction(a, n) {
   render()
 }
 modal.addEventListener('cancel', (e) => {
-  if (formBusy) e.preventDefault()
+  if (state.formBusy) e.preventDefault()
 })
 modal.addEventListener('close', () => {
   const p = modal.querySelector('input[type=password]')
   if (p) p.value = ''
 })
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'accountSearch' && !e.isComposing) {
+  if (
+    e.target instanceof HTMLInputElement &&
+    e.target.id === 'accountSearch' &&
+    !(e as InputEvent).isComposing
+  ) {
     resetAccounts()
-    accountSearch = e.target.value
+    state.accountSearch = e.target.value
     let pos = e.target.selectionStart
     render()
     $('#accountSearch').focus()
@@ -520,9 +548,10 @@ document.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'accountSite') {
+  if (e.target instanceof HTMLSelectElement && e.target.id === 'accountSite') {
     resetAccounts()
-    poolFilter = e.target.value
+    state.poolFilter = e.target.value
     render()
   }
 })
+export { resourceView, resourceAction, resetAccounts }

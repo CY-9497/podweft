@@ -1,6 +1,16 @@
+import { state } from './ui/state'
+import { modal, templates, dialog, ask, esc, B, chip, $, teams, seed } from './shared'
+import { getBots, getCatalog, render, upgradeTeam, refresh } from './app'
+import { defaults, showFlow } from './team'
+import { Org } from './organization'
+import { Model } from './model'
+import { language } from './ui/i18n'
 const ui = (zh, en) => (language === 'en' ? en : zh)
 let setupInfo,
   setupBusy = false
+modal.addEventListener('cancel', (event) => {
+  if (setupBusy && modal.querySelector('button:disabled')) event.preventDefault()
+})
 const starterIndex = () => templates.findIndex((t) => t.starter === true)
 async function setupTeam(message = '', fallback = '') {
   const title = ui('一键组建研发团队', 'Set up an engineering team')
@@ -47,7 +57,7 @@ async function setupTeam(message = '', fallback = '') {
   )
   const proposal = missing.length
     ? hosts.length
-      ? `<h3>${ui('申请创建缺少的 Bot', 'Request missing Bots')}</h3><p>${ui('选择发起 Bot。点击后会向其新聊天发送一次建队请求，可能消耗模型额度。请在 Orca 逐张确认创建卡，再回来刷新绑定。', 'Choose a host Bot. Sending one request to a new chat may use model credits. Accept each card in Orca, then refresh bindings here.')}</p><select id="setupHost" aria-label="Bot">${options}</select>
+      ? `<h3>${ui('申请创建缺少的 Bot', 'Request missing Bots')}</h3><p>${ui('选择发起 Bot。点击后会向其新聊天发送一次建队请求，可能消耗模型额度。请在 Orca 逐张确认创建卡，再回来刷新绑定。卡片使用摘要，完整规范可在岗位配置中对比后应用。', 'Choose a host Bot. Sending one request to a new chat may use model credits. Accept each card in Orca, then refresh bindings here. Cards use summaries. Review and apply full instructions in Roles.')}</p><select id="setupHost" aria-label="Bot">${options}</select>
   ${info.pending ? '<label><input type="checkbox" id="retryOffers">' + ui('核对过聊天，确认需要重新申请', 'I checked the chat and want to retry') + '</label>' : ''}
   ${B(ui('发送创建申请', 'Send creation request') + ' · ' + missing.length, 'starterOffer')}`
       : `<div class="rule">${ui('暂无可用 Bot。请在 Orca 的 Bots 页面新建一个名为「研发总负责人」的 Codex Bot 或启用已有 Bot，然后刷新。', 'No active Bot. In Orca, create a Codex Bot named 研发总负责人 or enable an existing Bot, then refresh.')}</div>`
@@ -79,6 +89,7 @@ async function setupAction(action) {
       const host = $('#setupHost').value
       const out = await ask('setupOffer', {
         host,
+        language: templates[starterIndex()]?.profileLanguage || language,
         missing: info.rows.filter((r) => r.state === 'missing').map((r) => r.id),
         retry,
         confirmed: true,
@@ -96,7 +107,11 @@ async function setupAction(action) {
       )
     }
     if (action === 'starterSkills') {
-      const result = await ask('setupSkills', { team: starterIndex(), version, confirmed: true })
+      const result = await ask('setupSkills', {
+        team: starterIndex(),
+        version: state.version,
+        confirmed: true,
+      })
       if (result.busy)
         return await setupTeam(ui('有在途任务，请稍后安装', 'Wait for running tasks to finish'))
       await Promise.all([getBots(true), getCatalog(true)])
@@ -109,32 +124,33 @@ async function setupAction(action) {
           result.failed.join(', '),
       )
     }
-    if (stale || saving) throw Error('stale')
+    if (state.stale || state.saving) throw Error('stale')
     const latest = await ask('setupPreview')
     if (JSON.stringify(info.rows) !== JSON.stringify(latest.rows))
       return await setupTeam(ui('名单已变化，请重新核对', 'Roster changed. Check again.'))
     await ask('initialize')
-    firstRun = false
+    state.firstRun = false
     const next = Model.starter({ teams, templates }, latest.rows, () => {
       const t = seed()
+      t.profileLanguage = language
       t.defs = defaults(t)
       return upgradeTeam(t)
     })
-    const result = await ask('save', { version, settings: next.settings })
+    const result = await ask('save', { version: state.version, settings: next.settings })
     if (result.conflict) {
-      stale = true
+      state.stale = true
       render()
       throw Error('conflict')
     }
-    version = result.version
+    state.version = result.version
     templates.splice(0, templates.length, ...next.settings.templates)
     teams.splice(0, teams.length, ...next.settings.teams)
-    team = next.index
-    await ask('chooseTeam', { index: team }).catch(() => {})
-    cfg = templates[team]
+    state.team = next.index
+    await ask('chooseTeam', { index: state.team }).catch(() => {})
+    state.cfg = templates[state.team]
     Org.sync()
     showFlow(0)
-    page = 2
+    state.page = 2
     await refresh(true)
     await setupTeam(
       ui('已保存团队。已绑定核心岗位 ', 'Team saved. Core roles linked: ') + next.bound + ' / 8',
@@ -143,8 +159,8 @@ async function setupAction(action) {
     dialog(
       ui('团队设置未完成', 'Setup incomplete'),
       ui(
-        '请检查 Orca CLI、Python 和配置版本，刷新后重试。',
-        'Check Orca CLI, Python and the configuration version, then refresh.',
+        '请检查 Orca CLI 和配置版本，刷新后重试。',
+        'Check Orca CLI and the configuration version, then refresh.',
       ),
     )
   } finally {
@@ -152,3 +168,4 @@ async function setupAction(action) {
     for (const b of modal.querySelectorAll('button')) b.disabled = false
   }
 }
+export { ui, setupAction }

@@ -1,3 +1,10 @@
+import { state } from './ui/state'
+import { icons, esc, I, toast, dialog, B, modal, ask, seed } from './shared'
+import { persist, handleError, upgradeTeam } from './app'
+import { ui } from './setup'
+import { Model } from './model'
+import { skillLabel } from './ui/guides'
+import { tr, language } from './ui/i18n'
 const Org = (() => {
   Object.assign(icons, {
     plus: 'M5 12h14M12 5v14',
@@ -27,8 +34,8 @@ const Org = (() => {
     drag,
     pan
   const mobile = matchMedia('(max-width:930px)')
-  const $ = (s) => document.querySelector('#orgDesign ' + s)
-  const botName = (id) => botList.find((b) => b.id === id)?.name || (id ? '原绑定未找到' : '暂不绑定')
+  const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>('#orgDesign ' + s)
+  const botName = (id) => state.botList.find((b) => b.id === id)?.name || (id ? '原绑定未找到' : '暂不绑定')
   const saveTeam = () => {
     persist().catch(handleError)
   }
@@ -359,6 +366,20 @@ const Org = (() => {
             '</textarea>',
           'wide',
         ) +
+        (state.roleTemplates[language].some((p) => p.id === d.id)
+          ? '<div class="wide dutyActions">' +
+            btn(ui('使用通用模板', 'Use role template'), 'profile', 'ghost hot') +
+            '</div>'
+          : '') +
+        (d.bot && role(chosen)
+          ? '<div class="wide dutyActions">' +
+            btn(ui('对比差异', 'Compare'), 'duty:compare', 'ghost hot') +
+            btn(ui('从 Bot 导入', 'Import from Bot'), 'duty:import', 'ghost hot') +
+            btn(ui('应用到 Bot', 'Apply to Bot'), 'duty:apply', 'ghost hot') +
+            '</div>'
+          : '<small class="wide">' +
+            ui('绑定 Bot 并保存后可同步职责', 'Link a Bot and save to sync responsibilities') +
+            '</small>') +
         '<div class="bar wide"><span class="sub">' +
         ui('已配置 ', 'Assigned ') +
         d.skills.length +
@@ -369,8 +390,8 @@ const Org = (() => {
     } else if (sub === 1) {
       body =
         '<div class="checks">' +
-        allSkills
-          .map((s) => [s.id, s.name])
+        state.allSkills
+          .map((s) => [s.id, skillLabel(s)])
           .map(
             ([id, n]) =>
               '<label><input type="checkbox" data-skill="' +
@@ -468,8 +489,8 @@ const Org = (() => {
   icons.trash = 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7'
 
   function screen() {
-    if (db !== cfg) {
-      db = cfg
+    if (db !== state.cfg) {
+      db = state.cfg
       query = ''
       collapsed.clear()
       zoom = 1
@@ -478,7 +499,7 @@ const Org = (() => {
     } else if (!drawer && !dirty()) {
       choose(kind, chosen, false)
     }
-    view = page - 2
+    view = state.page - 2
     return '<div id="orgDesign"></div>'
   }
   function paint() {
@@ -566,7 +587,7 @@ const Org = (() => {
     menu.style.width = w + 'px'
     menu.style.left = Math.max(10, Math.min(innerWidth - w - 10, rect.left)) + 'px'
     function options() {
-      let q = $('#filter').value.trim().toLowerCase()
+      let q = $<HTMLInputElement>('#filter').value.trim().toLowerCase()
       let option = (v, name, depth = 0) =>
         '<button data-act="set:' +
         id +
@@ -594,7 +615,7 @@ const Org = (() => {
       let html =
         id === 'bot'
           ? (!q ? option('', '暂不绑定') : '') +
-            botList
+            state.botList
               .filter((b) => b.name.toLowerCase().includes(q))
               .map((b) => option(b.id, b.name + (b.paused ? ' · 暂停' : '')))
               .join('')
@@ -610,7 +631,7 @@ const Org = (() => {
     $('.picker .selected')?.scrollIntoView({ block: 'nearest' })
   }
   function save() {
-    if (stale) return toast('团队配置已变化，请重新读取后再编辑')
+    if (state.stale) return toast('团队配置已变化，请重新读取后再编辑')
     let d = draft,
       g = kind === 'group',
       arr = g ? db.groups : db.roles
@@ -700,7 +721,168 @@ const Org = (() => {
       fn()
     }
   }
-  function act(a, b, c, target, discard = false) {
+  async function compareDuty(mode) {
+    const target = draft
+    const request = { team: state.team, role: chosen, botId: target.bot, version: state.version }
+    const title = ui('岗位职责对比', 'Compare responsibilities')
+    const error = () =>
+      dialog(
+        title,
+        ui('无法核对 Bot，请检查绑定和 SOUL.md 格式后重试。', 'Check the Bot binding and SOUL.md format.'),
+      )
+    const conflict = () =>
+      dialog(
+        title,
+        ui('岗位或 Bot 已变化，请刷新后重新对比。', 'Role or Bot changed. Refresh and compare again.'),
+      )
+    dialog(title, ui('正在读取 Bot 职责…', 'Reading Bot responsibilities…'))
+    try {
+      const result = await ask('roleDuty', { ...request, action: 'preview' })
+      if (!modal.open || target !== draft) return
+      if (result.conflict) return conflict()
+      const local = target.duty.replaceAll('\r\n', '\n').trim()
+      const same = result.duty === local
+      const column = (name, text, other) => {
+        const lines = new Set(other.split('\n'))
+        const html = text
+          .split('\n')
+          .map((line) => (!line || lines.has(line) ? esc(line) : '<mark>' + esc(line) + '</mark>'))
+          .join('\n')
+        return '<section><b>' + esc(name) + '</b><pre>' + (html || '—') + '</pre></section>'
+      }
+      const writing = mode === 'apply'
+      const importing = mode === 'import'
+      const note = same
+        ? ui('职责一致', 'Responsibilities match')
+        : writing
+          ? ui(
+              '将替换此 Bot 的 SOUL.md 标题下、首个子章节前的全部正文。其他章节不变。所有使用该 Bot 的团队都会受影响，已有聊天可能需重载。',
+              'Replace all introductory text before the first section in SOUL.md. Other sections stay intact. All teams using this Bot are affected. Existing chats may need reloading.',
+            )
+          : importing
+            ? ui(
+                '将 Bot 职责载入岗位编辑框，检查后点击保存修改。不更改 Bot。',
+                'Load into the role editor. Review and save changes. No Bot changes.',
+              )
+            : ui(
+                '高亮对方没有的行。仅对比职责，不包含后续章节。',
+                'Highlighted lines are absent from the other side. Later sections are excluded.',
+              )
+      const button = (label, action) =>
+        '<button type="button" class="primary" id="' + action + '">' + label + '</button>'
+      dialog(
+        title,
+        '<p>' +
+          esc(target.name) +
+          ' ↔ ' +
+          esc(result.name) +
+          '</p><div class="dutyDiff">' +
+          column(ui('岗位模板', 'Role template'), local, result.duty) +
+          column('Orca Bot', result.duty, local) +
+          '</div><p>' +
+          note +
+          '</p><div class="controls">' +
+          (same
+            ? ''
+            : (!writing && result.duty ? button(ui('导入到编辑框', 'Load into editor'), 'dutyImport') : '') +
+              (!importing && !result.paused
+                ? button(
+                    writing ? ui('确认写入 Bot', 'Confirm write') : ui('应用到 Bot', 'Apply to Bot'),
+                    'dutyWrite',
+                  )
+                : '')) +
+          '</div>' +
+          (result.paused ? ui('Bot 已暂停，仅可读取', 'Paused Bot · read only') : ''),
+      )
+      const load = document.getElementById('dutyImport')
+      if (load)
+        load.onclick = () => {
+          if (target !== draft || state.version !== request.version) return conflict()
+          target.duty = result.duty
+          modal.close()
+          paint()
+          const editor = $('[data-bind="duty"]')
+          editor?.focus()
+          editor?.scrollIntoView({ block: 'nearest' })
+        }
+      const apply = document.querySelector<HTMLButtonElement>('#dutyWrite')
+      if (apply)
+        apply.onclick = async () => {
+          if (!writing) return compareDuty('apply')
+          if (target !== draft || state.version !== request.version) return conflict()
+          apply.disabled = true
+          try {
+            if (!state.version) {
+              await persist()
+              if (state.stale || !state.version) return conflict()
+              request.version = state.version
+            }
+            const out = await ask('roleDuty', {
+              ...request,
+              action: 'apply',
+              confirmed: true,
+              rev: result.rev,
+            })
+            if (out.conflict) return conflict()
+            if (out.busy)
+              return dialog(title, ui('有在途任务，请在任务结束后应用。', 'Wait for active work to finish.'))
+            if (!out.saved) return error()
+            modal.close()
+            toast(ui('Bot 职责已更新并回读核对', 'Bot responsibilities updated and verified'))
+          } catch {
+            error()
+          }
+        }
+    } catch {
+      error()
+    }
+  }
+  function act(a: string, b?: string, c?: string, target?: HTMLElement, discard = false) {
+    if (a === 'profile') {
+      const profile = state.roleTemplates[language].find((p) => p.id === chosen)
+      if (!profile) return
+      const target = draft
+      const peers = profile.peers.filter((id) => role(id))
+      dialog(
+        ui('使用通用岗位模板', 'Use role template'),
+        '<h3>' +
+          esc(tr(profile.name)) +
+          '</h3><div class="profileGuide">' +
+          profile.duty
+            .split('\n\n')
+            .map((part, i) => {
+              const [heading, ...body] = part.split('\n')
+              return i && body.length
+                ? '<h4>' + esc(heading) + '</h4><p>' + esc(body.join('\n')) + '</p>'
+                : '<p>' + esc(part) + '</p>'
+            })
+            .join('') +
+          '</div><h3>' +
+          tr('协作岗位') +
+          '</h3><p>' +
+          esc(peers.map((id) => tr(role(id).name)).join(', ')) +
+          '</p><p>' +
+          ui(
+            '将替换编辑框中的职责、交付标准和协作岗位。保存后生效，不会写入 Bot 或更改能力挂载。',
+            'Replace draft responsibilities, delivery criteria and collaborators. Save the role to keep changes. Bots and Skill links stay unchanged.',
+          ) +
+          '</p><button class="primary" id="applyProfile">' +
+          ui('载入编辑框', 'Load into editor') +
+          '</button>',
+      )
+      document.getElementById('applyProfile').onclick = () => {
+        if (target !== draft) return
+        Object.assign(draft, { duty: profile.duty, delivery: profile.delivery, peers })
+        modal.close()
+        paint()
+      }
+      return
+    }
+    if (a === 'duty') {
+      if (dirty() || state.saving || state.stale)
+        return toast(ui('请先保存岗位并核对版本', 'Save this role and check the version first'))
+      return compareDuty(b)
+    }
     if (a === 'resetGroups') {
       if (dirty()) return toast('请先保存或取消修改')
       return confirmAction(
@@ -711,6 +893,11 @@ const Org = (() => {
         ),
         () => {
           const base = upgradeTeam({ ...seed(), defs: [] })
+          const advisors = db.roles.filter((r) => ['r8', 'r9'].includes(r.id))
+          if (advisors.length) {
+            base.groups.push({ id: 'g4', name: '项目顾问', parent: '', color: pal[3] })
+            base.roles.push(...advisors.map((r) => ({ id: r.id, group: 'g4' })))
+          }
           db.groups = db.starter
             ? base.groups.filter((g) =>
                 db.roles.some((r) => base.roles.find((o) => o.id === r.id)?.group === g.id),
@@ -806,20 +993,20 @@ const Org = (() => {
     paint()
   }
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-act]')
+    const t = (e.target as Element).closest<HTMLElement>('[data-act]')
     if (!$('#pop')) return
-    if (!e.target.closest('.picker')) $('#pop').innerHTML = ''
+    if (!(e.target as Element).closest<HTMLElement>('.picker')) $('#pop').innerHTML = ''
     if (t && t.closest('#orgDesign')) {
       const [a, b, c] = t.dataset.act.split(':')
       act(a, b, c, t)
     }
   })
   document.addEventListener('compositionend', (e) => {
-    if (e.target.id === 'q') e.target.dispatchEvent(new Event('input', { bubbles: true }))
+    if ((e.target as Element).id === 'q') e.target.dispatchEvent(new Event('input', { bubbles: true }))
   })
   document.addEventListener('input', (e) => {
-    let t = e.target
-    if (e.isComposing && t.id === 'q') return
+    let t = e.target as HTMLInputElement
+    if ((e as InputEvent).isComposing && t.id === 'q') return
     if (!t.closest('#orgDesign')) return
     if (t.dataset.bind) draft[t.dataset.bind] = t.value
     if (t.id === 'q') {
@@ -827,12 +1014,12 @@ const Org = (() => {
       query = t.value
       paint()
       $('#q').focus()
-      $('#q').setSelectionRange(caret, caret)
+      $<HTMLInputElement>('#q').setSelectionRange(caret, caret)
     }
   })
   document.addEventListener('change', (e) => {
-    if (!e.target.closest('#orgDesign')) return
-    let t = e.target,
+    if (!(e.target as Element).closest<HTMLElement>('#orgDesign')) return
+    let t = e.target as HTMLInputElement,
       k = t.dataset.skill ? 'skills' : 'peers',
       v = t.dataset.skill || t.dataset.peer
     if (v) {
@@ -846,26 +1033,28 @@ const Org = (() => {
       if ($('.picker')) $('#pop').innerHTML = ''
       else if (drawer) act('cancel')
     }
-    if (e.key === 'Enter' && e.target.id === 'filter') $('#options button')?.click()
+    if (e.key === 'Enter' && (e.target as Element).id === 'filter') $('#options button')?.click()
   })
   document.addEventListener('dragstart', (e) => {
-    drag = e.target.closest('[data-id]')?.dataset.id
+    drag = (e.target as Element).closest<HTMLElement>('[data-id]')?.dataset.id
     if (drag) e.dataTransfer.setData('text/plain', drag)
   })
   document.addEventListener('dragover', (e) => {
-    let t = e.target.closest('[data-to]')
+    let t = (e.target as Element).closest<HTMLElement>('[data-to]')
     if (drag && t) {
       e.preventDefault()
       t.classList.add('drop')
     }
   })
-  document.addEventListener('dragleave', (e) => e.target.closest('[data-to]')?.classList.remove('drop'))
+  document.addEventListener('dragleave', (e) =>
+    (e.target as Element).closest<HTMLElement>('[data-to]')?.classList.remove('drop'),
+  )
   document.addEventListener('dragend', () => {
     drag = null
     document.querySelectorAll('.drop').forEach((t) => t.classList.remove('drop'))
   })
   document.addEventListener('drop', (e) => {
-    let to = e.target.closest('[data-to]')?.dataset.to
+    let to = (e.target as Element).closest<HTMLElement>('[data-to]')?.dataset.to
     if (!to || !drag || !$('#pop')) return
     e.preventDefault()
     if (contains(to, drag)) return toast('不能移入自身或下级')
@@ -885,15 +1074,15 @@ const Org = (() => {
   document.addEventListener(
     'wheel',
     (e) => {
-      if (!e.ctrlKey || !e.target.closest('#orgDesign .scene')) return
+      if (!e.ctrlKey || !(e.target as Element).closest<HTMLElement>('#orgDesign .scene')) return
       e.preventDefault()
       act(e.deltaY < 0 ? 'plus' : 'minus')
     },
     { passive: false },
   )
   document.addEventListener('pointerdown', (e) => {
-    let s = e.target.closest('#orgDesign .scene')
-    if (!s || e.target.closest('button,[draggable]')) return
+    let s = (e.target as Element).closest<HTMLElement>('#orgDesign .scene')
+    if (!s || (e.target as Element).closest<HTMLElement>('button,[draggable]')) return
     pan = [s, e.clientX + s.scrollLeft, e.clientY + s.scrollTop]
     s.classList.add('pan')
     s.setPointerCapture(e.pointerId)
@@ -930,3 +1119,4 @@ const Org = (() => {
     },
   }
 })()
+export { Org }

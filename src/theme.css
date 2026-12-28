@@ -628,7 +628,12 @@ td.center {
   container-type: inline-size;
 }
 .runIntervals > .bar {margin-bottom:12px}
-.runIntervals > p {margin-top:14px}
+.runIntervals .wfHeader {flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.runIntervals .wfNote {color:var(--muted);font-size:12px;line-height:1.55;margin:0 0 10px}
+.wfGroup + .wfGroup {margin-top:18px}
+.wfGroup .wf.axis {background:var(--base);border-radius:6px;border-bottom:0}
+.wfGroup .wf.axis div {font-variant-numeric:tabular-nums}
+.wfGroup .wf.axis div span:last-child {text-align:right}
 .wf {
   display:grid;
   grid-template-columns: 118px minmax(0,1fr) 150px;
@@ -667,18 +672,23 @@ button.wf:hover:not(:disabled) {background:var(--wash);color:var(--fg)}
   display:block;
   position:absolute;
   top:2px;
-  left:min(var(--start),calc(100% - 10px));
-  width:max(10px,min(var(--width),calc(100% - var(--start))));
+  --min-run: 18px;
+  left:min(var(--start),calc(100% - var(--min-run)));
+  width:max(var(--min-run),min(var(--width),calc(100% - var(--start))));
   height:10px;
-  border-radius:6px;
+  border-radius:3px;
   background:var(--tone);
+}
+.wholeAxis .wfTrack i {--min-run:3px}
+.wf.pending .wfTrack i {
+  background:repeating-linear-gradient(120deg,transparent 0 5px,rgba(255,255,255,.25) 5px 8px),var(--tone);
 }
 @container (max-width:600px) {
   .wf {grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:10px 0}
   .wfTime {max-width:45cqi}
   .wfTrack {grid-column:1/-1;grid-row:2}
   .wf.axis>span {display:none}
-  .wf.axis div {grid-column:1/-1}
+  .wf.axis div {grid-column:1/-1;padding-inline:5px}
 }
 .rounds {
   display: flex;

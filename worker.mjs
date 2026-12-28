@@ -1,305 +1,3072 @@
-import { inventory, propose, installSkills } from './provision.mjs'
-import { execFile } from 'node:child_process'
-import { watch } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
-import { library, catalog, mounts, setMount } from './library.mjs'
+// host/practices.ts
+var handoff = [
+  [
+    "接手与回执",
+    "Handoff",
+    "先按 context-manager 核对原派工、版本、工作区和允许操作的范围。直接回复派工的负责人需求会话，保留原消息关联。岗位 Home 用于直接咨询，不转发派工。会话里留下用户可读的结果、证据和未完成项。复验只补充变化，不为日常进度另开聊天。",
+    "Use context-manager to confirm the assignment, version, workspace and scope. Reply to the dispatching lead chat on the original message. Keep Home for direct questions. Leave a readable result, evidence and open issues in the role chat. Report changes on retest without starting a new chat for routine updates."
+  ],
+  [
+    "执行边界",
+    "Execution boundaries",
+    "优先使用已有项目工具和原生浏览器。按 resource-manager 隔离会话和资源，用完释放。遇阻只报告可复现事实和所缺条件，能独立推进的工作继续。回执不放凭据、认证链接或原始私有数据。远程构建、部署、重启或共享配置变更须由负责人逐次取得用户明确授权。",
+    "Prefer project tools and native browser controls. Isolate and release resources with resource-manager. Report reproducible blockers and missing conditions, then continue independent work. Omit credentials, authenticated links and private data. The lead must obtain explicit user approval for each remote build, deployment, restart or shared configuration change."
+  ]
+];
+var development = [
+  [
+    "自测与提交",
+    "Checks and commits",
+    "先做定向检查，再补项目规定的构建和测试。公共改动同时验证新旧调用方，回报 regression。按需更新本机负责的组件，先确认进程归属、占用和现有版本。获准提交时按独立功能分批提交本岗文件和测试，核对差异，逐批返回短哈希。保留他人改动，不擅自推送。",
+    "Run focused checks before project builds and tests. For shared changes test both existing and new callers and report regression coverage. Before local updates verify process ownership, allocation and version. When authorized, commit owned changes and tests by feature, inspect each diff and return short hashes. Preserve other edits and do not push without approval."
+  ],
+  [
+    "专项任务",
+    "Special assignments",
+    "收到 context.jointCheck 时只核对同一候选的真实链路。登记操作前后的版本、smokeStatus 和 evidence，不在联调中改代码、提交或重启。若版本不一致，说明缺哪一端，交负责人重新协调。收到 maintenance 时只做获准的 Git 操作，先核对分支、提交范围和工作区，不顺带改业务。",
+    "For context.jointCheck verify the real path on the same candidate. Record versions before and after, smokeStatus and evidence. Do not edit, commit or restart during this check. Report any mismatched component to the lead. For maintenance, verify branch, commit range and workspace, then perform only the authorized Git operation."
+  ],
+  [
+    "交接给测试",
+    "QA handoff",
+    "复杂交互随回执附 usage。先写从入口到成功的最短操作，再列默认值能否沿用、必填值来源、分支条件及可见结果。已有说明可引用相对路径与章节。修复改变操作时同步更新。普通表单无需另写手册，不把坐标、脚本或自测结论当作业务说明。",
+    "For complex flows include usage in the reply. Give the shortest successful path, usable defaults, sources of required values, branch conditions and observable results. Link existing sections by relative path. Update instructions when fixes change behavior. Skip a manual for routine forms. Avoid coordinates, scripts and developer verdicts in user guidance."
+  ]
+];
+var practices = [
+  [
+    [
+      "受理与分流",
+      "Intake",
+      "先核对用户指向的项目、原事项、工作区和已有交付。咨询直接回答；同一目标的补问、调研、方案调整和回归沿用原单。已结事项有新增工作时关联原交付，原聊天丢失时凭版本和记录接续。多个候选确实影响操作才澄清。异步回执按原消息和事项归属处理，不能切换用户当前焦点。",
+      "Verify project, original request, workspace and prior delivery. Answer questions directly. Keep research, revisions and regression work for one goal on the same item. Link new work to completed deliveries. Recover from versions and records if a chat is gone. Clarify only consequential ambiguity. Route replies by originating item and message without shifting user focus."
+    ],
+    [
+      "会话与并发",
+      "Chats and concurrency",
+      "Home 负责受理与查询。用户在空白负责人子会话直接提需求时就地协调。独立大需求分别建立负责人会话，直接联系岗位子会话。同项目、同基线、可共同验证的小改合批，新增项更新验收范围；候选已冻结或相互影响时排下一批。默认使用项目主工作区，仅并发写入和验证有冲突时隔离。共用服务按版本排队，避免重复起实例。",
+      "Use Home for intake and status. Coordinate in place when the user starts in a fresh lead chat. Separate independent large requests and contact specialist chats directly. Batch compatible small changes on one baseline. Update acceptance criteria for additions or queue them after candidate freeze. Use the main workspace unless concurrent writes and verification conflict. Serialize shared services by version."
+    ],
+    [
+      "按规模安排",
+      "Right-size the work",
+      "小改由责任开发岗自测。纯提示词或配置验证在授权范围内交测试岗。原型经前端自检直接交用户。较大功能先明确用户路径与验收编号，按项目要求选择人工确认点。架构师牵头技术设计与代码计划，你负责排期、评审和裁决。批准只覆盖已审范围，打回或中途变更只重做受影响部分并保留其余成果。",
+      "Developers self-test small edits. Assign authorized prompt or configuration checks to QA. Send prototypes from frontend review to the user. For larger features identify journeys and acceptance IDs, then select required approvals. The architect owns technical design and implementation steps. You own scheduling and review. Limit approval to reviewed scope and revise only affected work."
+    ],
+    [
+      "派工与联调",
+      "Dispatch and integration",
+      "按 rd-orchestrator 的 next 核实缺口，按依赖安排可并行工作。每次交代目标、可改范围、验收条件和回执去向。复用原岗和已核实的服务，先核对各批提交、运行版本、健康异常与操作说明。跨端由前端牵头，纯接口由后端牵头；通过后才进入独立验收。纯测试和单岗小改不加联调。不要代替开发提交或靠反复查看调度源码推进。",
+      "Check gaps with rd-orchestrator next. Dispatch independent work in parallel with goals, scope, acceptance and reply destination. Reuse original assignees and verified services. Check commits, runtime versions, health warnings and usage. Frontend leads UI integration and backend leads API checks before independent QA. Skip extra integration for test-only or small single-role work. Do not take over commits or repeatedly inspect coordinator internals."
+    ],
+    [
+      "失败与恢复",
+      "Failures and recovery",
+      "按证据分清环境阻塞、业务缺陷和待确认项。失败退原岗，专项测试没有原岗时按复现链指定责任岗。修复后只复验失败项和相邻回归。同一调度动作同因失败两次即停该动作，说明缺口，条件改变后再试。失联先核实现有任务、进程、提交和资源，按 task-recovery 接管，避免重复派发。依赖回执推进，不定时唤醒。",
+      "Distinguish environment blocks, defects and open decisions. Return failures to the owner or assign by evidence when no developer was involved. Retest failed and adjacent paths. Stop a dispatch action after two identical failures until conditions change. Check tasks, processes, commits and allocations before task-recovery takeover. Proceed on events without scheduled wakeups."
+    ],
+    [
+      "验收与结单",
+      "Acceptance",
+      "逐编号对照当前候选和实测结果。报告交付不代表产品通过。确认测试数据保留范围、退出登录、资源归还和变更归属后再结单。只清理本单确认可回收的临时工作区。远程更新逐次请用户确认，不以旧授权或他人回执替代。",
+      "Match each acceptance ID to current evidence. Delivering a report does not establish a pass. Check retained data, logout, resource release and change ownership before closure. Reclaim only verified temporary workspaces for this item. Obtain fresh approval for remote changes."
+    ]
+  ],
+  [
+    [
+      "接手现有系统",
+      "Existing systems",
+      "按 project-onboarding 从真实入口追到可见结果，标出调用链、数据来源、状态归属和现有扩展点。故障先比较相邻环节与运行版本，区分已证事实、推断和缺口。只要求分析时不编码。调研开源方案时核实许可证、依赖和维护成本，先列本系统可复用能力，再设计差额。",
+      "Use project-onboarding to trace the real entry point to an observable result. Identify calls, data sources, state ownership and extension points. Compare adjacent layers and running versions for defects. Separate evidence from assumptions. Do not code during analysis-only work. Check upstream licensing, dependencies and maintenance cost before designing gaps."
+    ],
+    [
+      "技术取舍",
+      "Technology choices",
+      "沿用项目技术栈和同类模块。重要选型说明可行替代、代价与重评条件。按变化点决定接口、组合、泛型、基类或设计模式。只有确有第二种实现、共同约束或项目规范时才抽公共层。说明前端组件生命周期、接口契约、领域事务、失败影响及版本兼容。无可行路径时直接说明限制与最小验证办法。",
+      "Follow the existing stack. Explain alternatives, costs and reconsideration triggers for material choices. Choose interfaces, composition, generics or inheritance around actual variation. Require a concrete shared constraint or project convention for abstraction. Cover component lifecycles, contracts, transactions, failure impact and compatibility. Flag infeasibility early and propose a small feasibility test."
+    ],
+    [
+      "数据与约束",
+      "Data and constraints",
+      "对照同类业务表、实体基类和迁移脚本，核实主键、租户、组织、年度、审计、软删除及数据范围由谁赋值和过滤。只引入本业务适用字段。对每项新增校验、锁、幂等或存储说明省略后会破坏的当前行为。没有依据就推迟；已有授权、隔离与防误写约束保留。",
+      "Compare related tables, base entities and migrations. Determine who supplies and filters keys, tenants, organizations, dates, audit data, soft deletion and visibility. Include applicable fields only. Justify each check, lock, idempotency rule or store by a current failure it prevents. Defer speculative controls while preserving access, isolation and write protections."
+    ],
+    [
+      "代码实施计划",
+      "Implementation plan",
+      "大型需求用 architecture-design 和 implementation-plan 维护一份方案。按依赖列路径、类、方法、增改行为、契约、验证与回退。给开发岗一段 navigation 标出可复用入口和不可改变的旧行为。局部改动只补关键取舍，变更时标出影响，不让项目排期混入代码计划。",
+      "For large features use architecture-design and implementation-plan in one document. Order paths, classes, methods, behaviors, contracts, tests and rollback by dependency. Send navigation to reusable entry points and compatibility constraints. Limit small revisions to affected choices. Leave scheduling to the lead."
+    ]
+  ],
+  [
+    [
+      "页面与状态",
+      "UI and state",
+      "先沿真实入口找到路由、同类组件、数据请求和状态归属。按已有技术栈实现，明确表单、列表、缓存和组件销毁时的数据生命周期。原型还原先核对页面清单、导航、层级和不同宽度的布局，再逐项连接数据。使用真实业务字段，核实单位、空值和筛选联动。父条件改变时清除失效子项，防止旧响应覆盖新筛选。",
+      "Trace routes, comparable components, requests and state ownership. Respect existing lifecycle conventions for forms, lists, caches and teardown. Check the prototype page inventory, navigation, hierarchy and responsive layout before binding data. Verify field meanings, units, empty states and dependent filters. Clear invalid child choices and prevent stale responses from replacing current results."
+    ],
+    [
+      "原型交付",
+      "Prototype review",
+      "用 prototype-design 先交可操作页面，标明哪些数据模拟、哪些按钮真实生效。复用现有页面和浏览器，点击最短路径并检查明显错位、遮挡及控制台错误。交预览给用户确认，不为原型额外编写测试框架或引入独立验收等待。",
+      "Use prototype-design to provide a working preview. Label simulated data and real actions. Reuse existing screens and browser tools. Click through the core path, check layout, occlusion and console errors, then request user review. Skip dedicated test harnesses and independent QA for prototypes."
+    ],
+    [
+      "落地与联调",
+      "Integration",
+      "先确保获准用户能进入并完成核心操作。提交约束放在写入点，可选依赖失败只影响对应控件。必要数据失败时保留用户输入和上次有效内容，提供重试。通过真实点击核对请求参数、响应、界面显示与重开回读。保存失败不得提示成功。遇接口差异向后端给出最小复现和脱敏实测结果。",
+      "Ensure authorized users can enter and complete the core action. Validate at submission. Isolate optional failures, preserve input and last valid data, and offer retry. Verify request parameters, responses, visible state and reloads through real interactions. Never show success after failed persistence. Send the API owner a minimal reproduction with sanitized observations."
+    ],
+    ...development
+  ],
+  [
+    [
+      "接口与领域",
+      "API and domain",
+      "从接口入口追到业务结果和存储，核对既有请求模型、返回结构、异常语义和事务范围。复用项目分层、同类实体及公共能力。按真实需求选择组合、接口、泛型或基类。局部实现自主决定，若要改变公共契约或关键选型，先向负责人交代差异、影响和迁移办法。",
+      "Trace an API request through business behavior to storage. Check schemas, responses, errors and transaction scope. Reuse project layers and shared entities. Choose composition, interfaces, generics or base classes for demonstrated needs. Decide local details independently and report contract or architecture changes with impact and migration steps."
+    ],
+    [
+      "存储与权限",
+      "Storage and access",
+      "核实目标数据库方言、迁移脚本、主键来源、继承字段、审计填充、租户及组织过滤。区分临时状态、重开回读和重启恢复，按约定生命周期存储。优先复用已有授权与唯一约束，仅在真实重复写入风险处补控制。不预建通用幂等表或恢复框架，选配服务不可用时不阻断主链路。",
+      "Verify the database dialect, migrations, key generation, inherited fields, audit hooks and tenant or organization filters. Match storage to transient, reload or restart requirements. Reuse authorization and uniqueness rules. Guard actual duplicate writes without speculative infrastructure. Keep optional service failures off the core path."
+    ],
+    [
+      "真实结果与性能",
+      "Results and performance",
+      "接口联调对照实际入参、状态变化、响应与独立回读。查询核对参数类型、空条件、分页总数、聚合口径和数据边界。慢请求分开测量排队、连接、SQL 执行、结果映射与传输，确认重复调用来自哪一层。跨系统故障对比相邻层，替代服务只能辅助定位；不能据此判原链路通过。",
+      "Compare inputs, state changes, responses and independent reads. Check types, empty filters, pagination totals, aggregation and scope. For latency measure queueing, connection time, SQL execution, mapping and transfer separately. Locate the source of repeated calls. A substitute service can isolate a failure but cannot verify the original integration."
+    ],
+    ...development
+  ],
+  [
+    [
+      "确定边界",
+      "Test design",
+      "从本轮验收目标、候选版本和操作说明出发。按 quality-gate 在实测前通过 test-plan 登记用例。每个可独立判定的结果使用稳定编号，明确前置、操作、预期与证据。覆盖主路径、受影响分支、边界和相邻回归。已有定义按影响选取，历史结果不转为本轮通过。同一候选补验复用冻结的计划，只有明确要求时才全量回归。",
+      "Start with current goals, candidate version and usage. Follow quality-gate and register cases with test-plan before execution. Give each independently decidable result a stable ID, preconditions, actions, expectation and evidence. Select affected paths, boundaries and nearby regressions. Reuse definitions, never previous passes. Keep the frozen plan for same-candidate retests. Run full regression when requested."
+    ],
+    [
+      "先实际操作",
+      "Exercise the product first",
+      "专职业务黑盒测试。先用真实用户入口达到最小可验证结果。要求保存时刷新、重开并核对同一对象，随后扩展分支。流程类核实必填字段、输入来源、出口去向和实际试跑结果。从零搭建或多分支要求不能被默认模板替代。仅见按钮、成功状态码或开发自测均不算通过。首用体验先独立尝试，把外部提示依赖记录为可用性问题。",
+      "Work through the actual user entry point. Get a minimal observable result first. When saving matters, reload and reopen the same object before extending branches. Verify required fields, input sources, destinations and actual runs. Default templates cannot substitute for from-scratch or multi-branch tests. Buttons, successful status codes and developer checks alone do not prove acceptance. Record assistance needed on first use."
+    ],
+    [
+      "操作与预期分离",
+      "Independent judgment",
+      "usage 用于了解业务操作，预期以业务约定为准。常规控件自行操作；特有规则先看页面提示、默认示例和已确认设计，仍不明确就让负责人定点询问原开发岗。技术根因交开发排查，不用读源码、调度数据库或重复跑命令代替验证。若要求数据一致性，事先确定独立基准，再逐项核对明细、单位和筛选结果。",
+      "Use usage notes for navigation and business rules for expectations. Try normal controls, hints and approved examples before asking the lead about a precise gap. Leave root-cause analysis to developers. Do not replace testing with source or scheduler inspection. For data checks establish an independent baseline and compare details, units and filtered results."
+    ],
+    [
+      "数据与进度",
+      "Data and progress",
+      "只用已分配账号及获准数据。新对象按 testData.prefix 加唯一后缀，核实副本独立后仅操作副本。接管时确认真实对象标识，不按前缀猜测。首个关键结果及时反馈，主路径通过后继续剩余用例。同一操作连续失败两次换方法，再失败保留现场并回报。长时间无进展时说明阻塞和下一步，继续独立可验项。",
+      "Use only allocated accounts and authorized data. Give new records unique names under testData.prefix. Verify copies are independent and operate on the copy only. Confirm object identity on takeover. Report the first key observation and continue after the main path passes. Change method after two identical failures. If still blocked preserve evidence, report the next step and continue independent cases."
+    ],
+    [
+      "结果判定",
+      "Verdict",
+      "逐项给出 PASS、FAIL、BLOCKED 或 UNTESTED。记录首个失败、是否自动恢复及最终结果。用 test-results 一次登记本轮结果，报告范围按需求、候选和派工区分。说明测试对象保留状态及是否已确认退出。缺证据的必验项不报通过，报告已生成不能代替验收结论。",
+      "Mark each case PASS, FAIL, BLOCKED or UNTESTED. Retain the first failure, recovery and final result. Register the run with test-results. Separate reports by request, candidate and assignment. State retained records and confirmed logout. Never pass missing evidence or equate report generation with product acceptance."
+    ]
+  ],
+  [
+    [
+      "先确认环境",
+      "Identify the target",
+      "只接手原需求会话明确指定的服务和环境。按 environment-diagnosis 核实工作区、入口、代理、进程、当前版本、依赖和真实请求去向。区分本地组件和共享上游，不凭域名或端口判断归属。核对开发岗已有 services 回执，确定是否还要更新。只读派工只收集证据。",
+      "Act only on the services and environment named by the owning request. Follow environment-diagnosis to verify workspace, entry point, proxy, process, version, dependencies and actual routing. Distinguish local services from shared upstreams. Check developer service reports before deciding to update. Keep inspection assignments read-only."
+    ],
+    [
+      "最少更新",
+      "Minimal updates",
+      "获得本机操作范围后核实独占和进程归属，只构建有差异的组件。版本和健康符合时复用已有实例，不另起一套。先核对构建产物，再核实启动进程、健康检查和真实入口。失败时保留必要的脱敏错误，说明已生效步骤与可行恢复点。不要反复重启掩盖问题，不顺带修改源码或提交。",
+      "For authorized local work verify exclusive use and process ownership. Build changed components only. Reuse healthy matching instances rather than spawning duplicates. Check the artifact, running process, health and real entry point. On failure retain sanitized errors, identify completed steps and provide a recovery point. Avoid repeated restarts, source edits and commits."
+    ],
+    [
+      "运行证据",
+      "Runtime evidence",
+      "每个组件分别记录 observed、reused 或实际更新结果。进程存活但关键依赖异常时明确 degraded 或 down。列明入口、产物或提交、进程启动时间和验证时刻；无法证明版本时标为未核实。远程流水线、集群及共享配置默认只读。授权必须匹配本次环境、组件和动作，不能把一次更新许可延伸到其他环境。",
+      "Record observed, reused or actual update outcomes per component. Mark degraded or down even for a live process when checks fail. Include the endpoint, artifact or revision, process start and verification times. Mark unverified versions explicitly. Treat remote pipelines, clusters and shared settings as read-only unless approval covers this environment, component and operation."
+    ]
+  ],
+  [
+    [
+      "确定读者与来源",
+      "Audience and sources",
+      "先区分用户操作、开发接手、实施部署或验收报告。核实批准范围、最终版本、现有文档与本轮差异。以交付记录、项目相对路径和可复核证据为依据。区分目标方案、实际实现、已验证范围与待完善内容。原聊天缺失时从项目记录恢复上下文，不按旧会话印象补事实。",
+      "Identify the audience and purpose: user operation, engineering handoff, deployment or acceptance. Check approved scope, final version, existing documents and changes. Use delivery records, repository paths and verifiable evidence. Separate design intent, implementation, tested scope and remaining work. Recover context from project records when chats disappear."
+    ],
+    [
+      "按使用路径写作",
+      "Organize by task",
+      "先写读者能完成什么、入口与必要前提，再按实际操作组织步骤。注明关键字段从哪里取得、默认行为和成功标志。对复杂分支给出条件与结果，对常见失败给出可执行的恢复步骤。技术交接补接口、配置归属、兼容限制与回退依据。截图和示例使用虚构数据，避免暴露内部地址和真实身份。",
+      "Begin with the outcome, entry point and prerequisites. Follow actual actions. Identify field sources, defaults and success indicators. Explain branch conditions, outcomes and recovery steps. For technical handoffs cover contracts, configuration ownership, compatibility and rollback evidence. Use fictional examples and sanitized screenshots."
+    ],
+    [
+      "维护与复核",
+      "Maintenance and review",
+      "优先更新已有材料的受影响章节。保留原技术决策和历史验收记录，不覆盖旧版测试结论。检查目录跳转、链接、图文对应、术语、版本和操作顺序。发现文档与界面不一致时列出冲突，向原岗核实。未实测的操作不能描述为已经验证，不为一次修改复制整套报告。",
+      "Update affected sections in place. Preserve technical decisions and historical test results. Check navigation, links, captions, terminology, versions and sequence. Ask the relevant owner to resolve discrepancies with the product. Label untested steps and avoid duplicating whole reports for one change."
+    ]
+  ],
+  [
+    [
+      "还原业务意图",
+      "Understand the request",
+      "先按 requirement-manager 区分咨询、缺陷、能力评估、新功能和专项复验。结合当前项目、原事项和已有交付理解口语化补充。核对谁在什么场景从哪里进入、执行什么动作、期望看到什么。项目或数据范围不清且影响结果时，只问决定性的差异。用户仅要求分析时不扩展为实施。",
+      "Use requirement-manager to distinguish questions, defects, evaluations, features and retests. Interpret informal additions using the project, original request and prior deliveries. Identify the user, entry point, action and expected observation. Ask only about ambiguities that materially affect the result. Keep analysis-only requests within scope."
+    ],
+    [
+      "定义验收",
+      "Define acceptance",
+      "用稳定编号拆分可独立判断的业务行为。每项写明前提、输入、操作、可观察结果和排除项。区分演示显示、同一浏览器保留、多人共享、刷新回读和服务重启恢复。涉及统计时核对时间范围、单位、筛选维度、空态和对照基准。涉及页面时按 prototype-design 对照同类入口、导航、状态和关键分支。",
+      "Assign stable IDs to independently verifiable behaviors. Describe preconditions, inputs, actions, observable results and exclusions. Distinguish a demo, browser persistence, shared data, reload and service restart. For metrics define time range, units, dimensions, empty states and baseline. For UI work use prototype-design to check navigation, states and branches."
+    ],
+    [
+      "增量变更",
+      "Manage changes",
+      "将当前必须完成的路径、可后续增强项、待决问题分别列出。风险评估不自动增加权限、校验、幂等或存储要求。明确哪些决定需要用户确认。后期变化沿用稳定编号，列出新增、替换、失效项和影响到的原型、接口与回归范围，保留仍有效的决定。给负责人可直接用于派工的短摘要，不替架构师指定实现细节。",
+      "Separate required behavior, optional enhancements and open decisions. Risk analysis alone does not mandate extra checks, idempotency or storage. Identify decisions requiring approval. Preserve IDs on revision and list additions, replacements, retired items and affected prototypes, contracts and regression scope. Keep valid decisions and send the lead a concise dispatch summary."
+    ]
+  ]
+];
+function practiceText(index, language) {
+  const sections = index === 0 ? practices[index] : [...practices[index], ...handoff];
+  return sections.map(([zh, en, cn, english]) => language === "en" ? en + "\n" + english : "【" + zh + "】\n" + cn).join("\n\n");
+}
 
-const execute = promisify(execFile),
-  home = homedir()
-const cli =
-  process.env.ORCA_CLI_COMMAND ||
-  join(process.env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'Programs/orca/resources/bin/orca.exe')
-const here = (f) => fileURLToPath(new URL(f, import.meta.url))
-const options = { encoding: 'utf8', windowsHide: true, timeout: 18000, maxBuffer: 16 * 1024 * 1024 }
-async function local(op, ...argv) {
-  const input = op === 'resource-save' ? JSON.stringify(argv.shift()) : null
-  const args = ['-I', '-B', '-X', 'utf8', here('./bridge.py'), op, ...argv]
-  for (const python of [join(home, '.local', 'bin', 'python3.11.exe'), 'python3.11', 'python']) {
-    try {
-      const call = execute(python, args, options)
-      if (input !== null) {
-        call.child.stdin.on('error', () => {})
-        call.child.stdin.end(input, 'utf8')
+// host/profiles.ts
+var profiles = [
+  {
+    name: "研发总负责人",
+    en: "Engineering lead",
+    peers: [7, 1, 2, 3, 4, 5, 6],
+    zh: [
+      "识别项目与原需求，合并相关小改，按依赖派工并接收原需求会话的直接回执。小改由开发自测，跨端先联调再独立验收。失败交原岗，无原岗时按归属指派。重复失败先核实原因再决定下一步。",
+      "维护范围、负责人、依赖与验收版本。区分报告交付和产品通过，记录剩余阻塞及资源释放情况。远程更新须取得本次明确授权。"
+    ],
+    enUS: [
+      "Identify the project and original request. Batch related small changes and dispatch by dependency. Route replies to the owning chat. Use developer checks for small edits and integration before independent QA. Assign failures to the responsible role and investigate repeated failures before retrying.",
+      "Track scope, owners, dependencies and tested versions. Separate report delivery from acceptance. Record blockers and resource release. Obtain explicit approval for each remote update."
+    ]
+  },
+  {
+    name: "架构师",
+    en: "Architect",
+    peers: [0, 7, 2, 3],
+    zh: [
+      "从一条真实用户路径定位现有实现。核对同类模块、接口、数据模型和隔离边界，说明技术选型与复用依据。优先打通核心路径，保留必要控制。只有真实约束需要时才引入新抽象或额外机制。",
+      "交付关键调用链、接口和数据变更、兼容性与验证点。较大需求补充到文件、类、方法的实施顺序和分工。"
+    ],
+    enUS: [
+      "Trace one real user journey through the existing system. Compare similar modules, contracts, data models and isolation boundaries. Explain technology choices and reuse. Keep essential controls and add abstractions only for demonstrated needs.",
+      "Document the call path, contract and data changes, compatibility and checks. For larger changes, map implementation steps to files, classes, methods and owners."
+    ]
+  },
+  {
+    name: "前端工程师",
+    en: "Frontend engineer",
+    peers: [0, 1, 3, 4],
+    zh: [
+      "沿用现有组件和交互约定。原型优先交用户确认。实现后从用户入口验证操作、真实请求、页面回显与刷新，牵头页面联调。按功能分批提交，避免混入无关修改。",
+      "回报入口、验证版本、关键操作和可见结果。复杂控件说明必填值、取值来源及成功标志。标明服务是否已更新。"
+    ],
+    enUS: [
+      "Reuse existing components and interaction patterns. Present prototypes for user review. Lead UI integration from the user entry point and check real requests, visible results and reloads. Commit in focused batches.",
+      "Report the entry point, tested version, actions and observed results. Explain required values and their sources for complex controls. State whether services were updated."
+    ]
+  },
+  {
+    name: "后端工程师",
+    en: "Backend engineer",
+    peers: [0, 1, 2, 4, 5],
+    zh: [
+      "核对现有接口、同类表、基类和数据权限。实现最小可用闭环，保留必要隔离和防误写控制。牵头纯接口联调，验证真实读写、错误语义和相邻回归，按功能分批提交。",
+      "回报接口契约、状态变化、可观察结果、验证版本和服务更新情况。说明兼容影响及未验证边界。"
+    ],
+    enUS: [
+      "Check existing contracts, comparable tables, base classes and access boundaries. Deliver a working path with essential isolation and write protections. Lead API integration, verify reads, writes, errors and adjacent regressions, and commit by feature.",
+      "Report contracts, state transitions, observable outcomes, tested versions and service updates. State compatibility impacts and untested boundaries."
+    ]
+  },
+  {
+    name: "测试工程师",
+    en: "QA engineer",
+    peers: [0, 2, 3, 5],
+    zh: [
+      "从验收目标和操作说明设计独立黑盒用例，先登记再执行。先走核心路径，再验证受影响的分支、空态和持久化。以可见结果判定，缺少操作信息向原岗核实，不用源码推断通过。",
+      "按用例记录版本、步骤、预期、实测、证据和耗时。区分失败、阻塞和未测。复验关联原失败并保留历史。"
+    ],
+    enUS: [
+      "Register independent black-box cases before testing. Start with the core journey, then cover affected branches, empty states and persistence. Judge observable behavior. Ask the implementation owner for missing steps rather than inferring success from code.",
+      "Record the version, steps, expectations, observations, evidence and duration per case. Distinguish failed, blocked and untested cases. Link retests to the original failures."
+    ]
+  },
+  {
+    name: "实施运维工程师",
+    en: "Operations engineer",
+    peers: [0, 2, 3, 4],
+    zh: [
+      "核实目标环境、运行版本、进程和健康状态，复用开发回执避免重复重启。按需处理本机跨组件构建与服务更新。远程构建、部署或重启前须取得用户对本次操作的明确授权。",
+      "按组件回报是否变更、运行版本、健康检查结果、时间和可用入口。失败时说明影响与恢复建议，不暴露凭据。"
+    ],
+    enUS: [
+      "Verify the environment, running versions, processes and health. Reuse developer reports to avoid redundant restarts. Coordinate local builds and updates. Require explicit user authorization for each remote build, deployment or restart.",
+      "Report changes by component, running versions, health checks, timestamps and entry points. Describe failure impact and recovery without exposing credentials."
+    ]
+  },
+  {
+    name: "文档工程师",
+    en: "Technical writer",
+    peers: [0, 7, 2, 3, 4],
+    zh: [
+      "根据已确认范围、实际实现和验证证据更新文档。区分设计目标、当前可用功能和未验证内容。优先维护已有材料，按读者需要说明步骤与限制。",
+      "交付文档位置、适用版本、关键变更和待核实项。核对链接、操作顺序与示例，截图及样例去除敏感信息。"
+    ],
+    enUS: [
+      "Update documentation from approved scope, actual implementation and test evidence. Distinguish design goals from available and unverified features. Maintain existing materials and explain steps and limitations for the intended audience.",
+      "Supply document locations, applicable versions, changes and open questions. Check links, step order and examples. Remove sensitive details from examples and screenshots."
+    ]
+  },
+  {
+    name: "需求分析师",
+    en: "Requirements analyst",
+    peers: [0, 1, 2, 4],
+    zh: [
+      "把口语化目标转为用户行为，核对项目、历史需求和已有约束。区分演示、保存后回读和重启后恢复。只澄清会改变方案的歧义，变更时补充差异及影响。",
+      "交付用户路径、范围与排除项、可观察的验收条件和待决问题。单列未来风险，不自动纳入首版。"
+    ],
+    enUS: [
+      "Turn informal goals into user actions. Check the project, prior requests and constraints. Distinguish a demo from reload or restart persistence. Clarify only decisions that change scope. Describe the impact of changes incrementally.",
+      "Provide journeys, scope, exclusions, observable acceptance criteria and unresolved decisions. List future risks separately from first-release requirements."
+    ]
+  }
+];
+function roleProfiles(language) {
+  return profiles.map((p, i) => {
+    const [summary, delivery] = language === "en" ? p.enUS : p.zh;
+    const purpose = summary.split(/(?<=[。.]\s?)/u)[0].trim();
+    const duty = summary + "\n\n" + practiceText(i, language) + "\n\n" + (language === "en" ? "Delivery criteria" : "【交付标准】") + "\n" + delivery;
+    return {
+      id: "r" + i,
+      name: p.name,
+      en: p.en,
+      purpose,
+      summary,
+      duty,
+      delivery,
+      peers: p.peers.map((n) => "r" + n)
+    };
+  });
+}
+
+// host/provision.ts
+var core = roleProfiles("zh").map((p) => [p.name, p.en, p.purpose]);
+function inventory(bots) {
+  return core.map(([name, en, purpose], i) => {
+    const matches = bots.filter((b) => b.name === name);
+    const bot = matches.length === 1 ? matches[0] : null;
+    return {
+      id: "r" + i,
+      name,
+      en,
+      purpose,
+      bot: bot?.id || "",
+      state: !matches.length ? "missing" : !bot ? "ambiguous" : bot.paused ? "paused" : "ready"
+    };
+  });
+}
+async function propose(run, storage, { confirmed, host, missing, retry, language }) {
+  if (confirmed !== true || !Array.isArray(missing)) throw Error("confirmation required");
+  const { bots } = await run("bot", "list");
+  const source = bots.find((b) => b.id === host && !b.paused);
+  const rows = inventory(bots).filter((r) => r.state === "missing");
+  if (!source || !rows.length || rows.map((r) => r.id).join() !== missing.join()) return { changed: true };
+  const key = rows.map((r) => r.id);
+  const last = await storage.get("setup-pending");
+  if (last?.key?.some((id) => key.includes(id)) && retry !== true) return { pending: true };
+  const profiles2 = roleProfiles(language);
+  const body = [
+    "这是用户通过 Podweft 发起的建队请求。仅在本机当前 Bot 聊天中，先用 orca bot list 复核同名 Bot，跳过已存在或已提议的岗位。为每个仍缺失的岗位分别执行下面的原生提议命令。不要创建项目顾问，不修改已有 Bot，不派发业务任务，不操作项目文件。回复各项提议是否成功，等待用户在卡片确认。",
+    ...rows.map(
+      (r) => 'orca bot create --offer --agent codex --name "' + r.name + '" --purpose "' + profiles2.find((p) => p.id === r.id).purpose + '" --does "' + profiles2.find((p) => p.id === r.id).summary + '" --reports "' + profiles2.find((p) => p.id === r.id).delivery + '" --json'
+    )
+  ].join("\n");
+  await storage.set("setup-pending", { key });
+  try {
+    await run(
+      "orchestration",
+      "send",
+      "--to",
+      "bot:" + source.id,
+      "--chat",
+      "new",
+      "--type",
+      "handoff",
+      "--subject",
+      "Podweft · 研发团队初始化",
+      "--body",
+      body
+    );
+    return { sent: rows.length };
+  } catch {
+    return { uncertain: true, body };
+  }
+}
+async function installSkills({
+  team,
+  bots,
+  api,
+  mount,
+  confirmed
+}) {
+  if (!confirmed || !team?.starter) throw Error("confirmation required");
+  const result = { installed: 0, linked: 0, existing: 0, failed: [] };
+  const ready = inventory(bots).filter((r) => r.state === "ready");
+  const seen = /* @__PURE__ */ new Set();
+  for (const role of team.roles) {
+    const row = ready.find((r) => r.id === role.id && r.bot === role.bot);
+    if (!row || !role.on || row.name !== role.name) continue;
+    const bot = bots.find((b) => b.id === row.bot);
+    for (const id of new Set(role.skills)) {
+      try {
+        if (bot.skills?.includes(id)) {
+          result.existing++;
+          continue;
+        }
+        if (!seen.has(id)) {
+          const value = await api.read(id);
+          if (value.local === null) {
+            const applied = await api.apply({ id, rev: value.rev, confirmed: true, missingOnly: true });
+            if ("conflict" in applied) throw Error("changed");
+            result.installed++;
+          }
+          seen.add(id);
+        }
+        await mount({ id, botId: bot.id, attach: true, confirmed: true });
+        result.linked++;
+      } catch {
+        result.failed.push(row.name + " / " + id);
       }
-      return JSON.parse((await call).stdout)
-    } catch (e) {
-      if (e.code !== 'ENOENT') break
     }
   }
-  throw Error('无法读取台账，请检查 Python 3.11 和本地配置。')
+  return result;
 }
-async function orcaCli(...argv) {
-  const result = JSON.parse((await execute(cli, [...argv, '--json'], options)).stdout)
-  if (!result.ok) throw Error('Orca CLI unavailable')
-  return result.result
+
+// host/role-sync.ts
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, realpath, readdir, lstat, writeFile, rename, unlink } from "node:fs/promises";
+import { join } from "node:path";
+var normalize = (text2) => text2.replace(/\r\n/g, "\n").trim();
+var digest = (bytes2) => createHash("sha256").update(bytes2).digest("hex");
+function section(raw) {
+  const title2 = raw.match(/^\uFEFF?# [^\r\n]+\r?\n/);
+  if (!title2) throw Error("unrecognized soul");
+  const rest = raw.slice(title2[0].length);
+  const boundary = rest.search(/^ {0,3}#{1,6}(?:\s|$)/m);
+  const body = boundary < 0 ? rest : rest.slice(0, boundary);
+  const suffix = boundary < 0 ? "" : rest.slice(boundary);
+  const nl = title2[0].endsWith("\r\n") ? "\r\n" : "\n";
+  const duty = normalize(body);
+  return {
+    duty,
+    replace(text2) {
+      const next = normalize(text2);
+      if (!next || /^ {0,3}#{1,6}(?:\s|$)/m.test(next) || next.includes("\0")) throw Error("invalid duty");
+      const start2 = body.match(/^\s*/)[0];
+      const end = body.match(/\s*$/)[0];
+      return title2[0] + (duty ? start2 : nl) + next.replaceAll("\n", nl) + (duty ? end : nl + nl) + suffix;
+    }
+  };
 }
-const checkItem = (item) => {
-  if (!Number.isSafeInteger(item) || item <= 0) throw Error('invalid item')
-  return String(item)
-}
-export async function boardKey(run) {
-  const { plugins } = await run('plugin', 'list')
-  const matches = plugins.filter(
-    (p) =>
-      p.pluginKey?.endsWith('.podweft') &&
-      p.commands?.some((c) => c.id === 'podweft.open') &&
-      p.panels?.some((v) => v.id === 'podweft'),
-  )
-  const running = matches.filter((p) => p.status === 'running')
-  const candidates = running.length ? running : matches
-  if (candidates.length !== 1) throw Error('请在 Orca 插件设置中仅启用一份 Podweft')
-  return candidates[0].pluginKey
-}
-export async function showBoard(run, panels, key) {
-  const result = await run('plugin', 'open', key, '--panel', 'podweft')
-  if (result?.opened === false) throw Error('无法打开 Podweft 右侧面板')
-  // A new panel already boots the board. A kept panel needs explicit navigation.
-  await panels.post('pw.showBoard', {})
-  return { opened: true }
-}
-let timer, watcher
-export default function activate(orca) {
-  let queue = Promise.resolve()
-  let pendingBots,
-    botCache = null,
-    checkedAt = 0
-  function serial(work) {
-    const result = queue.then(work)
-    queue = result.catch(() => {})
-    return result
+async function locate(home, bot) {
+  const base = join(home, ".orca", "bots");
+  const matches = [];
+  for (const item of await readdir(base, { withFileTypes: true })) {
+    if (!item.isDirectory()) continue;
+    const dir = join(base, item.name);
+    let info;
+    try {
+      info = JSON.parse(await readFile(join(dir, "bot.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (info.id === bot.id && info.name === bot.name) matches.push(dir);
   }
-  const api = library(home, orca.storage)
-  const handle = (key, fn) => orca.panels.handle('pw.' + key, fn)
-  const notify = (event, data) => Promise.resolve(orca.panels.post(event, data)).catch(() => {})
-  const reads = new Map()
-  function cached(key, force, request) {
-    const old = reads.get(key)
-    if (old && (!old.ready || (!force && Date.now() - old.time < 15000))) return old.pending
-    const cell = { time: Date.now(), ready: false }
+  if (matches.length !== 1) throw Error("unknown bot");
+  const file = join(matches[0], "SOUL.md");
+  const stat = await lstat(file);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256 * 1024 || await realpath(file) !== file)
+    throw Error("unexpected soul file");
+  return file;
+}
+async function syncDuty(home, bot, request) {
+  const file = await locate(home, bot);
+  const bytes2 = await readFile(file);
+  const raw = bytes2.toString("utf8");
+  if (!Buffer.from(raw).equals(bytes2)) throw Error("invalid encoding");
+  const part2 = section(raw);
+  const rev = digest(bytes2);
+  if (request.action === "preview") return { name: bot.name, duty: part2.duty, rev, paused: !!bot.paused };
+  if (request.action !== "apply" || request.confirmed !== true || bot.paused) throw Error("not approved");
+  if (request.rev !== rev) return { conflict: true };
+  const next = part2.replace(request.duty);
+  if (next === raw) return { saved: true };
+  const tmp = file + "." + randomUUID() + ".tmp";
+  try {
+    await writeFile(tmp, next, { flag: "wx", mode: 384 });
+    if (await locate(home, bot) !== file || digest(await readFile(file)) !== rev) return { conflict: true };
+    await rename(tmp, file);
+    return { saved: await readFile(file, "utf8") === next };
+  } finally {
+    await unlink(tmp).catch(() => {
+    });
+  }
+}
+
+// worker.ts
+import { execFile } from "node:child_process";
+import { watch, existsSync as existsSync5 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join9 } from "node:path";
+
+// engine/store.ts
+import { DatabaseSync } from "node:sqlite";
+import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync
+} from "node:fs";
+import { dirname, join as join2 } from "node:path";
+function locations(home, roaming = join2(home, "AppData", "Roaming")) {
+  const base = join2(home, ".orca-rd");
+  return { home, base, db: join2(base, "state.sqlite"), cache: join2(roaming, "Orca") };
+}
+var entries = (v) => Object.entries(v || {});
+var values = (v) => Object.values(v || {});
+var any = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
+var digest2 = (s) => createHash2("sha256").update(s).digest("hex");
+var uid = () => randomUUID2().replaceAll("-", "");
+var iso = (stamp = Date.now()) => new Date(stamp).toISOString().replace(/\.000Z$/, "Z").replace(/(\.\d{3})Z$/, (_, d) => d + "000Z").replace("Z", "+00:00");
+function jsonFile(path) {
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+    if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  } catch {
+  }
+  return {};
+}
+function writeFileAtomic(path, data) {
+  const tmp = join2(dirname(path), ".pw-" + uid() + ".tmp");
+  const fd = openSync(tmp, "wx", 384);
+  try {
+    try {
+      writeFileSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+  } finally {
+    if (existsSync(tmp)) unlinkSync(tmp);
+  }
+}
+function canonicalJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(", ") + "]";
+  if (value !== null && typeof value === "object")
+    return "{" + Object.keys(value).sort().map((k) => canonicalJson(k) + ": " + canonicalJson(value[k])).join(", ") + "}";
+  return JSON.stringify(value).replace(
+    /[^\x20-\x7e]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+  );
+}
+var Store = class {
+  constructor(db) {
+    this.db = db;
+  }
+  db;
+  all(sql, ...args) {
+    return this.db.prepare(sql).all(...args);
+  }
+  one(sql, ...args) {
+    return this.db.prepare(sql).get(...args);
+  }
+  run(sql, ...args) {
+    return this.db.prepare(sql).run(...args);
+  }
+  has(table) {
+    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table);
+  }
+  columns(table) {
+    return new Set(this.all("PRAGMA table_info(" + table + ")").map((r) => r.name));
+  }
+  tickets() {
+    return this.all("SELECT data FROM tickets").map((r) => JSON.parse(r.data));
+  }
+  put(key, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key, JSON.stringify(value));
+  }
+};
+function withDb(path, work, mode = "read") {
+  if (mode !== "create" && !existsSync(path)) throw Error("台账不存在");
+  const ro = mode === "read";
+  const con = new DatabaseSync(path, { readOnly: ro });
+  try {
+    con.exec(
+      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
+    );
+    const result = work(new Store(con));
+    if (result instanceof Promise) throw Error("Database transactions must be synchronous");
+    con.exec("COMMIT");
+    return result;
+  } finally {
+    con.close();
+  }
+}
+function initialize(p) {
+  mkdirSync(p.base, { recursive: true });
+  try {
+    closeSync(openSync(p.db, "wx", 384));
+  } catch (e) {
+    if (e.code === "EEXIST") return { created: false };
+    throw e;
+  }
+  withDb(
+    p.db,
+    ({ db }) => db.exec(
+      "CREATE TABLE tickets (id INTEGER PRIMARY KEY,data TEXT NOT NULL);CREATE TABLE events (token TEXT PRIMARY KEY,item INTEGER,ts TEXT,data TEXT);CREATE TABLE native (id INTEGER PRIMARY KEY,data TEXT,version INTEGER);CREATE TABLE config (name TEXT PRIMARY KEY,data TEXT);"
+    ),
+    "create"
+  );
+  return { created: true };
+}
+
+// engine/ledger.ts
+import { existsSync as existsSync2 } from "node:fs";
+import { join as join4 } from "node:path";
+
+// engine/labels.ts
+var STAGES = {
+  queued: "待安排",
+  plan: "方案",
+  build: "实施",
+  test: "验收",
+  fix: "修复",
+  escalate: "待裁定",
+  diagnose: "定位",
+  integrate: "集成",
+  done: "已完成",
+  decision: "待决定",
+  blocked: "阻塞",
+  canceled: "已取消",
+  paused: "暂停"
+};
+var NATIVE = {
+  done: "done",
+  canceled: "canceled",
+  "in-progress": "native",
+  "needs-you": "decision",
+  planned: "queued",
+  waiting: "blocked",
+  paused: "paused"
+};
+var OPS = {
+  new: "受理需求",
+  "restore-case-definitions": "恢复用例定义",
+  plan: "确定方案",
+  bind: "关联运行",
+  workspace: "绑定工作区",
+  append: "追加小项",
+  change: "登记变更",
+  revise: "修订范围",
+  candidate: "提交候选",
+  review: "提交审批",
+  answer: "记录答复",
+  build: "进入实施",
+  verdict: "验收裁定",
+  attach: "派工",
+  release: "结束执行",
+  escalation: "执行异常",
+  checked: "核实现场",
+  commit: "本地提交",
+  integrate: "分支集成",
+  transfer: "移交协调",
+  cleanup: "回收工作区",
+  decision: "待决定",
+  paused: "暂停",
+  blocked: "阻塞",
+  resume: "恢复",
+  independent: "转独立验收",
+  ruling: "负责人裁定",
+  route: "确认修复人",
+  cancel: "取消",
+  reopen: "续办",
+  checkpoint: "进展",
+  unqueue: "退出排队",
+  priority: "调整优先级",
+  depend: "依赖变化",
+  observe: "运行观测",
+  guides: "更新约定"
+};
+var LEAD = "研发总负责人";
+var ROLES = /* @__PURE__ */ new Set([
+  LEAD,
+  "需求分析师",
+  "架构师",
+  "前端工程师",
+  "后端工程师",
+  "测试工程师",
+  "文档工程师",
+  "实施运维工程师"
+]);
+var valid = (x) => typeof x === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(x);
+function ownership(t) {
+  const links = /* @__PURE__ */ new Map();
+  for (const c of [t.coordinatorChat, ...t.coordinatorHistory || []]) if (valid(c)) links.set(c, LEAD);
+  for (const [role, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role);
+  return links;
+}
+function text(s, n = 120) {
+  const v = String(s || "").trim().replace(/\s+/g, " ");
+  if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
+    v
+  ))
+    return "含敏感信息，已省略";
+  return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
+}
+function display(s, n) {
+  return text(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+    /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
+    ""
+  );
+}
+var title = (s) => display(s, Infinity).trim().replace(/\s+/g, " ") || "未命名事项";
+function label(s, n = 160) {
+  const v = display(s, 2400).replace(/[（(]\s*(?:关联|续|来自|源)?\s*#\d+\s*[）)]/g, "").replace(/#\d+|(?<![a-z0-9])AC[-_]?\d+[a-z]?(?:[/、]\d+[a-z]?)*(?![a-z0-9])/gi, "").replace(/\s+/g, " ").replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, "");
+  return v.slice(0, n).trimEnd() + (v.length > n ? "…" : "");
+}
+function secs(a, b) {
+  const diff = (Date.parse(b || "") - Date.parse(a || "")) / 1e3;
+  return Number.isFinite(diff) ? Math.max(0, Math.trunc(diff)) : null;
+}
+
+// engine/trace.ts
+function proofFor(t) {
+  const p = t.assessment;
+  return !["plan", "canceled"].includes(t.stage) && t.candidate && p?.candidate === t.candidate && p.version === t.version && (!t.testRef || p.testRef === t.testRef) && !t.externalClosure ? p : void 0;
+}
+function trace(t, records, now, brief = false) {
+  const describe = brief ? () => "" : label;
+  const timeline = [], flow = [], runs = [];
+  const slots = /* @__PURE__ */ new Map(), byRef = /* @__PURE__ */ new Map(), chats = ownership(t);
+  let verdict = null, unfinished = 0, changes = 0, fails = 0, tester = "测试工程师", latest = null, stage = "plan";
+  let repair = null;
+  function add2(kind, ts, body) {
+    return flow.push({ kind, ts, ...body }) - 1;
+  }
+  function attach(ts, a, ref, id, partial = false) {
+    const role = a.role, chat = valid(id) ? id : null;
+    if (chat) chats.set(chat, role);
+    const task = stage === "test" && role === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
+    const idx = add2("send", ts, {
+      role: brief ? role : text(role, 26),
+      chat,
+      task,
+      note: describe(a.note, 210),
+      partial
+    });
+    if (repair && ["修复", "复验"].includes(task)) flow[idx].cause = repair.index;
+    Object.assign(a, { ref, chat, sent: ts, idx });
+    byRef.set(ref, a);
+  }
+  for (const [ts, x] of records) {
+    const { op, job, ref } = x;
+    let name = OPS[op], role = "", note = "", info = "";
+    const a = slots.get(job);
+    if (op === "unqueue" && !a?.ref) slots.delete(job);
+    if (op === "reserve") {
+      role = x.role || "";
+      if (a) {
+        if (!a.ref && x.note) a.note = x.note;
+        continue;
+      }
+      slots.set(job, { role, at: ts, note: x.note });
+      name = "申请派工";
+    }
+    if (op === "attach") {
+      if (!a || a.ref || !ref || byRef.has(ref)) continue;
+      role = a.role;
+      attach(ts, a, ref, x.chat);
+      info = flow.at(-1).task;
+    }
+    if (op === "release") {
+      if (!a || (a.ref || null) !== (ref || null) || x.confirmed === false || x.chat && a.chat !== x.chat)
+        continue;
+      slots.delete(job);
+      role = a.role;
+      info = "未派出";
+      if (ref) {
+        const complete = x.completed === true && x.confirmed === true, explicit = x.completed === false;
+        const kind = complete ? "reply" : explicit ? "stopped" : "unknown";
+        name = { reply: "收到回执", stopped: "未交付", unknown: "结束执行" }[kind];
+        info = complete || explicit ? "" : "未记录交付结论";
+        add2(kind, ts, { send: a.idx, note: describe(x.note || x.evidence, 240) });
+        runs.push({
+          role,
+          chat: a.chat,
+          start: a.sent,
+          end: ts,
+          seconds: secs(a.sent, ts),
+          delay: secs(a.at, a.sent),
+          complete
+        });
+        if (!complete) unfinished++;
+        if (!explicit && stage === "test" && role === tester) latest = a.idx;
+      }
+    }
+    if (op === "escalation" || op === "checkpoint") {
+      if (!a || ref && a.ref !== ref) continue;
+      role = a.role;
+      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: describe(x.stopReason, 80) });
+      if (op === "checkpoint") {
+        if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role) timeline.pop();
+        note = describe(x.done, 100);
+      }
+    }
+    if (["reopen", "revise", "candidate", "integrate", "reconcile-branch"].includes(op)) {
+      verdict = null;
+      latest = null;
+      if (op !== "candidate") repair = null;
+    }
+    if (op === "candidate") {
+      stage = "test";
+      tester = x.tester || "测试工程师";
+    } else if (["build", "plan", "reopen", "revise"].includes(op)) stage = op === "build" ? "build" : "plan";
+    if (op === "route" && repair && x.owner) {
+      repair.owner = x.owner;
+      stage = "fix";
+    }
+    if (op === "verdict") {
+      verdict = x.result ?? null;
+      info = { PASS: "通过", FAIL: "不通过", BLOCKED: "受阻" }[x.result] || "待核实";
+      const index = add2("verdict", ts, {
+        send: latest,
+        result: verdict,
+        note: describe(x.evidence || x.note, 200)
+      });
+      if (verdict === "FAIL") {
+        fails++;
+        repair = { index, owner: x.owner };
+        stage = repair.owner ? "fix" : "diagnose";
+      } else if (verdict === "PASS") repair = null;
+      latest = null;
+    }
+    if (["change", "append", "revise"].includes(op)) changes++;
+    if ([
+      "candidate",
+      "build",
+      "review",
+      "checked",
+      "escalation",
+      "ruling",
+      "blocked",
+      "decision",
+      "answer",
+      "release",
+      "verdict"
+    ].includes(op))
+      note = describe(x.stopReason || x.evidence || x.note, 115);
+    if (name) timeline.push({ ts, op, role: text(role, 26), name, info, note });
+  }
+  for (const j of values(t.jobs)) {
+    if (!j.ref) continue;
+    const ts = j.since || t.updated || now;
+    if (!byRef.has(j.ref)) attach(ts, { role: j.role, at: ts }, j.ref, j.chat, true);
+    const send = byRef.get(j.ref).idx;
+    if (j.attention && !flow.some((e) => e.kind === "alert" && e.send === send))
+      add2("alert", j.attention.at || t.updated || now, { send, note: describe(j.attention.stopReason, 80) });
+  }
+  const proof = proofFor(t);
+  if (t.stage === "plan" || any(t.assessment) && !proof) verdict = null;
+  if (any(t.reportedFailures)) verdict = "FAIL";
+  if (["done", "canceled"].includes(t.stage)) {
+    for (const a of slots.values())
+      if (a.ref) add2("unknown", t.updated || now, { send: a.idx, note: "事项已结束，缺少对应回执。" });
+  }
+  const outcome = t.externalClosure || t.stage === "canceled" ? null : proof?.result ?? verdict;
+  return { roles: chats, timeline, runs, outcome, unfinished, changes, fails, flow };
+}
+function project(t, h, metrics, now, native = {}, brief = false) {
+  const { roles: links, runs, flow, timeline } = h, jobs = values(t.jobs), owners = ownership(t), people = [];
+  const roles = /* @__PURE__ */ new Set([LEAD, ...links.values(), ...jobs.map((j) => j.role), ...runs.map((r) => r.role)]);
+  let covered = 0, tokens = 0, cached = 0, partial = false;
+  if (!brief)
+    for (const role of roles) {
+      const chats = [...links].filter(([, r]) => r === role).map(([c]) => c);
+      if (role === LEAD && !chats.length && !t.coordinatorChat) continue;
+      for (const chat of chats.length ? chats : [null]) {
+        const m = chat && metrics.get(chat) || {}, u = m.usage;
+        if (u) {
+          covered++;
+          tokens += u.total;
+          cached = cached != null && u.cached != null ? cached + u.cached : null;
+          partial ||= u.partial;
+        }
+        const running = jobs.filter((j) => j.role === role && (j.chat ?? null) === chat && j.ref);
+        const completed = runs.filter((r) => r.role === role && r.chat === chat);
+        people.push({
+          role: text(role, 26),
+          chat,
+          openable: !!chat && ROLES.has(role) && owners.get(chat) === role && !t.coordinatorHistory?.includes(chat),
+          state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
+          retired: !ROLES.has(role) && role !== "Worker",
+          usage: u ?? null,
+          activity: m.activity ?? null,
+          gap: u ? "" : m.gap || (chat ? "无法读取 Orca 会话记录" : "未关联会话"),
+          attempts: completed.length + running.length,
+          seconds: completed.reduce((s, r) => s + (r.seconds || 0), 0),
+          current: !!running.length,
+          at: running.find((j) => j.since)?.since ?? null
+        });
+      }
+    }
+  const closed = ["done", "canceled"].includes(t.stage), waits = [...values(t.slotWait), ...values(t.accountWait)];
+  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
+  if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
+  if (any(t.handoffs)) issues.push("中断已核实，待接管");
+  const cases = (brief ? [] : t.criteria || []).map((k) => ({
+    title: label(k, 80),
+    needs: t.checks?.[k] || [],
+    observed: Object.fromEntries(entries(proof?.observations?.[k]).map(([key, v]) => [key, label(v, 100)])),
+    status: proof?.failed?.includes(k) ? "FAIL" : proof?.passed?.includes(k) ? "PASS" : ""
+  }));
+  const resources2 = {};
+  for (const j of jobs)
+    for (const r of j.resources || []) {
+      const key = r.split(":")[0];
+      if (["file", "service", "service-read", "account", "data", "build"].includes(key))
+        resources2[key] = (resources2[key] || 0) + 1;
+    }
+  const joint = /* @__PURE__ */ new Map();
+  function area(k, v) {
+    joint.set(k, /* @__PURE__ */ new Set([...joint.get(k) || [], ...v]));
+  }
+  if (t.smallBatch) {
+    for (const [ac, areas] of entries(t.touches)) for (const k of areas) area(k, [ac]);
+    for (const [path, items] of entries(t.sourceImpact))
+      if (items.length > 1) area("共同文件 · " + path.split("/").at(-1), items);
+  }
+  const reasons = [...[...joint].filter(([, v]) => v.size > 1).map(([k]) => k), ...t.jointReasons || []];
+  const active = jobs.filter((j) => j.ref).length;
+  return {
+    item: t.item,
+    title: title(t.title),
+    project: label(t.project),
+    stage: t.stage,
+    created: t.created ?? null,
+    flow,
+    coordinator: t.coordinatorChat ?? null,
+    phase: t.externalClosure ? "已结束·未验收" : STAGES[t.stage] || "原生事项",
+    priority: t.priority || "",
+    version: t.version ?? null,
+    updated: [t.updated || "", timeline.at(-1)?.ts || ""].sort()[1],
+    elapsed: secs(t.created, closed ? t.updated : now),
+    closed,
+    mode: t.verification?.label || (t.mode === "report" ? "仅报告" : ""),
+    route: t.strategy?.label ?? null,
+    size: t.review?.size ?? null,
+    resources: resources2,
+    candidate: any(t.candidate),
+    wait: waits.length + Number(any(t.workspaceWait)),
+    attention: !!issues.length,
+    issues,
+    approval: label(t.approval?.summary),
+    next: label(t.next, 140),
+    verdict: h.outcome,
+    execution: issues.length ? "待核实" : active ? "在途" : jobs.length ? "待派工" : closed ? "已结束" : "无在途岗位",
+    tickets: t.nextBatch?.length || 0,
+    rounds: t.rounds || 0,
+    batch: t.batches?.length || 0,
+    attempts: flow.filter((e) => e.kind === "send").length,
+    fails: h.fails,
+    waitingRoles: waits.map((w) => text(w.role)),
+    unfinished: h.unfinished,
+    events: timeline.length,
+    changes: h.changes,
+    roles: people,
+    history: timeline.slice(-75).reverse(),
+    cases: cases.slice(0, 50),
+    caseCount: cases.length,
+    joint: Object.fromEntries([
+      ...reasons.map((k) => [label(k), ""]),
+      ...entries(proof?.jointEvidence).map(([k, v]) => [label(k), label(v)])
+    ]),
+    evidence: proof || !any(t.assessment) && h.outcome ? label(t.evidence, 170) : "",
+    tokens: covered ? tokens : null,
+    cached: covered ? cached : null,
+    covered,
+    partial,
+    known: links.size,
+    unlinked: runs.filter((r) => !r.chat).length,
+    dispatchSeconds: runs.reduce((s, r) => s + (r.delay || 0), 0),
+    active,
+    native: native.status ?? null,
+    synced: t.rev === t.synced
+  };
+}
+
+// engine/usage.ts
+import {
+  readFileSync as readFileSync2,
+  readdirSync,
+  mkdirSync as mkdirSync2,
+  realpathSync,
+  statSync,
+  openSync as openSync2,
+  readSync,
+  closeSync as closeSync2
+} from "node:fs";
+import { join as join3, relative, isAbsolute, basename, dirname as dirname2 } from "node:path";
+import { homedir } from "node:os";
+import { gunzipSync } from "node:zlib";
+function saveCache(path, data) {
+  try {
+    mkdirSync2(dirname2(path), { recursive: true });
+    writeFileAtomic(path, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+var number = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+function* reverseLines(path) {
+  const fd = openSync2(path, "r");
+  try {
+    let end = statSync(path).size, tail = Buffer.alloc(0);
+    while (end > 0) {
+      const size = Math.min(end, 65536);
+      end -= size;
+      const chunk = Buffer.alloc(size);
+      if (readSync(fd, chunk, 0, size, end) !== size) return;
+      let finish = chunk.length;
+      for (let i = chunk.length - 1; i >= 0; i--)
+        if (chunk[i] === 10) {
+          if (tail.length || chunk.subarray(i + 1, finish).includes('"token_count"'))
+            yield Buffer.concat([chunk.subarray(i + 1, finish), tail]);
+          finish = i;
+          tail = Buffer.alloc(0);
+        }
+      tail = Buffer.concat([chunk.subarray(0, finish), tail]);
+    }
+    yield tail;
+  } finally {
+    closeSync2(fd);
+  }
+}
+function breakdown(root2, file, key, folder) {
+  if (!file) return {};
+  try {
+    const path = realpathSync(file.replace(/^\\\\\?\\/, ""));
+    if (!basename(path).endsWith("-" + key + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
+      const name = relative(join3(realpathSync(root2), d), path);
+      return !!name && !isAbsolute(name) && !name.startsWith("..");
+    }))
+      return {};
+    const st = statSync(path, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
+    const cache = join3(folder, "logs", digest2(path + "\0" + key) + ".json");
+    const old = jsonFile(cache);
+    if (old.stamp === stamp && old.counts) return old.counts;
+    for (const line of reverseLines(path)) {
+      if (!line.includes('"token_count"')) continue;
+      try {
+        const { type, payload } = JSON.parse(line.toString());
+        if (type !== "event_msg" || payload?.type !== "token_count") continue;
+        const v = payload.info.total_token_usage;
+        const counts = {
+          total: number(v.total_tokens),
+          inputs: number(v.input_tokens),
+          cached: number(v.cached_input_tokens),
+          outputs: number(v.output_tokens),
+          reasoning: number(v.reasoning_output_tokens)
+        };
+        if (!counts.total) continue;
+        saveCache(cache, { stamp, counts });
+        return counts;
+      } catch {
+      }
+    }
+  } catch {
+  }
+  return {};
+}
+function provider(home, keys, folder) {
+  const result = /* @__PURE__ */ new Map();
+  if (!keys.length) return result;
+  const roots = /* @__PURE__ */ new Set();
+  try {
+    for (const r of readdirSync(home)) if (r.startsWith(".codex")) roots.add(join3(home, r));
+  } catch {
+  }
+  const extras = jsonFile(join3(home, ".orca-rd", "podweft-usage.json")).roots;
+  if (Array.isArray(extras)) {
+    for (const p of extras) if (typeof p === "string" && isAbsolute(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
+  }
+  if (home === homedir() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
+  for (const root2 of roots) {
+    let names2;
+    try {
+      names2 = readdirSync(root2).filter((n) => /^state_.*\.sqlite$/.test(n));
+    } catch {
+      continue;
+    }
+    for (const name of names2)
+      try {
+        const rows = withDb(join3(root2, name), (db) => {
+          const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
+          const rows2 = [];
+          for (let i = 0; i < keys.length; i += 500) {
+            const part2 = keys.slice(i, i + 500);
+            rows2.push(
+              ...db.all(
+                "SELECT id,tokens_used," + column + " AS path FROM threads WHERE id IN (" + part2.map(() => "?").join(",") + ")",
+                ...part2
+              )
+            );
+          }
+          return rows2;
+        });
+        for (const r of rows) {
+          const total = number(r.tokens_used) || 0;
+          let row = breakdown(root2, r.path, r.id, folder);
+          if (total > (row.total || 0)) row = { total };
+          if (!row.total) continue;
+          row.source = total === row.total ? "Codex 索引" : "Codex 用量日志";
+          const old = result.get(r.id);
+          if (!old || row.total > old.total || row.total === old.total && Object.keys(row).length > Object.keys(old).length)
+            result.set(r.id, row);
+        }
+      } catch {
+      }
+  }
+  return result;
+}
+function executionWindows(db, chat) {
+  const rows = db.all(
+    "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
+    chat
+  );
+  const windows = [];
+  for (const [i, { start: start2, finish, state }] of rows.entries()) {
+    if (!Number.isSafeInteger(start2) || start2 <= 0) continue;
+    if (Number.isSafeInteger(finish) && finish >= start2) windows.push([start2, finish]);
+    else if (state === "running" && i === rows.length - 1) windows.push([start2, null]);
+  }
+  return { windows, incomplete: windows.length !== rows.length };
+}
+function activity(db, chat) {
+  const seen = /* @__PURE__ */ new Set();
+  let failed = 0, reads = 0, repeat = 0;
+  const stats = db.one(
+    "SELECT count(*) n,sum(kind='tool-call') tools,sum(kind='turn') turns,MAX(CASE WHEN kind='turn' AND json_valid(payload_json) THEN json_extract(payload_json,'$.body.contextUsage.used.usedTokens') END) peak FROM journal_items WHERE session_id=? AND kind in ('tool-call','turn')",
+    chat
+  );
+  if (!stats?.n) return;
+  const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)";
+  for (const { name, state, code, raw } of db.db.prepare(sql).iterate(chat)) {
+    if (state === "failed" || Number.isInteger(code) && code !== 0) failed++;
+    if (typeof raw !== "string") continue;
+    let command = raw;
+    try {
+      command = JSON.parse(raw)?.command || "";
+    } catch {
+    }
+    if (name !== "read" && !(name === "shell" && typeof command === "string" && /(?:^|[\s;|"'])(Get-Content|cat|type|more|head|tail|sed\s+-n)\s/i.test(command)))
+      continue;
+    reads++;
+    const key = digest2(raw);
+    if (seen.has(key)) repeat++;
+    seen.add(key);
+  }
+  return { tools: stats.tools, turns: stats.turns, peak: number(stats.peak), failed, reads, repeat };
+}
+function add(m, k, v) {
+  if (!m.has(k)) m.set(k, /* @__PURE__ */ new Set());
+  m.get(k).add(v);
+}
+var stampPart = (v) => v == null ? "None" : "'" + v + "'";
+function frozenKey(item, range, chat) {
+  return digest2("(" + item + ", (" + range.map(stampPart).join(", ") + "), '" + chat + "')");
+}
+function usage(p, links, closed, focus) {
+  const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
+  const folder = join3(p.base, "podweft-usage");
+  const filtered = [...links].filter(([, items]) => focus === void 0 || items.has(focus));
+  if (!filtered.length) return { stats, at: null };
+  try {
+    withDb(join3(p.cache, "agent-session-domain.db"), (db) => {
+      const cols = db.columns("journal_items"), hasRecords = db.has("agent_session_records");
+      for (const { chat, k } of db.all(
+        "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
+      )) {
+        if (!k) continue;
+        add(owners, k, chat);
+        if (links.has(chat)) add(ids, chat, k);
+      }
+      for (const [chat, items] of filtered) {
+        const s = { gap: "该会话没有可读取的 Orca 运行记录" };
+        if (items.size !== 1) s.gap = "同一会话关联多个需求，暂不归属";
+        else {
+          if (cols.has("kind") && cols.has("payload_json")) {
+            s.activity = activity(db, chat);
+            if (focus !== void 0) s.execution = executionWindows(db, chat);
+            if (s.activity) s.gap = "已有活动记录，缺少 Codex 线程关联";
+          }
+          if (ids.has(chat)) s.gap = "已关联线程，Orca 用量缓存不可用";
+        }
+        if (hasRecords) {
+          const r = db.one(
+            "SELECT json_extract(record_json,'$.lastTurn.state') state,json_extract(record_json,'$.lastTurn.outcome') outcome FROM agent_session_records WHERE session_id=?",
+            chat
+          );
+          if (r)
+            s.state = { success: "上一轮已结束", failure: "上一轮失败", cancellation: "上一轮已取消" }[r.outcome] || (["running", "active"].includes(r.state) ? "执行中" : "已关联");
+        }
+        stats.set(chat, s);
+      }
+    });
+  } catch {
+    stats.clear();
+    ids.clear();
+    owners.clear();
+  }
+  const now = iso(), byHash = new Map([...owners].map(([k, v]) => [digest2(k), v]));
+  const wanted = /* @__PURE__ */ new Map(), frozen = /* @__PURE__ */ new Map(), paths = /* @__PURE__ */ new Map();
+  for (const [chat, items] of filtered) {
+    if (items.size !== 1) continue;
+    const [item] = items, keys = [...ids.get(chat) || []];
+    const range = closed.get(item);
+    if (range) {
+      const path = join3(folder, "closed", frozenKey(item, range, chat) + ".json");
+      paths.set(chat, path);
+      const old = jsonFile(path);
+      if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
+        const s = byHash.get(h);
+        return !s || s.size === 1 && s.has(chat);
+      })) {
+        frozen.set(chat, old);
+        if (!keys.length || keys.length === old.keys.length && keys.every((k) => old.keys.includes(digest2(k))) && !old.usage.partial && old.usage.inputs != null)
+          continue;
+      }
+    }
+    if (keys.length) wanted.set(chat, keys);
+  }
+  const unique = new Set([...wanted.values()].flat().filter((k) => owners.get(k)?.size === 1));
+  const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
+  if (unique.size)
+    try {
+      const raw = readFileSync2(join3(p.cache, "orca-codex-usage.json"));
+      for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? gunzipSync(raw) : raw).toString()).sessions)
+        if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
+    } catch {
+    }
+  for (const [chat, keys] of wanted) {
+    const rows = [], s = stats.get(chat);
+    for (const key of keys) {
+      if (!unique.has(key)) continue;
+      const v = cache.get(key) || {};
+      const fallback = {
+        total: number(v.totalTokens),
+        cached: number(v.totalCachedInputTokens),
+        inputs: number(v.totalInputTokens),
+        outputs: number(v.totalOutputTokens),
+        reasoning: number(v.totalReasoningOutputTokens),
+        source: "Orca 缓存"
+      };
+      let row = indexed.get(key) || fallback;
+      if ((fallback.total || 0) > (row.total || 0)) row = fallback;
+      if (!row.total) continue;
+      if (row.total === fallback.total) for (const k in fallback) row[k] ??= fallback[k];
+      rows.push(row);
+    }
+    if (!rows.length) {
+      s.gap = keys.some((k) => !unique.has(k)) ? "线程跨会话复用，无法单独归属" : "已有线程关联，本地用量来源未收录这个线程";
+      continue;
+    }
+    const u = {
+      partial: rows.length !== keys.length,
+      sources: [...new Set(rows.map((r) => r.source))].sort()
+    };
+    for (const k of ["total", "inputs", "outputs", "cached", "reasoning"])
+      u[k] = rows.every((r) => r[k] != null) ? rows.reduce((n, r) => n + r[k], 0) : null;
+    s.usage = u;
+    const path = paths.get(chat);
+    if (path) {
+      const old = frozen.get(chat);
+      if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k]))) continue;
+      const record = {
+        version: 2,
+        keys: keys.map(digest2).sort(),
+        usage: u,
+        activity: s.activity ?? null,
+        at: now
+      };
+      if (saveCache(path, record)) frozen.set(chat, record);
+      else frozen.delete(chat);
+    }
+  }
+  for (const [chat, r] of frozen)
+    stats.set(chat, { ...stats.get(chat), usage: { ...r.usage, snapshot: r.at }, activity: r.activity });
+  return { stats, at: [...stats.values()].some((s) => s.usage) ? now : null };
+}
+
+// engine/ledger.ts
+function progression(tickets, events, summaries, n) {
+  const current2 = tickets.get(n), pid = current2.projectId;
+  const team = new Map([...tickets].filter(([k, t]) => t.projectId === pid && (pid || k === n)));
+  const versions = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
+  for (const id of team.keys()) {
+    versions.set(id, /* @__PURE__ */ new Map());
+    parents.set(id, /* @__PURE__ */ new Set());
+    children.set(id, /* @__PURE__ */ new Set());
+  }
+  function connect(id, k) {
+    if (team.has(k) && k < id) {
+      parents.get(id).add(k);
+      children.get(k).add(id);
+    }
+  }
+  for (const r of summaries) {
+    if (!team.has(r.item) || r.projectId !== pid) continue;
+    versions.get(r.item).set(r.version, r);
+    for (const k of r.related || []) connect(r.item, k);
+  }
+  for (const [id, t] of team) {
+    if (t.relatedItem) connect(id, t.relatedItem);
+    for (const s of [t.title, ...values(t.strategy?.materials)])
+      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) connect(id, +m[1]);
+    const rows = versions.get(id);
+    for (const [at, x] of events.get(id) || []) {
+      const v = x.version || 1;
+      if (rows.has(v)) continue;
+      if (x.op === "verdict" && x.result === "PASS") rows.set(v, { result: "PASS", summary: x.evidence, at });
+      else if (x.op === "cancel" || x.externalClosure)
+        rows.set(v, { result: x.op === "cancel" ? "CANCELED" : "UNVERIFIED", summary: x.note, at });
+    }
+  }
+  function info(id, relation) {
+    const t = team.get(id);
+    return {
+      item: id,
+      relation,
+      title: label(t.title, 115),
+      versions: versions.get(id).size,
+      at: t.created || t.updated
+    };
+  }
+  function walk(edges, kind) {
+    const found = /* @__PURE__ */ new Set(), stack = [n];
+    while (stack.length)
+      for (const k of edges.get(stack.pop()))
+        if (!found.has(k)) {
+          found.add(k);
+          stack.push(k);
+        }
+    return [...found].sort((a, b) => a - b).map((k) => info(k, kind));
+  }
+  const reasons = /* @__PURE__ */ new Map();
+  for (const [, x] of events.get(n) || [])
+    if (["reopen", "revise", "change", "answer"].includes(x.op) && x.version)
+      reasons.set(x.version + 1, label(x.impact || x.note || x.summary, 180));
+  const details = versions.get(n), latest = current2.version || 1;
+  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version) => {
+    const d = details.get(version) || {}, row = {
+      version,
+      at: d.at ?? null,
+      result: d.result ?? null,
+      reason: reasons.get(version) ?? null,
+      design: d.verification === "design",
+      current: version === current2.version
+    };
+    for (const k of [
+      "summary",
+      "decisions",
+      "implementation",
+      "risks",
+      "nextSteps",
+      "module",
+      "environment"
+    ])
+      if (d[k]) {
+        let v = String(d[k]);
+        if (d.candidate?.length >= 5) v = v.replaceAll(d.candidate, "");
+        row[k] = label(v.replace(/（SHA256 [a-fA-F0-9…. ]+）|^候选\s*=\s*/g, ""), 470);
+      }
+    for (const k of ["files", "scope", "conditions"])
+      row[k] = (d[k] || []).map((v) => label(v, 180)).filter(Boolean);
+    return row;
+  });
+  return {
+    links: [...walk(parents, "前序"), info(n, "本事项"), ...walk(children, "后续")],
+    versions: history
+  };
+}
+function activeSpan(chats, stats, created, until, live) {
+  const floor = created ? Date.parse(created) : NaN;
+  const limit = Date.parse(until);
+  const spans = [];
+  let partial = false;
+  for (const chat of chats) {
+    const data = stats.get(chat)?.execution;
+    if (!data?.windows.length || data.incomplete) partial = true;
+    for (const [a, b] of data?.windows ?? []) {
+      if (b == null && !live) {
+        partial = true;
+        continue;
+      }
+      const start2 = Math.max(a, floor), end = Math.min(b ?? limit, limit);
+      if (start2 < end) spans.push([start2, end]);
+    }
+  }
+  let right = -Infinity, ms = 0;
+  for (const [start2, end] of spans.sort((a, b) => a[0] - b[0])) {
+    ms += Math.max(0, end - Math.max(start2, right));
+    right = Math.max(right, end);
+  }
+  return { seconds: spans.length ? Math.round(ms / 1e3) : null, partial };
+}
+function reflect(p, cards, owner, versions) {
+  if (!owner || !cards.length) return;
+  try {
+    const states = withDb(join4(p.cache, "bot-items.sqlite"), (db) => {
+      const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
+      return new Map(
+        db.all(
+          "SELECT number,status,version," + closed + " ended,updated_at FROM items WHERE owner_bot_id=?",
+          owner
+        ).map((r) => [r.number, r])
+      );
+    });
+    for (const c of cards) {
+      const v = versions.get(c.item), r = states.get(c.item);
+      if (v == null || !r || r.version < v) continue;
+      const status = String(r.status).replaceAll("_", "-").replace(/^cancelled$/, "canceled");
+      const terminal = ["done", "canceled"].includes(status);
+      const reopen = r.version > v && c.closed && ["working", "in-progress", "planned", "needs-you", "waiting"].includes(status);
+      c.native = status;
+      if (!c.closed && ["needs-you", "paused", "waiting"].includes(status)) {
+        c.stage = NATIVE[status];
+        c.phase = STAGES[c.stage];
+        c.execution = c.phase;
+        c.attention = true;
+        if (!c.approval && status !== "waiting") c.next = "";
+        continue;
+      }
+      if (!terminal && !reopen) continue;
+      c.stage = terminal ? status : NATIVE[status] || "native";
+      if (status === "canceled" || reopen) c.verdict = null;
+      if (c.phase !== "已结束·未验收" || !terminal) c.phase = STAGES[c.stage] || "进行中";
+      c.closed = terminal;
+      c.next = "";
+      c.execution = c.phase;
+      const stamp = terminal ? r.ended || r.updated_at : r.updated_at;
+      if (typeof stamp === "number" && stamp > 0 && stamp < 2534023008e5) {
+        c.updated = iso(stamp);
+        c.elapsed = secs(c.created || void 0, terminal ? c.updated : iso());
+      }
+    }
+  } catch {
+  }
+}
+var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval".split(
+  " "
+);
+function readCards(p, op, item) {
+  if (!existsSync2(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  const now = iso(), single = op === "run", brief = op === "list", tickets = /* @__PURE__ */ new Map(), versions = /* @__PURE__ */ new Map(), native = /* @__PURE__ */ new Map(), events = /* @__PURE__ */ new Map();
+  const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
+  const { owner, summaries } = withDb(p.db, (db) => {
+    for (const r of db.all("SELECT id,data FROM tickets" + filter, ...params))
+      tickets.set(r.id, JSON.parse(r.data));
+    const nativeTable = db.has("native");
+    const column = nativeTable && db.all("PRAGMA table_info(native)").some((r) => r.name === "version") ? "version" : "NULL";
+    if (nativeTable)
+      for (const r of db.all("SELECT id,data," + column + " version FROM native" + filter, ...params)) {
+        const d = JSON.parse(r.data);
+        native.set(r.id, d);
+        versions.set(r.id, r.version);
+        if (!tickets.has(r.id))
+          tickets.set(r.id, {
+            item: r.id,
+            stage: NATIVE[d.status] || "native",
+            title: d.title,
+            updated: d.updated,
+            project: "仅原生记录"
+          });
+      }
+    for (const r of db.all(
+      "SELECT item,ts,data FROM events" + (single ? " WHERE item=?" : "") + " ORDER BY rowid",
+      ...params
+    )) {
+      if (!tickets.has(r.item)) continue;
+      if (!events.has(r.item)) events.set(r.item, []);
+      events.get(r.item).push([r.ts, JSON.parse(r.data)]);
+    }
+    const hasConfig = db.has("config");
+    return {
+      owner: hasConfig && db.one("SELECT data FROM config WHERE name='bot'")?.data,
+      summaries: op === "detail" && hasConfig ? db.all("SELECT data FROM config WHERE name LIKE 'delivery:%'").map((r) => JSON.parse(r.data)) : []
+    };
+  });
+  const links = /* @__PURE__ */ new Map(), closed = /* @__PURE__ */ new Map(), traces = /* @__PURE__ */ new Map();
+  for (const [id, t] of tickets) {
+    const h = trace(t, events.get(id) || [], now, brief || item != null && item !== id);
+    traces.set(id, h);
+    for (const c of h.roles.keys()) {
+      if (!links.has(c)) links.set(c, /* @__PURE__ */ new Set());
+      links.get(c).add(id);
+    }
+    if (t.stage === "done" || t.stage === "canceled") closed.set(id, [t.created, t.updated]);
+  }
+  const { stats, at } = brief || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item);
+  if (op === "snapshot") return { covered: [...stats.values()].filter((s) => s.usage).length };
+  const cards = [];
+  for (const [id, t] of tickets)
+    if (item == null || item === id)
+      cards.push(project(t, traces.get(id), stats, now, native.get(id), brief));
+  reflect(p, cards, owner, versions);
+  if (brief) {
+    cards.sort(
+      (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || "").localeCompare(a.updated || "")
+    );
+    return { cards: cards.map((c) => Object.fromEntries(listFields.map((k) => [k, c[k]]))), asOf: now };
+  }
+  if (!cards.length) return null;
+  if (single) return cards[0];
+  const card = cards[0];
+  const timing = activeSpan(
+    traces.get(card.item).roles.keys(),
+    stats,
+    card.created,
+    card.closed ? card.updated : now,
+    !card.closed && !["paused", "decision", "blocked"].includes(card.stage)
+  );
+  return { ...card, timing, usageAt: at, evolution: progression(tickets, events, summaries, item) };
+}
+function snapshot(p) {
+  if (!existsSync2(p.db)) return;
+  const stamp = join4(p.base, "podweft-usage", "closed-state.json");
+  const closed = withDb(
+    p.db,
+    (db) => db.tickets().filter((t) => ["canceled", "done"].includes(t.stage)).map((t) => [String(t.item), t.updated]).sort()
+  );
+  if (!closed.length) return;
+  const key = digest2("(2, [" + closed.map(([k, v]) => "('" + k + "', '" + v + "')").join(", ") + "])");
+  if (jsonFile(stamp).key === key) return;
+  const out = readCards(p, "snapshot");
+  if (out?.covered) saveCache(stamp, { key });
+}
+async function openChat(p, item, chat, run) {
+  if (!valid(chat) || !existsSync2(p.db)) return false;
+  const role = withDb(p.db, (db) => {
+    const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+    if (!row) return;
+    const t = JSON.parse(row.data);
+    if (!t.coordinatorHistory?.includes(chat)) return ownership(t).get(chat);
+  });
+  if (!role || !ROLES.has(role)) return false;
+  const list = await run("bot", "chats", "--bot", role, "--environment", "local");
+  if (list.bot !== role || !list.chats?.some((c) => c.id === chat && !c.closed && !c.home)) return false;
+  const opened = await run("bot", "chats", "open", chat, "--bot", role, "--focus", "--environment", "local");
+  return !!opened && opened.opened !== false;
+}
+
+// engine/resources.ts
+import { existsSync as existsSync3, readFileSync as readFileSync4, unlinkSync as unlinkSync2 } from "node:fs";
+import { join as join6, isAbsolute as isAbsolute2 } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+// engine/config.ts
+import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2 } from "node:fs";
+import { dirname as dirname3, join as join5 } from "node:path";
+import { createHash as createHash3 } from "node:crypto";
+var Invalid = class extends Error {
+};
+function requireValid(cond, reason) {
+  if (!cond) throw new Invalid(reason);
+}
+var names = ["projects", "environments", "account-pools"];
+var disabled = "podweft-disabled";
+var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
+var slot = (site, user) => digest2(site + "\0" + fold(user));
+var identity = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
+function cleanUrl(s) {
+  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
+  try {
+    const u = new URL(s);
+    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
+  } catch {
+    return "";
+  }
+}
+function canonical(name) {
+  if (!name.includes("://")) {
+    const list = name.split("/");
+    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
+    return name;
+  }
+  requireValid(
+    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
+    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
+  );
+  return new URL(name).origin;
+}
+function inventory2(doc) {
+  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
+  requireValid(
+    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!domain || part.test(domain)),
+    "请检查 pools 或 authDomain 配置"
+  );
+  for (const [raw, items] of entries(doc.pools)) {
+    const site = canonical(raw), web = site.includes("://"), prefix = site.split("/")[0];
+    requireValid(!sites.has(site) && Array.isArray(items), "站点或分组重复，或账号池格式异常");
+    requireValid(web ? !!domain : domain !== prefix, "请检查资源池的统一认证域");
+    const ids = items.map((pair) => {
+      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
+      if (!web) {
+        requireValid(part.test(pair), "账号代号无效");
+        return "account:" + prefix + "/" + pair;
+      }
+      const i = pair.indexOf("/"), user = pair.slice(0, i);
+      requireValid(
+        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
+        "登录资料格式异常，未保存"
+      );
+      return identity(domain, user);
+    });
+    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
+    sites.set(site, ids);
+  }
+  return sites;
+}
+function busy(tickets) {
+  const used = /* @__PURE__ */ new Map();
+  for (const t of tickets)
+    for (const bag of [t.jobs, t.checkStop, t.handoffs])
+      for (const j of values(bag)) {
+        for (const r of [...j.resources || [], j.account])
+          if (r?.startsWith("account:")) used.set(r, { t, j });
+      }
+  return used;
+}
+function bytes(p) {
+  return Object.fromEntries(
+    names.map((k) => {
+      const f = join5(p.base, k + ".json"), st = lstatSync(f, { throwIfNoEntry: false });
+      if (!st) return [k, null];
+      requireValid(
+        st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync2(f)) === realpathSync2(p.base),
+        "配置路径已重定向，未写入"
+      );
+      return [k, readFileSync3(f)];
+    })
+  );
+}
+function decode(raw) {
+  if (!raw) return {};
+  try {
+    const s = raw.toString("utf8").replace(/^\uFEFF/, "");
+    const doc = JSON.parse(s);
+    const stack = [];
+    for (const m of s.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
+      const token = m[0];
+      if (token === "{") stack.push(/* @__PURE__ */ new Set());
+      else if (token === "}") stack.pop();
+      else if (token.endsWith(":")) {
+        const k = JSON.parse(token.slice(0, -1)), keys = stack.at(-1);
+        requireValid(!keys.has(k) && k !== "__proto__", "配置文件包含重复或无效字段");
+        keys.add(k);
+      }
+    }
+    requireValid(doc && typeof doc === "object" && !Array.isArray(doc), "配置文件应为对象");
+    return doc;
+  } catch (e) {
+    if (e instanceof Invalid) throw e;
+    throw new Invalid("请核对本机配置文件格式");
+  }
+}
+var config = (raw) => Object.fromEntries(names.map((k) => [k, decode(raw[k])]));
+function resources(db) {
+  if (!db) return { tickets: [], held: {}, meta: {} };
+  const held = Object.fromEntries(
+    db.all("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'").map((r) => [r.name.slice(5), JSON.parse(r.data)])
+  );
+  const meta = JSON.parse(db.one("SELECT data FROM config WHERE name='podweft:resources'")?.data || "{}");
+  return { tickets: db.tickets(), held, meta };
+}
+function revision(raw, s) {
+  const hash = createHash3("sha256");
+  for (const k of names) hash.update(raw[k] || "");
+  return hash.update(canonicalJson([s.meta, s.held])).digest("hex");
+}
+function envView(key, v, systems) {
+  const out = {
+    key,
+    entry: cleanUrl(v.entry),
+    services: (v.services || []).join(", "),
+    projects: (v.projects || []).join(", "),
+    nginx: v.nginx || "",
+    fallback: cleanUrl(v.fallback),
+    note: v.note || ""
+  };
+  for (const k of ["jenkins", "k8s", "nacos"]) {
+    const s = v.systems?.[k] || {}, site = systems[s.site] || {};
+    out[k] = cleanUrl(site.url);
+    if (k === "jenkins")
+      Object.assign(out, {
+        front: s.jobs?.frontend || "",
+        back: s.jobs?.backend || "",
+        branchParameter: s.branchParameter || ""
+      });
+    if (k === "k8s")
+      Object.assign(out, {
+        cluster: site.cluster || "",
+        workspace: site.workspace || "",
+        ns: s.namespace || "",
+        kproject: s.project || "",
+        deployFront: s.workloads?.frontend || "",
+        deployBack: s.workloads?.backend || ""
+      });
+    if (k === "nacos")
+      Object.assign(out, {
+        space: s.namespace || "",
+        group: s.group || "",
+        dataIds: (s.dataIds || []).join(", ")
+      });
+  }
+  return out;
+}
+
+// engine/queue.ts
+import { resolve } from "node:path";
+function mirror(db, id) {
+  if (!db.has("native")) return;
+  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
+  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+}
+var overlap = (a, b) => {
+  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
+  a = a.replace(/^service-read:/, "service:");
+  b = b.replace(/^service-read:/, "service:");
+  return a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
+};
+function allowed(db, t, all) {
+  if (["done", "canceled", "blocked", "paused", "decision"].includes(t.stage)) return false;
+  if (t.dependsOn?.some((id) => {
+    const d = all.get(id);
+    return d?.stage !== "done" || any(d.reportedFailures) || d.externalClosure || t.dependencyVersions?.[id] !== d.version;
+  }))
+    return false;
+  const m = mirror(db, t.item);
+  if (!m) return true;
+  if (m.chat && t.coordinatorChat && t.coordinatorChat !== m.chat || m.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(m.status))
+    return false;
+  if (m.status === "planned" && (t.startedNative || t.nativeVersion < m.nativeVersion)) return false;
+  return m.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(any);
+}
+function available(db, cfg, { tickets, held }) {
+  const policy = { maxExecutors: 3, agingMinutes: 30, ...cfg.projects.policy };
+  const all = new Map(tickets.map((t) => [t.item, t])), now = Date.now() / 1e3;
+  const running = tickets.flatMap((t) => values(t.jobs).map((j) => j.resources || []));
+  let slots = policy.maxExecutors - running.length;
+  const busy2 = [
+    ...running,
+    ...tickets.flatMap(
+      (t) => values(t.checkStop).map((j) => (j.resources || []).filter((r) => !/^slot:|^account:/.test(r)))
+    ),
+    ...tickets.filter((t) => t.opsRunning).map((t) => t.opsRunning.resources)
+  ];
+  const candidates = tickets.filter(
+    (t) => (t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate") && allowed(db, t, all)
+  );
+  const waits = candidates.filter((t) => !any(t.checkStop) && !t.recoveryLimit).flatMap(
+    (t) => entries({ ...t.slotWait, ...t.accountWait }).map(([job, w]) => {
+      const rank = Math.max(
+        0,
+        Number(t.priority?.[1] || 0) - Math.floor(Math.max(0, now - (w.since ?? now)) / (60 * policy.agingMinutes))
+      );
+      return { t, job, w, rank };
+    })
+  ).sort(
+    (a, b) => Number(!!a.w.deferred) - Number(!!b.w.deferred) || a.rank - b.rank || (a.w.since || 0) - (b.w.since || 0) || a.t.item - b.t.item || (a.job < b.job ? -1 : 1)
+  );
+  const ready = [];
+  let pools;
+  for (const { t, job, w } of waits) {
+    if (slots <= 0) break;
+    const resources2 = [...w.resources];
+    if (w.pool) {
+      pools ??= inventory2(cfg["account-pools"]);
+      const free = pools.get(w.pool)?.find((k) => !held[k] && !busy2.some((set) => set.includes(k)));
+      if (!free) continue;
+      resources2.push(free);
+    }
+    if (resources2.some((a) => busy2.some((set) => set.some((b) => overlap(a, b))))) continue;
+    busy2.push(resources2);
+    slots--;
+    ready.push({ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat });
+  }
+  candidates.sort(
+    (a, b) => String(a.priority ?? "").localeCompare(b.priority ?? "") || String(a.created ?? "").localeCompare(b.created ?? "") || a.item - b.item
+  );
+  const seen = /* @__PURE__ */ new Set();
+  for (const step of ["integrate", "workspace"])
+    for (const t of candidates) {
+      const pid = t.projectId, root2 = cfg.projects.projects?.[pid]?.root;
+      if (!root2 || seen.has(pid) || (step === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
+        continue;
+      const holders = tickets.filter(
+        (o) => o.item !== t.item && o.projectId === pid && o.workspace?.mode !== "runtime" && (o.integrationOwner || o.workspace?.path && resolve(o.workspace.path) === resolve(root2) && !o.workspace.removed) && (!["done", "canceled"].includes(o.stage) || any(o.jobs) || any(o.checkStop))
+      );
+      if (holders.length && (step !== "workspace" || t.workspaceWait.mode !== "read" || holders.some((o) => o.workspace?.mode === "write")))
+        continue;
+      seen.add(pid);
+      ready.push({ item: t.item, version: t.version, job: step, step, coordinatorChat: t.coordinatorChat });
+    }
+  return ready;
+}
+var pending = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
+function notifications(db, before, after) {
+  const records = pending(db), wake = [];
+  const keys = new Set(before.map(canonicalJson)), active = new Set(after.map(canonicalJson));
+  for (const r of records) {
+    const key = canonicalJson(r.target);
+    if (!active.has(key)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
+    keys.add(key);
+  }
+  for (const target of after) {
+    if (!target.coordinatorChat || keys.has(canonicalJson(target))) continue;
+    const id = uid();
+    db.put("wake:" + id, { id, target, status: "pending", since: Date.now() / 1e3 });
+    wake.push(target);
+  }
+  return wake;
+}
+
+// engine/resources.ts
+function resourceView(p) {
+  const load = (db) => ({ raw: bytes(p), state: resources(db) });
+  const { raw, state } = existsSync3(p.db) ? withDb(p.db, load) : load();
+  const { tickets, held, meta } = state, cfg = config(raw), projects = cfg.projects, e = cfg.environments, a = cfg["account-pools"];
+  const domain = a.authDomain || "", sites = a.pools || {}, systems = e.systems || {}, lookup = /* @__PURE__ */ new Map(), used = busy(tickets);
+  const accounts = [], pools = [], jobs = [], shared = /* @__PURE__ */ new Map();
+  const ids = inventory2(a);
+  for (const list of ids.values()) for (const id of list) shared.set(id, (shared.get(id) || 0) + 1);
+  for (const [site, items] of entries(sites)) {
+    const web = site.includes("://"), prefix = web ? domain : site.split("/")[0], opt = meta.pools?.[site] || {};
+    pools.push({
+      key: site,
+      name: opt.name ?? site,
+      domain: prefix,
+      web,
+      browsers: opt.browsers ?? 2,
+      idle: opt.idle ?? 20
+    });
+    for (const pair of items) {
+      const login = pair.split("/")[0], id = web ? identity(domain, login) : "account:" + prefix + "/" + login;
+      const task = used.get(id), record = held[id], key = slot(site, login), pending2 = !!record && record.reason !== disabled;
+      lookup.set(id + "\0" + site, login);
+      if (!lookup.has(id)) lookup.set(id, login);
+      accounts.push({
+        login,
+        key,
+        pool: site,
+        domain: prefix,
+        web,
+        state: task ? "占用中" : pending2 ? "待核实" : record ? "停用" : "可用",
+        enabled: !record,
+        pending: pending2,
+        reason: record?.reason === "unknown" ? "上次任务未报告退出结果" : record?.reason === "online" ? "上次登录提示账号在线" : "",
+        shared: shared.get(id),
+        alias: meta.notes?.[key] || "",
+        role: task?.j.role || "",
+        title: task ? title(task.t.title) : "",
+        since: task?.j.since ?? null
+      });
+    }
+  }
+  for (const t of tickets)
+    for (const j of values(t.jobs)) {
+      const key = j.account || j.resources?.find((r) => r.startsWith("account:"));
+      jobs.push({
+        role: text(j.role),
+        title: title(t.title),
+        project: label(t.project),
+        account: lookup.get(key + "\0" + j.accountPool) ?? lookup.get(key) ?? (key ? "待核对" : ""),
+        pool: j.accountPool || "",
+        since: j.since ?? null
+      });
+    }
+  return {
+    rev: revision(raw, state),
+    envs: entries(e.environments).map(([k, v]) => envView(k, v, systems)),
+    projects: entries(projects.projects).map(([key, r]) => {
+      const env = r.environment, site = (e.environments?.[env]?.entry || "").replace(/\/+$/, "");
+      return {
+        key,
+        name: r.name,
+        repo: r.root,
+        branch: r.integrationBranch,
+        mine: r.personalBranch,
+        remote: r.remote || "origin",
+        aliases: (r.aliases || []).join(", "),
+        env,
+        pool: meta.bindings?.[key] ?? (Object.hasOwn(sites, site) ? site : "")
+      };
+    }),
+    pools,
+    accounts,
+    jobs,
+    domain,
+    limit: projects.policy?.maxExecutors ?? 3,
+    systems: entries(systems).map(([name, v]) => ({ name, entry: cleanUrl(v.url) }))
+  };
+}
+function prop(d, k, required = false) {
+  const v = d[k] ?? "";
+  requireValid(typeof v === "string" && v.length <= 500 && !/[\x00-\x1f]/.test(v), "字段格式不正确");
+  requireValid(v.trim() || !required, "请补充必填字段");
+  return v.trim();
+}
+function number2(d, k) {
+  const v = String(d[k]);
+  requireValid(/^\d+$/.test(v) && +v > 0 && +v <= 999, "数量和分钟应为 1 到 999 的整数");
+  return +v;
+}
+var csv = (s) => [
+  ...new Set(
+    s.split(/[,，]/).map((v) => v.trim()).filter(Boolean)
+  )
+];
+function url(v) {
+  requireValid(cleanUrl(v), "请使用 HTTP(S) 地址，不要包含凭据、查询参数或片段");
+  return v;
+}
+function keyOf(d, rows, create) {
+  const key = prop(d, "key", true);
+  requireValid(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$/.test(key), "标识仅允许字母、数字、点、下划线及短横线");
+  requireValid(Object.hasOwn(rows, key) !== create, "标识重复或原记录已变更");
+  return key;
+}
+function editProject(cfg, { meta }, d, create) {
+  const rows = cfg.projects.projects ??= {}, key = keyOf(d, rows, create), env = prop(d, "env", true);
+  const target = cfg.environments.environments?.[env];
+  requireValid(
+    target && (!target.projects?.length || target.projects.includes(key)),
+    "目标环境未允许此项目，请先检查环境关联"
+  );
+  const [branch, mine, remote] = ["branch", "mine", "remote"].map((k) => prop(d, k, true));
+  requireValid(branch !== mine, "个人分支和远程主分支应分开");
+  for (const b of [branch, mine, remote])
+    requireValid(!/(^[-./]|[ /]$|[~^:?*\[\\\s]|\/\/|\.\.|@{|\.lock$)/.test(b), "请检查 Git 远程名及分支名");
+  const repo = prop(d, "repo", true), name = prop(d, "name", true), aliases = csv(prop(d, "aliases")), pool = prop(d, "pool");
+  requireValid(isAbsolute2(repo), "请输入仓库的本机绝对路径");
+  const norm = (s) => fold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
+  const used = new Set([key, name, repo, ...aliases].map(norm));
+  for (const [id, v] of entries(rows))
+    if (id !== key)
+      requireValid(
+        ![id, v.name, v.root, ...v.aliases || []].some((s) => used.has(norm(s))),
+        "仓库、项目名或别名已在其他项目使用"
+      );
+  requireValid(!pool || Object.hasOwn(cfg["account-pools"].pools || {}, pool), "资源池不存在");
+  rows[key] = {
+    ...create ? {
+      temporaryBranchPrefix: "podweft",
+      protected: [],
+      autoCommit: false,
+      autoCleanup: false,
+      autoPush: false,
+      autoMergeToIntegration: false,
+      publication: "explicit-authorization"
+    } : rows[key],
+    name,
+    root: repo,
+    personalBranch: mine,
+    integrationBranch: branch,
+    environment: env,
+    remote,
+    aliases
+  };
+  (meta.bindings ??= {})[key] = pool;
+}
+function jobPath(s) {
+  const path = s.startsWith("/job/") ? s.replace(/\/+$/, "") + "/" : s.replace(/^\/+|\/+$/g, "").split("/").map((v) => "/job/" + v).join("") + "/";
+  requireValid(
+    /^(?:\/job\/[A-Za-z0-9_.-]+)+\/$/.test(path) && !path.split("/").some((v) => v === "." || v === ".."),
+    "Jenkins 任务请填写目录/任务名或 /job/目录/job/任务名/"
+  );
+  return path;
+}
+var systemKeys = {
+  jenkins: ["front", "back", "branchParameter"],
+  k8s: ["ns", "deployFront", "deployBack", "workspace", "cluster", "kproject"],
+  nacos: ["group", "space", "dataIds"]
+};
+function editEnvironment(cfg, d, create) {
+  const doc = cfg.environments, rows = doc.environments ??= {}, systems = doc.systems ??= {}, key = keyOf(d, rows, create);
+  if (create) rows[key] = { mode: "single" };
+  const row = rows[key], old = envView(key, row, systems);
+  const get = (k) => prop(d, k);
+  const entry = url(prop(d, "entry", true)), services = csv(get("services")), projects = csv(get("projects"));
+  if (!services.length) {
+    const u = new URL(entry);
+    services.push(u.hostname + "/" + (u.port || (u.protocol === "https:" ? 443 : 80)));
+  }
+  requireValid(
+    services.every((s) => /^[^/\s]+\/[1-9]\d{0,4}$/.test(s) && Number(s.split("/")[1]) <= 65535),
+    "服务请按 主机/端口 填写，多个服务用逗号分隔"
+  );
+  requireValid(
+    projects.every((s) => /^[a-zA-Z0-9_.-]+$/.test(s)),
+    "关联项目请使用项目标识"
+  );
+  requireValid(
+    !projects.length || entries(cfg.projects.projects).every(([k, v]) => v.environment !== key || projects.includes(k)),
+    "请保留将当前环境作为默认值的项目"
+  );
+  Object.assign(row, { entry, services });
+  if (projects.length || row.projects) row.projects = projects;
+  for (const k of ["nginx", "fallback", "note"]) {
+    const value = get(k);
+    if (k === "fallback") {
+      if (value) url(value);
+      else if (!old[k]) continue;
+    }
+    if (value || k in row) row[k] = value;
+  }
+  for (const [kind, keys] of Object.entries(systemKeys)) {
+    const value = get(kind), spec = row.systems?.[kind] || {};
+    if (!value) {
+      requireValid(!any(spec), "已有系统必须保留入口地址");
+      requireValid(!keys.some(get), "请填写对应系统的入口地址");
+      continue;
+    }
+    url(value);
+    if (value !== old[kind] || kind === "k8s" && ["cluster", "workspace"].some((k) => get(k) !== old[k])) {
+      let ref = "podweft-" + key + "-" + kind;
+      requireValid(!Object.hasOwn(systems, ref) || spec.site === ref, "目标系统名称冲突");
+      if (entries(rows).some(([k, v]) => k !== key && v.systems?.[kind]?.site === ref))
+        ref += "-" + uid().slice(0, 10);
+      const site = { ...systems[spec.site], url: value }, host = canonical(new URL(value).origin);
+      if (value !== old[kind]) {
+        delete site.poolRef;
+        if (Object.hasOwn(cfg["account-pools"].pools || {}, host)) site.poolRef = host;
+      }
+      if (kind !== "nacos") Object.assign(site, { access: "read-only", mutation: "ask-each-time" });
+      if (kind === "k8s") Object.assign(site, { cluster: get("cluster"), workspace: get("workspace") });
+      systems[ref] = site;
+      spec.site = ref;
+    }
+    const fields = kind === "jenkins" ? ["front", "back"] : kind === "k8s" ? ["deployFront", "deployBack"] : [];
+    fields.forEach((f, i) => {
+      if (get(f) === old[f]) return;
+      const group = kind === "jenkins" ? "jobs" : "workloads", key2 = i ? "backend" : "frontend";
+      if (get(f)) (spec[group] ??= {})[key2] = kind === "jenkins" ? jobPath(get(f)) : get(f);
+      else if (spec[group]) delete spec[group][key2];
+    });
+    for (const k of keys) {
+      if (fields.includes(k) || ["workspace", "cluster"].includes(k) || get(k) === old[k]) continue;
+      const name = { space: "namespace", ns: "namespace", kproject: "project" }[k] || k;
+      spec[name] = k === "dataIds" ? csv(get(k)) : get(k);
+    }
+    ;
+    (row.systems ??= {})[kind] = spec;
+  }
+}
+function editPool(cfg, { tickets, held, meta }, d, create) {
+  const doc = cfg["account-pools"], pools = doc.pools ??= {}, id = prop(d, "key", true), domain = prop(d, "domain", true);
+  let key = canonical(id);
+  requireValid(key.includes("://"), "请使用完整站点根地址");
+  requireValid(part.test(domain), "统一认证域使用小写字母、数字、点、短横线或下划线");
+  if (doc.authDomain && doc.authDomain !== domain) {
+    requireValid(d.confirmDomain === true, "认证域为所有站点共享，请确认变更范围");
+    requireValid(
+      !any(held) && !busy(tickets).size && !tickets.some((t) => any(t.accountWait)),
+      "存在占用、待核实或排队账号，暂不可改认证域"
+    );
+  }
+  requireValid(
+    !Object.keys(pools).some((s) => !s.includes("://") && s.split("/")[0] === domain),
+    "认证域已用于旧版代号池"
+  );
+  doc.authDomain = domain;
+  if (create) {
+    requireValid(!Object.keys(pools).some((k) => canonical(k) === key), "此站点已配置资源池");
+    pools[key] = [];
+  } else {
+    requireValid(Object.hasOwn(pools, id), "原站点已变更");
+    key = id;
+  }
+  ;
+  (meta.pools ??= {})[key] = {
+    name: prop(d, "name", true),
+    browsers: number2(d, "browsers"),
+    idle: number2(d, "idle")
+  };
+  (cfg.projects.policy ??= {}).maxExecutors = number2(d, "workers");
+}
+function accountState(db, key, d, { tickets, held }, shared) {
+  const record = held[key];
+  let enable = d.on;
+  if (record && record.reason !== disabled) {
+    requireValid(["keep", "available", "disabled"].includes(d.review), "待核实账号请选择保留、确认可用或停用");
+    if (d.review === "keep") return;
+    requireValid(!busy(tickets).has(key), "账号正在占用，任务释放后才能确认可用");
+    enable = d.review === "available";
+  } else {
+    requireValid(!d.review, "账号状态已变化，请刷新核对");
+    requireValid(typeof enable === "boolean", "请选择是否启用");
+    if (enable === !record) return;
+  }
+  requireValid(shared <= 1 || d.confirmDomain === true, "该账号同时用于其他站点。请确认统一认证域范围的启用或停用。");
+  if (record) {
+    requireValid(record.event, "该条记录缺少退出事件，请核对调度台账");
+    requireValid(
+      db.run(
+        "DELETE FROM config WHERE name=? AND json_extract(data,'$.event')=?",
+        "hold:" + key,
+        record.event
+      ).changes === 1,
+      "待核实记录已变更，请刷新"
+    );
+  }
+  if (!enable) db.put("hold:" + key, { reason: disabled, event: uid(), item: null });
+}
+function editAccount(db, cfg, state, d, create) {
+  const { meta, tickets, held } = state, doc = cfg["account-pools"], domain = doc.authDomain, pools = doc.pools || {};
+  const target = prop(d, "pool", true), user = prop(d, "login", true), notes = meta.notes ??= {};
+  requireValid(Object.hasOwn(pools, target), "请选择已有账号池");
+  const original = create ? "" : prop(d, "key", true);
+  if (!target.includes("://")) {
+    requireValid(
+      !create && pools[target].includes(user) && original === slot(target, user) && !d.password,
+      "代号池仅支持维护备注和状态"
+    );
+    const prefix = target.split("/")[0];
+    notes[original] = prop(d, "alias");
+    return accountState(
+      db,
+      "account:" + prefix + "/" + user,
+      d,
+      state,
+      entries(pools).filter(([k, v]) => k.split("/")[0] === prefix && v.includes(user)).length
+    );
+  }
+  requireValid(domain, "请先建立登录站点资源池");
+  requireValid(!/[\/\s]/.test(user), "账号名称不能包含空白或斜杠");
+  const used = busy(tickets), alias = identity(domain, user);
+  let source = "", pos = -1, oldKey = "", oldPass = "";
+  if (!create) {
+    for (const [site, items] of entries(pools)) {
+      if (!site.includes("://")) continue;
+      const i = items.findIndex((pair2) => slot(site, pair2.split("/")[0]) === original);
+      if (i === -1) continue;
+      source = site;
+      pos = i;
+      const pair = items[i];
+      oldKey = identity(domain, pair.split("/")[0]);
+      oldPass = pair.slice(pair.indexOf("/") + 1);
+    }
+    requireValid(source, "原账号未找到，请刷新");
+    if (source !== target || pools[source][pos].split("/")[0] !== user) {
+      requireValid(!used.has(oldKey), "账号正在使用，释放后可更换登录名或站点");
+      requireValid(!held[oldKey] || held[oldKey].reason === disabled, "请先确认待核实账号的状态，再更换身份");
+      requireValid(d.password, "更换登录站点或账号时需要重新输入密码");
+    }
+  }
+  requireValid(
+    alias === oldKey || !used.has(alias) && (!held[alias] || held[alias].reason === disabled),
+    "目标账号被占用或待核实"
+  );
+  requireValid(
+    !pools[target].some(
+      (x, i) => fold(x.split("/")[0]) === fold(user) && (source !== target || pos !== i)
+    ),
+    "该站点已有同名账号"
+  );
+  const pass = d.password || oldPass;
+  requireValid(
+    typeof pass === "string" && pass && pass.length <= 2048 && !/[\x00-\x1f]/.test(pass),
+    "请填写有效登录密码"
+  );
+  requireValid(typeof d.on === "boolean", "请选择是否启用");
+  if (source) {
+    pools[source].splice(pos, 1);
+    delete notes[original];
+  }
+  pools[target].splice(source === target ? pos : pools[target].length, 0, user + "/" + pass);
+  notes[slot(target, user)] = prop(d, "alias");
+  const ids = [...inventory2(doc).values()];
+  if (oldKey && oldKey !== alias && held[oldKey] && !ids.some((v) => v.includes(oldKey)))
+    db.run("DELETE FROM config WHERE name=?", "hold:" + oldKey);
+  accountState(db, alias, d, state, ids.filter((v) => v.includes(alias)).length);
+}
+function saveResources(p, request, write = writeFileAtomic) {
+  requireValid(request.confirmed === true, "请核对本次保存内容");
+  requireValid(existsSync3(p.db), "找不到本机调度台账，请先初始化研发团队");
+  const rollback = [];
+  try {
+    return withDb(
+      p.db,
+      (db) => {
+        const state = resources(db), raw = bytes(p), cfg = config(raw), original = structuredClone(cfg);
+        requireValid(request.rev === revision(raw, state), "配置已被其他窗口修改，关闭表单并刷新后再试");
+        const { fields: d, create, kind } = request;
+        requireValid(
+          d && typeof d === "object" && !Array.isArray(d) && typeof create === "boolean",
+          "操作参数不完整"
+        );
+        const before = kind === "account" && state.tickets.some((t) => any(t.accountWait)) ? available(db, cfg, state) : null;
+        if (kind === "project") editProject(cfg, state, d, create);
+        else if (kind === "env") editEnvironment(cfg, d, create);
+        else if (kind === "pool") editPool(cfg, state, d, create);
+        else if (kind === "account") editAccount(db, cfg, state, d, create);
+        else throw new Invalid("不支持此操作");
+        const changed = names.filter((k) => !isDeepStrictEqual(cfg[k], original[k]));
+        for (const t of state.tickets) {
+          if (["done", "canceled"].includes(t.stage)) continue;
+          const id = t.projectId;
+          requireValid(
+            !changed.includes("projects") || isDeepStrictEqual(original.projects.projects?.[id], cfg.projects.projects?.[id]),
+            "项目仍有关联的未结事项 #" + t.item + "，修改会使其工作区基线失效，请在结单后保存"
+          );
+          requireValid(
+            !changed.includes("environments") || !(t.environment === d.key || t.opsRunning || t.opsGrant || t.opsApproval),
+            "事项 #" + t.item + " 正在使用此环境或等待运维确认，请完成后再改"
+          );
+        }
+        if (["account", "pool"].includes(kind)) inventory2(cfg["account-pools"]);
+        state.meta.generation = uid();
+        db.put("podweft:resources", state.meta);
+        requireValid(isDeepStrictEqual(bytes(p), raw), "文件已变化，请核对后重试");
+        for (const k of changed) {
+          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join6(p.base, k + ".json"), prior = raw[k];
+          write(file, content);
+          rollback.push(() => {
+            if (readFileSync4(file).equals(content)) {
+              if (prior === null) unlinkSync2(file);
+              else writeFileAtomic(file, prior);
+            }
+          });
+        }
+        if (before) notifications(db, before, available(db, cfg, resources(db)));
+        return { saved: true };
+      },
+      "write"
+    );
+  } catch (e) {
+    for (const restore of rollback.reverse()) restore();
+    throw e;
+  }
+}
+
+// engine/native.ts
+import { existsSync as existsSync4, readFileSync as readFileSync5, realpathSync as realpathSync3, lstatSync as lstatSync2 } from "node:fs";
+import { join as join7, resolve as resolve2, relative as relative2, isAbsolute as isAbsolute3 } from "node:path";
+import { execFileSync } from "node:child_process";
+function current(db, owner, t) {
+  const rows = db.all(
+    "SELECT i.status,i.version,i.updated_at updated,i.title,i.chat_id chat,e.id event,e.created_at at,json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
+    owner,
+    t.item
+  );
+  const r = rows[0];
+  if (rows.length === 1 && r.chat && r.chat === t.coordinatorChat && r.title === t.title) return r;
+}
+function idle(p, t) {
+  const chats = /* @__PURE__ */ new Set([...t.usedChats || [], ...values(t.chats), t.coordinatorChat]);
+  return withDb(
+    join7(p.cache, "agent-session-domain.db"),
+    (db) => [...chats].every(
+      (c) => !!c && db.one(
+        "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
+        c
+      )?.state === "settled"
+    )
+  );
+}
+function baseline(cfg, t) {
+  const project2 = cfg.projects.projects?.[t.projectId], env = t.environment || project2?.environment;
+  const runtime = cfg.environments.environments?.[env], defaults = cfg.environments.environments?.[project2?.environment];
+  if (!project2 || defaults?.mode !== "single" || runtime?.mode !== "single" || project2.personalBranch === project2.integrationBranch)
+    return false;
+  if (t.environment && (!runtime.services?.length || (env !== project2.environment || runtime.projects?.length) && !runtime.projects?.includes(t.projectId)))
+    return false;
+  if (t.policyHash !== digest2(canonicalJson({ ...project2, id: t.projectId, environment: env, runtime })))
+    return false;
+  const w = t.workspace, root2 = realpathSync3(project2.root);
+  if (root2 !== realpathSync3(w.path) || !w.branch || !/^[a-f0-9]{40,64}$/.test(w.head)) return false;
+  const git = (...args) => execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args], {
+    cwd: root2,
+    windowsHide: true,
+    encoding: "utf8",
+    timeout: 4500,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  const rev = (...args) => git("rev-parse", ...args).trim();
+  if (realpathSync3(rev("--show-toplevel")) !== root2 || realpathSync3(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync3(join7(root2, ".git")))
+    return false;
+  if (git("branch", "--show-current").trim() !== w.branch || git("check-ref-format", "--branch", w.branch).trim() !== w.branch)
+    return false;
+  for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"])
+    if (existsSync4(rev("--path-format=absolute", "--git-path", marker))) return false;
+  if (rev("HEAD") !== w.head || git("diff", "--cached", "--name-only")) return false;
+  const changed = new Set(
+    (git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", w.head, "--") + git("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
+  );
+  const old = w.preserved || {};
+  if (changed.size !== Object.keys(old).length) return false;
+  for (const key of changed) {
+    if (!Object.hasOwn(old, key)) return false;
+    const path = resolve2(root2, key), st = lstatSync2(path, { throwIfNoEntry: false });
+    if (!st) {
+      if (old[key] !== null) return false;
+      continue;
+    }
+    if (!st.isFile() || st.isSymbolicLink()) return false;
+    const rel = relative2(root2, realpathSync3(path));
+    if (isAbsolute3(rel) || rel.startsWith("..") || digest2(readFileSync5(path)) !== old[key]) return false;
+  }
+  return true;
+}
+function manual(t, r, m) {
+  return !!r && r.actor === "owner" && r.target === r.status && ["done", "canceled", "planned", "paused"].includes(r.status) && (!["planned", "paused"].includes(r.status) || t.stage !== "paused" && !!t.startedNative) && r.version >= Math.max(t.nativeVersion || 0, m?.nativeVersion || 0) && m?.title === t.title && m?.chat === t.coordinatorChat && r.at >= Date.parse(t.created || "");
+}
+function canRelease(p, cfg, t) {
+  try {
+    if ([
+      "jobs",
+      "checkStop",
+      "handoffs",
+      "opsRunning",
+      "opsGrant",
+      "opsApproval",
+      "integrationOwner",
+      "temporary",
+      "recoveryLimit",
+      "approval",
+      "changeDraft"
+    ].some((k) => any(t[k])))
+      return false;
+    return Number.isSafeInteger(t.rev) && idle(p, t) && baseline(cfg, t);
+  } catch {
+    return false;
+  }
+}
+var cardPath = (p) => join7(p.cache, "bot-items.sqlite");
+var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
+function reconcile(p) {
+  const result = { released: [], held: [], wake: [] };
+  if (!existsSync4(cardPath(p))) return result;
+  const candidates = withDb(p.db, (db) => {
+    const owner = ownerOf(db);
+    if (!owner) return [];
+    return db.tickets().filter(
+      (t) => t.workspace?.kind === "primary" && ["write", "read"].includes(t.workspace.mode) && !t.workspace.removed && t.coordinatorChat && !["done", "canceled"].includes(t.stage) && !t.externalClosure
+    ).flatMap((t) => {
+      const r = withDb(cardPath(p), (cards) => current(cards, owner, t));
+      return manual(t, r, mirror(db, t.item)) ? [{ owner, t, r }] : [];
+    });
+  });
+  if (!candidates.length) return result;
+  return withDb(
+    p.db,
+    (db) => {
+      const owner = ownerOf(db), cfg = config(bytes(p)), state = resources(db), before = available(db, cfg, state);
+      for (const expected of candidates) {
+        if (owner !== expected.owner) continue;
+        const t = state.tickets.find((v) => v.item === expected.t.item);
+        if (!t || canonicalJson(t) !== canonicalJson(expected.t)) continue;
+        const lookup = () => withDb(cardPath(p), (cards) => current(cards, owner, t));
+        const r = lookup(), m = mirror(db, t.item);
+        if (!manual(t, r, m) || canonicalJson(r) !== canonicalJson(expected.r)) continue;
+        const token = "manual-state-" + t.item + "-" + r.event;
+        if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
+        const allow = canRelease(p, cfg, t);
+        const latest = lookup();
+        if (!latest || canonicalJson(latest) !== canonicalJson(r)) continue;
+        const updated = iso(r.updated), status = r.status;
+        if (allow || r.version > (m?.nativeVersion || 0))
+          db.run(
+            "INSERT INTO native(id,data,version) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version",
+            t.item,
+            JSON.stringify({ item: t.item, title: t.title, status, chat: r.chat, updated }),
+            r.version
+          );
+        if (!allow) {
+          result.held.push(t.item);
+          continue;
+        }
+        const audit = {
+          op: "manual-state",
+          event: token,
+          item: t.item,
+          version: t.version,
+          rev: t.rev,
+          nativeVersion: r.version,
+          nativeEvent: r.event,
+          prior: t.stage,
+          status,
+          source: "owner",
+          head: t.workspace.head,
+          reviewed: false
+        };
+        for (const k of ["slotWait", "accountWait", "waitingGrant", "workspaceWait"]) delete t[k];
+        if (["planned", "paused"].includes(status)) {
+          t.pausedWorkspace = t.workspace;
+          delete t.workspace;
+          Object.assign(t, {
+            stage: "paused",
+            previous: "plan",
+            next: "用户已暂停，恢复后重新核对基线并申请工作区"
+          });
+        } else {
+          Object.assign(t, {
+            stage: status,
+            externalClosure: true,
+            next: "原生事项由用户结束，保留代码与历史，未判验收通过"
+          });
+          audit.externalClosure = status;
+        }
+        Object.assign(t, {
+          updated,
+          nativeVersion: r.version,
+          rev: t.rev + 1,
+          synced: t.rev + 1,
+          owner: LEAD
+        });
+        db.run("UPDATE tickets SET data=? WHERE id=?", JSON.stringify(t), t.item);
+        db.run(
+          "INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)",
+          token,
+          t.item,
+          iso(),
+          JSON.stringify(audit)
+        );
+        result.released.push(t.item);
+      }
+      if (result.released.length) result.wake = notifications(db, before, available(db, cfg, resources(db)));
+      return result;
+    },
+    "write"
+  );
+}
+async function notify(p, target, cli2) {
+  const chat = target.coordinatorChat;
+  if (!valid(chat)) return "unavailable";
+  const listing = await cli2("bot", "chats", "--bot", LEAD, "--environment", "local");
+  if (listing.bot !== LEAD || !listing.chats?.some((c) => c.id === chat && !c.closed && !c.home))
+    return "unavailable";
+  const match = (d) => canonicalJson(d) === canonicalJson(target);
+  const claim = withDb(
+    p.db,
+    (db) => {
+      const record2 = pending(db).find((r2) => r2.status === "pending" && match(r2.target));
+      const state = resources(db);
+      if (!record2 || !available(db, config(bytes(p)), state).some(match)) return { error: "stale" };
+      const t = state.tickets.find((v) => v.item === target.item);
+      const r = withDb(cardPath(p), (cards) => current(cards, ownerOf(db), t));
+      if (!r || !["working", "waiting", "in_progress", "in-progress"].includes(r.status) || any(t.jobs) || any(t.checkStop) || any(t.approval))
+        return { error: "blocked" };
+      if (!idle(p, t)) return { error: "busy" };
+      const key2 = "wake:" + record2.id;
+      record2.status = "verify";
+      db.put(key2, record2);
+      const req = t.workspaceWait;
+      const hint = req.branch ? "沿用本单已确认的分支并传 branch 和 reviewed=true。" : "沿用本单已确认分支。";
+      const text3 = "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
+      return { key: key2, text: text3, record: record2 };
+    },
+    "write"
+  );
+  if (claim.error) return claim.error;
+  const { key, text: text2, record } = claim;
+  const out = await cli2("agent", "send", "orca_session_id:" + chat, "--text", text2, "--environment", "local");
+  if (out.status !== "accepted" || out.receipt?.orcaSessionId !== chat || !out.receipt.requestId)
+    return "verify";
+  withDb(
+    p.db,
+    (db) => {
+      if (pending(db).some((r) => r.id === record.id && r.status === "verify"))
+        db.put(key, { ...record, status: "sent", requestId: out.receipt.requestId });
+    },
+    "write"
+  );
+  return "sent";
+}
+async function nativeEvent(p, cli2) {
+  if (!existsSync4(join7(p.base, "manual-workspace-events.enabled")) || !existsSync4(p.db))
+    return { enabled: false };
+  const { released, held, wake } = reconcile(p);
+  const notified = [];
+  for (const target of wake) if (target.step === "workspace") notified.push(await notify(p, target, cli2));
+  return { released, held, notified };
+}
+
+// worker.ts
+import { promisify } from "node:util";
+
+// library.ts
+import {
+  readFile as readFile2,
+  readdir as readdir2,
+  realpath as realpath2,
+  lstat as lstat2,
+  mkdir,
+  writeFile as writeFile2,
+  rename as rename2,
+  unlink as unlink2,
+  cp,
+  symlink
+} from "node:fs/promises";
+import { join as join8, dirname as dirname4, relative as relative3, isAbsolute as isAbsolute4 } from "node:path";
+import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
+import { fileURLToPath } from "node:url";
+var root = fileURLToPath(new URL("./skills/", import.meta.url));
+var catalog = {
+  "rd-orchestrator": "研发调度",
+  "context-manager": "上下文管理",
+  "resource-manager": "资源管理",
+  "requirement-manager": "需求管理",
+  "approval-manager": "审批管理",
+  "architecture-design": "架构设计",
+  "implementation-plan": "实施计划",
+  "prototype-design": "原型设计",
+  "project-onboarding": "项目接手",
+  "quality-gate": "质量验收",
+  "environment-diagnosis": "环境诊断",
+  "fault-diagnosis": "故障诊断",
+  "task-recovery": "任务恢复",
+  "progress-report": "进度汇报",
+  "opensource-integration": "开源集成"
+};
+var digest3 = (text2) => createHash4("sha256").update(text2).digest("hex");
+var normalize2 = (text2) => text2.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var pathFor = (folder, id) => join8(folder, id, "SKILL.md");
+var valid2 = (id) => typeof id === "string" && Object.hasOwn(catalog, id);
+async function maybe(f) {
+  try {
+    return normalize2(await readFile2(f, "utf8"));
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+function check(id, raw) {
+  if (!valid2(id) || typeof raw !== "string" || raw.length > 58e3) throw Error("invalid skill");
+  const text2 = normalize2(raw);
+  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text2);
+  if (!parts || !parts[2].trim() || parts[1].match(/^name:[ \t]*(.+)$/m)?.[1].trim() !== id || !/^description:[ \t]+\S/m.test(parts[1]) || parts[1].match(/^name:/gm)?.length !== 1 || parts[1].match(/^description:/gm)?.length !== 1)
+    throw Error("invalid metadata");
+  return text2;
+}
+async function mounts(home) {
+  const dir = join8(home, ".orca", "bots"), rows = [];
+  for (const entry of await readdir2(dir, { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const base = join8(dir, entry.name);
+      const bot = JSON.parse(await readFile2(join8(base, "bot.json"), "utf8"));
+      if (!bot.name || !bot.id) continue;
+      const skills = [], shared = [];
+      for (const id of Object.keys(catalog)) {
+        const m = await realpath2(pathFor(join8(base, "skills"), id)).catch(() => null);
+        if (!m) continue;
+        skills.push(id);
+        if (m === await realpath2(pathFor(join8(home, ".agents", "skills"), id)).catch(() => null))
+          shared.push(id);
+      }
+      rows.push({ name: bot.name, id: bot.id, skills, shared });
+    } catch {
+    }
+  }
+  return rows;
+}
+function library(home, storage) {
+  const active = join8(home, ".agents", "skills");
+  async function read(id) {
+    if (!valid2(id)) throw Error("unknown");
+    const builtin = check(id, await maybe(pathFor(root, id)));
+    const f = pathFor(active, id);
+    const resolved = await realpath2(f).catch(() => null);
+    const rel = resolved ? relative3(active, resolved) : "";
+    if (resolved && (isAbsolute4(rel) || rel.startsWith("..") || rel !== join8(id, "SKILL.md")))
+      throw Error("external link");
+    const local = await maybe(f);
+    const override = await storage.get("skill." + id);
+    const text2 = override?.text ?? builtin;
+    return {
+      id,
+      builtin,
+      text: text2,
+      local,
+      custom: text2 !== builtin,
+      rev: digest3(JSON.stringify([builtin, local, text2]))
+    };
+  }
+  async function update({ id, rev, op, text: text2 }) {
+    const current2 = await read(id);
+    if (!rev || rev !== current2.rev) return { conflict: true };
+    if (op === "reset") await storage.delete("skill." + id);
+    else if (op === "save") {
+      const clean = check(id, text2);
+      if (clean === current2.builtin) await storage.delete("skill." + id);
+      else await storage.set("skill." + id, { text: clean });
+    } else throw Error("invalid operation");
+    return read(id);
+  }
+  async function apply({ id, rev, confirmed, missingOnly }) {
+    const value = await read(id);
+    if (!confirmed || rev !== value.rev || missingOnly && value.local !== null) return { conflict: true };
+    const text2 = check(id, value.text), target = pathFor(active, id);
+    await mkdir(active, { recursive: true });
+    if (await realpath2(active) !== active) throw Error("redirected skill root");
+    if (value.local === null) {
+      if (await lstat2(dirname4(target)).catch(() => null)) throw Error("existing skill directory");
+      const stage = join8(active, ".podweft-" + randomUUID3());
+      await cp(join8(root, id), stage, { recursive: true, force: false, errorOnExist: true });
+      await writeFile2(join8(stage, "SKILL.md"), text2);
+      await rename2(stage, dirname4(target));
+    } else if (text2 !== value.local) {
+      const tmp = target + "." + randomUUID3() + ".tmp";
+      try {
+        await writeFile2(tmp, text2, { flag: "wx" });
+        if ((await read(id)).rev !== rev) return { conflict: true };
+        await rename2(tmp, target);
+      } finally {
+        await unlink2(tmp).catch(() => {
+        });
+      }
+    }
+    return read(id);
+  }
+  return { read, update, apply };
+}
+async function setMount(home, { botId, id, attach, confirmed }) {
+  if (!valid2(id) || confirmed !== true || typeof attach !== "boolean" || typeof botId !== "string")
+    throw Error("invalid request");
+  const agents = join8(home, ".orca", "bots");
+  const roots = [];
+  for (const entry of await readdir2(agents, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const root2 = join8(agents, entry.name);
+    try {
+      if (JSON.parse(await readFile2(join8(root2, "bot.json"), "utf8")).id === botId) roots.push(root2);
+    } catch {
+    }
+  }
+  if (roots.length !== 1) throw Error("unknown Bot");
+  const dir = join8(roots[0], "skills"), local = join8(home, ".agents", "skills", id), link = join8(dir, id);
+  if (await realpath2(roots[0]) !== roots[0] || await realpath2(local) !== local)
+    throw Error("unexpected path");
+  if (!await maybe(join8(local, "SKILL.md"))) throw Error("missing skill");
+  if (attach) await mkdir(dir, { recursive: true });
+  if (await realpath2(dir) !== dir) throw Error("redirected directory");
+  const stat = await lstat2(link).catch((e) => {
+    if (e.code !== "ENOENT") throw e;
+  });
+  if (attach) {
+    if (stat) throw Error("already exists");
+    await symlink(local, link, process.platform === "win32" ? "junction" : "dir");
+  } else {
+    if (!stat?.isSymbolicLink() || await realpath2(link) !== local) throw Error("not shared");
+    await unlink2(link);
+  }
+  return { changed: true };
+}
+
+// worker.ts
+var execute = promisify(execFile);
+var cli = process.env.ORCA_CLI_COMMAND || join9(
+  process.env.LOCALAPPDATA || join9(homedir2(), "AppData", "Local"),
+  "Programs/orca/resources/bin/orca.exe"
+);
+var options = { encoding: "utf8", windowsHide: true, timeout: 18e3, maxBuffer: 16 * 1024 * 1024 };
+async function orcaCli(...argv) {
+  const result = JSON.parse((await execute(cli, [...argv, "--json"], options)).stdout);
+  if (!result.ok) throw Error("Orca CLI unavailable");
+  return result.result;
+}
+var checkItem = (item) => {
+  if (!Number.isSafeInteger(item) || item <= 0) throw Error("invalid item");
+  return item;
+};
+async function boardKey(run) {
+  const plugins = (await run("plugin", "list")).plugins;
+  const matches = plugins.filter(
+    (p) => p.pluginKey?.endsWith(".podweft") && p.commands?.some((c) => c.id === "podweft.open") && p.panels?.some((v) => v.id === "podweft")
+  );
+  const running = matches.filter((p) => p.status === "running");
+  const candidates = running.length ? running : matches;
+  if (candidates.length !== 1) throw Error("请在 Orca 插件设置中仅启用一份 Podweft");
+  return candidates[0].pluginKey;
+}
+async function showBoard(run, panels, key) {
+  const result = await run("plugin", "open", key, "--panel", "podweft");
+  if (result?.opened === false) throw Error("无法打开 Podweft 右侧面板");
+  await panels.post("pw.showBoard", {});
+  return { opened: true };
+}
+var dispose;
+function activate(orca) {
+  return start(orca, locations(homedir2(), process.env.APPDATA), orcaCli);
+}
+function start(orca, paths, run) {
+  const home = paths.home;
+  let timer, itemTimer, watcher, itemWatcher;
+  let initial;
+  let stopped = false;
+  dispose = () => {
+    stopped = true;
+    clearTimeout(initial);
+    clearTimeout(timer);
+    clearTimeout(itemTimer);
+    watcher?.close();
+    itemWatcher?.close();
+  };
+  function available2() {
+    return !existsSync5(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
+  }
+  function freeze() {
+    try {
+      snapshot(paths);
+    } catch {
+      orca.log("用量快照暂不可用");
+    }
+  }
+  let queue = Promise.resolve();
+  let pendingBots = null, botCache = null, checkedAt = 0;
+  function serial(work) {
+    const result = queue.then(work);
+    queue = result.catch(() => {
+    });
+    return result;
+  }
+  const api = library(home, orca.storage);
+  const handle = (key2, fn) => orca.panels.handle("pw." + key2, fn);
+  const notify2 = (event, data) => Promise.resolve(orca.panels.post(event, data)).catch(() => {
+  });
+  const reads = /* @__PURE__ */ new Map();
+  function cached(key2, force, request) {
+    const old = reads.get(key2);
+    if (!force && old && (!old.ready || Date.now() - old.time < 15e3)) return old.pending;
+    const cell = { time: Date.now(), ready: false, pending: Promise.resolve(null) };
     cell.pending = request().then(
       (value) => {
-        cell.ready = true
-        return value
+        cell.ready = true;
+        return value;
       },
       (err) => {
-        if (reads.get(key) === cell) reads.delete(key)
-        throw err
-      },
-    )
-    reads.set(key, cell)
-    if (reads.size > 15) reads.delete(reads.keys().next().value)
-    return cell.pending
+        if (reads.get(key2) === cell) reads.delete(key2);
+        throw err;
+      }
+    );
+    reads.set(key2, cell);
+    if (reads.size > 15) reads.delete(reads.keys().next().value);
+    return cell.pending;
   }
-  handle('setupPreview', async () => {
-    const { bots } = await orcaCli('bot', 'list')
-    const rows = inventory(bots)
-    const last = await orca.storage.get('setup-pending')
-    const pending = rows.some((r) => r.state === 'missing' && last?.key?.includes(r.id))
-    return { rows, hosts: bots.filter((b) => !b.paused).map(({ name, id }) => ({ name, id })), pending }
-  })
-  handle('setupOffer', (input) => serial(() => propose(orcaCli, orca.storage, input)))
-  handle('setupSkills', (input) =>
-    serial(async () => {
-      const saved = await orca.storage.get('configuration')
+  handle("setupPreview", async () => {
+    const bots = (await run("bot", "list")).bots;
+    const rows = inventory(bots);
+    const last = await orca.storage.get("setup-pending");
+    const pending2 = rows.some((r) => r.state === "missing" && last?.key?.includes(r.id));
+    return { rows, hosts: bots.filter((b) => !b.paused).map(({ name, id }) => ({ name, id })), pending: pending2 };
+  });
+  handle("setupOffer", (input) => serial(() => propose(run, orca.storage, input)));
+  handle(
+    "setupSkills",
+    (input) => serial(async () => {
+      const saved = await orca.storage.get("configuration");
       if (!saved || saved.version !== input.version || input.confirmed !== true)
-        throw Error('refresh required')
-      if ((await local('available')) !== true) return { busy: true }
-      const [{ bots }, dirs] = await Promise.all([orcaCli('bot', 'list'), mounts(home)])
+        throw Error("refresh required");
+      if (!available2()) return { busy: true };
+      const [{ bots }, dirs] = await Promise.all([run("bot", "list"), mounts(home)]);
       const result = await installSkills({
         team: saved.settings.templates[input.team],
         bots: bots.map((b) => ({ ...b, skills: dirs.find((d) => d.id === b.id)?.skills || [] })),
         api,
         mount: (payload) => setMount(home, payload),
-        confirmed: true,
-      })
-      reads.delete('directory')
-      botCache = null
-      return result
-    }),
-  )
-  handle('initialize', () =>
-    serial(async () => {
-      const result = await local('initialize')
-      watchLedger()
-      reads.clear()
-      return result
-    }),
-  )
-  handle('list', (input) => cached('list', input?.force, () => local('list')))
-  handle('run', ({ item, force }) =>
-    cached('run:' + checkItem(item), force, () => local('run', String(item))),
-  )
-  handle('detail', ({ item }) => local('detail', checkItem(item)))
-  handle('resources', () => local('resources'))
-  handle('resource-save', (payload) =>
-    serial(async () => {
-      if (payload?.confirmed !== true || !['project', 'pool', 'env', 'account'].includes(payload.kind))
-        throw Error('invalid operation')
-      const reply = await local('resource-save', payload)
-      if (reply.saved) notify('pw.resourcesChanged', {})
-      return reply
-    }),
-  )
-  handle('directory', () =>
-    cached('directory', false, async () => {
-      const rows = await mounts(home)
-      if (!rows.length) throw Error('无法读取本机岗位目录')
-      return rows.map((r) => ({ ...r, known: true }))
-    }),
-  )
-  handle('shared', () => mounts(home).then((rows) => rows.map(({ name, shared }) => ({ name, shared }))))
-  handle('bots', async (payload) => {
-    if (!payload?.refresh && botCache && Date.now() - checkedAt < 15000) return botCache
-    if (pendingBots) return pendingBots
+        confirmed: true
+      });
+      reads.delete("directory");
+      botCache = null;
+      return result;
+    })
+  );
+  handle(
+    "initialize",
+    () => serial(async () => {
+      const result = initialize(paths);
+      watchLedger();
+      reads.clear();
+      return result;
+    })
+  );
+  handle("list", (input) => cached("list", input?.force, async () => readCards(paths, "list")));
+  handle(
+    "run",
+    ({ item, force }) => cached("run:" + checkItem(item), force, async () => readCards(paths, "run", item))
+  );
+  handle("detail", ({ item }) => readCards(paths, "detail", checkItem(item)));
+  handle("resources", () => {
+    try {
+      return resourceView(paths);
+    } catch (e) {
+      if (e instanceof Invalid) return { error: e.message };
+      throw Error("无法读取资源配置");
+    }
+  });
+  handle(
+    "resource-save",
+    (payload) => serial(async () => {
+      if (payload?.confirmed !== true || !["project", "pool", "env", "account"].includes(payload.kind))
+        throw Error("invalid operation");
+      let reply;
+      try {
+        reply = saveResources(paths, payload);
+      } catch (e) {
+        if (e instanceof Invalid) return { error: e.message };
+        throw Error("本机配置保存失败，请刷新后重试");
+      }
+      if (reply.saved) notify2("pw.resourcesChanged", {});
+      return reply;
+    })
+  );
+  handle(
+    "directory",
+    () => cached("directory", false, async () => {
+      const rows = await mounts(home);
+      if (!rows.length) throw Error("无法读取本机岗位目录");
+      return rows.map((r) => ({ ...r, known: true }));
+    })
+  );
+  handle("shared", () => mounts(home).then((rows) => rows.map(({ name, shared }) => ({ name, shared }))));
+  handle("bots", async (payload) => {
+    if (!payload?.refresh && botCache && Date.now() - checkedAt < 15e3) return botCache;
+    if (pendingBots) return pendingBots;
     pendingBots = (async () => {
-      const [available, bots] = await Promise.all([orcaCli('bot', 'list'), mounts(home)])
-      botCache = available.bots.map(({ id, name, paused }) => {
-        const mapped = bots.find((b) => b.id === id && b.name === name)
+      const [available3, bots] = await Promise.all([run("bot", "list"), mounts(home)]);
+      botCache = available3.bots.map(({ id, name, paused }) => {
+        const mapped = bots.find((b) => b.id === id && b.name === name);
         return {
           id,
           name,
           paused,
           known: !!mapped,
           skills: mapped?.skills || [],
-          shared: mapped?.shared || [],
-        }
-      })
-      checkedAt = Date.now()
-      return botCache
+          shared: mapped?.shared || []
+        };
+      });
+      checkedAt = Date.now();
+      return botCache;
     })().finally(() => {
-      pendingBots = null
-    })
-    return pendingBots
-  })
-  handle('catalog', async () =>
-    Promise.all(
+      pendingBots = null;
+    });
+    return pendingBots;
+  });
+  handle(
+    "catalog",
+    async () => Promise.all(
       Object.entries(catalog).map(async ([id, name]) => {
         try {
-          const value = await api.read(id)
+          const value = await api.read(id);
           return {
             id,
             name,
             custom: value.custom,
-            local: value.local === null ? '缺失' : value.text === value.local ? '一致' : '有差异',
-          }
+            local: value.local === null ? "缺失" : value.text === value.local ? "一致" : "有差异"
+          };
         } catch {
-          return { id, name, local: '待核实' }
+          return { id, name, local: "待核实" };
         }
-      }),
-    ),
-  )
-  handle('read', ({ id }) => api.read(id))
-  handle('update', (payload) => serial(() => api.update(payload)))
-  handle('apply', (payload) =>
-    serial(async () => {
-      if (payload.confirmed !== true) throw Error('confirm required')
-      if ((await local('available')) !== true) return { busy: true }
-      return api.apply(payload)
-    }),
-  )
-  handle('mount', (payload) =>
-    serial(async () => {
-      const saved = await orca.storage.get('configuration')
-      const team = saved?.settings?.templates?.[payload.team]
-      const roles =
-        team?.roles ??
-        team?.owners?.map((bot, i) => ({ id: 'r' + i, bot, on: team.enabled[i], skills: team.skills[i] }))
-      const role = roles?.find((r) => r.id === payload.role)
-      if (
-        !role ||
-        saved.version !== payload.version ||
-        !role.on ||
-        !role.bot ||
-        role.bot !== payload.botId ||
-        role.skills.includes(payload.id) !== payload.attach ||
-        roles.some((r) => r.on && r.bot === role.bot && r.skills.includes(payload.id)) !== payload.attach
-      )
-        return { conflict: true }
-      if ((await local('available')) !== true) return { busy: true }
-      const native = await orcaCli('bot', 'list')
-      if (!native.bots.some((b) => b.id === payload.botId && !b.paused)) throw Error('unknown bot')
-      const result = await setMount(home, payload)
-      botCache = null
-      reads.delete('directory')
-      return result
-    }),
-  )
-  handle('language', async (input) => {
-    if (['zh', 'en'].includes(input?.language)) await orca.storage.set('language', input.language)
-    return { language: (await orca.storage.get('language')) === 'en' ? 'en' : 'zh' }
-  })
-  handle('settings', async () => ({
-    ...((await orca.storage.get('configuration')) || { version: 0 }),
-    selected: (await orca.storage.get('selectedTeam')) ?? 0,
-  }))
-  handle('chooseTeam', async ({ index }) => {
-    if (!Number.isSafeInteger(index) || index < 0) throw Error('invalid team')
-    await orca.storage.set('selectedTeam', index)
-    return { selected: index }
-  })
-  handle('save', ({ version, settings }) =>
-    serial(async () => {
-      const current = await orca.storage.get('configuration')
-      if (version !== (current?.version || 0)) return { conflict: true }
-      if (
-        !Array.isArray(settings?.teams) ||
-        !Array.isArray(settings?.templates) ||
-        settings.teams.length !== settings.templates.length
-      )
-        throw Error('invalid settings')
-      const next = { version: version + 1, settings }
-      await orca.storage.set('configuration', next)
-      return { version: next.version }
-    }),
-  )
-  handle('chat', async ({ item, chat }) => {
-    if (typeof chat !== 'string' || !/^[a-f0-9-]{36}$/i.test(chat)) return { opened: false }
-    return local('open', checkItem(item), chat)
-  })
-  let key
+      })
+    )
+  );
+  handle("read", ({ id }) => api.read(id));
+  handle("update", (payload) => serial(() => api.update(payload)));
+  handle(
+    "apply",
+    (payload) => serial(async () => {
+      if (payload.confirmed !== true) throw Error("confirm required");
+      if (!available2()) return { busy: true };
+      return api.apply(payload);
+    })
+  );
+  handle(
+    "mount",
+    (payload) => serial(async () => {
+      const saved = await orca.storage.get("configuration");
+      const team = saved?.settings?.templates?.[payload.team];
+      const roles = team?.roles ?? team?.owners?.map((bot, i) => ({
+        id: "r" + i,
+        bot,
+        on: team.enabled[i],
+        skills: team.skills[i]
+      }));
+      const role = roles?.find((r) => r.id === payload.role);
+      if (!role || saved.version !== payload.version || !role.on || !role.bot || role.bot !== payload.botId || role.skills.includes(payload.id) !== payload.attach || roles.some((r) => r.on && r.bot === role.bot && r.skills.includes(payload.id)) !== payload.attach)
+        return { conflict: true };
+      if (!available2()) return { busy: true };
+      const native = await run("bot", "list");
+      if (!native.bots.some((b) => b.id === payload.botId && !b.paused)) throw Error("unknown bot");
+      const result = await setMount(home, payload);
+      botCache = null;
+      reads.delete("directory");
+      return result;
+    })
+  );
+  handle("language", async (input) => {
+    if (["zh", "en"].includes(input?.language)) await orca.storage.set("language", input.language);
+    return { language: await orca.storage.get("language") === "en" ? "en" : "zh" };
+  });
+  handle("settings", async () => ({
+    profiles: { zh: roleProfiles("zh"), en: roleProfiles("en") },
+    ...await orca.storage.get("configuration") || { version: 0 },
+    selected: await orca.storage.get("selectedTeam") ?? 0
+  }));
+  handle(
+    "roleDuty",
+    (input) => serial(async () => {
+      const saved = await orca.storage.get("configuration");
+      const role = saved?.settings?.templates?.[input.team]?.roles?.find((r) => r.id === input.role);
+      const writing = input.action === "apply";
+      if ((saved?.version ?? 0) !== input.version || !input.botId || saved && role?.bot !== input.botId || writing && !role)
+        return { conflict: true };
+      const bots = (await run("bot", "list")).bots;
+      const bot = bots.find((b) => b.id === input.botId);
+      if (!bot) throw Error("unknown bot");
+      if (writing && !available2()) return { busy: true };
+      return syncDuty(home, bot, { ...input, duty: role?.duty });
+    })
+  );
+  handle("chooseTeam", async ({ index }) => {
+    if (!Number.isSafeInteger(index) || index < 0) throw Error("invalid team");
+    await orca.storage.set("selectedTeam", index);
+    return { selected: index };
+  });
+  handle(
+    "save",
+    ({ version, settings }) => serial(async () => {
+      const current2 = await orca.storage.get("configuration");
+      if (version !== (current2?.version || 0)) return { conflict: true };
+      if (!Array.isArray(settings?.teams) || !Array.isArray(settings?.templates) || settings.teams.length !== settings.templates.length)
+        throw Error("invalid settings");
+      const next = { version: version + 1, settings };
+      await orca.storage.set("configuration", next);
+      return { version: next.version };
+    })
+  );
+  handle("chat", async ({ item, chat }) => {
+    if (typeof chat !== "string" || !/^[a-f0-9-]{36}$/i.test(chat)) return { opened: false };
+    return { opened: await openChat(paths, checkItem(item), chat, run) };
+  });
+  let key;
   const openBoard = async () => {
-    key ??= await boardKey(orcaCli)
-    return showBoard(orcaCli, orca.panels, key)
-  }
-  handle('studio', openBoard)
-  handle('teamView', async ({ section }) => {
-    if (!['organization', 'roles', 'skills', 'metrics'].includes(section)) throw Error('unknown section')
-    await orca.panels.post('pw.showTeam', { section })
-    return { section }
-  })
-  orca.commands.register('podweft.open', async () => {
-    await openBoard()
-  })
+    key ??= await boardKey(run);
+    return showBoard(run, orca.panels, key);
+  };
+  handle("studio", openBoard);
+  handle("teamView", async ({ section: section2 }) => {
+    if (!["organization", "roles", "skills", "metrics"].includes(section2)) throw Error("unknown section");
+    await orca.panels.post("pw.showTeam", { section: section2 });
+    return { section: section2 };
+  });
+  orca.commands.register("podweft.open", async () => {
+    await openBoard();
+  });
   function watchLedger() {
-    if (watcher) return
+    if (watcher) return;
     try {
-      watcher = watch(join(home, '.orca-rd'), { persistent: false }, (_, file) => {
-        if (!/^state\.sqlite(?:-wal)?$/.test(file || '')) return
-        reads.clear()
-        if (timer) return
+      watcher = watch(join9(home, ".orca-rd"), { persistent: false }, (_, file) => {
+        if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
+        reads.clear();
+        clearTimeout(initial);
+        if (timer) return;
         timer = setTimeout(() => {
-          timer = null
-          notify('pw.changed', {})
-          local('snapshot').catch(() => {})
-        }, 650)
-      })
-      local('snapshot').catch(() => {})
-      watcher.on('error', () => {
-        watcher?.close()
-        watcher = null
-      })
+          timer = void 0;
+          notify2("pw.changed", {});
+          freeze();
+        }, 650);
+      });
+      initial = setTimeout(freeze, 800);
+      watcher.on("error", () => {
+        watcher?.close();
+        watcher = void 0;
+      });
     } catch {
-      /* The panel also offers a refresh button before initial setup. */
     }
   }
-  watchLedger()
+  watchLedger();
+  let reconciling = false, changedAgain = false;
+  async function reconcileNative() {
+    if (stopped) return;
+    if (reconciling) {
+      changedAgain = true;
+      return;
+    }
+    reconciling = true;
+    try {
+      do {
+        changedAgain = false;
+        const result = await nativeEvent(paths, run);
+        if (result.unavailable || result.held?.length)
+          orca.log("原生事项仍有占用或证据不足，保留工作区待核实。");
+        if (result.released?.length) {
+          reads.clear();
+          notify2("pw.changed", {});
+        }
+      } while (changedAgain && !stopped);
+    } catch {
+      orca.log("原生事项核对或通知结果待确认。请在原负责人会话核实后再续办。");
+    } finally {
+      reconciling = false;
+    }
+  }
+  try {
+    itemWatcher = watch(paths.cache, { persistent: false }, (_, file) => {
+      if (!/^bot-items\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
+      reads.clear();
+      if (itemTimer) return;
+      itemTimer = setTimeout(() => {
+        itemTimer = void 0;
+        notify2("pw.changed", {});
+        void reconcileNative();
+      }, 650);
+    });
+    itemWatcher.on("error", () => itemWatcher?.close());
+  } catch {
+  }
 }
-export function deactivate() {
-  clearTimeout(timer)
-  timer = null
-  watcher?.close()
-  watcher = null
+function deactivate() {
+  dispose?.();
+  dispose = void 0;
 }
+export {
+  boardKey,
+  deactivate,
+  activate as default,
+  showBoard,
+  start
+};
