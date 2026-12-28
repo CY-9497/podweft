@@ -1,17 +1,17 @@
 # 将同一需求的代码、环境和验收对应起来
 
-先读 projects.md 和 events.md。下文事件均为 rd.py apply 的附加字段，仍需 op、唯一 event、item、rev 和 version。以 show、本轮原生卡和实际执行结果为准。未确认的工作不并行重发。Git 操作只在受理的项目内执行，登记目录以外的项目不套用该仓库策略。
+先读 projects.md 和 events.md。下文事件均为 rd.cjs apply 的附加字段，仍需 op、唯一 event、item、rev 和 version。以 show、本轮原生卡和实际执行结果为准。未确认的工作不并行重发。Git 操作只在受理的项目内执行，登记目录以外的项目不套用该仓库策略。
 
 ## 规划和工作区
 
 用户明确指定的现有本地开发分支仅绑定本事项，用 workspace 的 branch 和 reviewed=true。未指定仍用个人默认分支，分支不匹配不切换、不改项目配置。纯 Git 维护按 actions.md 直接派一位开发岗。
 
-- coord.py init 已登记项目 ID、项目指南版本、环境名和测试数据前缀。专业角色首次派发前，先 plan，再 workspace，只改网页配置、只测平台或操作未发布副本用 mode=runtime。只读源码分析用 read。涉及修改代码按 write 登记。需要从 read 升级时先释放本单在途，再 workspace write。若提前知道要写代码，首派就用 write。
+- coord.cjs init 已登记项目 ID、项目指南版本、环境名和测试数据前缀。专业角色首次派发前，先 plan，再 workspace，只改网页配置、只测平台或操作未发布副本用 mode=runtime。只读源码分析用 read。涉及修改代码按 write 登记。需要从 read 升级时先释放本单在途，再 workspace write。若提前知道要写代码，首派就用 write。
 - 同一需求所有人包括接管者共享 workspace.path 和分支，直接读取 workspace 与 skillVersion.files 标明的主项目约束及本工作树适用的子目录规则。临时树通常不带忽略的 AGENTS.md、Wiki、图谱、项目 Skill 和本地配置。按主项目核实规则，用当前候选验证实际代码，不复制凭据、整仓或本地私有文件。项目规约变更先复核差异，使用 guides 事件带 reviewed=true 和 note，仅在没有在途工作时更新。遇到策略变更核实绑定后再迁移。
 - 默认使用主目录和个人分支。普通本地未暂存修改与未跟踪文件按路径和摘要登记为 preserved，不能纳入本单资源、提交或验收变更，提交后再次核对。已有暂存、重叠或不明归属先核实或等释放。普通读写冲突返回 workspaceWait 和 queued，不占岗位，收到 ready 的 step=workspace 时按原 mode 重试，成功才派工。仅已确认两个大需求都有代码写入且必须并行分别验证时，后到的大单传 parallel=true 和 note 说明必要性。无并发写入不分树。合办单不分树。纯运行任务永远用主目录作项目入口，不分叉、不占代码写入名额、不承诺主目录源码已验收。工作只继承已提交基线，不能在新树缺少必要未提交代码时盲目继续。需要当前未提交成果时保留主目录，请用户界定变更归属或等原需求集成。不得擅自 stash、切换主分支或清理历史工作树。
 - 依赖用 depend 和 items 整数数组登记。等待期间可做经核实的独立规划，不能执行依赖未满足的开发、提交及验收。前置单完成后检查 ready，已取消、版本改变或报告未通过的前置单需要重新评估。改变范围用 change，仅未审批的初始规划可用 revise。保留旧证据、原实施成果与返工次数。依赖目标的提交尚未进入本单基线时，先在本单分支整合该提交并回归，使用 adopt 核实新 HEAD，不可跳过。
 - 全部资源一次申请，持有者不原地请求升级，不带锁等另一个任务。写代码时声明 file:实际绝对路径并避开 preserved，文件和上级目录互斥，主修者统一处理同一文件。按项目声明共享契约、schema、测试数据及服务。Maven 构建传 buildTool=maven，在途构建串行；独立运行验收若只需新建测试数据及操作本轮自建对象，负责人直接用 dataMode=create，系统自动申请环境独占并分配 testData.prefix 和数据资源。无需手填 dataScope、编造 ID 或向用户询问技术标识。需要登录仍传 accountPool。涉及已有对象时改用 dataMode=write、environmentMode=exclusive 并登记真实 data:服务/对象ID。只读验证不申请写入。不要读取、改写或清理其他需求的数据。
-- 清楚告知执行者当前工作树、基线、分支、许可边界、环境、测试数据范围、项目技能和证据要求。派发时核实原生工作区与实际绝对路径。Orca 未识别新 Git 工作树时，按官方指南核实工作区，或让同岗位定向 Bot 使用已授权绝对目录，不能误用其他项目。实际 attach 之后，执行者按本轮 ref 执行 `python3.11 -X utf8 "$s/rd.py" context $ref`，核对路径、分支和环境。首次写入前、切换工作区、接管、基线变化和提交前核对实际 HEAD、分支及 git status。连续编辑同一批文件无需每次重复查询。脚本不拦截绕开调度器的手工命令。
+- 清楚告知执行者当前工作树、基线、分支、许可边界、环境、测试数据范围、项目技能和证据要求。派发时核实原生工作区与实际绝对路径。Orca 未识别新 Git 工作树时，按官方指南核实工作区，或让同岗位定向 Bot 使用已授权绝对目录，不能误用其他项目。实际 attach 之后，执行者按本轮 ref 执行 `node "$s/rd.cjs" context $ref`，核对路径、分支和环境。首次写入前、切换工作区、接管、基线变化和提交前核对实际 HEAD、分支及 git status。连续编辑同一批文件无需每次重复查询。脚本不拦截绕开调度器的手工命令。
 - 先在本单工作区做项目要求的编译、自测和必要的文档更新。已授权的本地提交由原开发子会话在 build 或 fix 期间完成，负责人只核对归属与最终版本。拒绝混入已暂存、受保护或他人修改。若项目既有流程已完成本单提交或人工解决了冲突，先核对 git diff、文件归属和状态，用 adopt 带 previous、head 完整提交和 reviewed=true 登记快进的实际结果。执行结果不明时先核实，不重复提交。
 
 ## 开发岗分批提交
@@ -23,7 +23,7 @@
 ```powershell
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 @{files=@($batchFiles);message=$commitMessage} | ConvertTo-Json -Compress |
-    python3.11 -X utf8 "$HOME/.agents/skills/rd-orchestrator/scripts/rd.py" commit $ref
+    node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" commit $ref
 ```
 
 台账事务串行执行提交。每批返回 head 和 rev，下一批读取台账当前基线。结果未知先查 Git 和台账，不重放。禁止普通派工直接 git add、git commit、覆盖暂存区、改写历史或自动推送。一次回执列出各批短哈希、目的、实测与剩余项，负责人使用最新 rev 释放岗位，按最终组合版本联调验收。原岗遗漏文件时复用该会话补交。
@@ -50,7 +50,7 @@ $OutputEncoding=[Text.UTF8Encoding]::new($false)
 
 - environments.json 维护运行入口和实际服务。默认一套服务，禁止为了并行给每个需求另起全套应用。Jenkins 和 K8s 更新必须依照[逐次确认](operations.md)先问用户，岗位仅允许只读核查。独占资源不构成授权。本机项目代码更新后的构建、启动、重启和版本验证已获持续授权，无需另问用户。按组件更新，热更新已生效时免重启。远程和共享上游不在此范围。执行本地运行操作时，reserve 传 environmentMode=exclusive，兼容的同版本只读分析可传 read。服务占用覆盖整个操作，切换结束核实进程和版本。需要强制停止其他服务时先核实归属和项目授权。同一机器上的服务别名按 projects.json 的 localHosts 匹配。入口未知先用项目规则核实。
 - candidate 传唯一 candidate 标识。实际功能/页面验收 validation=runtime，只有明确纯源码、单元测试或文档任务才可用 source。代码候选须提交本单全部改动，保留的本地文件摘要必须不变，有 localBaseline 时标注基于本机环境验收。运行候选仅登记实际对象摘要。runtime 的实测人 reserve 必须独占本环境，确认实际服务已切到当前候选。不得仅凭声明、提交时间或固定端口判断。
-- 测试者在同一 ref 下先后发两次观测。执行者可直接用 `$proof | ConvertTo-Json -Depth 6 -Compress | python3.11 -X utf8 "$s/rd.py" observe $ref`，proof 形如 `@{point='before';runtime=@{pid=$servicePid;artifact=$absoluteJar;deployment=$checkedBuild}}`。测完改为 after。或由协调者按回执写 observe 事件，明确 job、ref、point 和 runtime。PID 使用实际服务进程号，artifact 传候选的绝对构建产物。Vite/IDE 用 pid 和 deployment 说明经核实的工作目录、编译或加载依据。容器用 image=实际 sha256:摘要，deployment 写实际构建、Pod和源码对应依据。验证多个组件时用 runtime.components 数组逐一登记。操作前后提交、产物和进程必须一致，身份无法证明时报告 BLOCKED。脚本校验摘要和进程时间，实际端口属主、构建与源码映射仍由测试者独立核对。
+- 测试者在同一 ref 下先后发两次观测。执行者可直接用 `$proof | ConvertTo-Json -Depth 6 -Compress | node "$s/rd.cjs" observe $ref`，proof 形如 `@{point='before';runtime=@{pid=$servicePid;artifact=$absoluteJar;deployment=$checkedBuild}}`。测完改为 after。或由协调者按回执写 observe 事件，明确 job、ref、point 和 runtime。PID 使用实际服务进程号，artifact 传候选的绝对构建产物。Vite/IDE 用 pid 和 deployment 说明经核实的工作目录、编译或加载依据。容器用 image=实际 sha256:摘要，deployment 写实际构建、Pod和源码对应依据。验证多个组件时用 runtime.components 数组逐一登记。操作前后提交、产物和进程必须一致，身份无法证明时报告 BLOCKED。脚本校验摘要和进程时间，实际端口属主、构建与源码映射仍由测试者独立核对。
 - 正式业务实测按验收条件选择新增、刷新、重新进入和跨页等操作。需保持数据时使用同一任务的浏览器上下文。不要为接管复制会话状态。失败按原用例复验。全部观测结束后再 release 和 verdict。运行版本漂移或无法确认完成时不要勾 completed，按中断规则 checked、BLOCKED 和复验处理。
 
 ## 集成与回收
@@ -73,3 +73,10 @@ $OutputEncoding=[Text.UTF8Encoding]::new($false)
 修复沿用场景名更正，补齐相邻调用。只报“测试通过”不能消除旧失败。开发回执附必要的业务操作 usage 和服务变更 services。单岗自测仍按原流程。遇到重复耗时提醒时核对新增差异、假设和门禁，不为消除提示跳过检查。
 
 收到 context.jointCheck 时复用已就绪服务，仅实测本次主路径。文件占用只用于避免验证期间改版。按本文 observe 规范对本次 ref 登记 before 和 after，跨端分别登记实际组件。页面从真实入口执行、看请求、确认展示或回读，接口从约定入口调用并核对业务结果。涉及流式返回要看首个可用输出、结束和中断。只使用本轮获准的测试对象，记录实际标识及状态。完成后回传 smokeStatus、evidence 和必要的账号状态。证据写清版本依据、操作、预期与实际、失败层和未测项。不能实测用 BLOCKED。不得改代码、提交、重启、用模拟响应报通过或代填 QA 结果。
+
+
+## 手动结束与主工作区交接
+
+收到原生状态事件、执行负责人 reconcile 或申请主工作区时，按 manual_state 核实用户操作、卡片归属、最新版本、会话终态与 Git 基线。手动完成或取消只结束本轮，不算验收通过，不补发原任务，不满足其他事项的验收依赖。暂停保留原工作区记录，恢复需核对原授权后重新申请。重开使用原流程核实版本，取消后需要继续时走关联需求。只停止聊天不能据此释放写入权。
+
+manualHeld 有记录时，核实实际进程、checkStop、变更文件、审批与未完成操作。只释放已查明归属的主树占用，保留未提交内容。收到 [RD-READY] 时，在原协调会话先看 next，核对分支和授权。若指南已变化，只核实变化再登记 guides。按原 mode 和本轮已确认的 branch 重试 workspace，成功后才派工。状态已变、已经接手或通知未确认时不要重复执行。

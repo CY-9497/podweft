@@ -2,19 +2,19 @@
 
 独立业务复验先列验收项和不可省略的基础 cases，分开可独立判定的功能和分支。测试岗收到任务后用 test-plan 补充并冻结完整用例，新增编号也须逐项验收，不用重复转派或再审批。用 next 查看 caseFile、reportFile、missing。先按变更影响选必要用例和相邻回归，补验只覆盖缺项及受影响路径。只在明确全验时列全本次功能基准，不能要求整个模块历史全跑。核对用户目标、设计分支和实际结果的对应关系，覆盖不全不能结单。
 
-Home 分流和原单接续沿用 coord.py open、init。进入本单协调子会话后使用以下入口，原生消息、版本、资源与权限仍由原调度器核实。不要查 SQLite、脚本实现、历史任务模板或全量会话。自然语言答复留在当前聊天。
+Home 分流和原单接续沿用 coord.cjs open、init。进入本单协调子会话后使用以下入口，原生消息、版本、资源与权限仍由原调度器核实。不要查 SQLite、脚本实现、历史任务模板或全量会话。自然语言答复留在当前聊天。
 
 ```powershell
 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-$rd="$HOME/.agents/skills/rd-orchestrator/scripts/rd.py"
-python3.11 -X utf8 $rd next $item
-$action | ConvertTo-Json -Depth 12 -Compress | python3.11 -X utf8 $rd act $item
+$rd="$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs"
+node $rd next $item
+$action | ConvertTo-Json -Depth 12 -Compress | node $rd act $item
 ```
 
 收到 [RD-COORD] 时使用原题名、注册项目 ID、受理号和本条原消息 ID。已有绑定直接 next。首次登记用以下示例，沿用入口传来的范围，按实际补充 checks、workType 和分类。非项目及异常恢复见 routing.md。
 
 ```powershell
-@{intakeId=$key;requestRef=$originalMessageId;title=$title;project=$project;projectId=$project;criteria=@('AC1');checks=@{AC1=@('flow')};doneMeans=$criteriaText;priority='P2'} | ConvertTo-Json -Compress -Depth 8 | python3.11 -X utf8 "$HOME/.agents/skills/rd-orchestrator/scripts/coord.py" init
+@{intakeId=$key;requestRef=$originalMessageId;title=$title;project=$project;projectId=$project;criteria=@('AC1');checks=@{AC1=@('flow')};doneMeans=$criteriaText;priority='P2'} | ConvertTo-Json -Compress -Depth 8 | node "$HOME/.agents/skills/rd-orchestrator/scripts/coord.cjs" init
 ```
 
 每步将 $action 设为下表的一个对象。直接用上一步返回的 next、jobs、services、missing 和 results，不重复查状态。无状态或发生冲突才查 next。不要传 event、item、version 或 run。可带 rev 限制只按刚看到的状态执行。多步骤中断先读 next，只补缺项。动作报错按具体提示修正，重复两次仍不明确就报告工具问题。其他特殊事件按 events.md 对应行处理。
@@ -31,13 +31,13 @@ $action | ConvertTo-Json -Depth 12 -Compress | python3.11 -X utf8 $rd act $item
 
 ### 关联复验快捷方式
 
-Home 受理只出报告的复验，在 coord.py open 中传 workType=verify、mode=report、scopeReason、relation=linked、relatedItem、projectId。不要重开原卡。原协调聊天收到复验单后，init 的 criteria 用选中用例的稳定编号，沿用项目、受理号、原始消息 ID 和标题。先查业务变更影响、上次缺口和相邻回归，只有明确全验才选整个基准。不要自行扩大写权限。
+Home 受理只出报告的复验，在 coord.cjs open 中传 workType=verify、mode=report、scopeReason、relation=linked、relatedItem、projectId。不要重开原卡。原协调聊天收到复验单后，init 的 criteria 用选中用例的稳定编号，沿用项目、受理号、原始消息 ID 和标题。先查业务变更影响、上次缺口和相邻回归，只有明确全验才选整个基准。不要自行扩大写权限。
 
 已知原单和本轮运行版本时，在新卡 queued 阶段用一个动作。替换变量为本单真实值，先核对本机实际运行进程和产物，runtimeDigest 不可沿抄旧摘要。
 
 ```powershell
 $action=@{action='retest';fromItem=$previous;reviewed=$true;job='qa1';candidate=$candidate;runtimeDigest=$digest;accountPool=$site;dataMode='create';copyFrom=$sourceName;note=$boundary}
-$action | ConvertTo-Json -Depth 10 -Compress | python3.11 -X utf8 $rd act $item
+$action | ConvertTo-Json -Depth 10 -Compress | node $rd act $item
 ```
 
 该动作按已有授权依次完成 plan、workspace、build、verify 和独立派工。无须重建基础用例。无复制来源省略 copyFrom，需要测试从零创建时不要复用。仅查看选 read 并省略 copyFrom。禁止将原对象用于写入、启停、运行、发布或清理。出现异常仅查 next 补缺，不重复执行 retest。不同项目、环境或未验证的来源不用快捷方式，改走常规授权流程。
@@ -99,3 +99,9 @@ review 前核实原回执、岗位已交付并停止操作。进展不是结束�
 独立验收须先 verify 再派测试。首次只读核查如错填渠道，verify 可附 channels（纯 result 项的用例编号映射到 ops 或 manual）和 channelReason，不改目标或预期。用例渠道为 ui、api、data、ops、manual、source、mock。服务状态核验用 ops，浏览器操作用 ui。仅同一候选、岗位和相同运行观测允许补验保留前次合格项。提交 BLOCKED 也要附 evidence。
  
 cases 用稳定编号关联 criteria，每项至少覆盖一条业务路径。普通交付在 plan 或 build 给出。按 quality-gate 的业务说明确定粒度。独立复验不复用旧版本的结果。单岗 self 的 results 在原开发回执登记，必须配合原有实测前后观测。原型和设计审批不额外增加测试。仅验证场景照样按真实入口和范围核验，不扩大为开发或部署。
+
+### 变更后继续独立验收
+
+用 `node $rd next $item` 查看 `caseIssue`。变更渠道或验收项时，让 `change` 同时携带 `affected` 和按原编号组织的 `cases`。未受影响的定义会保留。待审期间以审批材料为准，核准后再继续。只读首轮核查以外不要用 `channels` 修改已冻结的定义。
+
+独立运行验收必须覆盖全部验收项。仅当页面操作或接口确实可观测时才选择相应渠道。仅有模拟或源码证据时应说明缺口，不能把模拟结果当成实测。开发联调不替代独立验收。原生事项暂停时先核实用户决定，再由原负责人恢复原卡。

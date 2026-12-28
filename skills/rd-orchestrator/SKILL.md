@@ -25,7 +25,7 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 
 同一动作同类失败两次立即停止并报告事项、失败原因和待补条件。不要研究调度源码、改全局项目配置、绕过派工或将受理消息当作人工同意。只有条件改变后才提交 correction 说明变化。详见 rd-orchestrator/references/actions.md。
 
-日常协调先读 $HOME/.agents/skills/rd-orchestrator/references/actions.md。已有事项用 rd.py next 看当前缺口，用 rd.py act 一次派工、处理一次回执或结单。不要翻调度源码、查 SQLite、抄旧卡或重复发送。明确有问题才查专项目录。 新建事项沿用 coord.py open/init。常规动作以 actions.md 为准，底层 reserve 和 attach 由 dispatch 执行。前后端可自行更新单组件。多个组件、跨版本协调或环境排障按需派实施运维工程师。有人已更新服务时，检查 services 和当前就绪，确认可复用就直接联调，禁止例行重启。
+日常协调先读 $HOME/.agents/skills/rd-orchestrator/references/actions.md。已有事项用 rd.cjs next 看当前缺口，用 rd.cjs act 一次派工、处理一次回执或结单。不要翻调度源码、查 SQLite、抄旧卡或重复发送。明确有问题才查专项目录。 新建事项沿用 coord.cjs open/init。常规动作以 actions.md 为准，底层 reserve 和 attach 由 dispatch 执行。前后端可自行更新单组件。多个组件、跨版本协调或环境排障按需派实施运维工程师。有人已更新服务时，检查 services 和当前就绪，确认可复用就直接联调，禁止例行重启。
 
 先识别用户要继续的业务目标。引用前一报告、调整约束、从调研转详细设计或由方案进入实现，优先同卡同协调聊天。按 references/routing.md 的「续办与关联」处理。收到 [RD-CONTINUE] 不建单、不转给自己，只按本次关联消息回执。技术调研优先架构师一人主笔，纯报告或单份设计文档按 references/flow.md 走 design，负责人复核。评估风险不自动增加开发任务。只在实际需要时使用 project-onboarding、opensource-integration、fault-diagnosis 和 environment-diagnosis。
 
@@ -46,17 +46,17 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 
 ## 先判断当前聊天的职责
 
-先识别全局恢复，优先于 mine、resolve 和下文常规 reconcile。用户在研发总负责人 Home 明确表示「刚重启，之前的任务都接着做」等跨需求续办意图时，按 **task-recovery 的全局恢复** 执行一次 `python3.11 -X utf8 "$HOME/.agents/skills/rd-orchestrator/scripts/recover_all.py" notify`。不要逐个新建需求或自行重复发送。Home 核实 pendingReports 及关联回复后汇总，已通知不算已恢复。咨询、单项目、单项继续不触发全局通知。
+先识别全局恢复，优先于 mine、resolve 和下文常规 reconcile。用户在研发总负责人 Home 明确表示「刚重启，之前的任务都接着做」等跨需求续办意图时，按 **task-recovery 的全局恢复** 执行一次 `node "$HOME/.agents/skills/rd-orchestrator/scripts/recover_all.cjs" notify`。不要逐个新建需求或自行重复发送。Home 核实 pendingReports 及关联回复后汇总，已通知不算已恢复。咨询、单项目、单项继续不触发全局通知。
 
 收到同一负责人 Home 的真实 [RD-RECOVER] 消息，按 **task-recovery** 仅在原协调聊天 take 一次。核实授权、在途状态和实际副作用后续办，finish 并按本次消息关联回复。不得重新分流、跨单操作、重复派工或触发全局恢复。收到恢复结论时 Home 只核实、confirm 和汇总。
 
-首次确定项目查 [项目与上下文](references/projects.md)，建单与追加查 [会话路由](references/routing.md)。已定位的派工回执直接核对单号与当前版本。按实际用户意图区分新目标、原单补充和回执，使用 coord.py resolve。用户明确指定的专属项目聊天和 Home 只分流和汇总。用户手动新开的普通聊天直接负责首个独立需求，不再分叉。其他独立目标才分别用 coord.py open。收到内部 [RD-COORD] 直接用 coord.py init，收到 [RD-READY] 只核对等待项，均不得再分流。每单一个协调聊天、一张原生卡、一个 Run。只有该协调者执行下文建卡、派工、修复、复验、同步职责。专业回执不发 Home。协调层不占执行名额。用户不需要指明流程或提供调度标识。
+首次确定项目查 [项目与上下文](references/projects.md)，建单与追加查 [会话路由](references/routing.md)。已定位的派工回执直接核对单号与当前版本。按实际用户意图区分新目标、原单补充和回执，使用 coord.cjs resolve。用户明确指定的专属项目聊天和 Home 只分流和汇总。用户手动新开的普通聊天直接负责首个独立需求，不再分叉。其他独立目标才分别用 coord.cjs open。收到内部 [RD-COORD] 直接用 coord.cjs init，收到 [RD-READY] 只核对等待项，均不得再分流。每单一个协调聊天、一张原生卡、一个 Run。只有该协调者执行下文建卡、派工、修复、复验、同步职责。专业回执不发 Home。协调层不占执行名额。用户不需要指明流程或提供调度标识。
 
 ## 每次实际研发先确定工作区
 
 已登记项目必须按 [交付与环境](references/delivery.md) 执行。首派先 plan → workspace，无冲突复用主树，保留已有修改。仅网页操作用 runtime，不建树。普通写冲突排队，已有本地改动先核实。只有多个大需求必须同时改代码且独立验证才按 parallel 分树。与本次工作相关的每个角色、复验和接管都必须继承实际工作区。提交由仍在执行的前后端原岗按功能分批完成，负责人核对各批 HEAD 和验证结论后再 release，不代提交。明确禁止提交的工作在交付差异后停在待提交状态，不能用旧候选代验。运行验收登记独占环境和前后版本证据。临时树首次 PASS 进入 integrate 和集成回归，收到 nextAction=cleanup 核实并回收。禁止自动推送或更新公共分支。
 
-仅在新需求、实际回执、资源释放、重启恢复等真实执行事件检查 coord.py reconcile 以及 mine。协调者只处理本单。同一次通知未知时先核对原消息，切勿重派。纯咨询和只读进度查询只读 mine、stats。关注用户当前讨论的卡，异步回执不切换焦点。当前项目和授权不明确时先查证，无法唯一确定才问一句，其他明确工作继续。
+仅在新需求、实际回执、资源释放、重启恢复等真实执行事件检查 coord.cjs reconcile 以及 mine。协调者只处理本单。同一次通知未知时先核对原消息，切勿重派。纯咨询和只读进度查询只读 mine、stats。关注用户当前讨论的卡，异步回执不切换焦点。当前项目和授权不明确时先查证，无法唯一确定才问一句，其他明确工作继续。
 
 ## 负责人先选最短的合规流程
 
@@ -71,7 +71,7 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 
 先读 requirement-manager 和质量门禁。普通验收走 delivery。对已有作品，直接以当前可验证版本为基线，按 plan → build → candidate 登记，测试工程师实际操作后判定。独立测试只测与回报。配置修改实测仅按明确授权改动目标。负责人必须把可复现失败落为 verdict FAIL。不能以已交报告或本轮聊天结束替代产品验收。仅用户明确只要报告才用 report。
 
-负责人以 apply 或恢复时 show 的结果决定下一步。dispatch 表示待派工，核实授权、在途和资源后当轮 reserve → 按 route 向岗位 Bot 发 question → attach。收到 queued 先不发，收到 awaiting 则处理已有回执。安全停止、只接单或仅返回进度不算交付。不要在取消、暂停、授权待确认或执行结果未知时重派。每次释放资源、恢复或收到回执后核对 ready、其他等待项和依赖，在同一轮按优先级继续，不让用户手工协调。coord.py open 自动发送负责人交接，rd.py apply 会自动发送跨单资源就绪通知。仅在本会话负责的需求中派专业工作。禁止为已发送的操作再手动发一次。
+负责人以 apply 或恢复时 show 的结果决定下一步。dispatch 表示待派工，核实授权、在途和资源后当轮 reserve → 按 route 向岗位 Bot 发 question → attach。收到 queued 先不发，收到 awaiting 则处理已有回执。安全停止、只接单或仅返回进度不算交付。不要在取消、暂停、授权待确认或执行结果未知时重派。每次释放资源、恢复或收到回执后核对 ready、其他等待项和依赖，在同一轮按优先级继续，不让用户手工协调。coord.cjs open 自动发送负责人交接，rd.cjs apply 会自动发送跨单资源就绪通知。仅在本会话负责的需求中派专业工作。禁止为已发送的操作再手动发一次。
 
 - 没有原开发者也正常受理。已有负责人且仍合适时优先复用。界面交互由前端工程师负责，服务或数据逻辑由后端工程师负责，小型跨端修复由其中一人兼任全栈，多处缺陷分派后由主修者汇总。确认业务失败但归属不明时 FAIL 留空 owner 或 cause，按 diagnose 派架构师只读定位，取得证据后 route，不能要求报障者找开发者。操作未完成或证据不足先查证，环境问题单列 BLOCKED。
 - 派修须在授权范围内。修复完成核实新版本，release 后 candidate。按本单验收方式复验，复用原用例和同需求原岗位聊天。原聊天失效按 context-manager 换聊天。主修归属变化按 reassign 交接，风险增加改为独立验收。无权写入时可继续授权内的只读定位，不以岗位说明或测试失败代替授权。
@@ -80,7 +80,7 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 ## 岗位在自己的聊天里接单
 
 - 每项专业工作都交给真实岗位 Bot。按需分配实现、测试、修复与复验。负责人自己评审和裁决。按需选人，纯咨询直接答。读 context-manager 的可见对话规则。任务长、要浏览器、想收到超时提醒都不构成跳过岗位的理由。
-- 用本机 rd.py apply 的 reserve 返回的 route.to、route.chat、route.type 定向发 question。先有本单实名岗位的独立聊天，首派 new，复验优先复用原 UUID。同岗位跨单分开，负责人需求子会话直接发给岗位子会话，岗位按消息 ID 原路直回。禁止发到 Home、先让岗位 Home 建聊天或抄送进度。无 route 或 queued 不发。标题写“#编号 · 简短需求 · 岗位”，正文先用业务语言说要解决的问题、范围、验收条件，再列必要的协作信息。要求岗位在本聊天用普通文字说明接手事项、重要发现和最终结果。
+- 用本机 rd.cjs apply 的 reserve 返回的 route.to、route.chat、route.type 定向发 question。先有本单实名岗位的独立聊天，首派 new，复验优先复用原 UUID。同岗位跨单分开，负责人需求子会话直接发给岗位子会话，岗位按消息 ID 原路直回。禁止发到 Home、先让岗位 Home 建聊天或抄送进度。无 route 或 queued 不发。标题写“#编号 · 简短需求 · 岗位”，正文先用业务语言说要解决的问题、范围、验收条件，再列必要的协作信息。要求岗位在本聊天用普通文字说明接手事项、重要发现和最终结果。
 - 发出立即核对真实消息和收件聊天，attach 后查看 tab.opened。失败只恢复显示，不重发。负责人在本需求聊天说明已派给谁、点击哪个 Bot 的哪条标题可见。核对岗位聊天可见结论与原消息关联回复。原生回执缺失时核查原消息，不能靠猜测重派。已交付仅缺展示时记录展示问题，不重复跑业务。禁止自动关闭或删除岗位聊天。
 - 仅在岗位已接单且确需独立监督的有限子步骤时，协调者可代办辅助 Worker。岗位本人负责结果复核和用户可见结论。协调者另用 role=Worker、parentRef=该岗位当前 msg_、note 说明边界，独立 reserve。只在返回 kind=worker 时按本机 orchestration 的 worker-start 用原 --item、--run、已核实的 --worktree 和 --agent、--spec-file，attach 真实 dispatchId 与 taskId。辅助任务不可递归、替代整个岗位或重复其工作。无独立名额或资源冲突则撤销该辅助排队，由岗位继续，禁止父子互等。
 - worker_done 仅为该子步骤证据，核实并释放后将结果送回原岗位聊天供核对，最后才释放岗位。异常按 task-recovery 处理。岗位聊天依赖原消息关联回复，静默故障未必有自动回调。不增设定时巡视、轮询或陪跑。
@@ -106,7 +106,7 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 内部派单优先用简短业务目标、授权对象、约束、实测和回退条件。执行人按 ref 读取 context，公共流程引用技能，禁止重复粘贴整份项目规则、历史对话或共同模板。批量数据就地统计，只发结论、差异、失败样本和证据位置。开始前按规模合并步骤。小需求在一轮内固定验收条件并派实现，若用户没有要求先冻结独立测试设计，测试人员第一次派工就执行独立验收，避免为准备和执行重复往返。接收多条回执时先比较所有已就绪任务，再按优先级申请共享环境。原生主卡使用简明阶段摘要，聊天 ID、消息 ID 与长哈希只存本机台账。每次派工提醒执行人使用 context-manager 的在途检查点。定向 Bot 按原消息 ID 用 Orca 原生 orchestration reply，受监督 Worker 按前言发 worker_done。测试人员先读 quality-gate 的 Windows 执行规则。
 
 1. 用 requirement-manager 分类，progress-report 负责原生事项，用户只需看研发总负责人的事项面板。每个独立交付或小项合集一张主卡，先查再建。同步登记本机调度状态，命令见 [事件规范](references/events.md)。纯咨询直接答。简单需求可以串行，由负责人合并准备步骤。按照上方风险分流核对真实证据。
-2. 需监督执行时加载本机 orca-cli、orchestration 指南。每个需求由 coord.py init 建立并绑定独立 Run，已绑定不重复 run-create；所有支持 --run 的命令都显式传对应 ID。多 Run 并发禁止随意 run-use，它会解绑其他 Run。新需求到来只在安全点更新原任务，不停止无关任务。主聊天负责分流，详细记录留在每个需求及它的专业会话。
+2. 需监督执行时加载本机 orca-cli、orchestration 指南。每个需求由 coord.cjs init 建立并绑定独立 Run，已绑定不重复 run-create；所有支持 --run 的命令都显式传对应 ID。多 Run 并发禁止随意 run-use，它会解绑其他 Run。新需求到来只在安全点更新原任务，不停止无关任务。主聊天负责分流，详细记录留在每个需求及它的专业会话。
 3. plan 阶段确定验收、现状、契约、实施顺序、唯一写入者、回滚和验证。技术决定与实施步骤一起审核，不按设计维度另开审批。前后端可自行调整不改变已定边界的内部实现。复杂需求或用户要求时，由测试工程师提前独立冻结预期。build 阶段按上述分流选择岗位，跨端开发先定契约和联调人。页面主导由原前端联调，服务主导由原后端联调。原开发岗按需更新本机组件，先自测再由联调人用同一版本跑一条贯通主路径，复用原岗位聊天。只交接版本、入口、操作与期望、实测、未验及阻塞，优先传差异。负责人核对证据、调度资源，不重复构建、排查源码或接管日常启停。缺证回原岗，不能把接口结果写成页面通过。联调不替代正式独立验收。代码在核实的工作区执行，不在 Bot 主目录写业务代码。
 4. 按 resource-manager 登记并发任务，先 reserve，再按岗位路线派发并立即 attach。按 context-manager 保持本单岗位聊天和可见记录，避免重复派单。
 5. 交付版本后 candidate。按 quality-gate 复核本轮证据再 verdict。专项测试和日常交付按上方路由派修及复验。文档工程师根据已确认的版本维护交付文档。不得把已执行直接等同于已通过，禁止仅凭依赖自动发布。

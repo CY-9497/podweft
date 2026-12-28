@@ -9,7 +9,7 @@ description: 在 Orca 研发团队冻结验收用例、核对候选版本和实�
 
 ## 接手历史用例和测试对象
 
-先看本轮 context 的 caseSource、testData 和 usage，来源步骤只是操作参考，不延续旧证据和授权。caseSource 有已选步骤时直接提交 `@{scope='retest';preconditions=$setup;limits=$scope} | ConvertTo-Json -Depth 8 -Compress | python3.11 -X utf8 $rd test-plan $ref`。不传重复的 steps，不改用例库。不必查旧项目脚本或旧报告全集。
+先看本轮 context 的 caseSource、testData 和 usage，来源步骤只是操作参考，不延续旧证据和授权。caseSource 有已选步骤时直接提交 `@{scope='retest';preconditions=$setup;limits=$scope} | ConvertTo-Json -Depth 8 -Compress | node $rd test-plan $ref`。不传重复的 steps，不改用例库。不必查旧项目脚本或旧报告全集。
 
 若有 testData.copyFrom，先在本次授权身份和页面确认原对象唯一、同环境、配置匹配。仅使用系统的复制或另存为新对象功能，使用本次前缀命名，核对新旧标识不同、引用无共享写入副作用，确认后才允许操作本轮副本。不可在原件上运行、写入、启停、发布或删除。来源不可见、无法安全隔离或测试对象要求从零搭建时，说明原因并在原授权内独立新建。禁止更换账号寻找旧对象。若测试目标本身为复制功能，复制失败当作真实失败反馈，不能用新建代替。复用的配置应先回读一次，确认适用才执行。
 
@@ -17,7 +17,7 @@ description: 在 Orca 研发团队冻结验收用例、核对候选版本和实�
 
 ```powershell
 $receipt=@{results=$results;accountStatus=$actualStatus;fixture=@{name=$actualName;method='copy';retained=$true;note=$summary}}
-$receipt | ConvertTo-Json -Depth 10 -Compress | python3.11 -X utf8 $rd test-results $ref
+$receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref
 ```
 
 results 逐项含 via、status、actual、evidence，缺条件标 BLOCKED。如实写退出状态，未分配账户时省略 accountStatus。fixture 只登记确认由本轮创建的可复用对象，独立新建填 new，无此对象省略 fixture。登记成功后向原负责人回复结论和阻塞、耗时、账号状态及证据摘要。在途任务不得提前宣布结束。
@@ -48,7 +48,7 @@ results 逐项含 via、status、actual、evidence，缺条件标 BLOCKED。如�
 
 ```powershell
 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-$rd="$HOME/.agents/skills/rd-orchestrator/scripts/rd.py"
+$rd="$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs"
 $plan=@{
  module='catalog';feature='filters';scope='impact'
  preconditions='测试目录中包含两个分类，其中一个为空'
@@ -59,7 +59,7 @@ $plan=@{
  }
  extra=@{LIST09=@{ac='AC1';via='ui';action='核实空态';expect='总数为零，无旧记录残留'}}
 }
-$plan | ConvertTo-Json -Compress -Depth 10 | python3.11 -X utf8 $rd test-plan $ref
+$plan | ConvertTo-Json -Compress -Depth 10 | node $rd test-plan $ref
 ```
 
 ref 为原派工消息 ID。返回 file、cases 和 rev 后直接执行，不另建审批或等负责人重发。功能用例按 docs/<module>/testing/<feature>/cases.md 维护，用功能内稳定编号。已有同号定义不同先核对授权，确实改变预期才传 changed 数组，其他用例不动。报告落在功能目录 runs/<事项>/<版本与候选>/，每次实际派工独立保留。若 Git 会跟踪则使用 ~/.orca-rd/projects/<项目ID>/docs 下同结构。只读当前选中的用例，不读历史报告全集。原生回执交负责人传 review.results，调度器生成独立报告。补验时原失败留在原事件和报告复验摘要中。
@@ -112,7 +112,7 @@ verification.kind 为 design 时由原需求负责人按约定核对交付文档
 
 ## 项目候选和实际运行版本
 
-已绑定项目的实测人员先读取 ~/.agents/skills/rd-orchestrator/references/delivery.md 的环境与验收段。按本次 ref 核对项目、工作树、候选提交和真实运行对象。运行验收先用 rd.py observe 登记 before，实际操作后登记 after，多个组件逐一核对。合办小项在同一候选版本按本批清单逐项验收，集中回执一次。下一批不混入结论。同一次浏览器验证覆盖刷新、重新进入和持久化，测试数据按本单前缀。运行版本与提交、环境或用户条件不符，停止原验收并单列环境阻塞。不能改用 source 绕过。临时树首次通过还需集成到个人分支再验收，只有最终回归通过才算交付。
+已绑定项目的实测人员先读取 ~/.agents/skills/rd-orchestrator/references/delivery.md 的环境与验收段。按本次 ref 核对项目、工作树、候选提交和真实运行对象。运行验收先用 rd.cjs observe 登记 before，实际操作后登记 after，多个组件逐一核对。合办小项在同一候选版本按本批清单逐项验收，集中回执一次。下一批不混入结论。同一次浏览器验证覆盖刷新、重新进入和持久化，测试数据按本单前缀。运行版本与提交、环境或用户条件不符，停止原验收并单列环境阻塞。不能改用 source 绕过。临时树首次通过还需集成到个人分支再验收，只有最终回归通过才算交付。
 
 浏览器工具由执行者按项目约定自行选择，按 resource-manager 保持独占身份、会话隔离与退出回收。发送交付回执前确认浏览器已自动退出。业务失败按验收编号附脱敏证据和复现条件，负责人在 delivery 范围内组织修复，无原开发者时按问题归属派工程师；需要再次执行时用新派工引用，复用本单原岗位聊天。独立测试期间不修改被测实现，runtime-edit 仅可改明确授权对象，禁止触碰源码和发布。
 

@@ -10,10 +10,10 @@
 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $s="$HOME/.agents/skills/rd-orchestrator/scripts"
 function Invoke-RdCoordinator([string]$Action, $Payload) {
-  $Payload | ConvertTo-Json -Depth 10 -Compress | python3.11 -X utf8 "$s/coord.py" $Action
+  $Payload | ConvertTo-Json -Depth 10 -Compress | node "$s/coord.cjs" $Action
   if ($LASTEXITCODE) {throw '核对调度结果，不要自动重放'}
 }
-python3.11 -X utf8 "$s/coord.py" mine
+node "$s/coord.cjs" mine
 ```
 
 ## 从意图到项目
@@ -23,7 +23,7 @@ python3.11 -X utf8 "$s/coord.py" mine
 3. `Invoke-RdCoordinator resolve @{intent='follow'}` 用于继续、修复、复验、补充。可带 item 和 projectId。依次看显式目标、该聊天上次用户明确选择的焦点、当前协调单、入口下唯一活跃候选。返回 clarify 时，先用原生卡和上下文核实唯一目标，仍有歧义只问一个短问题。只读咨询不转派。多项同时交办先按项目和交付边界归组，兼容小项共用一个受理号，不能把“都继续”当成新需求。
 4. `Invoke-RdCoordinator resolve @{intent='new';projectId=$projectId}` 仅解析项目。普通聊天首个项目需求用 init。Home、项目专属入口、已绑定协调聊天里的另一项需求用 open，把 projectId 和 source='user' 带给 open。用户明确切换到已有单时 `Invoke-RdCoordinator focus @{source='user';item=$n}`，只在用户明确选择时执行。多个候选不设置焦点。异步建单完成只填回同一受理号，不能覆盖后来的用户选择。
 5. 用户要求固定当前普通聊天的项目时，`Invoke-RdCoordinator project @{projectId=$projectId}`。只有用户明确解除绑定时才传 projectId=$null。专属入口按独立交付或合办组 open 一次，自己的 mine 会显示 projectId。Home 始终全局受理。同一需求的派工、复验、技术接管继承项目，不改绑。直接交接者 parentChat 负责收到原消息的 reply，entryChat 负责归属统计。已分流请求永不递归。询问全局状态才读所有路由。
-6. init 的 project 和 projectId 都用同一登记 ID。独立非项目咨询通常不建单，明确的非项目演练可用 nonProject=$true。未知研发项目先确认仓库、分支和环境再登记，不可改成非项目绕开检查。命令 `python3.11 -X utf8 "$s/coord.py" projects` 只读校验实际仓库和本地远程跟踪引用，不连接远端。
+6. init 的 project 和 projectId 都用同一登记 ID。独立非项目咨询通常不建单，明确的非项目演练可用 nonProject=$true。未知研发项目先确认仓库、分支和环境再登记，不可改成非项目绕开检查。命令 `node "$s/coord.cjs" projects` 只读校验实际仓库和本地远程跟踪引用，不连接远端。
 
 ## 使用方式
 

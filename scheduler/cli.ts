@@ -1,0 +1,123 @@
+import * as rd from './rd'
+import * as actions from './actions'
+import * as coord from './coord'
+import * as recovery from './recover_all'
+import { recoverCases } from './case_changes'
+import { Path, Exit, json, ensure, sys, ledger } from './runtime'
+import { basename } from 'node:path'
+type Options = {
+  action: string
+  arg: string | null
+  orca: string | null
+  sandbox: ReturnType<typeof Path> | null
+  precheck: boolean
+  [key: string]: any
+}
+function options(args: string[]): Options {
+  const fields: Record<string, string | boolean> = {},
+    pos: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const key = args[i]
+    if (!key.startsWith('--')) pos.push(key)
+    else if (key === '--precheck' || key === '--apply') fields[key.slice(2)] = true
+    else {
+      ensure(
+        ['--orca', '--sandbox', '--item', '--notice', '--message', '--outcome', '--proof', '--rev'].includes(
+          key,
+        ) && args[i + 1],
+        '请检查命令参数',
+      )
+      fields[key.slice(2)] = args[++i]
+    }
+  }
+  ensure(pos.length > 0 && pos.length <= 2, '请指定调度命令与事项或原消息编号')
+  return {
+    ...fields,
+    action: pos[0],
+    arg: pos[1] ?? null,
+    orca: fields.orca ? String(fields.orca) : null,
+    precheck: !!fields.precheck,
+    sandbox: fields.sandbox ? Path(fields.sandbox).resolve() : null,
+  }
+}
+function team(opt: Options) {
+  ensure(!opt.apply || opt.action === 'restore-cases', '--apply 仅用于恢复定义')
+  const valid =
+    'act next commit test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases'.split(
+      ' ',
+    )
+  ensure(valid.includes(opt.action), '未知命令，可用 ' + valid.join(', '))
+  if (opt.action === 'restore-cases') {
+    const id = Number(opt.arg),
+      rev = Number(opt.rev)
+    ensure(
+      Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(rev) && rev >= 0,
+      '需要原事项编号和 --rev',
+    )
+    const db = ledger(opt.sandbox || coord.HOME, !!opt.apply)
+    try {
+      const result = recoverCases(db, id, rev, !!opt.apply)
+      db.finish(true)
+      return result
+    } catch (e) {
+      db.finish(false)
+      throw e
+    }
+  }
+  if (['next', 'act'].includes(opt.action)) {
+    ensure(/^[1-9]\d*$/.test(opt.arg || ''), '需要原事项编号')
+    return actions.run(opt, opt.action === 'act' ? json.loads(sys.stdin.read()) : {}, rd.execute)
+  }
+  return rd.execute(opt)
+}
+function router(opt: Options) {
+  ensure(
+    !opt.sandbox &&
+      'open init here mine project resolve focus recover reconcile projects review'
+        .split(' ')
+        .includes(opt.action),
+    '请核对协调命令',
+  )
+  return coord.main(opt)
+}
+function recover(opt: Options) {
+  ensure(
+    !opt.sandbox && ['scan', 'notify', 'take', 'finish', 'confirm', 'resolve'].includes(opt.action),
+    '请核对恢复命令',
+  )
+  if (opt.item !== undefined) ensure(opt.action === 'notify' && /^[1-9]\d*$/.test(opt.item), '请核对通知范围')
+  if (['scan', 'notify'].includes(opt.action))
+    return recovery.inspect_all(opt.orca, opt.action === 'notify', opt.item ? Number(opt.item) : null)
+  ensure(opt.notice && opt.arg && /^[1-9]\d*$/.test(opt.arg), '需要原事项和恢复通知编号')
+  ensure(!['take', 'confirm'].includes(opt.action) || opt.message, '请指定消息编号')
+  ensure(opt.action !== 'finish' || recovery.OUTCOMES.includes(opt.outcome), '恢复结果无效')
+  ensure(
+    opt.action !== 'resolve' || ['absent', 'stopped', 'settled', 'stale'].includes(opt.proof),
+    '缺少复核结论',
+  )
+  return recovery.transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null })
+}
+export function main(name = basename(process.argv[1], '.cjs'), argv = process.argv.slice(2)) {
+  try {
+    const opt = options(argv)
+    const out = name === 'coord' ? router(opt) : name === 'recover_all' ? recover(opt) : team(opt)
+    if (out != null) console.log(rd.dump(out))
+    if (name === 'coord' && Array.isArray(out) && out.some((x) => x?.error)) process.exitCode = 2
+  } catch (e) {
+    if (e instanceof Exit) {
+      process.exitCode = e.status
+      return
+    }
+    const message =
+      e instanceof SyntaxError ? '输入不是有效 JSON' : e instanceof Error ? e.message : '操作未完成'
+    console.log(
+      rd.dump({
+        error: message.slice(0, 420),
+        next: message.includes('连续两次')
+          ? '停止本动作，反馈原错误。条件改变后传 correction。'
+          : '先核对原操作结果，不重复派工或写入。',
+      }),
+    )
+    process.exitCode = 2
+  }
+}

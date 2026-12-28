@@ -15,14 +15,14 @@ description: 在 Orca 研发团队同步原生事项和本机需求总览，按�
 
 ## 日常汇总和收尾
 
-已登记项目按 rd-orchestrator/references/projects.md 核对入口边界。mine 按项目和协调关系显示在途及近期完成的关联单，历史编号可单独查。只有用户明确提及的事项才能更新用户焦点。按需要查询 rd.py stats N 获取实际耗时、派工次数和等待状态，缺少用量数据不估算费用。工作区待集成或待回归时继续使用 in-progress，并说明待办。合办每批新增走 append，cardUpdate 已写入时不重复评论，cardNotice 先核实原生状态再补缺。卡上分别列出已验、本批、下一批。保持原卡至最后一批通过。收到 nextAction=cleanup 核实停止与现场后同步结单或取消，检查 sync 的回收结果。清理受阻时保留本次分支和成果，报告阻塞原因。保留历史聊天，不批量删用户记录。
+已登记项目按 rd-orchestrator/references/projects.md 核对入口边界。mine 按项目和协调关系显示在途及近期完成的关联单，历史编号可单独查。只有用户明确提及的事项才能更新用户焦点。按需要查询 rd.cjs stats N 获取实际耗时、派工次数和等待状态，缺少用量数据不估算费用。工作区待集成或待回归时继续使用 in-progress，并说明待办。合办每批新增走 append，cardUpdate 已写入时不重复评论，cardNotice 先核实原生状态再补缺。卡上分别列出已验、本批、下一批。保持原卡至最后一批通过。收到 nextAction=cleanup 核实停止与现场后同步结单或取消，检查 sync 的回收结果。清理受阻时保留本次分支和成果，报告阻塞原因。保留历史聊天，不批量删用户记录。
 
 适用于本机核心研发团队。研发总负责人的原生事项是用户入口。单项状态先查 Orca，跨项目排程、资源、返工和未同步项查本地汇总。只查询进展时不改变状态。工具命令的 ORCA 代表按 orca-cli 指南解析的同一版本可执行文件。
 
-- 默认仅汇报当前入口交办的事项。用 coord.py mine 核对归属，只核对和汇报本轮相关事项，其他聊天的独立直提单不带入进度。用户主动问全部需求时再做全局汇总。
+- 默认仅汇报当前入口交办的事项。用 coord.cjs mine 核对归属，只核对和汇报本轮相关事项，其他聊天的独立直提单不带入进度。用户主动问全部需求时再做全局汇总。
 - 全局看 `ORCA bot item list --bot 研发总负责人 --all --limit 100 --json`，逐页跟随 cursor。详情用 `ORCA bot item show N --json`。不要把其他 Bot 的子卡重复统计。过滤项目、阶段及优先级，先报需要用户决策的项，再报在途、等待、阻塞、结束、下一步。费用只报实际可查的本次数据。
 - 本地台账命令参见 ~/.agents/skills/rd-orchestrator/references/events.md。默认仅维护 Orca 内建事项，禁止为日常状态生成或反复打开 HTML。仅在明确需要全量核对跨会话索引、补登缺失记录或未绑定的旧卡需要刷新时在负责人会话使用 & "$HOME/.agents/skills/rd-orchestrator/scripts/refresh.ps1" -Orca <同一Orca可执行文件路径>，它只读本机原生事项并更新本地索引。nativeOnly 代表只有原生记录，不等于业务验收通过。
-- 按 rd-orchestrator/references/routing.md 先核对 routes、当前聊天和原生事项。由本单协调会话通过 coord.py init 建唯一主卡并绑定 Run。手动新开的普通聊天直接负责首单。核对原生 chat.id 等于 coordinatorChat 才写入。已有卡取实际编号，不能在入口或专业聊天重复建。主聊天只收必要决策、重大异常、跨单冲突及完成摘要。
+- 按 rd-orchestrator/references/routing.md 先核对 routes、当前聊天和原生事项。由本单协调会话通过 coord.cjs init 建唯一主卡并绑定 Run。手动新开的普通聊天直接负责首单。核对原生 chat.id 等于 coordinatorChat 才写入。已有卡取实际编号，不能在入口或专业聊天重复建。主聊天只收必要决策、重大异常、跨单冲突及完成摘要。
 - 关键阶段变化时复用本轮已核实的原生 Version，缺失或冲突才重新读 show。若审批操作已自动更新卡片，不再重复写同一条评论。需手动更新时执行 `ORCA bot item set N --expected-version V --status in-progress --comment "需求版本、阶段、结论、下一步" --json`。本地 rev 和原生 Version 分开。等待外部条件用 waiting 加 --note 说明唤醒方式，等待用户用 needs-you 加 --comment，主动暂停用 planned 加原因。仍有工作者执行时用 in-progress。取消用 canceled 加 --reason。主卡注明测试工程师修改并实测、工程师自测或独立测试。负责人核对全部必验项并确认无活动关联后才能标记 done。试验是否完成、候选能否采用和最终保留版本分别说明。明确仅报告的事项交齐约定报告、无活动关联后可以标记 done，产品失败须明确写“报告已交付，产品未通过”和失败项，不能计为通过。等待账号时写等待原因和释放后续排，无需用户指定账号。禁止强行关闭。
 - 核实原生回执中的状态、内容和版本，缺项或结果未知才回读。已绑定协调聊天直接执行本地 sync，自动读取并核验本卡，无需全量扫描，带原生 nativeVersion 和本地 rev、version。已有人工修改、用户取消、版本冲突或写入结果未知时先读回再判断，保留 pending 并汇报，禁止覆盖或重复发评论。若本地缺记录，依据原生历史核实后补登，缺少证据的保持未验证。只在授权的需求内执行。
 - 本地事件格式详见同级技能 rd-orchestrator/references/events.md。原生事项不会自动轮询外部数据库。收到新消息、回执、阶段变化、恢复时主动核对。专业角色只反馈自己的结果，避免反复修改主卡。

@@ -5,7 +5,7 @@ description: 研发负责人收到一句日常需求、问题反馈、专项测�
 
 # 研发需求管理
 
-先判定本次是咨询、原目标的下一步、独立关联交付还是无关新目标。以项目、功能对象、已有交付物和用户明确变化为依据。换标题、换文档、隔天或已结单都不能单独决定分流。先核实当前最小用例和真实结果。需要评估的远期风险不默认成为首版要求。先查 rd.py related 及 deliveries，续办按 rd-orchestrator/references/routing.md。
+先判定本次是咨询、原目标的下一步、独立关联交付还是无关新目标。以项目、功能对象、已有交付物和用户明确变化为依据。换标题、换文档、隔天或已结单都不能单独决定分流。先核实当前最小用例和真实结果。需要评估的远期风险不默认成为首版要求。先查 rd.cjs related 及 deliveries，续办按 rd-orchestrator/references/routing.md。
 
 按现有材料和风险选起点。普通咨询直接答。原单只补差异。有业务需求文档查缺口，有原型查页面差异，有 SQL 或契约先核对字段，有架构补代码计划，有计划核实即可。复现、测速、验证与调研各从目标开始。负责人按 rd-orchestrator/references/flow.md 传 workType、materials、exposure，按验收项给 checks，合批标记相同影响点 touches。输入齐备不再要求用户重述，已有材料不替代审批。
 

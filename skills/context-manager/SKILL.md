@@ -13,7 +13,7 @@ description: 在 Orca 研发团队跨会话派发或接手任务时组织精简�
 
 复杂功能随开发终态回执附 usage（不按字数截断，先概述最小路径，再按需要分段说明配置、条件和分支。已有长文档可引用项目相对路径和章节）。只说明用户不容易从页面直接看出的业务操作，包括入口、必要前置、最小可用配置、关键字段含义、分支与出口规则、能否沿用默认模板、特殊交互及限制。项目特有节点说明必填值如何取得、输入输出如何引用、哪个出口要连到哪里。按本次实现核实，未证实的标明未知。普通表单或无特殊约束可省略。不给坐标、脚本、凭据、测试结论，不另建手册。修复改变操作时随新回执更新。
 
-禁止在终端、工具日志或聊天中展示账号池原文、分配对象、登录值、原始表单快照及带认证参数的网址。只读分配状态时用 rd.py accounts。填充只使用本次已分配身份，先核实页面和站点，遵循 resource-manager 的内存填充要求。输出仅留脱敏状态。工具不能安全填充时报告阻塞，不回退到打印、截屏或逐个试用账号。
+禁止在终端、工具日志或聊天中展示账号池原文、分配对象、登录值、原始表单快照及带认证参数的网址。只读分配状态时用 rd.cjs accounts。填充只使用本次已分配身份，先核实页面和站点，遵循 resource-manager 的内存填充要求。输出仅留脱敏状态。工具不能安全填充时报告阻塞，不回退到打印、截屏或逐个试用账号。
 
 若 testData.copyFrom 存在，只可通过已授权页面核实来源和创建独立副本，严禁运行或修改原件。若 context.testData 存在，只操作本轮创建的测试对象。名称用 testData.prefix 加唯一后缀，保留实际对象 ID 用于查验和交接。接管先核对上轮对象，不能仅凭前缀改动已有数据。回执说明对象与保留状态。
 
@@ -39,7 +39,7 @@ context 含 maintenance 时仅在工作区执行本次授权的原生 Git 维护
 
 ## 绑定项目的派工
 
-若是已登记的研发项目，协调者按 rd-orchestrator/references/delivery.md 在原派工中说明真实目标、权限边界、交付条件和例外。项目、路径、分支、基线、环境名、数据前缀和指南位置从 context 读取，避免反复发送固定长模板。执行者收到本轮派工并确认 attach 后，在本次 ref 上执行 `python3.11 -X utf8 "$HOME/.agents/skills/rd-orchestrator/scripts/rd.py" context $messageId`。核实项目与目录并读取适用约束，再进入该目录操作。尚未关联先核实，禁止拿其他派工的引用代替。绝对路径或基线冲突时只报告本单，不切换其他人的分支。前后端仅在授权的 build/fix 原派工中按 delivery.md 用 rd.py commit <ref> 分批提交，带各批短哈希一次回执。禁止代建主卡、提交公共分支或删除工作树。角色聊天持续过长时先更新检查点，实际停止后按原卡压缩交接，保留已验收条件、未完成项和副作用。
+若是已登记的研发项目，协调者按 rd-orchestrator/references/delivery.md 在原派工中说明真实目标、权限边界、交付条件和例外。项目、路径、分支、基线、环境名、数据前缀和指南位置从 context 读取，避免反复发送固定长模板。执行者收到本轮派工并确认 attach 后，在本次 ref 上执行 `node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context $messageId`。核实项目与目录并读取适用约束，再进入该目录操作。尚未关联先核实，禁止拿其他派工的引用代替。绝对路径或基线冲突时只报告本单，不切换其他人的分支。前后端仅在授权的 build/fix 原派工中按 delivery.md 用 rd.cjs commit <ref> 分批提交，带各批短哈希一次回执。禁止代建主卡、提交公共分支或删除工作树。角色聊天持续过长时先更新检查点，实际停止后按原卡压缩交接，保留已验收条件、未完成项和副作用。
 
 专业岗位的 Home 只供用户直接咨询，不收转团队派工，不另开下级聊天。岗位需求子会话只按原消息 ID 直接 reply 发起的负责人需求子会话，禁止先向任一 Home 汇报或由其转发。多个负责人会话可能属于同一个 Bot，不能靠 Bot 名称、最新聊天或项目名决定回复目标，不抄送 Home。用户直接新开的负责人会话与入口分派的负责人会话均可直接协调。
 
@@ -61,7 +61,7 @@ context 含 maintenance 时仅在工作区执行本次授权的原生 Git 维护
 $OutputEncoding=[Text.UTF8Encoding]::new($false)
 @{done=$finished;next=$remaining;sideEffects=$confirmedOrUnknown;evidence=$shortReference} |
     ConvertTo-Json -Compress |
-    python3.11 -X utf8 "$HOME/.agents/skills/rd-orchestrator/scripts/rd.py" checkpoint $messageId
+    node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" checkpoint $messageId
 ```
 
 JSON 使用 UTF-8。出现编码错误只补记当前检查点，无引用可省略 evidence 字段。若尚未 attach，先核对派工登记再记录，旧引用不重试。接管时核对上次已完成内容和可能发生的写入，未知提交先核实，不重新发送。负责人接管细则见 task-recovery。

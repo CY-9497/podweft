@@ -9,12 +9,12 @@ description: Orca 研发总负责人在受理时选择审批节点，核实人�
 
 原型设计与交互稿由前端自检后直接交用户确认，不派测试工程师，不增加独立测试或验收等待。只有进入真实业务编码、服务与数据联调阶段才按原研发规则安排测试。
 
-负责人受理时结合用户和项目要求为 coord.py open 或 init 传 size、hasUI、reviewMode 和必要的 requiredSteps。脚本仅执行传入规则，用户无需说参数。旧单查 show，不追造历史审批。缺规模兼容为 M，合办默认为 S，新单应明确分级。
+负责人受理时结合用户和项目要求为 coord.cjs open 或 init 传 size、hasUI、reviewMode 和必要的 requiredSteps。脚本仅执行传入规则，用户无需说参数。旧单查 show，不追造历史审批。缺规模兼容为 M，合办默认为 S，新单应明确分级。
 
 - S 微小，文案、样式或单点可逆配置。M 一般，局部功能或常规修复。默认不加人工步骤。重要取舍、风险或用户要求时加指定项。操作授权、项目强制审批仍保留。
 - L 较大，跨层且交付复杂，默认需求与原型合审 experience，无界面为 requirements，再审 solution。XL 新模块或系统级变更，requirements → prototype（无界面跳过）→ solution。必要时 reviewSteps 加 architecture 单审关键取舍。solution 即一份技术设计与代码实施计划。
 - smart 按上述执行。staged 逐阶段。specified 采用明确指定节点。auto 只在用户授权内简化。后两者附 reviewReason。requiredSteps 追加项目或用户强制节点，自动模式也要执行。不得以低风险名义绕开必要确认。审批范围不代表推送或上线授权。
-- plan 期可派分析、设计、只读核查或临时独立原型。只申请必需资源，待审前结束相关派工和租用。负责人先自审，写结论、材料版本和需选事项。在本单 rd.py apply 发 review，带 step、artifact、note。返回的 approval.id 标识本次请求。检查原生卡 needs-you、材料和选项，按 progress-report 核实同步。不要代用户同意。
+- plan 期可派分析、设计、只读核查或临时独立原型。只申请必需资源，待审前结束相关派工和租用。负责人先自审，写结论、材料版本和需选事项。在本单 rd.cjs apply 发 review，带 step、artifact、note。返回的 approval.id 标识本次请求。检查原生卡 needs-you、材料和选项，按 progress-report 核实同步。不要代用户同意。
 
 ## 处理反馈
 

@@ -23,7 +23,7 @@ open 或直接 init 可传 workType、materials、exposure。涉及明确高风�
 | 方案研究 | research | 有独立交付时只读比较，纯咨询直接答 |
 | 原单追加 | amend | 仅处理变更影响，已有单用原卡 |
 
-delivery 按已确认材料依次识别 plan、architecture、contract 或 sql、prototype、requirements。分别核实计划、补代码步骤、核对接口字段、检查原型差异、查漏。没有材料时先明确结果与边界，目标明确直接进入对应步骤。baseline 是对照基线。保留上游引用供本单按需加载。返回 strategy.label 说明起点。无需为跳过重复工作新增确认。dry run 只读执行 `python3.11 -X utf8 "$s/rd.py" strategy`，通过标准输入传同一对象。不要把自动判定当成授权，必须比对风险、实际环境与项目规范。
+delivery 按已确认材料依次识别 plan、architecture、contract 或 sql、prototype、requirements。分别核实计划、补代码步骤、核对接口字段、检查原型差异、查漏。没有材料时先明确结果与边界，目标明确直接进入对应步骤。baseline 是对照基线。保留上游引用供本单按需加载。返回 strategy.label 说明起点。无需为跳过重复工作新增确认。dry run 只读执行 `node "$s/rd.cjs" strategy`，通过标准输入传同一对象。不要把自动判定当成授权，必须比对风险、实际环境与项目规范。
 
 ## 派单与复验
 
@@ -55,7 +55,7 @@ delivery 按已确认材料依次识别 plan、architecture、contract 或 sql�
 
 brief.engine.tier 是建议档。微小事务和文档优先 light，日常 standard，诊断、复杂方案、高风险或多轮失败用 deep。岗位 Bot 的消息沿用已配置模型，不给 send 塞模型参数，不为分级另开会话。只有用户已选定的辅助 Worker 模型才填入 ~/.orca-rd/models.json 对应 profiles 档位的 model、effort，空对象继承。仅新启动的独立辅助 Worker 按 engine.args 逐个传参，受当前 CLI 和人的指定约束。不切换已有聊天。禁止仅为换模型增加派工。
 
-关键技术抉择存在真实不确定性且小试收益足够时，由架构师选两个最小可行实现，限定相同输入、时限和退出条件。在隔离样本测量，禁止并行改生产或重复开发完整功能。先检查硬约束，给剩余可行方案统一评分，记录实测。标准输入传下方对象给 `rd.py compare`，或作为 plan / build 的 trial。权重 1 到 100，评分 1 到 5 越高越好，持平返回空。只辅助选择，重大取舍走项目审批，负责人保留裁定。
+关键技术抉择存在真实不确定性且小试收益足够时，由架构师选两个最小可行实现，限定相同输入、时限和退出条件。在隔离样本测量，禁止并行改生产或重复开发完整功能。先检查硬约束，给剩余可行方案统一评分，记录实测。标准输入传下方对象给 `rd.cjs compare`，或作为 plan / build 的 trial。权重 1 到 100，评分 1 到 5 越高越好，持平返回空。只辅助选择，重大取舍走项目审批，负责人保留裁定。
 
 ```json
 {"metrics":[{"name":"响应时间","weight":2},{"name":"维护成本","weight":1}],"options":[{"name":"沿用","scores":[4,5],"proof":"对照记录 A"},{"name":"局部替换","scores":[5,2],"proof":"对照记录 B"}]}
