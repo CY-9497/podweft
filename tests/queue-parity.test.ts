@@ -8,6 +8,7 @@ import { resources, config, bytes } from '../engine/config'
 import { Connection } from '../scheduler/runtime'
 import { available as cliReady, rows } from '../scheduler/rd'
 import { plan } from '../scheduler/schedule'
+import { status, ready, assigned_login } from '../scheduler/account_pool'
 import { permits, unmet } from '../engine/queue-policy'
 
 it('does not grant jobs from an incomplete native mirror or an unversioned dependency', () => {
@@ -123,12 +124,28 @@ it('never allocates half of a pair and does not mutate live tickets during previ
     )
   accounts(['one'])
   expect(check()).toEqual([[2, 'dev']])
+  const first = new Connection(p.db)
+  try {
+    expect(ready(first, tickets)).toEqual([])
+    expect(status(first, tickets).ready).toEqual([])
+  } finally {
+    first.finish(false)
+  }
   accounts(['one', 'two'])
   expect(check()).toEqual([[1, 'qa']])
   const db = new Connection(p.db),
     before = JSON.stringify(tickets)
   try {
     expect(plan(db, tickets)[0][1]).toHaveLength(2)
+    expect(ready(db, tickets)).toEqual([1])
+    const active = sample(3, { jobs: { dev: { role: 'demo', resources: [] } } })
+    expect(ready(db, [...tickets, active])).toEqual([])
+    const id = status(db, tickets).pools[pool][1]
+    expect(assigned_login(db, { accountPool: pool, account: id })).toMatchObject({
+      user: 'two',
+      origin: pool,
+    })
+    expect(JSON.stringify(status(db, tickets))).not.toContain('fixture')
     expect(JSON.stringify(tickets)).toBe(before)
   } finally {
     db.finish(false)

@@ -103,7 +103,10 @@ function health(t) {
 
 // engine/store.ts
 var import_node_sqlite = require("node:sqlite");
+var import_node_crypto = require("node:crypto");
 var import_node_fs = require("node:fs");
+var entries = (v) => Object.entries(v || {});
+var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
 var Store = class {
   constructor(db) {
     this.db = db;
@@ -146,6 +149,67 @@ function withDb(path2, work, mode = "read") {
   } finally {
     con.close();
   }
+}
+
+// engine/config.ts
+var Invalid = class extends Error {
+};
+function requireValid(cond, reason) {
+  if (!cond) throw new Invalid(reason);
+}
+var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
+var slot = (site, user) => digest(site + "\0" + fold(user));
+var identity = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
+function cleanUrl(s) {
+  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
+  try {
+    const u = new URL(s);
+    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
+  } catch {
+    return "";
+  }
+}
+function canonical(name) {
+  requireValid(typeof name === "string", "账号池名称无效");
+  if (!name.includes("://")) {
+    const list2 = name.split("/");
+    requireValid(list2.length === 5 && list2.every((v) => part.test(v)), "账号池代号无效");
+    return name;
+  }
+  requireValid(
+    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
+    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
+  );
+  return new URL(name).origin;
+}
+function inventory(doc) {
+  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
+  requireValid(
+    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
+    "请检查 pools 或 authDomain 配置"
+  );
+  for (const [raw, items2] of entries(doc.pools)) {
+    const site = canonical(raw), web = site.includes("://"), prefix = site.split("/")[0];
+    requireValid(!sites.has(site) && Array.isArray(items2), "站点或分组重复，或账号池格式异常");
+    requireValid(web ? !!domain : domain !== prefix, "请检查资源池的统一认证域");
+    const ids = items2.map((pair) => {
+      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
+      if (!web) {
+        requireValid(part.test(pair), "账号代号无效");
+        return "account:" + prefix + "/" + pair;
+      }
+      const i = pair.indexOf("/"), user = pair.slice(0, i);
+      requireValid(
+        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
+        "登录资料格式异常，未保存"
+      );
+      return identity(domain, user);
+    });
+    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
+    sites.set(site, ids);
+  }
+  return sites;
 }
 
 // engine/queue-policy.ts
@@ -569,15 +633,12 @@ var import_node_sqlite2 = require("node:sqlite");
 var fs = __toESM(require("node:fs"), 1);
 var path = __toESM(require("node:path"), 1);
 var env = __toESM(require("node:os"), 1);
-var import_node_crypto = require("node:crypto");
+var import_node_crypto2 = require("node:crypto");
 var import_node_url = require("node:url");
 var import_node_child_process2 = require("node:child_process");
 
 // scheduler/strings.ts
 var chr = String.fromCodePoint;
-var ord = (c) => c.codePointAt(0);
-var issSpace = (c) => /^\s+$/u.test(c);
-var isspace = issSpace;
 var lower = (v) => v.toLowerCase();
 var casefold = (v) => [...v].map((c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
 var startswith = (v, p) => Array.isArray(p) ? p.some((x) => v.startsWith(x)) : v.startsWith(p);
@@ -688,7 +749,7 @@ var os = {
   link: (a, b) => fs.linkSync(String(a), String(b)),
   replace: (a, b) => fs.renameSync(String(a), String(b))
 };
-var uuid4 = () => ({ hex: (0, import_node_crypto.randomUUID)().replaceAll("-", "") });
+var uuid4 = () => ({ hex: (0, import_node_crypto2.randomUUID)().replaceAll("-", "") });
 var uuid = { uuid4 };
 function UUID(v) {
   const hex = v.replaceAll("-", "").toLowerCase();
@@ -732,11 +793,11 @@ var dt = {
 };
 var datetime = dt;
 var hashlib = {
-  sha256: (data) => ({ hexdigest: () => (0, import_node_crypto.createHash)("sha256").update(data).digest("hex") }),
+  sha256: (data) => ({ hexdigest: () => (0, import_node_crypto2.createHash)("sha256").update(data).digest("hex") }),
   file_digest: (file, _) => hashlib.sha256(fs.readFileSync(file.name))
 };
 function fileDigest(paths) {
-  const hash = (0, import_node_crypto.createHash)("sha256"), block3 = Buffer.alloc(524288);
+  const hash = (0, import_node_crypto2.createHash)("sha256"), block3 = Buffer.alloc(524288);
   for (const file of paths) {
     const name = String(file);
     hash.update(name);
@@ -882,7 +943,7 @@ function stream(name, mode) {
 }
 var tempfile = {
   gettempdir: env.tmpdir,
-  NamedTemporaryFile: (...args) => stream(path.join(String(args.at(-1).dir), ".rd-" + (0, import_node_crypto.randomUUID)() + ".tmp"), "x"),
+  NamedTemporaryFile: (...args) => stream(path.join(String(args.at(-1).dir), ".rd-" + (0, import_node_crypto2.randomUUID)() + ".tmp"), "x"),
   TemporaryDirectory: ({ prefix }) => {
     const name = fs.mkdtempSync(path.join(env.tmpdir(), prefix));
     return { value: name, finish: () => fs.rmSync(name, { recursive: true, force: true }) };
@@ -1248,9 +1309,9 @@ function deliverNotice(file, item, job, ref, kind2, actor, send2) {
 }
 
 // scheduler/followup.ts
-var import_node_crypto2 = require("node:crypto");
+var import_node_crypto3 = require("node:crypto");
 var qa2 = "测试工程师";
-var signature = (t) => (0, import_node_crypto2.createHash)("sha256").update(
+var signature = (t) => (0, import_node_crypto3.createHash)("sha256").update(
   json.dumps(
     {
       cases: t.cases,
@@ -1368,379 +1429,6 @@ function reconcileRounds(t, db) {
     reason: "已核对原测试回执，仅缺验证条件的轮次不计开发返工"
   };
   t.rounds -= excluded.length;
-}
-
-// scheduler/account_pool.ts
-var PART = re.compile("[a-z0-9][a-z0-9_.-]{0,63}");
-function label(s, n) {
-  if (!isKind(s, "str") || !equal(len(split(s, "/")), n) || !all(
-    (function* () {
-      for (const q of items(split(s, "/"))) {
-        yield PART.fullmatch(q);
-      }
-    })()
-  )) {
-    throw new ValueError("账号池只接受规范化的小写代号，不接受登录资料");
-  }
-  return s;
-}
-function canonical(name) {
-  let _default, host, port, url;
-  if (!isKind(name, "str")) {
-    throw new ValueError("账号池名称无效");
-  }
-  if (!has(name, "://")) {
-    return label(name, 5);
-  }
-  try {
-    url = urlsplit(name);
-    host = first(
-      () => url.hostname,
-      () => ""
-    );
-    port = url.port;
-  } catch (_caught) {
-    if (_caught instanceof Exit) throw _caught;
-    throw new ValueError("账号池网址格式不正确");
-  }
-  if (!has(["https", "http"], url.scheme) || !has(["", "/"], url.path) || url.username !== null || !nonempty(re.fullmatch("[a-z0-9.-]+", host)) || has(name, "?") || has(name, "#") || port === 0 || any(
-    (function* () {
-      for (const c of items(name)) {
-        yield isspace(c);
-      }
-    })()
-  ) || has(name, "\\")) {
-    throw new ValueError("账号池请使用完整站点根地址，不含用户、路径、查询参数或片段");
-  }
-  _default = url.scheme === "https" ? 443 : 80;
-  return plus(
-    plus(url.scheme + "://", host),
-    nonempty(port) && !equal(port, _default) ? ":" + str(port) : ""
-  );
-}
-function load(db, requested = null) {
-  let alias, aliases, cfg, code, domain, ids, name, pair, path2, pools, pwd, raw, selected2, sep2, shared, user;
-  path2 = joinPath(
-    Path(at(db.execute("PRAGMA database_list").fetchone(), 2)).parent,
-    "account-pools.json"
-  );
-  if (!nonempty(path2.exists())) {
-    return [{}, null];
-  }
-  try {
-    cfg = readUnique(path2.read_text({ encoding: "utf-8-sig" }));
-  } catch (_caught) {
-    if (_caught instanceof Exit) throw _caught;
-    throw new ValueError("请核对 account-pools.json 格式和可读性");
-  }
-  if (!isKind(cfg, "dict") || nonempty(subtract(set(cfg), /* @__PURE__ */ new Set(["pools", "authDomain"]))) || !isKind(get(cfg, "pools"), "dict")) {
-    throw new ValueError("请检查 pools 或 authDomain 配置");
-  }
-  shared = has(cfg, "authDomain") ? label(at(cfg, "authDomain"), 1) : null;
-  pools = {};
-  selected2 = null;
-  for ([raw, aliases] of items(entries2(at(cfg, "pools")))) {
-    name = canonical(raw);
-    if (has(pools, name)) {
-      throw new ValueError("站点或分组重复");
-    }
-    if (!isKind(aliases, "list")) {
-      throw new ValueError("账号代号需为数组");
-    }
-    if (has(name, "://")) {
-      if (!nonempty(shared)) {
-        throw new ValueError("网址分组需声明 authDomain");
-      }
-      ids = [];
-      for (pair of items(aliases)) {
-        if (!isKind(pair, "str")) {
-          throw new ValueError("站点账号需为字符串");
-        }
-        ;
-        [user, sep2, pwd] = partition(pair, "/");
-        if (!nonempty(sep2) || !nonempty(pwd) || !nonempty(strip(user)) || !equal(user, strip(user)) || any(
-          (function* () {
-            for (const c of items(pair)) {
-              yield ord(c) < 32;
-            }
-          })()
-        )) {
-          throw new ValueError("站点登录资料格式无效，请检查分隔符和空值");
-        }
-        code = hashlib.sha256(encode(plus(shared + "\0", casefold(user)))).hexdigest().slice(0, 24);
-        alias = plus("account:" + shared + "/id-", code);
-        ids.push(alias);
-        if (equal(requested, [name, alias])) {
-          selected2 = { origin: name, user, password: pwd };
-        }
-      }
-    } else {
-      domain = at(split(name, "/"), 0);
-      if (equal(domain, shared)) {
-        throw new ValueError("旧代号池与网址池不能混用同一认证域");
-      }
-      ids = Array.from(
-        (function* () {
-          for (const a of items(aliases)) {
-            yield plus("account:" + domain + "/", label(a, 1));
-          }
-        })()
-      );
-    }
-    if (!equal(len(ids), len(set(ids)))) {
-      throw new ValueError("同一池中不能重复登记账号");
-    }
-    pools[name] = ids;
-  }
-  return [pools, selected2];
-}
-function inventory2(db) {
-  return at(load(db), 0);
-}
-function holds(db) {
-  return record(
-    (function* () {
-      for (const [k, v] of items(
-        db.execute("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'")
-      )) {
-        yield [removeprefix(k, "hold:"), json.loads(v)];
-      }
-    })()
-  );
-}
-function clear2(db, account, event) {
-  if (!nonempty(startswith(account, "account:"))) {
-    throw new ValueError("需给出原账号资源键");
-  }
-  if (!nonempty(event) || !equal(get(get(holds(db), account, {}), "event"), event)) {
-    throw new ValueError("待核实记录已变更，请重新核实");
-  }
-  db.execute("DELETE FROM config WHERE name=?", ["hold:" + account]);
-  return null;
-}
-function busy(data) {
-  return record(
-    (function* () {
-      for (const t of items(data)) {
-        for (const [k, j] of items(entries2(at(t, "jobs")))) {
-          for (const a of items(at(j, "resources"))) {
-            if (!nonempty(startswith(a, "account:"))) continue;
-            yield [a, { item: at(t, "item"), job: k }];
-          }
-        }
-      }
-    })()
-  );
-}
-function direct(db, resources) {
-  let a, blocked, domains, keys, managed, pools;
-  keys = Array.from(
-    (function* () {
-      for (const a2 of items(resources)) {
-        if (!nonempty(startswith(a2, "account:"))) continue;
-        yield a2;
-      }
-    })()
-  );
-  if (!nonempty(keys)) {
-    return null;
-  }
-  blocked = holds(db);
-  pools = inventory2(db);
-  managed = new Set(
-    (function* () {
-      for (const ids of items(values2(pools))) {
-        for (const a2 of items(ids)) {
-          yield a2;
-        }
-      }
-    })()
-  );
-  domains = new Set(
-    (function* () {
-      for (const [k, ids] of items(entries2(pools))) {
-        if (!has(k, "://")) continue;
-        for (const a2 of items(ids)) {
-          yield at(split(a2, "/"), 0);
-        }
-      }
-    })()
-  );
-  for (a of items(keys)) {
-    if (has(blocked, a)) {
-      throw new ValueError("账号待核实，不可直接使用");
-    }
-    if (has(managed, a) || has(domains, at(split(a, "/"), 0))) {
-      throw new ValueError("池内身份请按权限范围使用 accountPool 申请");
-    }
-  }
-  return null;
-}
-function allocate(db, data, name) {
-  let pools, unavailable2;
-  pools = inventory2(db);
-  if (!nonempty(get(pools, name))) {
-    throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
-  }
-  unavailable2 = union(set(busy(data)), set(holds(db)));
-  return next(
-    (function* () {
-      for (const a of items(at(pools, name))) {
-        if (!!has(unavailable2, a)) continue;
-        yield a;
-      }
-    })(),
-    null
-  );
-}
-function release(db, t, job, x) {
-  let a, keys, status3;
-  keys = Array.from(
-    (function* () {
-      for (const a2 of items(at(job, "resources"))) {
-        if (!nonempty(startswith(a2, "account:"))) continue;
-        yield a2;
-      }
-    })()
-  );
-  if (!nonempty(keys)) {
-    return null;
-  }
-  status3 = get(x, "accountStatus", nonempty(at(job, "ref")) ? "unknown" : "unused");
-  if (!has(["unused", "logged-out", "online", "unknown"], status3)) {
-    throw new ValueError("需说明本次账号退出情况");
-  }
-  if (status3 === "online" && (nonempty(get(x, "completed")) || !nonempty(get(job, "ref")))) {
-    throw new ValueError("登录冲突不能当成交付");
-  }
-  if (has(["unknown", "online"], status3)) {
-    for (a of items(keys)) {
-      db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [
-        "hold:" + a,
-        json.dumps({ event: at(x, "event"), item: at(t, "item"), reason: status3 })
-      ]);
-    }
-  }
-  if (status3 === "online" && nonempty(get(job, "accountPool"))) {
-    wait(
-      t,
-      strip(at(x, "job")),
-      at(job, "accountPool"),
-      at(job, "role"),
-      Array.from(
-        (function* () {
-          for (const a2 of items(at(job, "resources"))) {
-            if (!!has(keys, a2)) continue;
-            yield a2;
-          }
-        })()
-      )
-    );
-  }
-  return null;
-}
-function wait(t, job, pool, role, resources) {
-  setdefault(t, "accountWait", {})[job] = { pool, role, resources };
-  t["next"] = "等待匹配的测试账号，释放或核实后重查";
-  return null;
-}
-function clear_wait(t, job) {
-  pop(get(t, "accountWait", {}), job, null);
-  if (!nonempty(get(t, "accountWait"))) {
-    pop(t, "accountWait", null);
-  }
-  return null;
-}
-function ready(db, data) {
-  let a, free, pools, result2, t, unavailable2, w;
-  if (!any(
-    (function* () {
-      for (const t2 of items(data)) {
-        yield get(t2, "accountWait");
-      }
-    })()
-  )) {
-    return [];
-  }
-  try {
-    pools = inventory2(db);
-  } catch (_caught) {
-    if (_caught instanceof Exit) throw _caught;
-    return [];
-  }
-  unavailable2 = union(set(busy(data)), set(holds(db)));
-  free = subtract(
-    3,
-    sum(
-      (function* () {
-        for (const t2 of items(data)) {
-          yield len(at(t2, "jobs"));
-        }
-      })()
-    )
-  );
-  result2 = [];
-  for (t of items(data)) {
-    if (free <= 0) {
-      break;
-    }
-    if (!has(/* @__PURE__ */ new Set(["plan", "build", "test", "fix", "diagnose"]), at(t, "stage"))) {
-      continue;
-    }
-    for (w of items(values2(get(t, "accountWait", {})))) {
-      a = next(
-        (function* () {
-          for (const a2 of items(get(pools, at(w, "pool"), []))) {
-            if (!!has(unavailable2, a2)) continue;
-            yield a2;
-          }
-        })(),
-        null
-      );
-      if (nonempty(a)) {
-        result2.push(at(t, "item"));
-        add(unavailable2, a);
-        free = free - 1;
-        break;
-      }
-    }
-  }
-  return result2;
-}
-function status(db, data) {
-  let a, accounts, keys, pending4, pools, taken;
-  pools = inventory2(db);
-  pending4 = holds(db);
-  taken = busy(data);
-  keys = union(
-    union(set(pending4), set(taken)),
-    new Set(
-      (function* () {
-        for (const ids of items(values2(pools))) {
-          for (const a2 of items(ids)) {
-            yield a2;
-          }
-        }
-      })()
-    )
-  );
-  accounts = {};
-  for (a of items(sorted([keys], {}))) {
-    accounts[a] = has(taken, a) ? { state: "busy", ...at(taken, a) } : has(pending4, a) ? { state: "verify", hold: at(pending4, a) } : { state: "free" };
-  }
-  return {
-    pools,
-    accounts,
-    ready: ready(db, data),
-    waiting: Array.from(
-      (function* () {
-        for (const t of items(data)) {
-          if (!nonempty(get(t, "accountWait"))) continue;
-          yield at(t, "item");
-        }
-      })()
-    )
-  };
 }
 
 // scheduler/task_graph.ts
@@ -3259,6 +2947,819 @@ function compare2(x) {
   };
 }
 
+// scheduler/ops_guard.ts
+var OPS2 = ["ops-review", "ops-take", "ops-result", "ops-drop"];
+var ACTS = {
+  jenkins: { deploy: "构建并部署", rebuild: "重新构建并部署", configure: "修改流水线" },
+  k8s: { restart: "重启", deploy: "更新镜像", rollback: "回滚", scale: "调整副本", configure: "修改配置" }
+};
+var POLICY = "read-only / explicit-confirmation";
+var FIELDS2 = ["targetEnv", "system", "component", "operation", "revision", "change", "impact"];
+var BASE = /* @__PURE__ */ new Set(["event", "op", "rev", "item", "version"]);
+function dispatch_guard(x) {
+  let key5, kind2, labels, reserved, value;
+  if (get(x, "op") !== "reserve") {
+    return null;
+  }
+  if (has(["jenkins", "k8s", "kubesphere", "kubernetes"], lower(strip(str(get(x, "system", "")))))) {
+    require2(
+      get(x, "environmentMode") === "read" && get(x, "dataMode") !== "write",
+      "岗位管理站点仅可只读核查"
+    );
+  }
+  reserved = /* @__PURE__ */ new Set([
+    "jenkins",
+    "kubectl",
+    "k8s",
+    "kubernetes",
+    "kubesphere",
+    "deployment",
+    "deploy",
+    "ops",
+    "rollout"
+  ]);
+  labels = [str(get(x, "buildTool", "")), str(get(x, "environmentMode", ""))];
+  for (key5 of items(
+    first(
+      () => get(x, "resources", []),
+      () => []
+    )
+  )) {
+    ;
+    [kind2, , value] = partition(str(key5), ":");
+    labels.push(kind2);
+    if (has(["service", "builder"], casefold(strip(kind2)))) {
+      labels.push(at(split(value, "/"), 0));
+    }
+  }
+  require2(
+    !any(
+      (function* () {
+        for (const a of items(labels)) {
+          yield has(reserved, casefold(strip(a)));
+        }
+      })()
+    ) && !nonempty(
+      intersect(set(x), /* @__PURE__ */ new Set(["operation", "ops", "permit", "deploy", "opsApproval"]))
+    ),
+    "岗位只读核查 Jenkins/K8s。实际变更由本单负责人在原卡逐次询问用户，使用 ops-review，不通过 reserve 授权"
+  );
+  return null;
+}
+function target2(db, t, x) {
+  let deployment, e, job, p, s, system;
+  require2(
+    within(
+      set(x),
+      union(
+        union(BASE, set(FIELDS2)),
+        at(x, "op") === "ops-take" ? /* @__PURE__ */ new Set(["request"]) : set()
+      )
+    ),
+    "变更申请仅允许登记指定字段"
+  );
+  p = record(
+    (function* () {
+      for (const k of items(FIELDS2)) {
+        yield [k, safe(get(x, k), has(["change", "impact"], k) ? 240 : 128)];
+      }
+    })()
+  );
+  system = at(p, "system");
+  require2(
+    has(ACTS, system) && has(at(ACTS, system), at(p, "operation")),
+    "未知系统或动作，请核对变更范围"
+  );
+  require2(has(["backend", "frontend"], at(p, "component")), "逐项确认目标组件");
+  e = lookup(db, {
+    projectId: at(t, "projectId"),
+    environment: at(p, "targetEnv"),
+    system
+  });
+  s = at(at(e, "systems"), system);
+  require2(
+    at(s, "access") === "read-only" && at(s, "mutation") === "ask-each-time",
+    "站点配置不允许按次确认，保持只读"
+  );
+  update(p, { projectId: at(t, "projectId"), site: at(s, "entry"), entry: at(e, "entry") });
+  if (system === "jenkins") {
+    job = get(get(s, "jobs", {}), at(p, "component"));
+    require2(
+      nonempty(job) && !nonempty(intersection(/* @__PURE__ */ new Set([".", ".."]), split(job, "/"))) && nonempty(re.fullmatch("(?:/job/[A-Za-z0-9_.-]+)+/", job)),
+      "缺少已登记的 Jenkins 作业"
+    );
+    require2(
+      nonempty(re.fullmatch("[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", at(p, "revision"))),
+      "使用完整目标 Git 提交或配置摘要，不用浮动分支代替版本"
+    );
+    update(p, {
+      job,
+      branchParameter: get(s, "branchParameter"),
+      release: get(get(s, "release", {}), at(p, "component"))
+    });
+  } else {
+    deployment = get(get(s, "workloads", {}), at(p, "component"));
+    require2(
+      nonempty(deployment) && all(
+        (function* () {
+          for (const k of ["cluster", "namespace", "workspace"]) {
+            yield get(s, k);
+          }
+        })()
+      ),
+      "此环境没有对应工作负载，禁止推测"
+    );
+    require2(
+      nonempty(re.fullmatch("(?:sha256:)?[0-9a-fA-F]{64}", at(p, "revision"))),
+      "使用完整目标镜像或配置摘要，重启、扩缩容用现有版本摘要"
+    );
+    update(p, {
+      cluster: at(s, "cluster"),
+      namespace: at(s, "namespace"),
+      workspace: at(s, "workspace"),
+      deployment
+    });
+  }
+  return p;
+}
+function ask(db, t, x) {
+  let a, dest, p;
+  require2(
+    nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && nonempty(get(t, "run")) && get(t, "mode") === "delivery" && has(["plan", "build", "fix", "test"], at(t, "stage")) && !nonempty(get(t, "changeDraft")) && !nonempty(get(t, "recoveryLimit")) && !nonempty(get(t, "verification")) && !nonempty(pending2(t)) && !nonempty(prerequisites(t, rows(db))),
+    "实际环境变更需绑定交付事项、项目和协调人，先处理依赖、待审事项及单岗验证"
+  );
+  require2(
+    !nonempty(get(t, "opsGrant")) && !nonempty(get(t, "opsRunning")),
+    "已有本次授权或未核实的操作，先对账"
+  );
+  p = target2(db, t, x);
+  dest = first(
+    () => get(p, "job"),
+    () => join2(
+      "/",
+      (function* () {
+        for (const k of ["workspace", "cluster", "namespace", "deployment"]) {
+          yield at(p, k);
+        }
+      })()
+    )
+  );
+  a = {
+    artifact: str(at(p, "projectId")) + " · " + str(at(p, "targetEnv")) + " · " + str(at(p, "entry")) + " · " + str(at(p, "site")) + " · " + str(dest) + " · " + str(at(p, "revision")),
+    note: str(at(at(ACTS, at(p, "system")), at(p, "operation"))) + " · " + str(at(p, "component")) + " · " + str(at(p, "change")) + "。影响为 " + str(at(p, "impact")) + "。仅本次，重试需重问。"
+  };
+  start(t, a, "operations", {
+    target: p,
+    coordinator: at(t, "coordinatorChat"),
+    run: at(t, "run"),
+    candidate: get(t, "candidate", "")
+  });
+  return null;
+}
+function decided(t, a, choice) {
+  require2(
+    equal(at(t, "coordinatorChat"), at(a, "coordinator")) && equal(at(t, "run"), at(a, "run")),
+    "负责人或 Run 变化，重新确认"
+  );
+  if (choice === "approve") {
+    t["opsGrant"] = {
+      request: at(a, "id"),
+      target: at(a, "target"),
+      version: at(a, "version"),
+      candidate: at(a, "candidate"),
+      coordinator: at(a, "coordinator"),
+      run: at(a, "run"),
+      stage: at(a, "prior"),
+      approvedAt: time.time()
+    };
+    t["next"] = "本次变更获准。核对现场后用 ops-take 一次，未执行不能报成功";
+  } else {
+    t["next"] = "本次不更新环境，保留原需求。若需调整范围须重问";
+  }
+  return null;
+}
+function busy(t) {
+  return first(
+    () => get(t, "opsRunning"),
+    () => get(t, "opsGrant")
+  );
+}
+function apply(db, t, x, data) {
+  let active2, grant, op, other, p, request2, services2;
+  op = at(x, "op");
+  if (op === "ops-review") {
+    return ask(db, t, x);
+  }
+  request2 = val(x, "request");
+  if (op === "ops-result") {
+    require2(
+      within(set(x), union(BASE, /* @__PURE__ */ new Set(["request", "outcome", "note"]))) && equal(get(get(t, "opsRunning", {}), "request"), request2),
+      "仅本次已取用操作可核对结果"
+    );
+    require2(
+      has(["succeeded", "failed", "not-started"], get(x, "outcome")),
+      "结果未知请先只读核对，禁止重发"
+    );
+    t["next"] = safe(get(x, "note"));
+    t["lastOperation"] = { ...pop(t, "opsRunning"), outcome: at(x, "outcome"), evidence: at(t, "next") };
+    return null;
+  }
+  grant = get(t, "opsGrant");
+  require2(
+    nonempty(grant) && equal(at(grant, "request"), request2),
+    "未获本次明确确认、请求失效或已取用，请先核对原卡"
+  );
+  if (op === "ops-drop") {
+    require2(within(set(x), union(BASE, /* @__PURE__ */ new Set(["request", "note"]))), "仅记录放弃原因");
+    t["next"] = safe(get(x, "note"));
+    pop(t, "opsGrant");
+    return null;
+  }
+  p = target2(db, t, x);
+  require2(
+    equal(at(grant, "target"), p) && all(
+      (function* () {
+        for (const k of ["version", "run", "stage", "candidate"]) {
+          yield equal(at(grant, k), get(t, k));
+        }
+      })()
+    ) && equal(at(grant, "coordinator"), at(t, "coordinatorChat")) && !nonempty(get(t, "jobs")) && !nonempty(waits(t)) && !nonempty(get(t, "checkStop")) && !nonempty(prerequisites(t, data)),
+    "目标、版本或执行现场变化，禁止沿用批准"
+  );
+  require2(
+    0 <= subtract(time.time(), at(grant, "approvedAt")) && subtract(time.time(), at(grant, "approvedAt")) <= 900,
+    "本次确认超过 15 分钟，放弃后重新询问"
+  );
+  services2 = locks(db, p);
+  for (other of items(data)) {
+    active2 = plus(
+      Array.from(
+        (function* () {
+          for (const j of items(values2(get(other, "jobs", {})))) {
+            yield at(j, "resources");
+          }
+        })()
+      ),
+      fences([other])
+    );
+    if (nonempty(get(other, "opsRunning"))) {
+      active2.push(at(at(other, "opsRunning"), "resources"));
+    }
+    require2(
+      !any(
+        (function* () {
+          for (const a of items(services2)) {
+            for (const group of items(active2)) {
+              for (const b of items(group)) {
+                yield overlap(a, b);
+              }
+            }
+          }
+        })()
+      ),
+      "目标环境正在使用，先等待释放"
+    );
+  }
+  t["opsRunning"] = { ...pop(t, "opsGrant"), resources: services2, takenAt: now() };
+  t["next"] = "仅本单负责人可按已确认范围执行一次，结果未知先对账，不重发";
+  return null;
+}
+function locks(db, p) {
+  let cfg;
+  cfg = select(db, at(p, "projectId"), at(p, "targetEnv"));
+  return Array.from(
+    (function* () {
+      for (const v of ["env/" + at(p, "targetEnv"), ...items(at(cfg, "services"))]) {
+        yield key2("service:" + v);
+      }
+    })()
+  );
+}
+function guard(t, x) {
+  let ok;
+  dispatch_guard(x);
+  if (nonempty(busy(t))) {
+    ok = nonempty(get(t, "opsRunning")) ? /* @__PURE__ */ new Set(["sync", "note", "ops-result"]) : /* @__PURE__ */ new Set(["sync", "note", "ops-drop", "ops-take", "cancel"]);
+    require2(
+      has(ok, at(x, "op")),
+      "当前有待取用授权或执行结果待核对。未执行用 ops-drop 放弃，已取用用 ops-result 登记事实"
+    );
+    if (at(x, "op") === "cancel") {
+      pop(t, "opsGrant", null);
+    }
+  }
+  return null;
+}
+
+// scheduler/environments.ts
+function origin(value) {
+  let u;
+  u = urlsplit(value);
+  require2(
+    has(["https", "http"], u.scheme) && nonempty(u.hostname) && u.username === null && u.password === null,
+    "请输入明确的 HTTP(S) 站点"
+  );
+  return plus(u.scheme + "://", lower(u.netloc));
+}
+function select(db, pid, name = null) {
+  let cfg, _default, e, rows2;
+  _default = at(at(at(config(db), "projects"), pid), "environment");
+  cfg = config(db, "environments");
+  name = first(
+    () => name,
+    () => _default
+  );
+  rows2 = get(cfg, "environments", {});
+  require2(
+    has(rows2, name) && (!nonempty(get(at(rows2, name), "projects")) || has(at(at(rows2, name), "projects"), pid)) && (equal(name, _default) || has(get(at(rows2, name), "projects", []), pid)),
+    "环境未登记或与项目不符"
+  );
+  e = at(rows2, name);
+  require2(
+    get(e, "mode") === "single" && nonempty(get(e, "services")),
+    "环境必须有可协调的服务"
+  );
+  return e;
+}
+function lookup(db, x) {
+  let base, cfg, _default, e, ids, item, k, key5, matches, name, pid, prop, result2, source2, system;
+  pid = match2(db, at(x, "projectId"));
+  cfg = config(db, "environments");
+  _default = at(at(at(config(db), "projects"), pid), "environment");
+  ids = Array.from(
+    (function* () {
+      for (const [k2, v] of items(entries2(at(cfg, "environments")))) {
+        if (!(equal(k2, _default) || has(get(v, "projects", []), pid))) continue;
+        yield k2;
+      }
+    })()
+  );
+  name = get(x, "environment");
+  if (has(x, "entry")) {
+    matches = Array.from(
+      (function* () {
+        for (const k2 of items(ids)) {
+          if (!equal(origin(at(select(db, pid, k2), "entry")), origin(at(x, "entry")))) continue;
+          yield k2;
+        }
+      })()
+    );
+    require2(
+      len(matches) === 1 && (!nonempty(name) || equal(name, at(matches, 0))),
+      "入口不唯一或与环境不符，先核对项目及实际运行站点"
+    );
+    name = at(matches, 0);
+  }
+  if (!nonempty(name)) {
+    return {
+      projectId: pid,
+      default: _default,
+      choices: Array.from(
+        (function* () {
+          for (const k2 of items(ids)) {
+            yield { environment: k2, entry: origin(at(select(db, pid, k2), "entry")) };
+          }
+        })()
+      )
+    };
+  }
+  e = select(db, pid, name);
+  result2 = {
+    projectId: pid,
+    environment: name,
+    entry: origin(at(e, "entry")),
+    services: at(e, "services")
+  };
+  if (has(get(cfg, "upstreams", {}), name)) {
+    result2["upstream"] = at(at(cfg, "upstreams"), name);
+  }
+  for (k of ["localAI", "nginx", "fallback", "note"]) {
+    if (has(e, k)) {
+      result2[k] = at(e, k);
+    }
+  }
+  for ([key5, source2] of items(entries2(get(e, "systems", {})))) {
+    if (nonempty(get(x, "system")) && !equal(key5, at(x, "system"))) {
+      continue;
+    }
+    system = at(at(cfg, "systems"), at(source2, "site"));
+    base = origin(at(system, "url"));
+    item = { entry: base };
+    if (has(["jenkins", "k8s"], key5)) {
+      item["policy"] = POLICY;
+      item["access"] = get(system, "access", "read-only");
+      item["mutation"] = get(system, "mutation", "ask-each-time");
+      for (k of ["cluster", "workspace"]) {
+        if (has(system, k)) {
+          item[k] = at(system, k);
+        }
+      }
+      if (key5 === "jenkins") {
+        for (k of ["branchParameter", "release"]) {
+          if (has(source2, k)) {
+            item[k] = at(source2, k);
+          }
+        }
+      }
+    }
+    if (nonempty(get(system, "poolRef"))) {
+      item["accountPool"] = origin(at(system, "poolRef"));
+    }
+    for (prop of [
+      "namespace",
+      "group",
+      "dataIds",
+      "jobs",
+      "workloads",
+      "logHint",
+      "note",
+      "webRoot",
+      "routes",
+      "project"
+    ]) {
+      if (has(source2, prop)) {
+        item[prop] = at(source2, prop);
+      }
+    }
+    setdefault(result2, "systems", {})[key5] = item;
+  }
+  if (nonempty(get(x, "system"))) {
+    require2(nonempty(get(result2, "systems")), "此环境未登记该系统，核实后再查");
+  }
+  return result2;
+}
+
+// scheduler/projects.ts
+var require2 = ensure;
+function home(db) {
+  return Path(at(db.execute("PRAGMA database_list").fetchone(), 2)).parent;
+}
+function config(db, file = "projects") {
+  let path2;
+  path2 = joinPath(home(db), file + ".json");
+  return nonempty(path2.is_file()) ? json.loads(path2.read_text({ encoding: "utf-8-sig" })) : {};
+}
+function get2(db, key5, _default = null) {
+  let r;
+  r = db.execute("SELECT data FROM config WHERE name=?", [key5]).fetchone();
+  return nonempty(r) ? json.loads(at(r, 0)) : _default;
+}
+function put(db, key5, value) {
+  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key5, json.dumps(value, { ensure_ascii: false })]);
+  return null;
+}
+function tickets(db) {
+  return record(
+    (function* () {
+      for (const [n, v] of items(db.execute("SELECT id,data FROM tickets"))) {
+        yield [n, json.loads(v)];
+      }
+    })()
+  );
+}
+function match2(db, name) {
+  let candidates2, ids;
+  function norm(s) {
+    return casefold(re.sub("\\s+", "", rstrip(replace(s, "\\", "/"), "/")));
+  }
+  candidates2 = get(config(db), "projects", {});
+  if (has(candidates2, name)) {
+    return name;
+  }
+  ids = Array.from(
+    (function* () {
+      for (const [k, p] of items(entries2(candidates2))) {
+        if (!has(
+          new Set(
+            (function* () {
+              for (const z of [at(p, "name"), at(p, "root"), ...items(get(p, "aliases", []))]) {
+                yield norm(z);
+              }
+            })()
+          ),
+          norm(name)
+        ))
+          continue;
+        yield k;
+      }
+    })()
+  );
+  ensure(len(ids) === 1, "请明确项目或使用登记的完整目录");
+  return at(ids, 0);
+}
+function registry(db, pid) {
+  let env2, p;
+  p = at(at(config(db), "projects"), pid);
+  env2 = get(get(config(db, "environments"), "environments", {}), at(p, "environment"));
+  ensure(nonempty(env2) && get(env2, "mode") === "single", "未登记单实例环境");
+  ensure(!equal(at(p, "personalBranch"), at(p, "integrationBranch")), "个人分支和公共分支必须分开");
+  ensure(nonempty(re.fullmatch("[a-zA-Z0-9_.-]+", pid)) && !has([".", ".."], pid), "项目 ID 无效");
+  return { ...p, id: pid, runtime: env2 };
+}
+function bind(db, chat, key5) {
+  let pid;
+  ensure(
+    !any(
+      (function* () {
+        for (const t of items(values2(tickets(db)))) {
+          yield equal(get(t, "coordinatorChat"), chat);
+        }
+      })()
+    ),
+    "需求协调会话不能改为项目入口"
+  );
+  ensure(
+    !any(
+      (function* () {
+        for (const [v] of items(db.execute("SELECT data FROM config WHERE name LIKE 'intake:%'"))) {
+          yield equal(get(json.loads(v), "coordinatorChat"), chat);
+        }
+      })()
+    ),
+    "此会话正在受理需求"
+  );
+  pid = nonempty(key5) ? match2(db, key5) : null;
+  put(db, "entry:" + chat, pid);
+  put(db, "focus:" + chat, null);
+  return { projectId: pid };
+}
+function focus(db, chat, n, source2) {
+  let t;
+  ensure(source2 === "user", "只有用户明确指向的消息才改变焦点");
+  t = at(tickets(db), int(n));
+  ensure(nonempty(get(t, "projectId")), "未绑定项目的历史单须先核实");
+  ensure(has([null, at(t, "projectId")], get2(db, "entry:" + chat)), "不能改变项目专属入口的归属");
+  put(db, "focus:" + chat, {
+    item: at(t, "item"),
+    version: at(t, "version"),
+    projectId: at(t, "projectId")
+  });
+  return { focus: n };
+}
+function resolve4(db, chat, x) {
+  let candidates2, f, fixed, intent2, matches, n, options5, own, pid, ref, t, ts;
+  ts = tickets(db);
+  own = next(
+    (function* () {
+      for (const t2 of items(values2(ts))) {
+        if (!equal(get(t2, "coordinatorChat"), chat)) continue;
+        yield t2;
+      }
+    })(),
+    {}
+  );
+  fixed = get2(db, "entry:" + chat);
+  f = first(
+    () => get2(db, "focus:" + chat),
+    () => ({})
+  );
+  options5 = {
+    clarify: true,
+    choices: Array.from(
+      (function* () {
+        for (const [n2, t2] of items(entries2(ts))) {
+          if (!(nonempty(get(t2, "projectId")) && (!nonempty(fixed) || equal(get(t2, "projectId"), fixed)) && !has(["done", "canceled"], at(t2, "stage")) && (has([get(t2, "entryChat"), get(t2, "coordinatorChat"), get(t2, "parentChat")], chat) || equal(n2, get(f, "item")))))
+            continue;
+          yield { item: n2, projectId: get(t2, "projectId"), title: at(t2, "title") };
+        }
+      })()
+    )
+  };
+  intent2 = get(x, "intent", "follow");
+  ensure(has(["follow", "new", "event", "query"], intent2), "意图无效");
+  try {
+    pid = nonempty(get(x, "projectId")) ? match2(db, at(x, "projectId")) : null;
+  } catch (_caught) {
+    if (_caught instanceof Exit) throw _caught;
+    return options5;
+  }
+  if (nonempty(pid) && nonempty(fixed) && !equal(pid, fixed)) {
+    return options5;
+  }
+  if (intent2 === "event") {
+    ref = get(x, "ref");
+    matches = Array.from(
+      (function* () {
+        for (const [n2, t2] of items(entries2(ts))) {
+          if (!(nonempty(ref) && (equal(ref, get(t2, "requestRef")) || equal(ref, get(t2, "run")) || any(
+            (function* () {
+              for (const j of items(values2(at(t2, "jobs")))) {
+                yield equal(ref, get(j, "ref"));
+              }
+            })()
+          ))))
+            continue;
+          yield n2;
+        }
+      })()
+    );
+    if (len(matches) !== 1 || nonempty(get(x, "item")) && !equal(at(x, "item"), at(matches, 0))) {
+      return { ignore: true };
+    }
+    t = at(ts, at(matches, 0));
+    if (nonempty(pid) && !equal(pid, get(t, "projectId")) || nonempty(get(x, "version")) && !equal(at(x, "version"), at(t, "version"))) {
+      return { ignore: true };
+    }
+    return {
+      item: at(t, "item"),
+      projectId: get(t, "projectId"),
+      coordinatorChat: get(t, "coordinatorChat"),
+      version: at(t, "version")
+    };
+  }
+  if (intent2 === "new") {
+    pid = first(
+      () => pid,
+      () => fixed,
+      () => get(f, "projectId"),
+      () => get(own, "projectId")
+    );
+    return nonempty(pid) ? { projectId: pid } : options5;
+  }
+  n = first(
+    () => get(x, "item"),
+    () => get(f, "item"),
+    () => get(own, "item")
+  );
+  if (nonempty(pid) && !nonempty(get(x, "item")) && !equal(get(get(ts, n, {}), "projectId"), pid)) {
+    n = equal(get(own, "projectId"), pid) ? get(own, "item") : null;
+  }
+  if (nonempty(get(f, "intakeId")) && !nonempty(get(x, "item")) && (!nonempty(pid) || equal(get(f, "projectId"), pid))) {
+    return { pending: at(f, "intakeId"), projectId: at(f, "projectId") };
+  }
+  if (!nonempty(n)) {
+    candidates2 = Array.from(
+      (function* () {
+        for (const a of items(at(options5, "choices"))) {
+          if (!((!nonempty(pid) || equal(at(a, "projectId"), pid)) && has(
+            [
+              get(at(ts, at(a, "item")), "parentChat"),
+              get(at(ts, at(a, "item")), "entryChat")
+            ],
+            chat
+          )))
+            continue;
+          yield at(a, "item");
+        }
+      })()
+    );
+    if (len(candidates2) !== 1) {
+      return options5;
+    }
+    n = at(candidates2, 0);
+  }
+  t = get(ts, n, {});
+  if (get(t, "stage") === "canceled" && intent2 === "follow") {
+    return options5;
+  }
+  if (!nonempty(get(t, "projectId")) || !has(
+    [null, get(t, "projectId")],
+    first(
+      () => pid,
+      () => fixed
+    )
+  )) {
+    return options5;
+  }
+  if (!nonempty(get(x, "item")) && nonempty(f) && equal(n, get(f, "item")) && !equal(at(t, "version"), get(f, "version")) && !equal(get(own, "item"), n)) {
+    return options5;
+  }
+  return {
+    item: n,
+    projectId: at(t, "projectId"),
+    stage: at(t, "stage"),
+    version: at(t, "version"),
+    coordinatorChat: at(t, "coordinatorChat")
+  };
+}
+var digest2 = fileDigest;
+function guides(root) {
+  let files, folder, name, names2, scripts, team2;
+  root = Path(root);
+  scripts = at(Path(entryFile).resolve().parents, 1);
+  names2 = [
+    "rd-orchestrator",
+    "requirement-manager",
+    "quality-gate",
+    "progress-report",
+    "task-recovery",
+    "context-manager",
+    "resource-manager"
+  ];
+  team2 = Array.from(
+    (function* () {
+      for (const k of items(names2)) {
+        yield joinPath(joinPath(scripts.parent, k), "SKILL.md");
+      }
+    })()
+  );
+  for (name of [
+    "prototype-design",
+    "architecture-design",
+    "implementation-plan",
+    "approval-manager",
+    "opensource-integration",
+    "environment-diagnosis",
+    "fault-diagnosis",
+    "project-onboarding"
+  ]) {
+    extend(team2, joinPath(scripts.parent, name).rglob("*.md"));
+  }
+  team2 = plus(
+    team2,
+    plus(
+      list(joinPath(scripts, "references").glob("*.md")),
+      list(joinPath(scripts, "scripts").glob("*.cjs"))
+    )
+  );
+  files = [joinPath(root, "AGENTS.md"), joinPath(root, "wiki/index.md")];
+  for (folder of [".agents/skills", ".zcode/skills"]) {
+    extend(files, joinPath(root, folder).glob("*/SKILL.md"));
+  }
+  files = sorted(
+    [
+      (function* () {
+        for (const p of items(files)) {
+          if (!nonempty(p.is_file())) continue;
+          yield p;
+        }
+      })()
+    ],
+    {}
+  );
+  return {
+    team: digest2(
+      sorted(
+        [
+          (function* () {
+            for (const p of items(team2)) {
+              if (!nonempty(p.is_file())) continue;
+              yield p;
+            }
+          })()
+        ],
+        {}
+      )
+    ),
+    project: digest2(files),
+    files: list(map(str, files))
+  };
+}
+function assign2(db, t, x, data) {
+  let env2, p, parent, pid, runtime;
+  if (nonempty(get(t, "parentChat"))) {
+    parent = next(
+      (function* () {
+        for (const a of items(data)) {
+          if (!equal(get(a, "coordinatorChat"), at(t, "parentChat"))) continue;
+          yield a;
+        }
+      })(),
+      {}
+    );
+    t["entryChat"] = get(parent, "entryChat", at(t, "parentChat"));
+  } else if (nonempty(get(t, "coordinatorChat"))) {
+    t["entryChat"] = at(t, "coordinatorChat");
+  }
+  if (!nonempty(get(x, "projectId"))) {
+    return null;
+  }
+  pid = match2(db, at(x, "projectId"));
+  ensure(equal(match2(db, at(x, "project")), pid), "项目与项目编号冲突");
+  p = registry(db, pid);
+  env2 = first(
+    () => get(x, "environment"),
+    () => at(p, "environment")
+  );
+  runtime = select(db, pid, env2);
+  update(p, { environment: env2, runtime });
+  update(t, {
+    projectId: pid,
+    environment: env2,
+    project: at(p, "name"),
+    policyHash: fingerprint(p),
+    skillVersion: guides(at(p, "root")),
+    dataScope: str(pid) + "/item-" + str(at(t, "item")),
+    attemptCount: 0
+  });
+  return null;
+}
+function fingerprint(p) {
+  return hashlib.sha256(encode(json.dumps(p, { sort_keys: true }))).hexdigest();
+}
+function bound(db, t) {
+  let p;
+  p = registry(db, at(t, "projectId"));
+  if (nonempty(get(t, "environment"))) {
+    update(p, {
+      environment: at(t, "environment"),
+      runtime: select(db, at(t, "projectId"), at(t, "environment"))
+    });
+  }
+  ensure(equal(at(t, "policyHash"), fingerprint(p)), "项目配置变化，先核实原工作区和分支策略");
+  return p;
+}
+
 // scheduler/evolution.ts
 var COLUMNS = ["summary", "decisions", "implementation", "risks", "nextSteps", "module"];
 var REF = re.compile("(?:事项|关联|续|源自|基于|前单)\\s*#\\s*(\\d+)");
@@ -3721,6 +4222,3281 @@ function reopen(t, x) {
   for (field of ["externalClosure", "build", "lastStep", "waitingGrant"]) {
     pop(t, field, null);
   }
+  return null;
+}
+
+// scheduler/casebook.ts
+function required(t) {
+  return bool(
+    chain(
+      () => get(get(t, "build", {}), "caseDesign"),
+      () => !nonempty(get(t, "verification"))
+    )
+  );
+}
+function valid(t) {
+  let plan3;
+  plan3 = get(t, "casePlan", {});
+  return bool(
+    chain(
+      () => plan3,
+      () => equal(at(plan3, "version"), at(t, "version")),
+      () => equal(at(plan3, "candidate"), at(t, "candidate")),
+      () => equal(set(at(plan3, "steps")), set(at(t, "cases")))
+    )
+  );
+}
+function cell(text) {
+  return replace(
+    replace(replace(html.escape(str(text), { quote: false }), "|", "&#124;"), "\r", ""),
+    "\n",
+    "<br>"
+  );
+}
+function slug(value) {
+  let s;
+  s = first(
+    () => strip(re.sub("[^\\w-]+", "-", str(value)), "-").slice(0, 42),
+    () => "case"
+  );
+  return plus(
+    s + "-",
+    hashlib.sha256(encode(str(value))).hexdigest().slice(0, 10)
+  );
+}
+function location(db, t, module2, feature) {
+  let folder, name, rel, root;
+  for (name of [module2, feature]) {
+    require2(
+      isKind(name, "str") && nonempty(re.fullmatch("[\\w-]{1,64}", name)) && !nonempty(Path(name).is_reserved()),
+      "module 和 feature 用业务模块和功能名，如 catalog、filters"
+    );
+  }
+  root = Path(at(bound(db, t), "root")).resolve({ strict: true });
+  rel = joinPath(joinPath(joinPath(Path("docs"), module2), "testing"), feature);
+  folder = joinPath(root, rel);
+  require2(equal(folder.resolve(), folder), "文档路径有重定向，核实项目");
+  if (nonempty(git2(root, "ls-files", "--", rel.as_posix())) || !nonempty(
+    gitWithStatus2(root, ["check-ignore", "--", joinPath(rel, "cases.md").as_posix()], [0, 1])
+  ) || !nonempty(
+    gitWithStatus2(
+      root,
+      ["check-ignore", "--", joinPath(rel, "runs/example.md").as_posix()],
+      [0, 1]
+    )
+  )) {
+    folder = joinPath(
+      joinPath(joinPath(home(db).resolve(), "projects"), at(t, "projectId")),
+      rel
+    );
+  }
+  require2(equal(folder.resolve(), folder), "用例路径有重定向");
+  return folder;
+}
+function save(path2, old, data) {
+  let f, tmp;
+  require2(equal(path2.resolve(), path2) && !nonempty(path2.is_symlink()), "不写入重定向文档");
+  if (equal(data, old)) {
+    return null;
+  }
+  path2.parent.mkdir({ parents: true, exist_ok: true });
+  {
+    const _scope = scope(tempfile.NamedTemporaryFile({ dir: path2.parent, delete: false }));
+    f = _scope.value;
+    let _success = true;
+    try {
+      tmp = Path(f.name);
+      f.write(data);
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  try {
+    if (old === null) {
+      os.link(tmp, path2);
+    } else {
+      require2(equal(path2.read_bytes(), old), "文档已被其他操作更新，重新核对");
+      os.replace(tmp, path2);
+    }
+  } finally {
+    tmp.unlink({ missing_ok: true });
+  }
+  return null;
+}
+function table(row) {
+  return "| " + join2(" | ", map(cell, row)) + " |";
+}
+function selected(db, t, request2) {
+  let ac, _case, cases, k, mapping, original, p, path2, row, src, step, steps, text;
+  src = get(request2, "fromItem");
+  mapping = get(request2, "select");
+  require2(
+    isKind(src, "int") && isKind(mapping, "dict") && nonempty(mapping),
+    "按 fromItem 和 select 指定用例编号到本次验收项的映射"
+  );
+  row = db.execute("SELECT data FROM tickets WHERE id=? AND\n        json_extract(data,'$.projectId')=?", [
+    src,
+    at(t, "projectId")
+  ]).fetchone();
+  require2(nonempty(row), "用例来源须为本项目已有事项");
+  original = json.loads(at(row, 0));
+  require2(nonempty(valid(original)), "原事项没有已登记的用例，请按功能目录核实");
+  p = at(original, "casePlan");
+  path2 = joinPath(location(db, t, at(p, "module"), at(p, "feature")), "cases.md");
+  require2(equal(path2.resolve(), path2) && nonempty(path2.is_file()), "原功能用例文档不存在");
+  text = path2.read_text({ encoding: "utf8" });
+  cases = {};
+  steps = {};
+  for ([k, ac] of items(entries2(mapping))) {
+    require2(
+      has(at(p, "steps"), k) && has(at(t, "criteria"), ac),
+      "核对用例编号及本次验收项 " + k
+    );
+    _case = at(at(original, "cases"), k);
+    step = at(at(p, "steps"), k);
+    require2(has(text, block(k, _case, step)), "功能库中的 " + k + " 已变化，按新定义重新设计");
+    cases[k] = { ..._case, ac };
+    steps[k] = step;
+  }
+  return {
+    cases,
+    source: {
+      fromItem: src,
+      module: at(p, "module"),
+      feature: at(p, "feature"),
+      steps,
+      ...reuse_info(t, original, request2)
+    }
+  };
+}
+function reuse_info(t, original, request2) {
+  let info, match3, name, report2, same_env, saved;
+  same_env = equal(get(original, "environment"), get(t, "environment"));
+  info = {};
+  if (nonempty(same_env)) {
+    info["usage"] = record(
+      (function* () {
+        for (const [role, row] of items(entries2(get(original, "usage", {})))) {
+          if (!nonempty(
+            intersect(
+              set(at(row, "ac")),
+              new Set(
+                (function* () {
+                  for (const k of items(at(request2, "select"))) {
+                    yield at(at(at(original, "cases"), k), "ac");
+                  }
+                })()
+              )
+            )
+          ))
+            continue;
+          yield [role, at(row, "text")];
+        }
+      })()
+    );
+  }
+  if (!has(request2, "copyFrom")) {
+    return info;
+  }
+  name = safe(at(request2, "copyFrom"), 180);
+  require2(
+    nonempty(same_env) && get(original, "stage") === "done" && equal(get(original, "projectId"), get(t, "projectId")) && !equal(at(original, "item"), at(t, "item")) && equal(get(get(original, "caseReport", {}), "candidate"), get(original, "candidate")),
+    "仅允许同项目同环境已结单且有对应记录的独立测试对象"
+  );
+  report2 = at(original, "caseReport");
+  saved = get(report2, "fixture", {});
+  if (!nonempty(saved)) {
+    match3 = re.fullmatch("QA(\\d+)-V(\\d+)-[0-9a-f]{12}-[\\w.-]+", name);
+    require2(
+      nonempty(match3) && equal(int(at(match3, 1)), at(original, "item")) && equal(int(at(match3, 2)), at(original, "version")) && any(
+        (function* () {
+          for (const r of items(values2(at(report2, "results")))) {
+            yield chain(
+              () => at(r, "status") === "PASS",
+              () => re.search("(?<![\\w.-])" + re.escape(name) + "(?![\\w.-])", at(r, "actual"))
+            );
+          }
+        })()
+      ),
+      "原回执不能证明这是已创建的测试对象，请核对或选择新建"
+    );
+  } else {
+    require2(
+      equal(get(saved, "name"), name) && get(saved, "retained") === true,
+      "该对象不在已确认保留清单中"
+    );
+  }
+  info["copyFrom"] = name;
+  return info;
+}
+function submit_results(t, x, actor) {
+  let data, j, probe3;
+  j = get(at(t, "jobs"), at(x, "job"), {});
+  require2(
+    nonempty(required(t)) && nonempty(valid(t)) && at(t, "stage") === "test" && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && nonempty(get(j, "after")) && validPair(j),
+    "需原测试岗完成同版本前后观测"
+  );
+  data = at(x, "receipt");
+  require2(
+    isKind(data, "dict") && within(set(data), /* @__PURE__ */ new Set(["results", "accountStatus", "fixture"])) && isKind(get(data, "results"), "dict"),
+    "只传 results、账号退出状态和可选 fixture"
+  );
+  if (nonempty(get(j, "account"))) {
+    require2(
+      has(["logged-out", "unused", "unknown"], get(data, "accountStatus")),
+      "请按实际状态填 accountStatus"
+    );
+  } else {
+    require2(!has(data, "accountStatus"), "未分配账号，无须传退出状态");
+  }
+  validateResults(t, j, data.results);
+  probe3 = clone(t);
+  record5(probe3, j, { ...data, completed: true });
+  require2(
+    !nonempty(get(j, "receipt")) || equal(at(j, "receipt"), data),
+    "已提交，不能覆盖原回执"
+  );
+  j["receipt"] = data;
+  j["progressAt"] = now();
+  j["checkpoint"] = {
+    at: at(j, "progressAt"),
+    done: "逐项实测回执已登记",
+    next: "负责人核实结论",
+    sideEffects: "核对本次测试对象与退出状态"
+  };
+  return null;
+}
+function disposition(t, rows2) {
+  let counts, state;
+  require2(equal(set(rows2), set(at(t, "cases"))), "结果缺项，请核对本次范围");
+  counts = Counter(
+    (function* () {
+      for (const r of items(values2(rows2))) {
+        yield at(r, "status");
+      }
+    })()
+  );
+  require2(
+    !any(
+      (function* () {
+        for (const [k, r] of items(entries2(rows2))) {
+          yield chain(
+            () => at(r, "status") === "PASS",
+            () => !equal(at(r, "via"), at(at(at(t, "cases"), k), "via"))
+          );
+        }
+      })()
+    ),
+    "证据渠道不符，核实原回执后用 review，不自动结单"
+  );
+  state = nonempty(at(counts, "FAIL")) ? "FAIL" : nonempty(at(counts, "BLOCKED")) ? "BLOCKED" : nonempty(at(counts, "UNTESTED")) ? "UNTESTED" : "PASS";
+  return {
+    result: state,
+    counts: { ...counts },
+    issues: record(
+      (function* () {
+        for (const [k, r] of items(entries2(rows2))) {
+          if (!(at(r, "status") !== "PASS")) continue;
+          yield [k, at(r, "status")];
+        }
+      })()
+    )
+  };
+}
+function block(k, c, row) {
+  let identity3;
+  identity3 = slug(k);
+  return join2("\n", [
+    "<!-- case " + str(identity3) + " -->",
+    "### " + str(cell(k)) + " · " + str(cell(at(c, "action"))),
+    "",
+    table(["优先级", "类型", "渠道", "操作与输入", "预期结果"]),
+    "|---|---|---|---|---|",
+    table([at(row, "priority"), at(row, "kind"), at(c, "via"), at(row, "input"), at(c, "expect")]),
+    "<!-- /case " + str(identity3) + " -->"
+  ]);
+}
+function timings(db, t) {
+  let a, b, name, op, parts, point, ref, times, ts;
+  ref = at(at(t, "caseReport"), "ref");
+  times = {};
+  for ([ts, op, point] of items(
+    db.execute(
+      "SELECT ts,json_extract(data,'$.op'),json_extract(data,'$.point')\n         FROM events WHERE item=? AND json_extract(data,'$.ref')=? ORDER BY rowid",
+      [at(t, "item"), ref]
+    )
+  )) {
+    times[op === "observe" ? point : op] = dt.datetime.fromisoformat(ts);
+  }
+  times["report"] = dt.datetime.now(dt.timezone.utc);
+  parts = [];
+  for ([a, b, name] of [
+    ["attach", "test-plan", "接单至用例登记"],
+    ["test-plan", "before", "运行准备"],
+    ["before", "after", "实测窗口"],
+    ["after", "report", "整理回执至出报告"]
+  ]) {
+    if (has(times, a) && has(times, b)) {
+      parts.push(
+        plus(name + " ", str(round(total_seconds(subtract(at(times, b), at(times, a)))))) + " 秒"
+      );
+    }
+  }
+  return join2(" · ", parts);
+}
+function catalog(path2, t, p) {
+  let a, b, c, existing, i, identity3, j, k, old, row, section, text, title;
+  require2(equal(path2.resolve(), path2), "用例文件路径异常");
+  old = nonempty(path2.exists()) ? path2.read_bytes() : null;
+  title = "# " + str(at(p, "feature")) + " · 可复用测试用例";
+  text = old !== null ? decode(old, "utf8") : title + "\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n";
+  for ([k, c] of items(entries2(at(t, "cases")))) {
+    row = at(at(p, "steps"), k);
+    identity3 = slug(k);
+    [a, b] = ["<!-- case " + str(identity3) + " -->", "<!-- /case " + str(identity3) + " -->"];
+    section = block(k, c, row);
+    require2(
+      equal(count(text, a), count(text, b)) && count(text, b) <= 1 && within(find(text, a), find(text, b)),
+      "保留已有内容，核实用例标记"
+    );
+    if (has(text, a)) {
+      ;
+      [i, j] = [index(text, a), plus(index(text, b), len(b))];
+      existing = replace(text.slice(i, j), "\r\n", "\n");
+      if (equal(existing, section)) {
+        continue;
+      }
+      require2(
+        has(at(p, "changed"), k),
+        "已有同号用例内容不同，复用原定义、换稳定编号或在 changed 明确列出需更新编号：" + k
+      );
+      text = plus(plus(text.slice(0, i), section), text.slice(j));
+    } else {
+      text = plus(text, "\n" + section + "\n");
+    }
+  }
+  save(path2, old, encode(text, "utf8"));
+  return null;
+}
+function publish(db, t, results = false) {
+  let c, counts, detail, file, fixture, folder, gaps2, incomplete, k, lines, p, path2, report2, reused, row, run2, source2, state, step, tested, untested, v;
+  p = at(t, "casePlan");
+  folder = location(db, t, at(p, "module"), at(p, "feature"));
+  path2 = joinPath(folder, "cases.md");
+  if (!nonempty(results)) {
+    catalog(path2, t, p);
+    return str(path2);
+  }
+  require2(equal(path2, Path(at(p, "file"))), "用例目录变化，核实原计划");
+  report2 = at(t, "caseReport");
+  gaps2 = gaps(t);
+  counts = record(
+    (function* () {
+      for (const s of ["PASS", "FAIL", "BLOCKED"]) {
+        yield [
+          s,
+          sum(
+            (function* () {
+              for (const k2 of items(at(t, "cases"))) {
+                yield equal(get(gaps2, k2, "PASS"), s);
+              }
+            })()
+          )
+        ];
+      }
+    })()
+  );
+  untested = sum(
+    (function* () {
+      for (const k2 of items(at(t, "cases"))) {
+        yield has(["UNTESTED", "缺结果"], get(gaps2, k2));
+      }
+    })()
+  );
+  incomplete = subtract(subtract(len(at(t, "cases")), sum(values2(counts))), untested);
+  tested = plus(plus(at(counts, "PASS"), at(counts, "FAIL")), incomplete);
+  run2 = joinPath(
+    joinPath(joinPath(folder, "runs"), str(at(t, "item"))),
+    plus("v" + str(at(t, "version")) + "-", slug(at(t, "candidate")))
+  );
+  file = joinPath(
+    run2,
+    "验收-" + hashlib.sha256(encode(at(report2, "ref"))).hexdigest().slice(0, 12) + ".md"
+  );
+  fixture = get(report2, "fixture", {});
+  reused = sum(
+    (function* () {
+      for (const ref of items(values2(at(report2, "refs")))) {
+        if (!!equal(ref, at(report2, "ref"))) continue;
+        yield 1;
+      }
+    })()
+  );
+  source2 = get(t, "caseSource", {});
+  lines = [
+    "# " + str(cell(at(t, "title"))) + " · 独立验收",
+    "",
+    nonempty(source2) ? "用例来源 · #" + str(at(source2, "fromItem")) + "，仅复用步骤，结果按本轮证据判定。" : "",
+    "",
+    (nonempty(gaps2) ? "**本轮仍有未通过项**" : "**所选范围全部通过**") + (" · 本轮实测 " + str(subtract(tested, reused)) + " · 同版沿用 " + str(reused)),
+    "",
+    nonempty(fixture) ? "测试对象 · " + str(cell(at(fixture, "name"))) + " · " + str(cell(at(fixture, "method"))) + " · " + str(cell(at(fixture, "note"))) : "",
+    "",
+    "事项 #" + str(at(t, "item")) + " · 需求 v" + str(at(t, "version")) + " · " + str(cell(at(t, "candidate"))) + " · " + str(cell(at(t, "environment"))) + " · " + str(cell(at(at(t, "build"), "head").slice(0, 12))),
+    "",
+    "登记时间 " + str(now()) + " · [功能用例](../../../cases.md)",
+    "",
+    "执行范围 · " + str(at(p, "scope")) + " · " + str(cell(at(p, "limits"))),
+    "",
+    "前置与数据 · " + str(cell(at(p, "preconditions"))),
+    "",
+    timings(db, t),
+    ...report2.restart ? ["", "同一产物已按计划重启，验证用例 " + cell(report2.restart.case) + "。重启前后进程已分别核对。"] : [],
+    "",
+    "耗时按调度事件统计，包含操作和等待，不等于产品接口响应时间。",
+    "",
+    "通过 " + str(at(counts, "PASS")) + " · 失败 " + str(at(counts, "FAIL")) + " · 阻塞 " + str(at(counts, "BLOCKED")) + " · 未测 " + str(untested) + " · 渠道不符 " + str(incomplete),
+    "",
+    "已执行 " + str(tested) + "/" + str(len(at(t, "cases"))) + " 项。" + (nonempty(gaps2) ? "存在未通过项，不能判定整体通过。" : "本次选中范围逐项通过。"),
+    "## 逐项结果",
+    "",
+    "| 编号 | 优先级 | 渠道 | 结果 | 实际表现 | 证据 |",
+    "|---|---|---|---|---|---|"
+  ];
+  detail = [];
+  for ([k, c] of items(entries2(at(t, "cases")))) {
+    row = get(at(report2, "results"), k, {});
+    state = nonempty(row) ? get(gaps2, k, "PASS") : "UNTESTED";
+    if (has(get(report2, "retested", {}), k)) {
+      state = plus(state, "（前次 " + at(at(report2, "retested"), k) + "）");
+    }
+    if (nonempty(row) && !equal(at(at(report2, "refs"), k), at(report2, "ref"))) {
+      state = state + "（同版沿用）";
+    }
+    step = at(at(p, "steps"), k);
+    lines.push(
+      table([
+        k,
+        at(step, "priority"),
+        get(row, "via", "—"),
+        state,
+        get(row, "actual", "未回传"),
+        get(row, "evidence", "—")
+      ])
+    );
+    detail.push(table([k, at(c, "ac"), at(c, "action"), at(step, "input"), at(c, "expect")]));
+  }
+  if (nonempty(gaps2)) {
+    extend(lines, ["", "## 未完成项与复验范围", ""]);
+    for ([k, v] of items(entries2(gaps2))) {
+      lines.push(
+        "- " + str(cell(k)) + " · " + str(cell(v)) + " · " + str(cell(at(at(at(t, "cases"), k), "expect")))
+      );
+    }
+  }
+  extend(lines, [
+    "",
+    "## 本轮判定依据",
+    "",
+    "| 编号 | 验收项 | 操作 | 输入与条件 | 预期 |",
+    "|---|---|---|---|---|",
+    ...items(detail)
+  ]);
+  save(file, null, encode(join2("\n", lines) + "\n", "utf8"));
+  return str(file);
+}
+var priorities = ["P0", "P1", "P2", "P3"];
+var kinds = ["主路径", "分支", "边界", "异常", "回归", "状态转换", "交接"];
+var encoding = "Windows PowerShell 管道先设 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)。";
+var stepHelp = "steps 按编号填 priority（" + priorities.join("/") + "）、kind（" + kinds.join("、") + "）、input（脱敏操作输入）。" + encoding;
+function validateSteps(ids, steps) {
+  if (!steps || typeof steps !== "object" || Array.isArray(steps))
+    throw new ValueError("steps 需要对象。" + stepHelp);
+  const errors = /* @__PURE__ */ new Map();
+  const add2 = (msg, key5) => {
+    const list2 = errors.get(msg) ?? [];
+    list2.push(key5.slice(0, 24));
+    errors.set(msg, list2);
+  };
+  const allowed2 = new Set(ids);
+  let lostEncoding = false;
+  for (const key5 of ids) if (!Object.hasOwn(steps, key5)) add2("缺少步骤", key5);
+  for (const [key5, row] of Object.entries(steps)) {
+    if (!allowed2.has(key5)) {
+      add2("多余步骤，请核对编号或 extra", key5);
+      continue;
+    }
+    if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).some((f) => !["priority", "kind", "input"].includes(f))) {
+      add2("每项只能有 priority、kind、input 三个字段", key5);
+      continue;
+    }
+    if (!priorities.includes(row.priority)) add2("priority 可选 " + priorities.join("/"), key5);
+    if (!kinds.includes(row.kind)) {
+      if (typeof row.kind === "string" && /[?�]/.test(row.kind)) lostEncoding = true;
+      add2("kind 可选 " + kinds.join("、"), key5);
+    }
+    try {
+      safe(row.input, 2e3);
+    } catch {
+      add2("input 需要 1 至 2000 字脱敏文本", key5);
+    }
+  }
+  if (errors.size) {
+    const summary2 = Array.from(
+      errors,
+      ([message, keys]) => keys.slice(0, 5).join("、") + (keys.length > 5 ? " 等 " + keys.length + " 项" : "") + " 的" + message
+    );
+    throw new ValueError((lostEncoding ? "中文传输可能丢失。" + encoding : "") + summary2.join("。"));
+  }
+}
+function submit(db, t, x, actor) {
+  let c, cases, changed2, j, key5, kinds2, p, row, scope3, seen, signature3, source2, spec, steps;
+  j = get(at(t, "jobs"), at(x, "job"), {});
+  require2(
+    nonempty(required(t)) && at(t, "stage") === "test" && nonempty(allowed(db, t)) && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && !nonempty(get(j, "before")),
+    "仅已绑定的测试工程师在实测前登记用例"
+  );
+  require2(!nonempty(get(t, "casePlan")), "本候选已有用例，请读 context.casePlan，不重复写入");
+  verify(db, t, true);
+  spec = at(x, "plan");
+  source2 = get(t, "caseSource");
+  if (nonempty(source2) && isKind(spec, "dict")) {
+    require2(
+      equal(get(spec, "module", at(source2, "module")), at(source2, "module")) && equal(get(spec, "feature", at(source2, "feature")), at(source2, "feature")),
+      "沿用原功能目录，不能把其他功能材料混入"
+    );
+    spec = {
+      ...spec,
+      module: at(source2, "module"),
+      feature: at(source2, "feature"),
+      steps: { ...at(source2, "steps"), ...get(spec, "steps", {}) }
+    };
+  }
+  require2(
+    isKind(spec, "dict") && within(
+      set(spec),
+      /* @__PURE__ */ new Set(["module", "feature", "scope", "changed", "preconditions", "steps", "limits", "extra"])
+    ),
+    "请传 module、feature、scope、preconditions、steps、limits，可附 extra 和 changed"
+  );
+  if (has(spec, "extra")) {
+    require2(
+      isKind(at(spec, "extra"), "dict") && all(
+        (function* () {
+          for (const c2 of items(values2(at(spec, "extra")))) {
+            yield chain(
+              () => isKind(c2, "dict"),
+              () => !has(["mock", "source"], get(c2, "via"))
+            );
+          }
+        })()
+      ),
+      "独立黑盒新增用例须按实际渠道验证"
+    );
+    define(t, { cases: at(spec, "extra") });
+  }
+  cases = at(t, "cases");
+  require2(
+    all(
+      (function* () {
+        for (const c2 of items(values2(cases))) {
+          yield !has(["source", "mock"], at(c2, "via"));
+        }
+      })()
+    ),
+    "黑盒验收不接受源码或模拟结果作为实测"
+  );
+  require2(
+    equal(
+      new Set(
+        (function* () {
+          for (const c2 of items(values2(cases))) {
+            yield at(c2, "ac");
+          }
+        })()
+      ),
+      set(at(t, "criteria"))
+    ),
+    "用例未覆盖全部验收项"
+  );
+  steps = get(spec, "steps");
+  validateSteps(Object.keys(cases), steps);
+  seen = set();
+  for ([key5, row] of items(entries2(steps))) {
+    c = at(cases, key5);
+    signature3 = [at(c, "action"), at(c, "expect"), strip(at(row, "input"))];
+    require2(!has(seen, signature3), "重复用例，请区分输入与预期");
+    add(seen, signature3);
+  }
+  kinds2 = new Set(
+    (function* () {
+      for (const r of items(values2(steps))) {
+        yield at(r, "kind");
+      }
+    })()
+  );
+  scope3 = get(spec, "scope", "impact");
+  require2(has(["full", "impact", "retest"], scope3), "scope 用 full、impact 或 retest");
+  if (scope3 === "full") {
+    require2(
+      has(kinds2, "主路径") && nonempty(subtract(kinds2, /* @__PURE__ */ new Set(["主路径", "交接"]))),
+      "全量验收须有主路径及分支、边界或回归"
+    );
+  } else {
+    require2(nonempty(subtract(kinds2, /* @__PURE__ */ new Set(["交接"]))), "至少需要一项真实业务操作");
+  }
+  changed2 = get(spec, "changed", []);
+  require2(
+    isKind(changed2, "list") && within(set(changed2), set(cases)),
+    "changed 只能填写本次确认变更的用例编号"
+  );
+  p = {
+    module: get(spec, "module"),
+    feature: get(spec, "feature"),
+    scope: scope3,
+    changed: changed2,
+    preconditions: safe(get(spec, "preconditions"), 2e3),
+    limits: safe(get(spec, "limits"), 2e3),
+    steps,
+    candidate: at(t, "candidate"),
+    version: at(t, "version"),
+    ref: at(j, "ref")
+  };
+  t["casePlan"] = p;
+  p["file"] = publish(db, t);
+  j["progressAt"] = now();
+  j["checkpoint"] = {
+    at: at(j, "progressAt"),
+    done: "已登记 " + str(len(cases)) + " 项用例",
+    next: "按用例实测",
+    sideEffects: "仅更新测试用例文档"
+  };
+  return null;
+}
+function blocked_report(t) {
+  let assessment, issues, ref, report2;
+  assessment = get(t, "assessment", {});
+  report2 = get(t, "caseReport", {});
+  ref = get(report2, "ref");
+  require2(
+    get(get(t, "strategy", {}), "workType") === "verify" || get(t, "mode") === "report",
+    "研发交付的阻塞仍需复验，不能仅凭报告关闭"
+  );
+  require2(
+    nonempty(required(t)) && nonempty(valid(t)) && get(assessment, "result") === "BLOCKED" && equal(get(assessment, "candidate"), at(t, "candidate")) && equal(at(t, "candidate"), get(report2, "candidate")) && equal(get(assessment, "version"), get(report2, "version")) && equal(get(report2, "version"), at(t, "version")) && nonempty(ref) && equal(ref, get(assessment, "testRef")) && equal(get(assessment, "testRef"), get(get(t, "runtimeProof", {}), "ref")) && equal(get(get(t, "runtimeProof", {}), "candidate"), at(t, "candidate")) && equal(set(get(report2, "results", {})), set(at(t, "cases"))) && nonempty(Path(get(report2, "file", "")).is_file()),
+    "仅核对有完整逐项结果、实测版本和报告的阻塞交付"
+  );
+  issues = gaps({ ...t, stage: "test", testRef: ref });
+  require2(nonempty(issues) && has(values2(issues), "BLOCKED"), "缺少与裁决一致的阻塞项");
+  update(t, {
+    stage: "done",
+    owner: "研发总负责人",
+    reportedFailures: sorted(
+      [
+        new Set(
+          (function* () {
+            for (const k of items(issues)) {
+              yield at(at(at(t, "cases"), k), "ac");
+            }
+          })()
+        )
+      ],
+      {}
+    ),
+    next: "报告已交付，产品未全通过",
+    testRef: ref,
+    reportGaps: issues
+  });
+  pop(t, "previous", null);
+  return null;
+}
+function reconcile(db, t, x, ts) {
+  let rec;
+  rec = native(db, at(t, "item"));
+  require2(
+    at(t, "stage") === "blocked" && get(t, "previous") === "test" && nonempty(get(t, "coordinatorChat")) && !nonempty(at(t, "jobs")) && !nonempty(waits(t)) && !any(
+      (function* () {
+        for (const k of [
+          "approval",
+          "handoffs",
+          "checkStop",
+          "repair",
+          "nextBatch",
+          "changeDraft",
+          "workspaceWait",
+          "verification"
+        ]) {
+          yield get(t, k);
+        }
+      })()
+    ) && get(rec, "status") === "done" && equal(get(rec, "chat"), at(t, "coordinatorChat")) && equal(get(rec, "title"), at(t, "title")) && get(x, "reviewed") === true && equal(get(x, "candidate"), at(t, "candidate")) && get(x, "reportOnly") === true,
+    "仅同步已确认报告交付且原生卡已经关闭的独立核查，不改产品裁决"
+  );
+  blocked_report(t);
+  update(t, {
+    mode: "report",
+    scopeReason: val(x, "note"),
+    synced: at(t, "rev") + 1,
+    nativeVersion: at(rec, "nativeVersion")
+  });
+  record4(
+    db,
+    t,
+    {
+      version: at(t, "version"),
+      result: "BLOCKED",
+      candidate: at(t, "candidate"),
+      evidence: at(t, "evidence")
+    },
+    ts
+  );
+  return null;
+}
+
+// scheduler/git_maintenance.ts
+function active(t) {
+  return get(get(t, "strategy", {}), "workType") === "maintenance";
+}
+function branch(p, name) {
+  require2(
+    isKind(name, "str") && nonempty(name) && !nonempty(startswith(name, ["-", "refs/"])) && !equal(casefold(name), casefold(at(p, "integrationBranch"))),
+    "仅限已明确指定的本地非公共分支"
+  );
+  return name;
+}
+function fingerprint2(path2) {
+  return hashlib.sha256(encode(git2(path2, "ls-files", "--stage", "-z"))).hexdigest();
+}
+function oid(path2, value) {
+  require2(
+    isKind(value, "str") && nonempty(re.fullmatch("[0-9a-f]{7,64}", value)),
+    "提供实际提交哈希"
+  );
+  return git2(path2, "rev-parse", "--verify", value + "^{commit}");
+}
+function setup(t, p, x) {
+  let base, before, dest, first2, kind2, m, name, path2;
+  if (!nonempty(active(t))) {
+    return null;
+  }
+  require2(
+    get(x, "mode") === "write" && !nonempty(get(x, "parallel")) && get(x, "reviewed") === true,
+    "维护只在指定主工作区，核实本次授权后传 reviewed=true"
+  );
+  name = branch(p, get(x, "branch"));
+  require2(equal(name, at(at(t, "strategy"), "branch")), "维护分支与入口授权不一致");
+  require2(
+    at(at(t, "strategy"), "operation") === "inspect" || nonempty(get(p, "autoCommit")),
+    "项目不允许自动修改 Git 历史或分支"
+  );
+  if (nonempty(get(t, "workspace"))) {
+    return null;
+  }
+  path2 = Path(at(p, "root")).resolve();
+  before = verify_root(path2, name, joinPath(path2, ".git").resolve());
+  kind2 = at(at(t, "strategy"), "operation");
+  m = { operation: kind2, before, index: fingerprint2(path2) };
+  if (kind2 === "history") {
+    base = oid(path2, get(x, "base"));
+    require2(
+      !equal(base, before) && equal(git2(path2, "merge-base", base, before), base),
+      "基线必须是调整范围之前的祖先提交"
+    );
+    require2(
+      !nonempty(git2(path2, "rev-list", "--merges", plus(base + "..", before))),
+      "含合并提交，单独核实范围"
+    );
+    first2 = at(splitlines(git2(path2, "rev-list", "--reverse", plus(base + "..", before))), 0);
+    require2(
+      !nonempty(git2(path2, "branch", "-r", "--contains", first2)),
+      "范围包含已推送记录，停止重排"
+    );
+    m["base"] = base;
+  } else if (kind2 === "createBranch") {
+    dest = branch(p, at(at(t, "strategy"), "newBranch"));
+    git2(path2, "check-ref-format", "--branch", dest);
+    require2(!nonempty(git2(path2, "branch", "--list", dest)), "目标分支已存在");
+    m["newBranch"] = dest;
+  }
+  t["maintenance"] = m;
+  return null;
+}
+function guard2(t, x) {
+  let op;
+  if (!nonempty(active(t))) {
+    return null;
+  }
+  op = at(x, "op");
+  require2(
+    has(
+      [
+        "new",
+        "bind",
+        "plan",
+        "workspace",
+        "guides",
+        "reserve",
+        "attach",
+        "checkpoint",
+        "release",
+        "sync",
+        "note",
+        "cancel",
+        "checked",
+        "pause",
+        "resume",
+        "blocked",
+        "escalation",
+        "priority",
+        "depend",
+        "unqueue"
+      ],
+      op
+    ),
+    "仅限本地 Git 维护，业务变更按原研发路径受理"
+  );
+  if (op === "reserve") {
+    require2(
+      nonempty(get(t, "maintenance")) && at(t, "stage") === "plan" && !nonempty(at(t, "jobs")) && !nonempty(subtract(set(waits(t)), /* @__PURE__ */ new Set([get(x, "job")]))) && has(ENGINEERS, get(x, "role")) && !any(
+        (function* () {
+          for (const k of [
+            "resources",
+            "buildTool",
+            "environmentMode",
+            "dataMode",
+            "accountPool",
+            "system",
+            "parentRef"
+          ]) {
+            yield get(x, k);
+          }
+        })()
+      ),
+      "仅派一名开发工程师，不传额外资源，不构建或更新环境"
+    );
+  }
+  if (op === "release" && nonempty(get(x, "completed"))) {
+    require2(
+      get(x, "confirmed") === true && nonempty(get(x, "ref")) && has(at(t, "jobs"), get(x, "job")) && nonempty(get(at(at(t, "jobs"), at(x, "job")), "chat")) && at(t, "stage") === "plan",
+      "核实维护派工和原岗位终态"
+    );
+  }
+  if (op === "checked") {
+    require2(!nonempty(get(x, "completed")), "未核实的维护不能补记通过");
+  }
+  return null;
+}
+function verify_history(path2, before, after, base) {
+  let ids, tree;
+  require2(
+    !equal(before, after) && equal(git2(path2, "merge-base", after, base), base) && !nonempty(git2(path2, "rev-list", "--merges", plus(base + "..", after))),
+    "需同一基线的新线性提交链"
+  );
+  tree = git2(path2, "rev-parse", after + "^{tree}");
+  require2(
+    equal(tree, git2(path2, "rev-parse", before + "^{tree}")),
+    "最终 Git tree 不一致，停止结单"
+  );
+  ids = splitlines(git2(path2, "rev-list", "--reverse", plus(base + "..", after)));
+  require2(nonempty(ids), "缺少新提交");
+  return { tree, commits: ids };
+}
+function complete2(db, t, x, ts) {
+  let after, m, p, path2, w;
+  require2(nonempty(allowed(db, t)), "原卡已暂停或变更，先核实");
+  m = at(t, "maintenance");
+  w = at(t, "workspace");
+  p = bound(db, t);
+  path2 = Path(at(p, "root")).resolve();
+  after = verify_root(path2, at(w, "branch"), joinPath(path2, ".git").resolve());
+  require2(
+    get(x, "reviewed") === true && equal(after, oid(path2, get(x, "head"))) && nonempty(get(x, "receipt")),
+    "按开发岗终态核实后传 reviewed=true、head、receipt（原回执消息 ID）"
+  );
+  require2(equal(fingerprint2(path2), at(m, "index")), "暂存内容改变，先核实");
+  if (at(m, "operation") === "history") {
+    update(m, verify_history(path2, at(m, "before"), after, at(m, "base")));
+  } else {
+    require2(equal(after, at(m, "before")), "原分支发生变化");
+    if (nonempty(get(m, "newBranch"))) {
+      require2(
+        equal(git2(path2, "rev-parse", "--verify", "refs/heads/" + at(m, "newBranch")), after),
+        "目标本地分支指向不符"
+      );
+    }
+  }
+  w["head"] = after;
+  verify(db, t, true);
+  require2(
+    !any(
+      (function* () {
+        for (const d of (function* () {
+          for (const o of items(values2(tickets(db)))) {
+            yield get(o, "maintenance", {});
+          }
+        })()) {
+          yield equal(get(d, "receipt"), at(x, "receipt"));
+        }
+      })()
+    ),
+    "此回执已记入另一维护事项"
+  );
+  require2(
+    nonempty(re.fullmatch("msg_[\\w-]+", val(x, "receipt"))) && !equal(at(x, "ref"), at(x, "receipt")),
+    "需要原岗位回复编号"
+  );
+  update(m, { after, ref: at(x, "ref"), receipt: at(x, "receipt") });
+  update(t, {
+    stage: "done",
+    candidate: after,
+    owner: "研发总负责人",
+    next: "维护已核验，关闭原卡",
+    evidence: val(x, "note", 500),
+    build: { head: after, validation: "git" },
+    verification: { kind: "maintenance", label: "Git 维护核验" }
+  });
+  record4(
+    db,
+    t,
+    { version: at(t, "version"), result: "PASS", candidate: after, evidence: at(t, "evidence") },
+    ts
+  );
+  return null;
+}
+function reconcile2(db, t, x, data, ts) {
+  let bad, base, before, decisions, head, p, path2, proof2, rec;
+  rec = native(db, at(t, "item"));
+  require2(
+    at(t, "stage") === "plan" && !nonempty(get(t, "workspace")) && !nonempty(at(t, "jobs")) && !nonempty(waits(t)) && !any(
+      (function* () {
+        for (const k of [
+          "approval",
+          "handoffs",
+          "checkStop",
+          "changeDraft",
+          "repair",
+          "workspaceWait",
+          "nextBatch"
+        ]) {
+          yield get(t, k);
+        }
+      })()
+    ) && get(rec, "status") === "done" && equal(get(rec, "chat"), at(t, "coordinatorChat")) && equal(at(rec, "title"), at(t, "title")) && get(x, "reviewed") === true,
+    "仅核对原生已关闭、无在途操作的误重开维护事项"
+  );
+  p = bound(db, t);
+  path2 = Path(at(p, "root")).resolve();
+  require2(!nonempty(holders(t, data, path2)), "原项目仍有在途改动");
+  head = verify_root(path2, branch(p, get(x, "branch")), joinPath(path2, ".git").resolve());
+  before = oid(path2, get(x, "before"));
+  base = oid(path2, get(x, "base"));
+  require2(
+    equal(head, oid(path2, get(x, "head"))) && !equal(base, before) && equal(git2(path2, "merge-base", base, before), base) && any(
+      (function* () {
+        for (const v of items(versions(db, at(t, "item")))) {
+          yield chain(
+            () => at(v, "result") === "PASS",
+            () => equal(get(v, "head"), before),
+            () => at(v, "version") < at(t, "version")
+          );
+        }
+      })()
+    ),
+    "需核实原验收记录及同一分支的前后提交"
+  );
+  proof2 = verify_history(path2, before, head, base);
+  require2(
+    nonempty(re.fullmatch("msg_[\\w-]+", val(x, "receipt"))) && !equal(get(x, "ref"), at(x, "receipt")) && nonempty(re.fullmatch("msg_[\\w-]+", val(x, "ref"))),
+    "需核实原岗位派工与回复"
+  );
+  require2(
+    nonempty(get(get(t, "review", {}), "accepted")) && get(t, "version", 1) > 1 && !nonempty(get(t, "candidate")) && !nonempty(get(t, "independentRequired")) && !nonempty(get(get(t, "review", {}), "required")),
+    "仅支持已核实误用审批的历史维护结单，不能为产品需求补记通过"
+  );
+  bad = val(x, "misappliedReply");
+  decisions = Array.from(
+    (function* () {
+      for (const d of items(get(t, "decisions", []))) {
+        if (!(equal(at(d, "version"), at(t, "version")) && equal(at(d, "replyRef"), bad))) continue;
+        yield d;
+      }
+    })()
+  );
+  require2(
+    len(decisions) === 1 && equal(set(at(at(t, "review"), "accepted")), /* @__PURE__ */ new Set([at(at(decisions, 0), "step")])) && equal(
+      at(at(at(at(t, "review"), "accepted"), at(at(decisions, 0), "step")), "request"),
+      at(at(decisions, 0), "id")
+    ),
+    "误用授权与历史决策不匹配"
+  );
+  at(decisions, 0)["superseded"] = "只授权 Git 历史整理，不构成设计审批";
+  clear(at(at(t, "review"), "accepted"));
+  update(t, {
+    stage: "done",
+    owner: "研发总负责人",
+    next: "原生维护结单已核对，业务沿用原验收版本",
+    maintenance: {
+      ...proof2,
+      before,
+      after: head,
+      base,
+      ref: at(x, "ref"),
+      receipt: at(x, "receipt"),
+      operation: "history"
+    },
+    candidate: head,
+    evidence: val(x, "note", 500),
+    nativeVersion: at(rec, "nativeVersion"),
+    synced: at(t, "rev") + 1,
+    verification: { kind: "maintenance", label: "已核对本地 Git 维护" }
+  });
+  return null;
+}
+
+// scheduler/delivery.ts
+var git2 = git;
+var gitWithStatus2 = gitWithStatus;
+function clean2(path2) {
+  return !nonempty(git2(path2, "status", "--porcelain=v1", "--untracked-files=normal"));
+}
+function verify_root(root, branch2, common) {
+  let actual, marker;
+  root = Path(root).resolve({ strict: true });
+  require2(
+    equal(Path(git2(root, "rev-parse", "--show-toplevel")).resolve(), root) && equal(Path(git2(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(), common),
+    "Git 工作树或项目归属不符"
+  );
+  actual = git2(root, "branch", "--show-current");
+  require2(
+    equal(actual, branch2),
+    "当前分支 " + str(actual) + " 与登记 " + str(branch2) + " 不符。用户已指定当前开发分支时，首次 workspace 传 branch 和 reviewed=true。不要修改项目登记或自动切换。"
+  );
+  git2(root, "check-ref-format", "--branch", branch2);
+  for (marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
+    require2(
+      !nonempty(Path(git2(root, "rev-parse", "--path-format=absolute", "--git-path", marker)).exists()),
+      "先处理现有 Git 操作"
+    );
+  }
+  return git2(root, "rev-parse", "HEAD");
+}
+function primary(p) {
+  let common, head, root;
+  root = Path(at(p, "root")).resolve({ strict: true });
+  common = joinPath(root, ".git").resolve({ strict: true });
+  require2(nonempty(common.is_dir()), "主工作区必须是本项目原始仓库");
+  head = verify_root(root, at(p, "personalBranch"), common);
+  return [root, common, head];
+}
+function inspect(p) {
+  let actual, head, root;
+  root = Path(at(p, "root")).resolve({ strict: true });
+  actual = git2(root, "branch", "--show-current");
+  head = verify_root(root, actual, joinPath(root, ".git").resolve());
+  return {
+    projectId: at(p, "id"),
+    root: str(root),
+    branch: actual,
+    personalBranch: at(p, "personalBranch"),
+    commit: head,
+    integration: at(p, "integrationBranch"),
+    clean: clean2(root),
+    environment: at(p, "environment"),
+    localTracking: git2(
+      root,
+      "rev-parse",
+      "--verify",
+      plus("refs/remotes/" + at(p, "remote") + "/", at(p, "integrationBranch"))
+    )
+  };
+}
+function verify(db, t, strict = false) {
+  let head, old, p, path2, root, w;
+  p = bound(db, t);
+  w = get(t, "workspace");
+  require2(nonempty(w) && !nonempty(get(w, "removed")), "需登记本版本工作区");
+  path2 = Path(at(w, "path")).resolve({ strict: true });
+  root = Path(at(p, "root")).resolve({ strict: true });
+  require2(
+    nonempty(
+      at(w, "kind") === "primary" ? equal(path2, root) : equal(path2, private_path(db, t, at(w, "generation")))
+    ),
+    "工作区路径异常"
+  );
+  head = verify_root(path2, at(w, "branch"), joinPath(root, ".git").resolve());
+  require2(equal(head, at(w, "head")), "提交基线已变化，先人工核实归属");
+  if (at(w, "mode") === "runtime") {
+    require2(at(w, "kind") === "primary", "网页操作仅绑定主目录作为项目入口");
+  } else if (nonempty(strict) && get(get(t, "verification", {}), "kind") === "design") {
+    old = get(w, "preserved", {});
+    require2(equal(file_states(path2, old), old), "用户已有文件发生变化，先核实当前基线");
+    require2(
+      !nonempty(
+        subtract(
+          subtract(changed_files(path2, head), set(old)),
+          /* @__PURE__ */ new Set([at(at(t, "verification"), "document")])
+        )
+      ),
+      "纯设计任务不得修改业务代码"
+    );
+  } else if (nonempty(get(w, "preserved"))) {
+    old = at(w, "preserved");
+    require2(equal(file_states(path2, old), old), "用户已有文件发生变化，先核实当前基线");
+    if (nonempty(strict) || at(w, "mode") === "read") {
+      require2(equal(changed_files(path2, head), set(old)), "本单仍有未提交内容或基线变化");
+    }
+  } else if (nonempty(strict) || at(w, "mode") === "read") {
+    require2(nonempty(clean2(path2)), "被测代码存在未提交变更，不能冻结版本");
+  }
+  return path2;
+}
+function private_path(db, t, v) {
+  let base, path2;
+  base = joinPath(joinPath(home(db).resolve(), "trees"), at(t, "projectId"));
+  path2 = joinPath(base, str(at(t, "item")) + "-v" + str(v));
+  require2(equal(path2.resolve(), path2), "团队工作树根路径含重定向");
+  return path2;
+}
+function holders(t, data, root) {
+  return workspaceOwners(t, data, String(root)).map((o) => o.item);
+}
+function assign3(db, t, x, data) {
+  let branch2, common, conflict, fork, head, kind2, large_writer, mode, old, owners, p, path2, root, writer;
+  require2(has(["plan", "build", "fix", "diagnose"], at(t, "stage")), "当前阶段不能切换工作区");
+  mode = get(x, "mode");
+  require2(has(["read", "write", "runtime"], mode), "mode 为 read、write 或 runtime");
+  p = bound(db, t);
+  old = get(t, "workspace", {});
+  if (get(x, "branch") !== null) {
+    branch2 = branch(p, at(x, "branch"));
+    require2(
+      get(x, "reviewed") === true && !nonempty(get(x, "parallel")) && mode !== "runtime" && (!nonempty(old) || nonempty(get(old, "removed")) || equal(at(old, "branch"), branch2)),
+      "指定分支须经本次授权，传 reviewed=true，主树分支必须一致"
+    );
+    p = { ...p, personalBranch: branch2 };
+  } else if (nonempty(old) && get(old, "kind") === "primary" && get(old, "mode") === "read" && mode === "write") {
+    require2(equal(at(old, "branch"), at(p, "personalBranch")), "本次写入需明确指定当前分支");
+  }
+  if (get(old, "mode") === "runtime" && !equal(get(old, "mode"), mode)) {
+    require2(
+      get(x, "reviewed") === true && nonempty(strip(get(x, "note", ""))),
+      "范围变为代码任务，需核实新授权和说明原因"
+    );
+  }
+  require2(
+    !nonempty(get(x, "isolate")),
+    "不再按 isolate 创建工作树。仅确需同时编码并分别验证的大需求使用 parallel=true 和 note"
+  );
+  if (mode === "runtime") {
+    require2(
+      !nonempty(old) || nonempty(get(old, "removed")) || get(old, "mode") === "runtime",
+      "不得用运行环境模式覆盖代码工作区"
+    );
+  }
+  if (nonempty(old) && !nonempty(get(old, "removed")) && (equal(at(old, "mode"), mode) || at(old, "mode") === "write")) {
+    verify(db, t);
+    pop(t, "workspaceWait", null);
+    return null;
+  }
+  if (nonempty(old) && !nonempty(get(old, "removed")) && at(old, "mode") === "read") {
+    verify(db, t, true);
+  }
+  if (get(old, "kind") === "temporary" && !nonempty(get(old, "removed")) && at(old, "mode") === "read" && mode === "write") {
+    update(old, { mode: "write" });
+    return null;
+  }
+  if (mode === "runtime") {
+    root = Path(at(p, "root")).resolve({ strict: true });
+    branch2 = git2(root, "branch", "--show-current");
+    common = joinPath(root, ".git").resolve({ strict: true });
+    require2(nonempty(branch2) && nonempty(common.is_dir()), "核对本机项目入口和当前分支");
+    head = verify_root(root, branch2, common);
+  } else {
+    ;
+    [root, common, head] = primary(p);
+    branch2 = at(p, "personalBranch");
+  }
+  path2 = root;
+  kind2 = "primary";
+  owners = holders(t, data, root);
+  writer = any(
+    (function* () {
+      for (const o of items(data)) {
+        yield chain(
+          () => has(owners, at(o, "item")),
+          () => get(get(o, "workspace", {}), "mode") === "write"
+        );
+      }
+    })()
+  );
+  conflict = chain(
+    () => mode !== "runtime",
+    () => first(
+      () => writer,
+      () => chain(
+        () => mode === "write",
+        () => owners
+      )
+    )
+  );
+  fork = get(x, "parallel") === true;
+  function eligible3(q) {
+    let plan3;
+    plan3 = get(q, "review", {});
+    return chain(
+      () => !nonempty(get(q, "smallBatch")),
+      () => first(
+        () => !nonempty(get(plan3, "classified")),
+        () => has(["L", "XL"], at(plan3, "size"))
+      )
+    );
+  }
+  if (nonempty(fork)) {
+    require2(nonempty(eligible3(t)), "明确判为微小或一般的需求共用主树，冲突时排队");
+    require2(
+      mode === "write" && !nonempty(get(t, "smallBatch")) && nonempty(
+        strip(
+          str(
+            first(
+              () => get(x, "note"),
+              () => ""
+            )
+          )
+        )
+      ),
+      "只有并行编码、独立验证的大需求可分叉，请说明必要性"
+    );
+  }
+  large_writer = any(
+    (function* () {
+      for (const o of items(data)) {
+        yield chain(
+          () => has(owners, at(o, "item")),
+          () => eligible3(o),
+          () => get(get(o, "workspace", {}), "mode") === "write"
+        );
+      }
+    })()
+  );
+  if (nonempty(conflict) && !(nonempty(fork) && nonempty(large_writer))) {
+    if (get(old, "mode") === "read" && !nonempty(get(old, "removed"))) {
+      require2(
+        at(t, "stage") === "plan" && !nonempty(get(t, "candidate")),
+        "已有候选，先核实原版本，重新规划后再升级"
+      );
+      pop(t, "workspace");
+    }
+    t["workspaceWait"] = { mode, owners };
+    if (nonempty(get(x, "branch")) && get(x, "reviewed") === true) {
+      at(t, "workspaceWait")["branch"] = branch2;
+    }
+    t["next"] = "等待主工作区释放，再按最新基线绑定";
+    return null;
+  }
+  setup(t, p, x);
+  if (nonempty(pop(t, "workspaceWait", null))) {
+    t["waitingGrant"] = true;
+  }
+  if (nonempty(fork) && nonempty(large_writer)) {
+    path2 = private_path(db, t, at(t, "version"));
+    branch2 = str(at(p, "temporaryBranchPrefix")) + "/" + str(at(t, "item")) + "-v" + str(at(t, "version"));
+    git2(root, "check-ref-format", "--branch", branch2);
+    require2(
+      !nonempty(path2.exists()) && !nonempty(path2.is_symlink()),
+      "目标工作树已存在，先核实原操作"
+    );
+    path2.parent.mkdir({ parents: true, exist_ok: true });
+    git2(root, "worktree", "add", "-b", branch2, path2, head);
+    verify_root(path2, branch2, common);
+    kind2 = "temporary";
+  }
+  t["workspace"] = {
+    path: str(path2),
+    branch: branch2,
+    kind: kind2,
+    mode,
+    base: head,
+    head,
+    generation: at(t, "version")
+  };
+  pop(t, "pausedWorkspace", null);
+  if (kind2 === "primary" && mode !== "runtime" && !nonempty(clean2(path2))) {
+    require2(
+      nonempty(active(t)) || !nonempty(git2(path2, "diff", "--cached", "--name-only")),
+      "已有暂存内容不能混入，需核实归属或显式隔离"
+    );
+    at(t, "workspace")["preserved"] = file_states(path2, changed_files(path2, head));
+  }
+  t["next"] = "按本单工作区和项目指南执行";
+  return null;
+}
+function commit(db, t, x) {
+  let f, files, item, j, leases, measured, message, p, path2, _protected, rel, resource, targets, w;
+  require2(
+    has(["build", "fix"], at(t, "stage")) && at(at(t, "workspace"), "mode") === "write",
+    "仅开发和修复可提交"
+  );
+  p = bound(db, t);
+  path2 = verify(db, t);
+  j = at(at(t, "jobs"), at(x, "job"));
+  require2(
+    !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")),
+    "存在待核实的任务写入"
+  );
+  require2(!nonempty(get(j, "jointCheck")), "联调仅核验，禁止提交");
+  leases = Array.from(
+    (function* () {
+      for (const k of items(at(j, "resources"))) {
+        if (!nonempty(startswith(k, "file:"))) continue;
+        yield k;
+      }
+    })()
+  );
+  measured = null;
+  if (get(get(t, "verification", {}), "kind") === "self") {
+    measured = get(get(j, "after", {}), "code");
+    require2(
+      nonempty(measured) && equal(at(j, "after"), get(j, "before")) && equal(file_states(path2, at(measured, "files")), at(measured, "files")),
+      "先完成同版自测，修改后重新核验"
+    );
+  }
+  files = names(x, "files");
+  message = val(x, "message", 500);
+  require2(
+    nonempty(get(p, "autoCommit")) && nonempty(re.search("[一-鿿]", message)),
+    "请核对本项目提交策略及中文说明"
+  );
+  require2(!nonempty(git2(path2, "diff", "--cached", "--name-only")), "已有暂存，请先核实归属");
+  targets = [];
+  for (f of items(files)) {
+    item = joinPath(path2, f).resolve();
+    require2(
+      !nonempty(Path(f).is_absolute()) && nonempty(item.is_relative_to(path2)) && !nonempty(item.is_dir()) && !nonempty(joinPath(path2, f).is_symlink()) && !has(Path(f).parts, ".."),
+      "只能按工作区相对文件路径提交"
+    );
+    rel = item.relative_to(path2).as_posix();
+    _protected = [
+      ...items(get(p, "protected", [])),
+      ...items(get(at(t, "workspace"), "preserved", {}))
+    ];
+    require2(
+      !has(
+        Array.from(
+          (function* () {
+            for (const s of items(_protected)) {
+              yield casefold(s);
+            }
+          })()
+        ),
+        casefold(rel)
+      ) && !nonempty(startswith(rel, ".git/")) && !nonempty(startswith(rel, ".env")),
+      "受保护文件不允许自动提交"
+    );
+    resource = key2("file:" + str(item));
+    require2(
+      any(
+        (function* () {
+          for (const k of items(leases)) {
+            yield first(
+              () => equal(resource, k),
+              () => startswith(resource, k + "/")
+            );
+          }
+        })()
+      ),
+      "文件不在本次开发岗位的写入范围"
+    );
+    require2(!nonempty(measured) || has(at(measured, "files"), rel), "文件不在本轮自测范围");
+    targets.push(":(literal)" + rel);
+  }
+  git2(path2, "add", "--", ...items(targets));
+  require2(nonempty(git2(path2, "diff", "--cached", "--name-only")), "没有可提交变更");
+  git2(path2, "commit", "--only", "-m", message, "--", ...items(targets));
+  w = at(t, "workspace");
+  w["head"] = git2(path2, "rev-parse", "HEAD");
+  setdefault(w, "commits", []).push(at(w, "head"));
+  setdefault(j, "commits", []).push(at(w, "head"));
+  return null;
+}
+function plan_check(t, x) {
+  let doc, kind2, label, mode, role, w;
+  kind2 = get(x, "verification", "independent");
+  if (kind2 === "independent") {
+    return null;
+  }
+  w = get(t, "workspace", {});
+  mode = get(x, "validation", "runtime");
+  role = get(x, "role", kind2 === "runtime-edit" ? QA : null);
+  if (kind2 === "design") {
+    require2(
+      nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && get(w, "kind") === "primary" && has(["read", "write"], at(w, "mode")) && get(get(t, "strategy", {}), "workType") === "research" && get(x, "documentOnly") === true && !nonempty(get(t, "independentRequired")) && !nonempty(get(x, "independentRequired")) && !nonempty(get(t, "integrationOwner")) && !nonempty(get(t, "smallBatch")) && !nonempty(get(x, "dataMode")) && get(x, "validation", "source") === "source",
+      "仅限纯调研或设计文档，实施、数据操作和指定独立验收不可简化"
+    );
+    doc = get(x, "document", "");
+    if (at(w, "mode") === "write") {
+      require2(
+        isKind(doc, "str") && nonempty(startswith(doc, "docs/")) && nonempty(endswith(doc, ".md")) && !any(
+          (function* () {
+            for (const a of ["..", ":", chr(92)]) {
+              yield has(doc, a);
+            }
+          })()
+        ) && equal(str(Path(doc).as_posix()), doc),
+        "只写项目 docs 内明确的一份 Markdown 设计文档"
+      );
+      require2(!has(get(w, "preserved", {}), doc), "已有未提交修改，请先核实");
+      document_state(t, doc, false);
+    } else {
+      require2(!nonempty(doc) && get(t, "mode") === "report", "只读调研采用 report 和只读工作区");
+    }
+    t["verification"] = {
+      kind: "design",
+      role: "架构师",
+      label: "设计复核",
+      validation: "source",
+      document: doc
+    };
+    t["owner"] = "架构师";
+    return null;
+  }
+  require2(
+    nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && get(x, "risk") === "low" && !nonempty(get(x, "independentRequired")) && !nonempty(get(t, "integrationOwner")),
+    "只可在本单确认低风险、无需独立验收的范围内简化"
+  );
+  if (kind2 === "runtime-edit") {
+    require2(
+      equal(role, QA) && get(w, "mode") === "runtime" && mode === "runtime",
+      "网页修改实测须由测试工程师使用 runtime 工作区"
+    );
+    label = "测试工程师修改并实测";
+  } else {
+    require2(
+      kind2 === "self" && has(ENGINEERS, role) && get(w, "mode") === "write" && has(["source", "runtime"], mode),
+      "代码自测须为单一实现岗位和已绑定代码工作区"
+    );
+    label = "工程师自测";
+  }
+  t["verification"] = { kind: kind2, label, role, validation: mode, reason: val(x, "note") };
+  t["owner"] = role;
+  return null;
+}
+function file_states(path2, files) {
+  let f, file, name, out;
+  out = {};
+  for (name of items(sorted([files], {}))) {
+    file = joinPath(path2, name);
+    require2(
+      !nonempty(file.is_symlink()) && nonempty(file.resolve().is_relative_to(path2)) && !nonempty(file.is_dir()),
+      "自测仅对工作区内的普通文件生效"
+    );
+    if (!nonempty(file.exists())) {
+      out[name] = null;
+    } else {
+      {
+        const _scope = scope(file.open("rb"));
+        f = _scope.value;
+        let _success = true;
+        try {
+          out[name] = hashlib.file_digest(f, "sha256").hexdigest();
+        } catch (error) {
+          _success = false;
+          throw error;
+        } finally {
+          _scope.finish(_success);
+        }
+      }
+    }
+  }
+  return out;
+}
+function changed_files(path2, base) {
+  let files;
+  files = set(split(git2(path2, "diff", "--no-renames", "--name-only", "-z", base, "--"), "\0"));
+  update(files, split(git2(path2, "ls-files", "--others", "--exclude-standard", "-z"), "\0"));
+  return subtract(files, /* @__PURE__ */ new Set([""]));
+}
+function capture_code(t, j, path2) {
+  let base, files, leases;
+  base = at(at(t, "workspace"), "head");
+  files = subtract(changed_files(path2, base), set(get(at(t, "workspace"), "preserved", {})));
+  leases = Array.from(
+    (function* () {
+      for (const k of items(at(j, "resources"))) {
+        if (!nonempty(startswith(k, "file:"))) continue;
+        yield k;
+      }
+    })()
+  );
+  require2(
+    nonempty(files) && all(
+      (function* () {
+        for (const f of items(files)) {
+          yield any(
+            (function* () {
+              for (const k of items(leases)) {
+                yield overlap(k, key2("file:" + str(joinPath(path2, f))));
+              }
+            })()
+          );
+        }
+      })()
+    ),
+    "需核实实际变更仅落在已声明文件内，范围扩大改为独立测试"
+  );
+  return { base, files: file_states(path2, files) };
+}
+function document_state(t, doc, require_output = true) {
+  let f, path2;
+  path2 = Path(at(at(t, "workspace"), "path")).resolve();
+  f = joinPath(path2, doc);
+  require2(
+    nonempty(f.resolve().is_relative_to(path2)) && !nonempty(f.is_symlink()),
+    "文档路径无效"
+  );
+  if (nonempty(require_output)) {
+    require2(nonempty(f.is_file()) && f.stat().st_size > 0, "缺少设计文档");
+  }
+  return { file: doc, digest: at(file_states(path2, [doc]), doc) };
+}
+function check_design(t, path2) {
+  let diff, doc, v;
+  v = get(t, "verification", {});
+  if (get(v, "kind") !== "design") {
+    return null;
+  }
+  doc = at(v, "document");
+  diff = subtract(
+    changed_files(path2, at(at(t, "workspace"), "head")),
+    set(get(at(t, "workspace"), "preserved", {}))
+  );
+  require2(!nonempty(subtract(diff, /* @__PURE__ */ new Set([doc]))), "方案复核发现其他改动，请核实范围");
+  if (nonempty(doc)) {
+    require2(
+      equal(document_state(t, doc), get(at(t, "build"), "document")),
+      "验收文档已变更，请重新复核"
+    );
+  }
+  return null;
+}
+function inline_release(t, j, x) {
+  let proof2, v;
+  v = at(t, "verification");
+  if (at(v, "kind") === "design") {
+    require2(
+      nonempty(get(j, "chat")) && equal(at(j, "role"), at(v, "role")) && !nonempty(get(j, "parentRef")),
+      "需要原架构师交付"
+    );
+    proof2 = {
+      ref: at(j, "ref"),
+      version: at(t, "version"),
+      role: at(v, "role"),
+      rounds: at(t, "rounds"),
+      evidence: val(x, "evidence", 500),
+      observed: {}
+    };
+    if (nonempty(at(v, "document"))) {
+      at(proof2, "observed")["document"] = document_state(t, at(v, "document"));
+    }
+    t["inlineProof"] = proof2;
+    return null;
+  }
+  require2(
+    nonempty(get(j, "chat")) && equal(at(j, "role"), at(v, "role")) && !nonempty(get(j, "parentRef")) && nonempty(get(j, "after")) && equal(at(j, "after"), get(j, "before")),
+    "需原岗在本次实测前后记录同版证据"
+  );
+  t["inlineProof"] = {
+    ref: at(j, "ref"),
+    version: at(t, "version"),
+    rounds: at(t, "rounds"),
+    role: at(j, "role"),
+    observed: at(j, "after"),
+    evidence: val(x, "evidence", 500)
+  };
+  return null;
+}
+function use_proof(t, path2) {
+  let code, o, record7, v;
+  v = at(t, "verification");
+  record7 = get(t, "inlineProof", {});
+  require2(
+    nonempty(record7) && equal(at(record7, "version"), at(t, "version")) && equal(at(record7, "rounds"), at(t, "rounds")) && equal(at(record7, "role"), at(v, "role")) && equal(at(at(t, "build"), "validation"), at(v, "validation")),
+    "本次未完成同版本原岗实测，禁止沿用旧证据"
+  );
+  o = at(record7, "observed");
+  if (at(v, "kind") === "design") {
+    if (has(o, "document")) {
+      at(t, "build")["document"] = at(o, "document");
+    }
+    check_design(t, path2);
+  } else if (at(v, "kind") === "self") {
+    code = at(o, "code");
+    require2(
+      equal(
+        subtract(
+          changed_files(path2, at(code, "base")),
+          set(get(at(t, "workspace"), "preserved", {}))
+        ),
+        set(at(code, "files"))
+      ) && equal(file_states(path2, at(code, "files")), at(code, "files")),
+      "实测后代码变化，请按本次提交复验"
+    );
+  } else {
+    require2(
+      equal(get(o, "runtimeDigest"), at(at(t, "build"), "runtimeDigest")),
+      "实测对象与候选摘要不符"
+    );
+  }
+  t["testRef"] = at(record7, "ref");
+  at(t, "build")["evidence"] = at(record7, "evidence");
+  if (at(v, "validation") === "runtime") {
+    t["runtimeProof"] = { ref: at(t, "testRef"), observed: o, candidate: at(t, "candidate") };
+  }
+  pop(t, "inlineProof");
+  return null;
+}
+function candidate2(db, t, x) {
+  let mode, p, path2, w;
+  p = bound(db, t);
+  w = at(t, "workspace");
+  mode = get(x, "validation", "runtime");
+  require2(has(["source", "runtime"], mode), "验收类型无效");
+  path2 = verify(db, t, true);
+  if (at(w, "mode") === "runtime") {
+    require2(
+      mode === "runtime" && nonempty(re.fullmatch("[0-9a-f]{64}", str(get(x, "runtimeDigest", "")))),
+      "纯运行环境验收需要实际被测内容的 SHA-256，不能证明源码已通过"
+    );
+  }
+  t["build"] = {
+    head: at(w, "head"),
+    version: at(t, "version"),
+    path: str(path2),
+    validation: mode,
+    environment: at(p, "environment"),
+    candidate: at(x, "candidate"),
+    skills: at(at(t, "skillVersion"), "team")
+  };
+  if (nonempty(get(w, "preserved"))) {
+    at(t, "build")["localBaseline"] = hashlib.sha256(encode(json.dumps(at(w, "preserved"), { sort_keys: true }))).hexdigest();
+  }
+  if (at(w, "mode") === "runtime") {
+    at(t, "build")["runtimeDigest"] = at(x, "runtimeDigest");
+  }
+  pop(t, "runtimeProof", null);
+  if (nonempty(get(t, "verification"))) {
+    use_proof(t, path2);
+  }
+  return null;
+}
+function integrate(db, t, data) {
+  let additions, head, _new, p, rel, root, w, x;
+  require2(
+    at(t, "stage") === "integrate" && !nonempty(get(t, "checkStop")) && !nonempty(waits(t)),
+    "当前不可集成"
+  );
+  require2(
+    any(
+      (function* () {
+        for (const r of items(available(db, data))) {
+          yield chain(
+            () => get(r, "step") === "integrate",
+            () => equal(at(r, "item"), at(t, "item"))
+          );
+        }
+      })()
+    ),
+    "主工作区另有持有者或前序集成需求"
+  );
+  w = at(t, "workspace");
+  verify(db, t, true);
+  p = bound(db, t);
+  [root, , head] = primary(p);
+  require2(
+    nonempty(clean2(root)) && !nonempty(holders(t, data, root)),
+    "主工作区有其他需求或修改，留在集成队列"
+  );
+  require2(
+    at(w, "kind") === "temporary" && equal(at(at(t, "build"), "head"), at(w, "head")),
+    "待集成版本不一致"
+  );
+  if (!equal(git2(root, "merge-base", head, at(w, "head")), at(w, "head"))) {
+    git2(root, "merge-tree", "--write-tree", head, at(w, "head"));
+    require2(equal(git2(root, "rev-parse", "HEAD"), head) && nonempty(clean2(root)), "主分支已更新");
+    additions = split(
+      git2(root, "diff", "--name-only", "--diff-filter=ACRT", "-z", head, at(w, "head")),
+      "\0"
+    );
+    for (rel of items(additions)) {
+      if (nonempty(rel) && (nonempty(joinPath(root, rel).exists()) || nonempty(joinPath(root, rel).is_symlink()))) {
+        require2(
+          nonempty(git2(root, "ls-files", "--", ":(literal)" + rel)),
+          "目标与本地未跟踪或忽略的文件冲突"
+        );
+      }
+    }
+    git2(
+      root,
+      "merge",
+      "--no-overwrite-ignore",
+      "--no-edit",
+      "-m",
+      "集成需求 #" + str(at(t, "item")),
+      at(w, "head")
+    );
+  }
+  _new = git2(root, "rev-parse", "HEAD");
+  git2(root, "merge-base", "--is-ancestor", at(w, "head"), _new);
+  t["temporary"] = w;
+  t["workspace"] = {
+    kind: "primary",
+    path: str(root),
+    base: head,
+    head: _new,
+    mode: "write",
+    branch: at(p, "personalBranch"),
+    generation: at(t, "version")
+  };
+  t["stage"] = "build";
+  t["integrationOwner"] = true;
+  t["preIntegration"] = { candidate: at(t, "candidate"), evidence: at(t, "evidence") };
+  reset_check(t);
+  x = {
+    op: "candidate",
+    candidate: "integrated-" + str(at(t, "item")) + "-" + str(_new) + "-" + str(at(t, "version")),
+    validation: at(at(t, "build"), "validation")
+  };
+  if (at(x, "validation") === "runtime" && nonempty(pending(t))) {
+    update(t, { next: "集成后提交或工作区已变，原岗重验主路径再提交验收", candidate: "", evidence: "" });
+    return null;
+  }
+  apply2(t, x, data, db);
+  candidate2(db, t, x);
+  return null;
+}
+function pending_tree(t) {
+  let w;
+  w = first(
+    () => get(t, "temporary"),
+    () => get(t, "workspace"),
+    () => ({})
+  );
+  return chain(
+    () => has(["done", "canceled"], at(t, "stage")),
+    () => get(w, "kind") === "temporary",
+    () => !nonempty(get(w, "removed"))
+  );
+}
+var process_using = processUsing;
+function cleanup(db, t, x) {
+  let field, head, o, other, p, path2, root, w;
+  p = bound(db, t);
+  w = first(
+    () => get(t, "temporary"),
+    () => get(t, "workspace")
+  );
+  require2(
+    nonempty(pending_tree(t)) && get(x, "confirmed") === true && get(p, "autoCleanup") === true && !nonempty(get(t, "jobs")) && !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")),
+    "仅回收已结束且确认无占用的团队临时工作树"
+  );
+  require2(
+    has(["read", "write"], at(w, "mode")) && !nonempty(get(w, "preserved")),
+    "保留用户文件或异常工作区"
+  );
+  if (at(t, "stage") === "canceled" || nonempty(get(t, "reportedFailures"))) {
+    require2(
+      equal(at(w, "head"), at(w, "base")) && !nonempty(get(w, "commits")),
+      "未验收的代码成果需保留，核实后处理"
+    );
+  }
+  ;
+  [root, , head] = primary(p);
+  path2 = verify(db, { ...t, workspace: w }, true);
+  require2(
+    !equal(path2, root) && equal(
+      at(w, "branch"),
+      str(at(p, "temporaryBranchPrefix")) + "/" + str(at(t, "item")) + "-v" + str(at(w, "generation"))
+    ),
+    "非本单临时分支"
+  );
+  require2(
+    !nonempty(git2(path2, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")),
+    "存在被忽略的内容，先核对是否为可回收的本次构建产物"
+  );
+  require2(
+    !any(
+      (function* () {
+        for (const line of items(splitlines(git2(path2, "ls-files", "--stage")))) {
+          yield startswith(line, "160000 ");
+        }
+      })()
+    ),
+    "含子模块，保留核实"
+  );
+  require2(!nonempty(process_using(path2)), "临时树仍被进程引用或无法确认，保留待查");
+  for (other of items(values2(tickets(db)))) {
+    if (equal(at(other, "item"), at(t, "item"))) {
+      continue;
+    }
+    for (field of ["workspace", "temporary"]) {
+      o = first(
+        () => get(other, field),
+        () => ({})
+      );
+      require2(
+        !nonempty(get(o, "path")) || nonempty(get(o, "removed")) || !equal(Path(at(o, "path")).resolve(), path2),
+        "另一事项仍登记该目录"
+      );
+    }
+  }
+  require2(
+    all(
+      (function* () {
+        for (const s of items(splitlines(git2(path2, "ls-files", "-v")))) {
+          yield startswith(s, "H ");
+        }
+      })()
+    ),
+    "有特殊索引文件，保留核实"
+  );
+  require2(
+    equal(git2(root, "merge-base", at(w, "head"), head), at(w, "head")),
+    "存在尚未集成的提交，保留工作树"
+  );
+  require2(
+    nonempty(clean2(path2)) && equal(git2(path2, "rev-parse", "HEAD"), at(w, "head")),
+    "回收前工作树已变化"
+  );
+  git2(root, "worktree", "remove", path2);
+  require2(
+    equal(git2(root, "rev-parse", "refs/heads/" + at(w, "branch")), at(w, "head")),
+    "分支已变化，保留分支"
+  );
+  git2(root, "branch", "-d", "--", at(w, "branch"));
+  w["removed"] = true;
+  return null;
+}
+var process_stamp = processStamp;
+function proof(x) {
+  let obj, p, pid, record7, stamp;
+  obj = at(x, "runtime");
+  if (isKind(obj, "dict") && has(obj, "components")) {
+    require2(
+      isKind(at(obj, "components"), "list") && nonempty(at(obj, "components")) && all(
+        (function* () {
+          for (const c of items(at(obj, "components"))) {
+            yield chain(
+              () => isKind(c, "dict"),
+              () => !has(c, "components")
+            );
+          }
+        })()
+      ),
+      "多组件验收需分别核实实际进程或镜像"
+    );
+    return {
+      components: Array.from(
+        (function* () {
+          for (const c of items(at(obj, "components"))) {
+            yield proof({ runtime: c });
+          }
+        })()
+      )
+    };
+  }
+  require2(
+    isKind(obj, "dict") && nonempty(strip(get(obj, "deployment", ""))),
+    "缺运行版本核实依据"
+  );
+  record7 = { deployment: at(obj, "deployment").slice(0, 240) };
+  if (has(obj, "pid")) {
+    pid = int(at(obj, "pid"));
+    require2(0 < pid && pid <= 4294967295, "无效 PID");
+    stamp = process_stamp(pid);
+    require2(pid > 0 && nonempty(stamp), "运行进程不可用");
+    update(record7, { pid, stamp });
+  }
+  if (has(obj, "artifact")) {
+    p = Path(at(obj, "artifact"));
+    require2(nonempty(p.is_absolute()) && nonempty(p.is_file()), "构建产物不存在");
+    update(record7, { artifact: str(p.resolve()), digest: digest2([p.resolve()]) });
+    if (has(record7, "stamp")) {
+      require2(
+        within(p.stat().st_mtime, Number(at(record7, "stamp")) / 1e7 - 11644473600 + 2),
+        "产物晚于进程，版本待核实"
+      );
+    }
+  }
+  if (has(obj, "image")) {
+    require2(
+      nonempty(re.fullmatch("sha256:[0-9a-f]{64}", at(obj, "image"))),
+      "使用实际运行镜像摘要"
+    );
+    record7["image"] = at(obj, "image");
+  }
+  require2(has(record7, "image") || has(record7, "pid"), "缺少实际进程或运行镜像");
+  return record7;
+}
+function observe(db, t, x) {
+  let current2, digest3, j, path2, source2, v;
+  if (at(t, "stage") === "test" && nonempty(required(t))) {
+    require2(
+      nonempty(valid(t)),
+      "先由测试工程师执行 rd.cjs test-plan <本次消息ID>，登记全量用例再进行实测"
+    );
+  }
+  j = get(at(t, "jobs"), get(x, "job"));
+  assertFree(t, x.job);
+  require2(!j?.restartFor, "执行人使用 services 回执，前后实测由原测试岗登记");
+  v = has(["build", "fix"], at(t, "stage")) ? get(t, "verification") : null;
+  require2(
+    nonempty(j) && (nonempty(v) || at(t, "stage") === "test" || nonempty(get(j, "jointCheck"))) && nonempty(at(j, "ref")) && equal(at(j, "ref"), get(x, "ref")),
+    "请关联已派发的实测任务"
+  );
+  path2 = verify(db, t, !nonempty(v));
+  if (nonempty(v)) {
+    require2(
+      equal(at(v, "role"), at(j, "role")) && !nonempty(get(j, "parentRef")),
+      "原岗实测不能使用辅助回执"
+    );
+  }
+  source2 = chain(
+    () => v,
+    () => at(v, "validation") === "source"
+  );
+  require2(nonempty(source2) || get(j, "environmentMode") === "exclusive", "运行实测需要独占环境");
+  current2 = nonempty(source2) ? {} : proof(x);
+  if (nonempty(v) && at(v, "kind") === "self") {
+    current2["code"] = capture_code(t, j, path2);
+  }
+  if (at(at(t, "workspace"), "mode") === "runtime") {
+    digest3 = get(at(x, "runtime"), "runtimeDigest");
+    require2(
+      nonempty(re.fullmatch("[0-9a-f]{64}", str(digest3))) && (nonempty(v) || equal(digest3, get(at(t, "build"), "runtimeDigest"))),
+      "实际运行内容与候选摘要不符"
+    );
+    current2["runtimeDigest"] = digest3;
+  }
+  if (at(x, "point") === "before") {
+    require2(!has(j, "before"), "已记录首次观测");
+    if (j.restartCase) {
+      require2(
+        current2.artifact && current2.digest && current2.stamp && current2.pid && !current2.components,
+        "重启验收须在操作前记录实际本机 PID 和产物 artifact 的绝对路径"
+      );
+    }
+    if (j.restartCase) {
+      const parts = t.smoke?.observed?.components ?? [t.smoke?.observed];
+      const prior = parts.find((c) => c?.pid === current2.pid && c?.stamp === current2.stamp);
+      if (prior?.artifact)
+        require2(
+          current2.artifact === prior.artifact && current2.digest === prior.digest,
+          "与已核实交付产物不同，停止重启验证"
+        );
+    }
+    if (!j.fullRetest && followup(t)?.passed) {
+      require2(
+        inherits(t, { ...j, before: current2, after: current2 }),
+        "前次运行基线不匹配，先核对实际进程及版本说明。已变更时由负责人明确安排重新全验。"
+      );
+    }
+    j["before"] = current2;
+  } else {
+    require2(x.point === "after" && j.before && !j.after, "需要先登记 before，每轮只接受一次 after");
+    if (j.restartResult) require2(current2.pid === j.restartResult.pid, "复测进程与执行人回执不一致");
+    verifyAfter(j, current2);
+    j.after = current2;
+  }
+  return null;
+}
+function isolate_test_data(t, x, resources) {
+  let allowed2, data, prefix, template;
+  require2(
+    get(x, "dataMode") === "write" && get(x, "environmentMode") === "exclusive",
+    "新建测试数据需要保留写入与环境独占条件"
+  );
+  data = get(x, "testData");
+  if (!nonempty(data)) {
+    prefix = "QA" + str(at(t, "item")) + "-V" + str(at(t, "version")) + "-" + str(uuid.uuid4().hex.slice(0, 12));
+    data = {
+      prefix,
+      resource: key2(
+        plus(plus("data:" + at(t, "environment") + "/", at(t, "projectId")) + "/qa/", prefix)
+      ),
+      scope: "仅本轮新建对象。名称使用此前缀加唯一后缀，按本轮实际创建的 ID 操作。接管先核对原记录，不重复创建或修改既有数据。"
+    };
+    template = nonempty(get(x, "jointCheck")) ? null : get(get(t, "caseSource", {}), "copyFrom");
+    if (nonempty(template)) {
+      data["copyFrom"] = template;
+      data["scope"] = "仅通过业务页面只读核对指定模板并复制，确认副本独立且标识与原件不同后才操作副本。副本用本次前缀加唯一后缀。不能复制则按原授权独立新建或报告阻塞。严禁改动、运行或发布原件。";
+    }
+    x["testData"] = data;
+  }
+  allowed2 = /* @__PURE__ */ new Set([key2("data:" + at(t, "dataScope")), at(data, "resource")]);
+  require2(
+    all(
+      (function* () {
+        for (const k of items(resources)) {
+          yield first(
+            () => !nonempty(startswith(k, "data:")),
+            () => has(allowed2, k)
+          );
+        }
+      })()
+    ),
+    "create 不能同时指定已有数据。已有对象用 dataMode=write 和真实 data 资源"
+  );
+  resources.push(at(data, "resource"));
+  return null;
+}
+function resource_keys(db, t, x, resources) {
+  let a, aliases, env2, expected, files, gateway, host, i, joint2, k, kind2, p, part2, path2, port, prefix, runtime_only, scope3, sep2, target3, v;
+  if (!nonempty(get(t, "projectId"))) {
+    return resources;
+  }
+  p = bound(db, t);
+  path2 = verify(db, t);
+  joint2 = get(x, "jointCheck");
+  if (nonempty(joint2)) {
+    verify(db, t, true);
+    require2(
+      !any(
+        (function* () {
+          for (const k2 of items(resources)) {
+            yield startswith(k2, ["builder:", "schema:", "contract:"]);
+          }
+        })()
+      ),
+      "联调不写代码或构建"
+    );
+  }
+  if (nonempty(get(t, "maintenance"))) {
+    require2(
+      at(at(t, "workspace"), "mode") === "write" && at(at(t, "workspace"), "kind") === "primary",
+      "维护仅使用已绑定的本地主树"
+    );
+    return [key2("file:" + str(path2))];
+  }
+  for (k of items(resources)) {
+    if (nonempty(startswith(k, "file:"))) {
+      if (nonempty(joint2)) {
+        require2(equal(k, key2("file:" + str(path2))), "联调仅锁定本单工作区");
+        continue;
+      }
+      require2(nonempty(Path(k.slice(5)).resolve().is_relative_to(path2)), "不属于本单工作区");
+      require2(
+        !any(
+          (function* () {
+            for (const f of items(get(at(t, "workspace"), "preserved", {}))) {
+              yield overlap(k, key2("file:" + str(joinPath(path2, f))));
+            }
+          })()
+        ),
+        "保留已有改动，请缩小写范围或在规划时隔离重叠修改"
+      );
+    }
+  }
+  runtime_only = at(at(t, "workspace"), "mode") === "runtime";
+  v = has(["build", "fix"], at(t, "stage")) ? get(t, "verification") : null;
+  if (nonempty(v) && at(v, "kind") === "design") {
+    files = Array.from(
+      (function* () {
+        for (const k2 of items(resources)) {
+          if (!nonempty(startswith(k2, "file:"))) continue;
+          yield k2;
+        }
+      })()
+    );
+    expected = nonempty(at(v, "document")) ? [key2("file:" + str(joinPath(path2, at(v, "document"))))] : [];
+    require2(
+      equal(files, expected) && all(
+        (function* () {
+          for (const k2 of items(resources)) {
+            yield startswith(k2, ["slot:", "file:"]);
+          }
+        })()
+      ) && !any(
+        (function* () {
+          for (const k2 of ["buildTool", "dataMode", "accountPool", "environmentMode"]) {
+            yield get(x, k2);
+          }
+        })()
+      ),
+      "只读调研用默认名额，写文档仅登记该文档，不申请业务资源"
+    );
+    return resources;
+  }
+  if (nonempty(v)) {
+    require2(
+      !any(
+        (function* () {
+          for (const k2 of items(resources)) {
+            yield startswith(k2, ["schema:", "contract:"]);
+          }
+        })()
+      ),
+      "契约与结构变更需独立验收"
+    );
+    require2(
+      at(v, "validation") === "source" || get(x, "environmentMode") === "exclusive",
+      "一次完成运行实测须预留独占环境"
+    );
+    if (nonempty(runtime_only)) {
+      require2(get(x, "dataMode") === "write", "配置修改需声明 dataMode=write");
+    } else {
+      require2(get(x, "dataMode") !== "write", "有业务数据写入风险请先改为独立验收");
+    }
+  }
+  if (nonempty(runtime_only)) {
+    require2(
+      !nonempty(get(x, "buildTool")) && !any(
+        (function* () {
+          for (const k2 of items(resources)) {
+            yield startswith(k2, ["file:", "builder:"]);
+          }
+        })()
+      ),
+      "纯运行任务不可写项目文件或构建，请核实授权后再申请代码工作区"
+    );
+  } else if (!nonempty(joint2) && has(["前端工程师", "后端工程师"], at(x, "role")) && has(["build", "fix"], at(t, "stage"))) {
+    require2(
+      at(at(t, "workspace"), "mode") === "write" && any(
+        (function* () {
+          for (const k2 of items(resources)) {
+            yield startswith(k2, "file:");
+          }
+        })()
+      ),
+      "工程师写入需声明本单 file 资源"
+    );
+  }
+  if (get(x, "dataMode") === "write" && (nonempty(runtime_only) || nonempty(joint2) || at(t, "stage") === "test" && equal(at(x, "role"), QA))) {
+    require2(get(x, "environmentMode") === "exclusive", "网页写入需要 environmentMode=exclusive");
+    scope3 = key2("data:" + at(t, "dataScope"));
+    require2(
+      any(
+        (function* () {
+          for (const k2 of items(resources)) {
+            yield chain(
+              () => startswith(k2, "data:"),
+              () => !nonempty(overlap(k2, scope3))
+            );
+          }
+        })()
+      ),
+      "事项 dataScope 已自动登记，不能代替目标。独立验收仅新建用 dataMode=create，无需手填标识。修改已有对象用 write 并传 data:服务/真实对象ID"
+    );
+  }
+  env2 = get(x, "environmentMode");
+  if (at(t, "stage") === "test" && at(at(t, "build"), "validation") === "runtime" && equal(at(x, "role"), at(t, "tester"))) {
+    require2(env2 === "exclusive", "运行验收请预留独占环境");
+  }
+  if (nonempty(env2)) {
+    require2(has(["exclusive", "read"], env2), "环境模式无效");
+    prefix = env2 === "exclusive" ? "service:" : "service-read:";
+    resources = plus(
+      resources,
+      Array.from(
+        (function* () {
+          for (const v2 of [
+            "env/" + at(p, "environment"),
+            ...items(at(at(p, "runtime"), "services"))
+          ]) {
+            yield key2(plus(prefix, v2));
+          }
+        })()
+      )
+    );
+    gateway = get(at(p, "runtime"), "nginx");
+    if (nonempty(gateway)) {
+      target3 = "nginx/" + gateway;
+      if (!has(resources, key2("service:" + target3))) {
+        resources.push(key2("service-read:" + target3));
+      }
+    }
+  }
+  if (get(x, "dataMode") === "write") {
+    resources.push("data:" + at(t, "dataScope"));
+  }
+  if (get(x, "buildTool") === "maven") {
+    resources.push("builder:local/maven");
+  }
+  if (env2 === "exclusive" && (nonempty(joint2) || at(t, "stage") === "test" || at(x, "role") === "实施运维工程师") && !nonempty(runtime_only)) {
+    resources.push(key2("file:" + str(path2)));
+  }
+  aliases = get(policy2(db), "localHosts", []);
+  for ([i, a] of items(enumerate(resources))) {
+    ;
+    [kind2, part2] = split(a, ":", 1);
+    [host, sep2, port] = partition(part2, "/");
+    if (has(["service", "service-read"], kind2) && has(aliases, host) && nonempty(sep2)) {
+      resources[i] = plus(kind2 + ":localhost/", port);
+    }
+  }
+  return list(unique(resources));
+}
+function handle(db, t, x, data) {
+  let common, head, op, p, path2, w;
+  op = at(x, "op");
+  if (op === "observe") {
+    return observe(db, t, x);
+  }
+  if (op === "commit") {
+    return commit(db, t, x);
+  }
+  require2(
+    !nonempty(at(t, "jobs")) && !nonempty(get(t, "checkStop")),
+    "仍有在途任务或待核查写入"
+  );
+  if (op === "reconcile-branch") {
+    require2(
+      at(t, "stage") === "integrate" && at(at(t, "workspace"), "kind") === "temporary",
+      "仅待集成的临时分支可处理冲突"
+    );
+    verify(db, t, true);
+    update(t, {
+      stage: "build",
+      candidate: "",
+      evidence: "",
+      next: "在当前临时分支合入个人分支最新提交并解决冲突，然后重新验收"
+    });
+    pop(t, "testRef", null);
+    pop(t, "runtimeProof", null);
+    return null;
+  }
+  if (op === "adopt") {
+    require2(
+      has(["build", "fix", "plan"], at(t, "stage")) && at(at(t, "workspace"), "mode") === "write" && get(x, "reviewed") === true,
+      "须核实新提交和本单归属"
+    );
+    w = at(t, "workspace");
+    p = bound(db, t);
+    path2 = Path(at(w, "path"));
+    common = joinPath(Path(at(p, "root")), ".git").resolve();
+    head = verify_root(path2, at(w, "branch"), common);
+    require2(
+      equal(at(x, "previous"), at(w, "head")) && equal(at(x, "head"), head) && nonempty(clean2(path2)),
+      "工作区未清理或提交变化"
+    );
+    git2(path2, "merge-base", "--is-ancestor", at(w, "head"), head);
+    require2(
+      nonempty(
+        nonempty(get(p, "protected")) ? !nonempty(
+          git2(path2, "diff", "--name-only", at(w, "head"), head, "--", ...items(at(p, "protected")))
+        ) : true
+      ),
+      "存在受保护文件变更"
+    );
+    update(w, { head });
+    return null;
+  }
+  if (op === "workspace") {
+    require2(
+      !nonempty(get(t, "verification")) || equal(at(at(t, "workspace"), "mode"), at(x, "mode")),
+      "范围变化先切回独立验收"
+    );
+    return assign3(db, t, x, data);
+  }
+  if (op === "integrate") {
+    return integrate(db, t, data);
+  }
+  if (op === "cleanup") {
+    return cleanup(db, t, x);
+  }
+  throw new ValueError("未知工作区操作");
+}
+
+// scheduler/handoff.ts
+var OPS = "实施运维工程师";
+var CHANNELS = /* @__PURE__ */ new Set(["ui", "api", "data", "manual", "source", "mock", "ops"]);
+function define(t, x) {
+  let ac, c, cases, checks, key5;
+  if (!has(x, "cases")) {
+    return null;
+  }
+  cases = at(x, "cases");
+  require2(isKind(cases, "dict") && nonempty(cases), "用例按稳定编号提供");
+  for ([key5, c] of items(entries2(cases))) {
+    safe(key5, 64);
+    require2(
+      isKind(c, "dict") && equal(set(c), /* @__PURE__ */ new Set(["ac", "via", "action", "expect"])) && has(at(t, "criteria"), at(c, "ac")),
+      "用例需要 ac、via、action、expect 并关联本批验收项"
+    );
+    require2(
+      has(CHANNELS, at(c, "via")),
+      plus(key5 + " 的 via 可选 ", join2(", ", sorted([CHANNELS], {})))
+    );
+    safe(at(c, "action"));
+    safe(at(c, "expect"));
+    if (has(get(t, "cases", {}), key5)) {
+      require2(equal(at(at(t, "cases"), key5), c), "已冻结的用例变更走需求变更");
+    }
+  }
+  update(setdefault(t, "cases", {}), cases);
+  for ([ac, checks] of items(entries2(get(t, "checks", {})))) {
+    if (has(checks, "flow") && nonempty(get(get(t, "review", {}), "hasUI")) && any(
+      (function* () {
+        for (const c2 of items(values2(at(t, "cases")))) {
+          yield equal(at(c2, "ac"), ac);
+        }
+      })()
+    )) {
+      require2(
+        any(
+          (function* () {
+            for (const c2 of items(values2(at(t, "cases")))) {
+              yield chain(
+                () => equal(at(c2, "ac"), ac),
+                () => at(c2, "via") === "ui"
+              );
+            }
+          })()
+        ),
+        ac + " 缺少页面操作用例"
+      );
+    }
+  }
+  return null;
+}
+function prepare2(t, x) {
+  let c, key5, via;
+  define(t, x);
+  if (!has(x, "channels")) {
+    return null;
+  }
+  require2(
+    !nonempty(get(t, "history")) && !nonempty(get(t, "caseReport")) && !nonempty(get(t, "verification")) && at(t, "stage") === "build" && get(get(t, "strategy", {}), "workType") === "verify",
+    "仅首次只读核查候选前可更正结果项渠道"
+  );
+  safe(get(x, "channelReason"));
+  for ([key5, via] of items(entries2(at(x, "channels")))) {
+    c = get(get(t, "cases", {}), key5);
+    require2(
+      nonempty(c) && equal(get(get(t, "checks", {}), at(c, "ac")), ["result"]) && has(["ops", "manual"], via),
+      "仅更正运维或人工核查的结果项，不能替代页面、逻辑或布局实测"
+    );
+    c["via"] = via;
+  }
+  return null;
+}
+function usage_text(value) {
+  require2(isKind(value, "str"), "usage 需要脱敏操作说明文本");
+  return safe(value, len(value));
+}
+function record5(t, j, x) {
+  let component, data, ended, key5, old, pid, prefix, prev, r, results, retried, row, stamp, state, updates;
+  if (has(x, "usage")) {
+    require2(
+      has(ENGINEERS, at(j, "role")) && has(["build", "fix"], at(t, "stage")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")),
+      "操作提示仅随已完成的开发回执传递"
+    );
+    setdefault(t, "usage", {})[at(j, "role")] = {
+      text: usage_text(at(x, "usage")),
+      ac: first(
+        () => get(j, "scope"),
+        () => at(t, "criteria")
+      )
+    };
+  }
+  results = get(x, "results");
+  if (results !== null) {
+    require2(
+      equal(at(j, "role"), assignment(t)) && (at(t, "stage") === "test" || nonempty(get(t, "verification"))) && nonempty(get(x, "completed")) && nonempty(get(j, "ref")),
+      "仅本轮实际验收回执可登记用例"
+    );
+    require2(
+      isKind(results, "dict") && nonempty(results) && within(set(results), set(get(t, "cases", {}))),
+      "用例编号不属于本轮"
+    );
+    for ([key5, row] of items(entries2(results))) {
+      require2(
+        isKind(row, "dict") && equal(set(row), /* @__PURE__ */ new Set(["via", "status", "actual", "evidence"])) && has(CHANNELS, at(row, "via")) && has(["PASS", "FAIL", "BLOCKED", "UNTESTED"], at(row, "status")),
+        key5 + " 需带 via、status、actual、evidence"
+      );
+      safe(at(row, "actual"), 500);
+      safe(at(row, "evidence"), 500);
+    }
+    old = get(t, "caseReport", {});
+    prev = {};
+    if (t.stage === "test" && t.build?.caseDesign && !t.verification) validateResults(t, j, results);
+    if (inherits(t, j)) {
+      prev = record(
+        (function* () {
+          for (const [k, v] of items(entries2(at(old, "results")))) {
+            if (!(at(v, "status") === "PASS" && old.refs?.[k] && has(at(t, "cases"), k) && equal(at(v, "via"), at(at(at(t, "cases"), k), "via"))))
+              continue;
+            yield [k, v];
+          }
+        })()
+      );
+    }
+    retried = {};
+    if (equal(get(old, "candidate"), get(t, "candidate")) && equal(get(old, "version"), at(t, "version"))) {
+      retried = {
+        ...get(old, "retested", {}),
+        ...record(
+          (function* () {
+            for (const k of items(results)) {
+              if (!has(get(old, "results", {}), k)) continue;
+              yield [k, at(at(at(old, "results"), k), "status")];
+            }
+          })()
+        )
+      };
+    }
+    t["caseReport"] = {
+      retested: retried,
+      scopeHash: signature(t),
+      ...j.restartObserved ? { restart: { case: j.restartCase, from: j.before, to: j.after } } : {},
+      ref: at(j, "ref"),
+      version: at(t, "version"),
+      candidate: get(t, "candidate"),
+      role: at(j, "role"),
+      observed: get(j, "after"),
+      results: { ...prev, ...results },
+      refs: record(
+        (function* () {
+          for (const k of items(union(set(prev), set(results)))) {
+            yield [k, has(results, k) ? at(j, "ref") : at(at(old, "refs"), k)];
+          }
+        })()
+      )
+    };
+  }
+  if (has(x, "fixture")) {
+    data = at(x, "fixture");
+    prefix = get(get(j, "testData", {}), "prefix");
+    require2(
+      nonempty(results) && nonempty(prefix) && isKind(data, "dict") && equal(set(data), /* @__PURE__ */ new Set(["name", "method", "retained", "note"])) && has(["copy", "new"], at(data, "method")) && isKind(at(data, "retained"), "bool") && nonempty(startswith(safe(at(data, "name"), 180), prefix + "-")),
+      "只登记本轮前缀的副本或独立新建对象，填写 name、method、retained 和 note"
+    );
+    safe(at(data, "note"), 400);
+    require2(
+      at(data, "method") !== "copy" || nonempty(get(at(j, "testData"), "copyFrom")),
+      "未指定复制来源"
+    );
+    at(t, "caseReport")["fixture"] = data;
+  }
+  updates = get(x, "services");
+  if (updates !== null) {
+    require2(isKind(updates, "dict") && nonempty(updates), "services 按组件填写");
+  }
+  record3(t, j, x);
+  if (updates === null) {
+    require2(
+      !(equal(get(j, "role"), OPS) && get(j, "environmentMode") === "exclusive" && nonempty(get(x, "completed"))),
+      "实施岗更新或复用后请附 services 回执。若阻塞请按实际停止状态登记"
+    );
+    return null;
+  }
+  require2(
+    has(union(ENGINEERS, /* @__PURE__ */ new Set([OPS])), at(j, "role")) && (has(["build", "fix"], at(t, "stage")) || t.stage === "test" && !!j.restartFor) && has(["read", "exclusive"], get(j, "environmentMode")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")) && nonempty(get(t, "projectId")),
+    "仅本项目已绑定环境的开发或实施岗可登记已核实的本机运行版本"
+  );
+  for ([component, r] of items(entries2(updates))) {
+    safe(component, 70);
+    require2(
+      isKind(r, "dict") && within(set(r), /* @__PURE__ */ new Set(["action", "head", "version", "pid", "health", "state"])) && has(["started", "restarted", "hot", "reused", "stopped", "failed", "observed"], get(r, "action")),
+      component + " 需 action、pid、health、state 和实际 head 或独立 version"
+    );
+    if (at(j, "environmentMode") === "read" || nonempty(get(j, "jointCheck"))) {
+      require2(has(["observed", "reused", "failed"], at(r, "action")), "只读诊断不能登记服务更新");
+    }
+    state = get(r, "state", "unknown");
+    require2(
+      has(["ready", "degraded", "down", "unknown"], state),
+      component + " state 需 ready/degraded/down/unknown"
+    );
+    ended = has(["stopped", "failed"], at(r, "action"));
+    if (nonempty(ended)) {
+      require2(state !== "ready", "停止或失败不能标就绪");
+    }
+    if (has(r, "head")) {
+      require2(
+        equal(at(r, "head"), at(at(t, "workspace"), "head")),
+        component + " 版本不符，记录实际 version 并报告差异"
+      );
+    }
+    if (has(r, "version")) {
+      safe(at(r, "version"), 180);
+    }
+    require2(
+      nonempty(ended) || nonempty(get(r, "head")) || nonempty(get(r, "version")),
+      component + " 需要实际版本依据"
+    );
+    safe(get(r, "health"), 500);
+    pid = get(r, "pid");
+    require2(
+      nonempty(ended) && pid === null || isKind(pid, "int") && 0 < pid && pid < 2 ** 32,
+      component + " 需要实际 pid"
+    );
+    stamp = nonempty(ended) ? null : process_stamp(pid);
+    require2(nonempty(stamp) || nonempty(ended), "进程已退出，先核实运行结果");
+    setdefault(t, "services", {})[component] = {
+      ...r,
+      state,
+      stamp,
+      ref: at(j, "ref"),
+      environment: at(t, "environment"),
+      at: now()
+    };
+  }
+  return null;
+}
+function services(t) {
+  let advice2, k, live, out, r, state;
+  out = {};
+  for ([k, r] of items(entries2(get(t, "services", {})))) {
+    live = false;
+    if (nonempty(at(r, "stamp")) && equal(at(r, "environment"), get(t, "environment")) && (!nonempty(get(r, "head")) || equal(at(r, "head"), get(get(t, "workspace", {}), "head")))) {
+      try {
+        live = equal(process_stamp(at(r, "pid")), at(r, "stamp"));
+      } catch (_caught) {
+        if (_caught instanceof Exit) throw _caught;
+      }
+    }
+    state = get(r, "state", "unknown");
+    if (nonempty(re.search("(?i)\\b(?:DOWN|503|OUT_OF_SERVICE)\\b", at(r, "health")))) {
+      state = "down";
+    }
+    advice2 = "先核对版本、健康和影响范围，禁止直接重启";
+    if (nonempty(live) && state === "ready") {
+      advice2 = "核对当前就绪及实际产物一致后复用";
+    }
+    out[k] = { ...r, state, advice: advice2 };
+  }
+  return out;
+}
+function gaps(t) {
+  let c, key5, missing, r, ref, report2, results;
+  report2 = get(t, "caseReport", {});
+  ref = at(t, "stage") === "test" ? get(t, "testRef") : get(get(t, "inlineProof", {}), "ref");
+  results = nonempty(ref) && equal(get(report2, "ref"), ref) && equal(get(report2, "version"), at(t, "version")) ? get(report2, "results", {}) : {};
+  missing = {};
+  for ([key5, c] of items(entries2(get(t, "cases", {})))) {
+    r = get(results, key5, {});
+    if (get(r, "status") !== "PASS") {
+      missing[key5] = get(r, "status", "缺结果");
+    } else if (!equal(at(r, "via"), at(c, "via"))) {
+      missing[key5] = plus("需 " + at(c, "via") + "，实测 ", at(r, "via"));
+    }
+  }
+  return missing;
+}
+
+// scheduler/case_changes.ts
+var import_node_crypto4 = require("node:crypto");
+var invalidChannels = /* @__PURE__ */ new Set(["mock", "source"]);
+function inspectCoverage(t) {
+  const cases = Object.entries(t.cases || {});
+  const covered = new Set(cases.map(([, v]) => v.ac));
+  const missing = t.criteria.filter((ac) => !covered.has(ac));
+  const obsolete = cases.filter(([, v]) => !t.criteria.includes(v.ac)).map(([k]) => k);
+  const incompatible = cases.filter(([, v]) => invalidChannels.has(v.via)).map(([k]) => k);
+  if (!missing.length && !obsolete.length && !incompatible.length) return null;
+  const reason = [
+    missing.length ? "缺少用例的验收项 " + missing.join("、") : "",
+    obsolete.length ? "超出本轮范围 " + obsolete.join("、") : "",
+    incompatible.length ? "独立黑盒不接受 source 或 mock 渠道 " + incompatible.join("、") : ""
+  ].filter(Boolean).join("。");
+  return { missing, obsolete, incompatible, reason };
+}
+function requireCoverage(t) {
+  const issue = inspectCoverage(t);
+  if (issue)
+    throw Error(issue.reason + "。按真实可观测方式更正 cases。仅有模拟证据时保留未验证，不得改标签充当实测。");
+}
+function merged(t, p) {
+  const affected = new Set(p.affected || []);
+  const keep = Object.fromEntries(
+    Object.entries(t.cases || {}).filter(([, c]) => p.criteria.includes(c.ac) && !affected.has(c.ac))
+  );
+  const candidate4 = { ...t, checks: { ...t.checks, ...p.checks }, criteria: p.criteria, cases: keep };
+  if (p.cases !== void 0) {
+    ensure(
+      p.cases && typeof p.cases === "object" && !Array.isArray(p.cases) && nonempty(p.cases),
+      "变更用例应按稳定编号提供"
+    );
+    for (const [k, c] of Object.entries(p.cases)) {
+      const prior = t.cases?.[k];
+      if (!prior) ensure(affected.has(c?.ac), k + " 新增用例不在变更范围");
+      if (prior && !equal(prior, c))
+        ensure(affected.has(prior.ac) && affected.has(c?.ac), k + " 不在本次变更范围");
+    }
+    define(candidate4, { cases: p.cases });
+  }
+  return candidate4;
+}
+function validate(t, p) {
+  const next2 = merged(t, p);
+  if (p.cases && !t.verification && t.integration !== "source" && t.build?.validation !== "source")
+    requireCoverage(next2);
+}
+function install(t, p) {
+  if (p.cases) define(t, { cases: p.cases });
+}
+function repairDefinition(t, history) {
+  const change = t.changes?.at(-1);
+  ensure(
+    !t.candidate && !t.casePlan && !t.caseReport && !t.approval && !t.changeDraft && ["build", "fix"].includes(t.stage),
+    "仅修复尚未提交候选的既有变更"
+  );
+  ensure(
+    ![t.jobs, t.handoffs, t.checkStop, t.slotWait, t.accountWait, t.opsRunning, t.workspaceWait].some(
+      nonempty
+    ),
+    "存在待核对任务，不写入"
+  );
+  ensure(
+    change && change.version + 1 === t.version && equal(change.criteria, t.criteria) && equal(change.prior, t.criteria),
+    "未找到对应版本的原始变更"
+  );
+  const matches = history.filter(
+    (e) => e.op === "change" && e.item === t.item && e.version === change.version && e.reviewed === true && e.risk === "low" && !e.required && e.cases && ["origin", "criteria", "affected", "note", "impact"].every((k) => equal(e[k], change[k]))
+  );
+  const last = matches.at(-1);
+  ensure(last && matches.every((e) => equal(e.cases, last.cases)), "变更未核实或同版本有冲突，不能自动恢复");
+  const prior = history.filter(
+    (e) => e.item === t.item && e.version === change.version && e.cases && ["build", "candidate"].includes(e.op) && e.rev < last.rev
+  ).at(-1);
+  ensure(prior && equal(Object.keys(prior.cases).sort(), Object.keys(last.cases).sort()), "原用例集合不一致");
+  const restored = [], cases = structuredClone(t.cases || {});
+  for (const [id, c] of Object.entries(last.cases)) {
+    if (cases[id]) {
+      ensure(equal(cases[id], c) && equal(prior.cases[id], c), "现有定义不一致，停止修复");
+      continue;
+    }
+    ensure(
+      change.affected.includes(c.ac) && invalidChannels.has(prior.cases[id].via) && !invalidChannels.has(c.via) && equal({ ...prior.cases[id], via: c.via }, c),
+      "仅允许恢复原变更已明确的渠道更正"
+    );
+    restored.push(id);
+    cases[id] = c;
+  }
+  ensure(Object.keys(cases).length === Object.keys(last.cases).length, "范围已有新增内容");
+  const updated = { ...t, cases };
+  define(updated, { cases });
+  requireCoverage(updated);
+  return { updated, restored, origin: last.event };
+}
+function matchesSmoke(t) {
+  const proof2 = t.smoke;
+  if (!proof2) return false;
+  const expected = current(t);
+  if (equal(proof2.baseline, expected)) return true;
+  const a = t.caseRestoration;
+  if (proof2.via !== "ui" || !a?.smokeRef || !a.restored.every((id) => t.cases?.[id]?.via === "api") || proof2.ref !== a.smokeRef || kind(t) !== proof2.via || a.version !== t.version || !equal(a.cases, t.cases))
+    return false;
+  return equal(proof2.baseline, {
+    ...expected,
+    cases: expected.cases.filter((k) => !a.restored.includes(k))
+  });
+}
+function recoverCases(db, item, rev, apply3 = false) {
+  const row = db.execute("SELECT data FROM tickets WHERE id=?", [item]).fetchone();
+  ensure(row, "原事项不存在");
+  const t = json.loads(row[0]);
+  if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
+    return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length };
+  ensure(t.rev === rev, "事项版本变化，请重新读取");
+  const events = db.execute("SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid", [
+    item,
+    t.version - 1
+  ]).map((r) => json.loads(r[0]));
+  const { updated, restored, origin: origin2 } = repairDefinition(t, events);
+  ensure(restored.length, "没有需要修复的定义");
+  const saved = t.smoke;
+  const preserve = saved?.via === "ui" && restored.every((id) => updated.cases[id].via === "api") && saved.ref === t.lastSmoke?.ref && t.lastSmoke?.status === "PASS" && equal(saved.baseline, current(t)) && saved.via === kind(updated) && saved.via === kind(t);
+  const result2 = {
+    item,
+    version: t.version,
+    rev: t.rev,
+    restored,
+    cases: Object.keys(updated.cases).length,
+    keepSmoke: preserve
+  };
+  if (!apply3) return result2;
+  const at2 = (/* @__PURE__ */ new Date()).toISOString(), token = (0, import_node_crypto4.randomUUID)(), audit = {
+    op: "restore-case-definitions",
+    event: token,
+    item,
+    rev: t.rev,
+    version: t.version,
+    restored,
+    origin: origin2,
+    smokeRef: preserve ? saved.ref : null
+  };
+  updated.caseRestoration = { ...audit, cases: structuredClone(updated.cases) };
+  updated.rev++;
+  updated.updated = at2;
+  updated.next = "已按核实过的原始变更恢复用例，独立验收尚未执行。先核实原卡状态和运行基线。";
+  ensure(
+    db.execute("UPDATE tickets SET data=? WHERE id=? AND data=?", [
+      json.dumps(updated, { ensure_ascii: false, sort_keys: true }),
+      item,
+      row[0]
+    ]).rowcount === 1,
+    "事项已变化"
+  );
+  db.execute("INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)", [token, item, at2, json.dumps(audit)]);
+  return { ...result2, rev: updated.rev };
+}
+
+// scheduler/approval.ts
+var LABELS = {
+  requirements: "需求范围",
+  prototype: "交互原型",
+  experience: "需求与原型",
+  architecture: "架构取舍",
+  solution: "技术设计与代码实施计划",
+  change: "增量变更",
+  repair: "新修复方案",
+  operations: "环境更新"
+};
+var FIELDS3 = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
+function options3(x) {
+  return record(
+    (function* () {
+      for (const k of items(FIELDS3)) {
+        if (!has(x, k)) continue;
+        yield [k, at(x, k)];
+      }
+    })()
+  );
+}
+function policy(x) {
+  let chosen, _default, forced, mode, normal, size, steps, ui;
+  if (get(x, "workType") === "maintenance") {
+    require2(
+      !nonempty(get(x, "requiredSteps")) && !nonempty(get(x, "reviewSteps")) && get(x, "reviewMode", "smart") === "smart" && get(x, "size", "S") === "S" && !nonempty(get(x, "hasUI")),
+      "维护不承接产品审批或功能改动，单独关联原事项"
+    );
+    x = { ...x, size: "S", hasUI: false };
+  }
+  size = get(x, "size", nonempty(get(x, "smallBatch")) ? "S" : "M");
+  ui = get(x, "hasUI", true);
+  mode = get(x, "reviewMode", "smart");
+  require2(has(["S", "M", "L", "XL"], size) && isKind(ui, "bool"), "规模或界面标识无效");
+  require2(
+    !nonempty(get(x, "smallBatch")) || has(["S", "M"], size),
+    "大需求不能借小项合办跳过评审"
+  );
+  require2(has(["smart", "staged", "specified", "auto"], mode), "审批模式无效");
+  normal = plus(plus(["requirements"], nonempty(ui) ? ["prototype"] : []), ["solution"]);
+  _default = at(
+    { S: [], M: [], L: [nonempty(ui) ? "experience" : "requirements", "solution"], XL: normal },
+    size
+  );
+  chosen = get(x, "reviewSteps", []);
+  forced = get(x, "requiredSteps", []);
+  for (steps of [chosen, forced]) {
+    require2(
+      isKind(steps, "list") && all(
+        (function* () {
+          for (const a of items(steps)) {
+            yield chain(
+              () => has(LABELS, a),
+              () => !has(["change", "repair", "operations"], a)
+            );
+          }
+        })()
+      ),
+      "审批节点无效"
+    );
+  }
+  require2(mode !== "specified" || nonempty(chosen), "按需审批需指定节点");
+  if (has(["auto", "specified"], mode)) {
+    require2(
+      nonempty(
+        strip(
+          str(
+            first(
+              () => get(x, "reviewReason"),
+              () => ""
+            )
+          )
+        )
+      ),
+      "核实用户明确选择的审批方式"
+    );
+  }
+  steps = plus(
+    plus(at({ smart: _default, staged: normal, specified: [], auto: [] }, mode), chosen),
+    forced
+  );
+  if (has(steps, "experience") && (has(steps, "requirements") || has(steps, "prototype"))) {
+    steps = plus(
+      Array.from(
+        (function* () {
+          for (const s of items(steps)) {
+            if (!(s !== "experience")) continue;
+            yield s;
+          }
+        })()
+      ),
+      normal.slice(0, -1)
+    );
+  }
+  return {
+    size,
+    classified: has(x, "size"),
+    hasUI: ui,
+    mode,
+    steps: Array.from(
+      (function* () {
+        for (const k of items(LABELS)) {
+          if (!has(steps, k)) continue;
+          yield k;
+        }
+      })()
+    ),
+    required: forced,
+    reason: get(x, "reviewReason", ""),
+    accepted: {}
+  };
+}
+function pending2(t) {
+  let p;
+  p = get(t, "review", {});
+  return next(
+    (function* () {
+      for (const s of items(get(p, "steps", []))) {
+        if (!!has(get(p, "accepted", {}), s)) continue;
+        yield s;
+      }
+    })(),
+    null
+  );
+}
+function intent(t) {
+  let a;
+  if (nonempty(get(t, "approval"))) {
+    a = at(t, "approval");
+    return {
+      awaiting: "user",
+      reviewStep: at(a, "step"),
+      request: at(a, "id"),
+      artifact: at(a, "artifact")
+    };
+  }
+  if (nonempty(get(t, "handoffs")) || nonempty(get(t, "recoveryLimit")) || nonempty(get(t, "slotWait")) || nonempty(get(t, "accountWait"))) {
+    return {};
+  }
+  if (nonempty(get(t, "changeDraft")) && !nonempty(at(t, "jobs")) && !has(["paused", "blocked", "decision", "canceled", "done"], at(t, "stage"))) {
+    return { awaiting: "change-review" };
+  }
+  if (at(t, "stage") === "plan" && nonempty(pending2(t)) && !nonempty(at(t, "jobs")) && !nonempty(get(t, "workspaceWait"))) {
+    return { nextAction: "prepare-review", reviewStep: pending2(t) };
+  }
+  return {};
+}
+function guard3(t, x) {
+  let op;
+  op = at(x, "op");
+  if (nonempty(get(t, "approval"))) {
+    require2(
+      has(["answer", "sync", "note", "cancel", "guides"], op),
+      "等待本次明确答复，不能代批或直接恢复"
+    );
+  }
+  if (nonempty(get(t, "changeDraft")) && has(
+    [
+      "build",
+      "commit",
+      "candidate",
+      "integrate",
+      "verdict",
+      "reserve",
+      "append",
+      "revise",
+      "review",
+      "ruling"
+    ],
+    op
+  ) && !(op === "reserve" && has(get(t, "handoffs", {}), get(x, "role")))) {
+    throw new ValueError("先核对待处理的增量，保留原实现");
+  }
+  if (nonempty(get(t, "approval")) && op === "cancel") {
+    require2(get(x, "wholeTask") === true, "需明确取消整单，审批选项使用 answer");
+  }
+  if (nonempty(pending2(t)) && has(["build", "commit", "candidate", "integrate", "adopt", "reconcile-branch"], op)) {
+    throw new ValueError("先完成本单审批 · " + at(LABELS, pending2(t)));
+  }
+  if (nonempty(get(t, "changeDraft")) && op === "cancel") {
+    require2(
+      get(x, "wholeTask") === true,
+      "如需取消整单请核实用户选择；仅放弃增量用 change 重新提交后答复"
+    );
+  }
+  if (op === "build" && has(["L", "XL"], get(get(t, "review", {}), "size"))) {
+    require2(
+      has(["independent", "design"], get(x, "verification", "independent")),
+      "较大研发交付保留独立验收"
+    );
+  }
+  if (op === "reserve" && at(t, "stage") === "plan" && has(["prototype", "experience"], pending2(t))) {
+    require2(get(x, "role") !== "测试工程师", "原型由前端自检后直接提交用户确认，不派测试工程师");
+  }
+  if (nonempty(pending2(t)) && op === "reserve") {
+    require2(
+      at(t, "stage") === "plan" && !(get(x, "dataMode") === "write") && !nonempty(get(x, "buildTool")) && !any(
+        (function* () {
+          for (const k of items(get(x, "resources", []))) {
+            yield startswith(lower(strip(k)), "file:");
+          }
+        })()
+      ),
+      "待审时只做分析、设计和独立原型，不写业务源码"
+    );
+  }
+  if (op === "revise" && nonempty(get(t, "projectId"))) {
+    require2(
+      has(["plan", "queued"], at(t, "stage")) && !nonempty(get(get(t, "review", {}), "accepted")),
+      "已有审批或正在实施，请使用 change 增量变更"
+    );
+  }
+  if (op === "append" && nonempty(get(get(t, "review", {}), "steps"))) {
+    throw new ValueError("审批范围内的变更走 change，保留原有结论");
+  }
+  return null;
+}
+function start(t, x, step, extra2 = null) {
+  let a;
+  require2(
+    !nonempty(get(t, "approval")) && !nonempty(at(t, "jobs")) && !nonempty(waits(t)) && !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")) && !nonempty(get(t, "workspaceWait")),
+    "请先核实实际执行与未决派工"
+  );
+  a = {
+    id: uuid.uuid4().hex,
+    step,
+    version: at(t, "version"),
+    prior: at(t, "stage"),
+    artifact: val(x, "artifact", 600),
+    summary: val(x, "note", 800)
+  };
+  if (nonempty(extra2)) {
+    update(a, extra2);
+  }
+  update(t, { approval: a, stage: "decision", next: "待确认 · " + at(LABELS, step) });
+  return null;
+}
+function review(t, x) {
+  let step;
+  step = val(x, "step");
+  require2(
+    equal(step, pending2(t)) && at(t, "stage") === "plan" && nonempty(get(t, "run")),
+    "审批阶段不符或已确认"
+  );
+  start(t, x, step);
+  return null;
+}
+function delta(t, x) {
+  let criteria, draft, impact, k, needs_review, prior, proposal;
+  require2(
+    nonempty(get(t, "projectId")) && has(["build", "test", "fix", "plan", "diagnose", "escalate"], at(t, "stage")) && !nonempty(get(t, "recoveryLimit")) && !nonempty(get(t, "integrationOwner")) && !nonempty(get(t, "workspaceWait")),
+    "当前不能应用新范围，先记录影响并核实执行现场"
+  );
+  criteria = names(x, "criteria");
+  require2(
+    !nonempty(intersect(set(criteria), set(get(t, "nextBatch", [])))),
+    "下一批项目不能重复计入"
+  );
+  impact = val(x, "impact", 500);
+  proposal = {
+    criteria,
+    impact,
+    note: val(x, "note", 600),
+    affected: names(x, "affected"),
+    origin: val(x, "origin", 240)
+  };
+  require2(
+    within(set(at(proposal, "affected")), union(set(at(t, "criteria")), set(criteria))),
+    "标明受影响的验收项"
+  );
+  require2(
+    within(difference(set(at(t, "criteria")), set(criteria)), set(at(proposal, "affected"))),
+    "新增、移除项必须纳入影响范围"
+  );
+  for (k of ["touches", "checks"]) {
+    if (has(x, k)) {
+      proposal[k] = at(x, k);
+    }
+  }
+  if (has(x, "cases")) {
+    proposal["cases"] = at(x, "cases");
+  } else if (nonempty(get(t, "changeDraft")) && all(
+    (function* () {
+      for (const k2 of ["criteria", "affected", "origin", "impact"]) {
+        yield equal(get(at(at(t, "changeDraft"), "proposal"), k2), get(proposal, k2));
+      }
+    })()
+  )) {
+    prior = at(at(t, "changeDraft"), "proposal");
+    if (has(prior, "cases")) {
+      proposal["cases"] = at(prior, "cases");
+    }
+  }
+  configure2({ criteria }, proposal);
+  validate(t, proposal);
+  needs_review = !(get(x, "risk") === "low" && get(x, "reviewed") === true && !nonempty(get(x, "required")) && !nonempty(get(get(t, "review", {}), "accepted")) && within(set(at(t, "criteria")), set(criteria)));
+  if (nonempty(at(t, "jobs")) || nonempty(get(t, "checkStop")) || nonempty(waits(t)) || nonempty(get(t, "handoffs"))) {
+    require2(!nonempty(get(t, "changeDraft")), "已有待决变更，核对后合并");
+    update(t, {
+      changeDraft: { proposal, required: needs_review },
+      next: "先完成不受影响的工作，核实受影响派工后处理增量"
+    });
+    return null;
+  }
+  draft = pop(t, "changeDraft", {});
+  if (!nonempty(needs_review) && !nonempty(get(draft, "required"))) {
+    apply_delta(t, proposal);
+  } else {
+    start(t, x, "change", { proposal });
+  }
+  return null;
+}
+function apply_delta(t, p) {
+  let d, k;
+  setdefault(t, "changes", []).push({
+    version: at(t, "version"),
+    prior: at(t, "criteria"),
+    candidate: at(t, "candidate"),
+    evidence: get(t, "evidence", ""),
+    testRef: get(t, "testRef"),
+    stage: at(t, "stage"),
+    ...p
+  });
+  update(t, {
+    version: at(t, "version") + 1,
+    criteria: at(p, "criteria"),
+    candidate: "",
+    evidence: "",
+    next: "沿用已有实现，仅补变更与相关回归"
+  });
+  reset2(t, p);
+  install(t, p);
+  pop(t, "build", null);
+  pop(t, "lastStep", null);
+  reset_check(t);
+  if (has(["plan", "build", "test"], at(t, "stage"))) {
+    update(t, { stage: at(t, "stage") === "plan" ? "plan" : "build", owner: "研发总负责人" });
+  } else if (nonempty(get(t, "repair"))) {
+    for (k of ["fixRef", "diagnoseRef"]) {
+      pop(at(t, "repair"), k, null);
+    }
+    if (at(t, "stage") === "escalate") {
+      update(t, { stage: "diagnose", owner: "架构师", next: "保留缺陷次数，复核本次变更与未解决根因" });
+    }
+  }
+  if (nonempty(get(t, "repair")) && (!within(set(at(at(t, "repair"), "failed")), set(at(t, "criteria"))) || get(get(t, "repair", {}), "owner") === "测试工程师")) {
+    update(t, { stage: "build", owner: "研发总负责人" });
+    pop(t, "repair", null);
+  }
+  for (d of items(values2(get(t, "defects", {})))) {
+    if (!has(at(t, "criteria"), at(d, "criterion")) && at(d, "state") === "open") {
+      d["state"] = "scope-changed";
+    }
+  }
+  return null;
+}
+function answer(t, x) {
+  let a, note, ref, response, step;
+  a = get(t, "approval");
+  require2(
+    nonempty(a) && equal(get(x, "request"), at(a, "id")) && equal(at(a, "version"), at(t, "version")) && at(t, "stage") === "decision",
+    "找不到对应的待审版本，迟到答复不执行"
+  );
+  response = val(x, "choice");
+  require2(has(["approve", "revise", "hold", "cancel"], response), "答复无效");
+  ref = val(x, "replyRef", 240);
+  require2(
+    all(
+      (function* () {
+        for (const o of items(get(t, "decisions", []))) {
+          yield !equal(at(o, "replyRef"), ref);
+        }
+      })()
+    ),
+    "答复已经处理"
+  );
+  note = val(x, "note", 600);
+  setdefault(t, "decisions", []).push({
+    ...a,
+    replyRef: ref,
+    choice: response,
+    feedback: note,
+    at: now()
+  });
+  if (response === "hold") {
+    t["next"] = "暂缓，保留当前审批与已完成工作";
+    return null;
+  }
+  pop(t, "approval");
+  step = at(a, "step");
+  update(t, { stage: at(a, "prior"), next: note });
+  if (step === "operations") {
+    return decided(t, a, response);
+  }
+  if (response === "cancel") {
+    if (step === "change") {
+      pop(t, "changeDraft", null);
+      update(t, { next: "本次增量已取消，原计划继续" });
+    } else {
+      update(t, { stage: "canceled", next: note });
+    }
+    return null;
+  }
+  if (response === "revise") {
+    t["next"] = "原岗位只修订本次材料 · " + note;
+    if (step === "change") {
+      t["changeDraft"] = {
+        proposal: at(a, "proposal"),
+        required: true,
+        feedback: note,
+        artifact: at(a, "artifact")
+      };
+    }
+    return null;
+  }
+  if (step === "change") {
+    pop(t, "changeDraft", null);
+    apply_delta(t, at(a, "proposal"));
+  } else if (step === "repair") {
+    setdefault(t, "repairExtensions", []).push({
+      request: at(a, "id"),
+      rounds: at(t, "rounds"),
+      reason: note
+    });
+    update(t, {
+      stage: "escalate",
+      extraRepair: true,
+      owner: "研发总负责人",
+      next: "已明确授权一次新方案，负责人核实后裁决"
+    });
+    pop(t, "previous", null);
+  } else {
+    at(at(t, "review"), "accepted")[step] = {
+      artifact: at(a, "artifact"),
+      request: at(a, "id"),
+      version: at(a, "version")
+    };
+    if (nonempty(pending2(t))) {
+      t["next"] = "准备 · " + at(LABELS, pending2(t));
+    } else {
+      t["next"] = "已核实审批，按计划推进";
+    }
+  }
+  return null;
+}
+function track(t, x, failed) {
+  let ac, bugs, d, key5, keys;
+  bugs = setdefault(t, "defects", {});
+  keys = [];
+  for (ac of items(failed)) {
+    key5 = next(
+      (function* () {
+        for (const [k, d2] of items(entries2(bugs))) {
+          if (!(equal(at(d2, "criterion"), ac) && get(d2, "state") !== "passed")) continue;
+          yield k;
+        }
+      })(),
+      null
+    );
+    if (!nonempty(key5)) {
+      key5 = "BUG-" + str(len(bugs) + 1).padStart(2, "0");
+      bugs[key5] = { criterion: ac, attempts: 0, failures: 0 };
+    }
+    d = at(bugs, key5);
+    update(d, {
+      state: "open",
+      candidate: at(t, "candidate"),
+      version: at(t, "version"),
+      failures: at(d, "failures") + 1
+    });
+    keys.push(key5);
+  }
+  return keys;
+}
+function retry(t) {
+  let key5;
+  for (key5 of items(get(get(t, "repair", {}), "defects", []))) {
+    at(at(t, "defects"), key5)["attempts"] = at(at(at(t, "defects"), key5), "attempts") + 1;
+  }
+  return null;
+}
+function ask2(cli2, exe, n, a, version) {
+  let cancel2, label, msg, title;
+  label = at(LABELS, at(a, "step"));
+  title = "#" + str(n) + " · v" + str(at(a, "version")) + " · " + str(label);
+  cancel2 = get({ change: "放弃本次变更", operations: "本次不更新" }, at(a, "step"), "取消需求");
+  msg = str(title) + "\n" + str(at(a, "summary")) + "\n材料 · " + str(at(a, "artifact")) + "\n审批编号 · " + str(at(a, "id"));
+  cli2(
+    exe,
+    "bot",
+    "item",
+    "set",
+    n,
+    "--expected-version",
+    version,
+    "--status",
+    "needs-you",
+    "--comment",
+    msg,
+    "--ask",
+    "是否同意本次" + str(label) + "?",
+    "--option",
+    "同意",
+    "--option",
+    "打回修改",
+    "--option",
+    "暂缓",
+    "--option",
+    cancel2
+  );
+  return null;
+}
+function update2(cli2, exe, card2, out) {
+  let board, delta2, goal, msg, opts;
+  board = at(out, "board");
+  msg = at(board, "next");
+  opts = [];
+  if (at(board, "status") === "canceled") {
+    opts = ["--reason", msg];
+  }
+  if (nonempty(get(out, "scopeUpdate"))) {
+    delta2 = at(out, "scopeUpdate");
+    require2(has(card2, "doneMeans"), "请核实原卡验收条件");
+    msg = plus(msg, "。本次影响 · " + at(delta2, "impact"));
+    goal = plus(
+      plus(
+        rstrip(
+          first(
+            () => at(card2, "doneMeans"),
+            () => ""
+          )
+        ) + "\n当前生效 v",
+        str(at(out, "version"))
+      ) + " · ",
+      join2("、", at(delta2, "criteria"))
+    );
+    opts = ["--done-means", goal];
+  }
+  cli2(
+    exe,
+    "bot",
+    "item",
+    "set",
+    at(out, "item"),
+    "--expected-version",
+    at(card2, "version"),
+    ...items(opts),
+    "--status",
+    at(board, "status"),
+    "--comment",
+    msg
+  );
   return null;
 }
 
@@ -4192,7 +7968,7 @@ function retire(db, expected, key5, proof2) {
     source: "scheduler",
     replyRef: at(proof2, "reply")
   };
-  apply(t, ev, rows(db), db);
+  apply2(t, ev, rows(db), db);
   t["rev"] = at(t, "rev") + 1;
   update(t, { updated: ts, nativeVersion: at(card2, "version") });
   if (nonempty(closed)) {
@@ -4213,7 +7989,7 @@ function retire(db, expected, key5, proof2) {
   notifications(db, before, available(db, rows(db)));
   return true;
 }
-function inspect(home2, exe = null, apply3 = false, only = null, pressure = false) {
+function inspect2(home2, exe = null, apply3 = false, only = null, pressure = false) {
   let db, info, j, key5, out, proof2, rows2, t;
   out = [];
   {
@@ -4301,7 +8077,7 @@ var HOME = joinPath(Path.home(), ".orca-rd");
 var MANAGER = "研发总负责人";
 var cli = orca;
 function verify_chat(exe, role, chat, item = null) {
-  let found, label2, matches, tag;
+  let found, label, matches, tag;
   found = cli(exe, "bot", "chats", "--bot", role);
   matches = Array.from(
     (function* () {
@@ -4317,12 +8093,12 @@ function verify_chat(exe, role, chat, item = null) {
     "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送"
   );
   if (item !== null) {
-    label2 = first(
+    label = first(
       () => get(at(matches, 0), "title"),
       () => ""
     );
-    label2 = re.sub("^" + re.escape(MANAGER) + "\\s*[:：]\\s*", "", label2);
-    tag = re.match("^(?:执行\\s*)?#(\\d+)\\b", label2);
+    label = re.sub("^" + re.escape(MANAGER) + "\\s*[:：]\\s*", "", label);
+    tag = re.match("^(?:执行\\s*)?#(\\d+)\\b", label);
     need(
       nonempty(tag) && equal(int(at(tag, 1)), item),
       "首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发"
@@ -4435,7 +8211,7 @@ function manager_item(exe, t, include_closed = false) {
   }
   return null;
 }
-function identity(exe) {
+function identity2(exe) {
   let chats, me;
   chats = at(cli(exe, "bot", "chats", "--bot", MANAGER), "chats");
   me = Array.from(
@@ -4472,7 +8248,7 @@ function intake(db, k) {
   need(nonempty(row), "未登记受理号");
   return json.loads(at(row, 0));
 }
-function update2(db, a) {
+function update3(db, a) {
   db.execute("UPDATE config SET data=? WHERE name=?", [dump(a), "intake:" + at(a, "intakeId")]);
   return null;
 }
@@ -4601,7 +8377,7 @@ function mail(exe, chat, title, body, kind2 = "handoff") {
   }
   return null;
 }
-function start(exe, me, x, live = null) {
+function start2(exe, me, x, live = null) {
   let body, chat, db, delta2, follow, k, link2, match3, note, old, pid, receipt2, title;
   link2 = {};
   follow = null;
@@ -4816,7 +8592,7 @@ function start_new(exe, me, x) {
       if (len(ids) === 1) {
         a["sentRef"] = pop(ids);
       }
-      update2(db, a);
+      update3(db, a);
     } catch (error) {
       _success = false;
       throw error;
@@ -4826,7 +8602,7 @@ function start_new(exe, me, x) {
   }
   return { intakeId: k, sent: true, receipt: receipt2 };
 }
-function prepare2(db, me, x) {
+function prepare3(db, me, x) {
   let a, chat, data, k, old, pid, raw, record7, ref, _require, title;
   chat = at(me, "id");
   need(!nonempty(at(me, "home")), "Home 只受理和汇总，请用 open 分流");
@@ -4897,7 +8673,7 @@ function prepare2(db, me, x) {
   if (nonempty(ref)) {
     a["requestRef"] = ref;
   }
-  update2(db, a);
+  update3(db, a);
   return a;
 }
 function intake_options(x) {
@@ -4914,7 +8690,7 @@ function intake_options(x) {
   );
 }
 function init(exe, me, x) {
-  let a, configured, criteria, db, description, destination, done, e, extra2, field, item, label2, n, opts, out, priority, project, r, related, result2, rid, run2;
+  let a, configured, criteria, db, description, destination, done, e, extra2, field, item, label, n, opts, out, priority, project, r, related, result2, rid, run2;
   criteria = names(x, "criteria");
   project = val(x, "project");
   done = val(x, "doneMeans", 3e3);
@@ -4930,7 +8706,7 @@ function init(exe, me, x) {
     db = _scope.value;
     let _success = true;
     try {
-      a = prepare2(db, me, x);
+      a = prepare3(db, me, x);
       configured = get(a, "planning", {});
       opts = union(union(options3(x), options2(x)), intake_options(x));
       need(
@@ -5102,10 +8878,10 @@ function init(exe, me, x) {
   }
   result2 = { ...out, run: rid, coordinatorChat: at(me, "id"), strategy: route(extra2) };
   if (nonempty(get(a, "requestRef")) && !nonempty(get(x, "existing")) && equal(get(me, "title"), at(a, "title"))) {
-    label2 = ("协作 #" + str(n) + " · " + str(at(a, "title"))).slice(0, 80);
+    label = ("协作 #" + str(n) + " · " + str(at(a, "title"))).slice(0, 80);
     try {
-      cli(exe, "chat", "rename", "--session", at(me, "id"), "--name", label2);
-      result2["chatLabel"] = label2;
+      cli(exe, "chat", "rename", "--session", at(me, "id"), "--name", label);
+      result2["chatLabel"] = label;
     } catch (_caught) {
       if (_caught instanceof Exit) throw _caught;
       result2["labelNotice"] = "协作标题未确认，事项已登记，无需重新建卡";
@@ -5114,12 +8890,12 @@ function init(exe, me, x) {
   return result2;
 }
 function update_batch(exe, card2, out, ev) {
-  let batch, changed2, goal, label2, msg, opts;
+  let batch, changed2, goal, label, msg, opts;
   batch = at(out, "batch");
   if (at(ev, "op") === "append") {
-    label2 = at(out, "placement") === "current" ? "并入本批" : "排入下一批";
+    label = at(out, "placement") === "current" ? "并入本批" : "排入下一批";
     changed2 = join2("、", names(ev, "criteria"));
-    msg = str(label2) + " · " + str(changed2) + "。" + str(at(ev, "note"));
+    msg = str(label) + " · " + str(changed2) + "。" + str(at(ev, "note"));
     need(has(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
     goal = plus(
       rstrip(
@@ -5157,7 +8933,7 @@ function signal(exe, w) {
   let chat, db, live, me, n;
   n = at(w, "item");
   chat = at(w, "coordinatorChat");
-  [me, live] = identity(exe);
+  [me, live] = identity2(exe);
   need(has(live, chat) && !equal(chat, at(me, "id")), "目标聊天不在线，先核实原事项");
   {
     const _scope = scope(transaction2(HOME));
@@ -5252,13 +9028,13 @@ function main(args) {
     const db2 = ledger(HOME);
     try {
       const configured = config(db2).projects ?? {};
-      return Object.keys(configured).map((id) => inspect2(registry(db2, id)));
+      return Object.keys(configured).map((id) => inspect(registry(db2, id)));
     } finally {
       db2.finish(false);
     }
   }
   ;
-  [me, live] = identity(args.orca);
+  [me, live] = identity2(args.orca);
   if (args.action === "here") {
     return { chat: at(me, "id"), home: at(me, "home") };
   }
@@ -5310,13 +9086,13 @@ function main(args) {
   }
   if (args.action === "reconcile") {
     endings = check(HOME);
-    inspected = inspect(HOME, args.orca, true);
+    inspected = inspect2(HOME, args.orca, true);
     {
       const _scope = scope(transaction2(HOME));
       db = _scope.value;
       let _success = true;
       try {
-        pending4 = reconcile(db);
+        pending4 = reconcile3(db);
         data = rows(db);
         missing = Array.from(
           (function* () {
@@ -5462,7 +9238,7 @@ function main(args) {
   }
   for (a of items(isKind(x, "list") ? x : [x])) {
     try {
-      out.push(start(args.orca, me, a, live));
+      out.push(start2(args.orca, me, a, live));
     } catch (_caught) {
       if (_caught instanceof Exit) throw _caught;
       const e = _caught;
@@ -5545,12 +9321,12 @@ function snapshot(db, tickets2, request2) {
 var plan2 = (db, tickets2, request2) => snapshot(db, tickets2, request2).grants;
 var available2 = (db, tickets2) => snapshot(db, tickets2).ready;
 function request(db, data, t, x, job, role, resources) {
-  let a, choice, host, i, k, kind2, old, part, sep2, tail, w;
+  let a, choice, host, i, k, kind2, old, part2, sep2, tail, w;
   old = get(waits(t), job, {});
   for ([i, a] of items(enumerate(resources))) {
     ;
-    [kind2, part] = split(a, ":", 1);
-    [host, sep2, tail] = partition(part, "/");
+    [kind2, part2] = split(a, ":", 1);
+    [host, sep2, tail] = partition(part2, "/");
     if (has(["service", "service-read"], kind2) && has(get(policy2(db), "localHosts", []), host) && nonempty(sep2)) {
       resources[i] = plus(kind2 + ":localhost/", tail);
     }
@@ -5621,7 +9397,7 @@ function request(db, data, t, x, job, role, resources) {
   }
   return [true, at(choice, 1)];
 }
-function pending2(db) {
+function pending3(db) {
   return Array.from(
     (function* () {
       for (const row of items(db.execute("SELECT data FROM config WHERE name LIKE 'wake:%'"))) {
@@ -5633,7 +9409,7 @@ function pending2(db) {
 function notifications(db, before, after, local = null) {
   let dest, existing, record7, wake;
   wake = [];
-  existing = pending2(db);
+  existing = pending3(db);
   for (record7 of items(existing)) {
     if (!has(after, at(record7, "target"))) {
       db.execute("DELETE FROM config WHERE name=?", ["wake:" + at(record7, "id")]);
@@ -5667,7 +9443,7 @@ function deliver(home2, exe, dest) {
     try {
       r = next(
         (function* () {
-          for (const r2 of items(pending2(db))) {
+          for (const r2 of items(pending3(db))) {
             if (!(equal(at(r2, "target"), dest) && at(r2, "status") === "pending")) continue;
             yield r2;
           }
@@ -5706,11 +9482,11 @@ function deliver(home2, exe, dest) {
   }
   return answer2;
 }
-function reconcile(db) {
+function reconcile3(db) {
   let before, data, dst, r, t, w;
   data = rows(db);
   before = available(db, data);
-  for (r of items(pending2(db))) {
+  for (r of items(pending3(db))) {
     if (at(r, "status") !== "sent" || subtract(time.time(), at(r, "since")) < at(policy2(db), "offerSeconds")) {
       continue;
     }
@@ -5736,4095 +9512,241 @@ function reconcile(db) {
     }
   }
   notifications(db, before, available(db, data));
-  return pending2(db);
+  return pending3(db);
 }
 
-// scheduler/casebook.ts
-function required(t) {
-  return bool(
-    chain(
-      () => get(get(t, "build", {}), "caseDesign"),
-      () => !nonempty(get(t, "verification"))
-    )
-  );
-}
-function valid(t) {
-  let plan3;
-  plan3 = get(t, "casePlan", {});
-  return bool(
-    chain(
-      () => plan3,
-      () => equal(at(plan3, "version"), at(t, "version")),
-      () => equal(at(plan3, "candidate"), at(t, "candidate")),
-      () => equal(set(at(plan3, "steps")), set(at(t, "cases")))
-    )
-  );
-}
-function cell(text) {
-  return replace(
-    replace(replace(html.escape(str(text), { quote: false }), "|", "&#124;"), "\r", ""),
-    "\n",
-    "<br>"
-  );
-}
-function slug(value) {
-  let s;
-  s = first(
-    () => strip(re.sub("[^\\w-]+", "-", str(value)), "-").slice(0, 42),
-    () => "case"
-  );
-  return plus(
-    s + "-",
-    hashlib.sha256(encode(str(value))).hexdigest().slice(0, 10)
-  );
-}
-function location(db, t, module2, feature) {
-  let folder, name, rel, root;
-  for (name of [module2, feature]) {
-    require2(
-      isKind(name, "str") && nonempty(re.fullmatch("[\\w-]{1,64}", name)) && !nonempty(Path(name).is_reserved()),
-      "module 和 feature 用业务模块和功能名，如 catalog、filters"
-    );
-  }
-  root = Path(at(bound(db, t), "root")).resolve({ strict: true });
-  rel = joinPath(joinPath(joinPath(Path("docs"), module2), "testing"), feature);
-  folder = joinPath(root, rel);
-  require2(equal(folder.resolve(), folder), "文档路径有重定向，核实项目");
-  if (nonempty(git2(root, "ls-files", "--", rel.as_posix())) || !nonempty(
-    gitWithStatus2(root, ["check-ignore", "--", joinPath(rel, "cases.md").as_posix()], [0, 1])
-  ) || !nonempty(
-    gitWithStatus2(
-      root,
-      ["check-ignore", "--", joinPath(rel, "runs/example.md").as_posix()],
-      [0, 1]
-    )
-  )) {
-    folder = joinPath(
-      joinPath(joinPath(home(db).resolve(), "projects"), at(t, "projectId")),
-      rel
-    );
-  }
-  require2(equal(folder.resolve(), folder), "用例路径有重定向");
-  return folder;
-}
-function save(path2, old, data) {
-  let f, tmp;
-  require2(equal(path2.resolve(), path2) && !nonempty(path2.is_symlink()), "不写入重定向文档");
-  if (equal(data, old)) {
-    return null;
-  }
-  path2.parent.mkdir({ parents: true, exist_ok: true });
-  {
-    const _scope = scope(tempfile.NamedTemporaryFile({ dir: path2.parent, delete: false }));
-    f = _scope.value;
-    let _success = true;
-    try {
-      tmp = Path(f.name);
-      f.write(data);
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
+// scheduler/account_pool.ts
+function canonical2(name) {
   try {
-    if (old === null) {
-      os.link(tmp, path2);
-    } else {
-      require2(equal(path2.read_bytes(), old), "文档已被其他操作更新，重新核对");
-      os.replace(tmp, path2);
-    }
-  } finally {
-    tmp.unlink({ missing_ok: true });
-  }
-  return null;
-}
-function table(row) {
-  return "| " + join2(" | ", map(cell, row)) + " |";
-}
-function selected(db, t, request2) {
-  let ac, _case, cases, k, mapping, original, p, path2, row, src, step, steps, text;
-  src = get(request2, "fromItem");
-  mapping = get(request2, "select");
-  require2(
-    isKind(src, "int") && isKind(mapping, "dict") && nonempty(mapping),
-    "按 fromItem 和 select 指定用例编号到本次验收项的映射"
-  );
-  row = db.execute("SELECT data FROM tickets WHERE id=? AND\n        json_extract(data,'$.projectId')=?", [
-    src,
-    at(t, "projectId")
-  ]).fetchone();
-  require2(nonempty(row), "用例来源须为本项目已有事项");
-  original = json.loads(at(row, 0));
-  require2(nonempty(valid(original)), "原事项没有已登记的用例，请按功能目录核实");
-  p = at(original, "casePlan");
-  path2 = joinPath(location(db, t, at(p, "module"), at(p, "feature")), "cases.md");
-  require2(equal(path2.resolve(), path2) && nonempty(path2.is_file()), "原功能用例文档不存在");
-  text = path2.read_text({ encoding: "utf8" });
-  cases = {};
-  steps = {};
-  for ([k, ac] of items(entries2(mapping))) {
-    require2(
-      has(at(p, "steps"), k) && has(at(t, "criteria"), ac),
-      "核对用例编号及本次验收项 " + k
-    );
-    _case = at(at(original, "cases"), k);
-    step = at(at(p, "steps"), k);
-    require2(has(text, block(k, _case, step)), "功能库中的 " + k + " 已变化，按新定义重新设计");
-    cases[k] = { ..._case, ac };
-    steps[k] = step;
-  }
-  return {
-    cases,
-    source: {
-      fromItem: src,
-      module: at(p, "module"),
-      feature: at(p, "feature"),
-      steps,
-      ...reuse_info(t, original, request2)
-    }
-  };
-}
-function reuse_info(t, original, request2) {
-  let info, match3, name, report2, same_env, saved;
-  same_env = equal(get(original, "environment"), get(t, "environment"));
-  info = {};
-  if (nonempty(same_env)) {
-    info["usage"] = record(
-      (function* () {
-        for (const [role, row] of items(entries2(get(original, "usage", {})))) {
-          if (!nonempty(
-            intersect(
-              set(at(row, "ac")),
-              new Set(
-                (function* () {
-                  for (const k of items(at(request2, "select"))) {
-                    yield at(at(at(original, "cases"), k), "ac");
-                  }
-                })()
-              )
-            )
-          ))
-            continue;
-          yield [role, at(row, "text")];
-        }
-      })()
-    );
-  }
-  if (!has(request2, "copyFrom")) {
-    return info;
-  }
-  name = safe(at(request2, "copyFrom"), 180);
-  require2(
-    nonempty(same_env) && get(original, "stage") === "done" && equal(get(original, "projectId"), get(t, "projectId")) && !equal(at(original, "item"), at(t, "item")) && equal(get(get(original, "caseReport", {}), "candidate"), get(original, "candidate")),
-    "仅允许同项目同环境已结单且有对应记录的独立测试对象"
-  );
-  report2 = at(original, "caseReport");
-  saved = get(report2, "fixture", {});
-  if (!nonempty(saved)) {
-    match3 = re.fullmatch("QA(\\d+)-V(\\d+)-[0-9a-f]{12}-[\\w.-]+", name);
-    require2(
-      nonempty(match3) && equal(int(at(match3, 1)), at(original, "item")) && equal(int(at(match3, 2)), at(original, "version")) && any(
-        (function* () {
-          for (const r of items(values2(at(report2, "results")))) {
-            yield chain(
-              () => at(r, "status") === "PASS",
-              () => re.search("(?<![\\w.-])" + re.escape(name) + "(?![\\w.-])", at(r, "actual"))
-            );
-          }
-        })()
-      ),
-      "原回执不能证明这是已创建的测试对象，请核对或选择新建"
-    );
-  } else {
-    require2(
-      equal(get(saved, "name"), name) && get(saved, "retained") === true,
-      "该对象不在已确认保留清单中"
-    );
-  }
-  info["copyFrom"] = name;
-  return info;
-}
-function submit_results(t, x, actor) {
-  let data, j, probe3;
-  j = get(at(t, "jobs"), at(x, "job"), {});
-  require2(
-    nonempty(required(t)) && nonempty(valid(t)) && at(t, "stage") === "test" && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && nonempty(get(j, "after")) && validPair(j),
-    "需原测试岗完成同版本前后观测"
-  );
-  data = at(x, "receipt");
-  require2(
-    isKind(data, "dict") && within(set(data), /* @__PURE__ */ new Set(["results", "accountStatus", "fixture"])) && isKind(get(data, "results"), "dict"),
-    "只传 results、账号退出状态和可选 fixture"
-  );
-  if (nonempty(get(j, "account"))) {
-    require2(
-      has(["logged-out", "unused", "unknown"], get(data, "accountStatus")),
-      "请按实际状态填 accountStatus"
-    );
-  } else {
-    require2(!has(data, "accountStatus"), "未分配账号，无须传退出状态");
-  }
-  validateResults(t, j, data.results);
-  probe3 = clone(t);
-  record5(probe3, j, { ...data, completed: true });
-  require2(
-    !nonempty(get(j, "receipt")) || equal(at(j, "receipt"), data),
-    "已提交，不能覆盖原回执"
-  );
-  j["receipt"] = data;
-  j["progressAt"] = now();
-  j["checkpoint"] = {
-    at: at(j, "progressAt"),
-    done: "逐项实测回执已登记",
-    next: "负责人核实结论",
-    sideEffects: "核对本次测试对象与退出状态"
-  };
-  return null;
-}
-function disposition(t, rows2) {
-  let counts, state;
-  require2(equal(set(rows2), set(at(t, "cases"))), "结果缺项，请核对本次范围");
-  counts = Counter(
-    (function* () {
-      for (const r of items(values2(rows2))) {
-        yield at(r, "status");
-      }
-    })()
-  );
-  require2(
-    !any(
-      (function* () {
-        for (const [k, r] of items(entries2(rows2))) {
-          yield chain(
-            () => at(r, "status") === "PASS",
-            () => !equal(at(r, "via"), at(at(at(t, "cases"), k), "via"))
-          );
-        }
-      })()
-    ),
-    "证据渠道不符，核实原回执后用 review，不自动结单"
-  );
-  state = nonempty(at(counts, "FAIL")) ? "FAIL" : nonempty(at(counts, "BLOCKED")) ? "BLOCKED" : nonempty(at(counts, "UNTESTED")) ? "UNTESTED" : "PASS";
-  return {
-    result: state,
-    counts: { ...counts },
-    issues: record(
-      (function* () {
-        for (const [k, r] of items(entries2(rows2))) {
-          if (!(at(r, "status") !== "PASS")) continue;
-          yield [k, at(r, "status")];
-        }
-      })()
-    )
-  };
-}
-function block(k, c, row) {
-  let identity2;
-  identity2 = slug(k);
-  return join2("\n", [
-    "<!-- case " + str(identity2) + " -->",
-    "### " + str(cell(k)) + " · " + str(cell(at(c, "action"))),
-    "",
-    table(["优先级", "类型", "渠道", "操作与输入", "预期结果"]),
-    "|---|---|---|---|---|",
-    table([at(row, "priority"), at(row, "kind"), at(c, "via"), at(row, "input"), at(c, "expect")]),
-    "<!-- /case " + str(identity2) + " -->"
-  ]);
-}
-function timings(db, t) {
-  let a, b, name, op, parts, point, ref, times, ts;
-  ref = at(at(t, "caseReport"), "ref");
-  times = {};
-  for ([ts, op, point] of items(
-    db.execute(
-      "SELECT ts,json_extract(data,'$.op'),json_extract(data,'$.point')\n         FROM events WHERE item=? AND json_extract(data,'$.ref')=? ORDER BY rowid",
-      [at(t, "item"), ref]
-    )
-  )) {
-    times[op === "observe" ? point : op] = dt.datetime.fromisoformat(ts);
-  }
-  times["report"] = dt.datetime.now(dt.timezone.utc);
-  parts = [];
-  for ([a, b, name] of [
-    ["attach", "test-plan", "接单至用例登记"],
-    ["test-plan", "before", "运行准备"],
-    ["before", "after", "实测窗口"],
-    ["after", "report", "整理回执至出报告"]
-  ]) {
-    if (has(times, a) && has(times, b)) {
-      parts.push(
-        plus(name + " ", str(round(total_seconds(subtract(at(times, b), at(times, a)))))) + " 秒"
-      );
-    }
-  }
-  return join2(" · ", parts);
-}
-function catalog(path2, t, p) {
-  let a, b, c, existing, i, identity2, j, k, old, row, section, text, title;
-  require2(equal(path2.resolve(), path2), "用例文件路径异常");
-  old = nonempty(path2.exists()) ? path2.read_bytes() : null;
-  title = "# " + str(at(p, "feature")) + " · 可复用测试用例";
-  text = old !== null ? decode(old, "utf8") : title + "\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n";
-  for ([k, c] of items(entries2(at(t, "cases")))) {
-    row = at(at(p, "steps"), k);
-    identity2 = slug(k);
-    [a, b] = ["<!-- case " + str(identity2) + " -->", "<!-- /case " + str(identity2) + " -->"];
-    section = block(k, c, row);
-    require2(
-      equal(count(text, a), count(text, b)) && count(text, b) <= 1 && within(find(text, a), find(text, b)),
-      "保留已有内容，核实用例标记"
-    );
-    if (has(text, a)) {
-      ;
-      [i, j] = [index(text, a), plus(index(text, b), len(b))];
-      existing = replace(text.slice(i, j), "\r\n", "\n");
-      if (equal(existing, section)) {
-        continue;
-      }
-      require2(
-        has(at(p, "changed"), k),
-        "已有同号用例内容不同，复用原定义、换稳定编号或在 changed 明确列出需更新编号：" + k
-      );
-      text = plus(plus(text.slice(0, i), section), text.slice(j));
-    } else {
-      text = plus(text, "\n" + section + "\n");
-    }
-  }
-  save(path2, old, encode(text, "utf8"));
-  return null;
-}
-function publish(db, t, results = false) {
-  let c, counts, detail, file, fixture, folder, gaps2, incomplete, k, lines, p, path2, report2, reused, row, run2, source2, state, step, tested, untested, v;
-  p = at(t, "casePlan");
-  folder = location(db, t, at(p, "module"), at(p, "feature"));
-  path2 = joinPath(folder, "cases.md");
-  if (!nonempty(results)) {
-    catalog(path2, t, p);
-    return str(path2);
-  }
-  require2(equal(path2, Path(at(p, "file"))), "用例目录变化，核实原计划");
-  report2 = at(t, "caseReport");
-  gaps2 = gaps(t);
-  counts = record(
-    (function* () {
-      for (const s of ["PASS", "FAIL", "BLOCKED"]) {
-        yield [
-          s,
-          sum(
-            (function* () {
-              for (const k2 of items(at(t, "cases"))) {
-                yield equal(get(gaps2, k2, "PASS"), s);
-              }
-            })()
-          )
-        ];
-      }
-    })()
-  );
-  untested = sum(
-    (function* () {
-      for (const k2 of items(at(t, "cases"))) {
-        yield has(["UNTESTED", "缺结果"], get(gaps2, k2));
-      }
-    })()
-  );
-  incomplete = subtract(subtract(len(at(t, "cases")), sum(values2(counts))), untested);
-  tested = plus(plus(at(counts, "PASS"), at(counts, "FAIL")), incomplete);
-  run2 = joinPath(
-    joinPath(joinPath(folder, "runs"), str(at(t, "item"))),
-    plus("v" + str(at(t, "version")) + "-", slug(at(t, "candidate")))
-  );
-  file = joinPath(
-    run2,
-    "验收-" + hashlib.sha256(encode(at(report2, "ref"))).hexdigest().slice(0, 12) + ".md"
-  );
-  fixture = get(report2, "fixture", {});
-  reused = sum(
-    (function* () {
-      for (const ref of items(values2(at(report2, "refs")))) {
-        if (!!equal(ref, at(report2, "ref"))) continue;
-        yield 1;
-      }
-    })()
-  );
-  source2 = get(t, "caseSource", {});
-  lines = [
-    "# " + str(cell(at(t, "title"))) + " · 独立验收",
-    "",
-    nonempty(source2) ? "用例来源 · #" + str(at(source2, "fromItem")) + "，仅复用步骤，结果按本轮证据判定。" : "",
-    "",
-    (nonempty(gaps2) ? "**本轮仍有未通过项**" : "**所选范围全部通过**") + (" · 本轮实测 " + str(subtract(tested, reused)) + " · 同版沿用 " + str(reused)),
-    "",
-    nonempty(fixture) ? "测试对象 · " + str(cell(at(fixture, "name"))) + " · " + str(cell(at(fixture, "method"))) + " · " + str(cell(at(fixture, "note"))) : "",
-    "",
-    "事项 #" + str(at(t, "item")) + " · 需求 v" + str(at(t, "version")) + " · " + str(cell(at(t, "candidate"))) + " · " + str(cell(at(t, "environment"))) + " · " + str(cell(at(at(t, "build"), "head").slice(0, 12))),
-    "",
-    "登记时间 " + str(now()) + " · [功能用例](../../../cases.md)",
-    "",
-    "执行范围 · " + str(at(p, "scope")) + " · " + str(cell(at(p, "limits"))),
-    "",
-    "前置与数据 · " + str(cell(at(p, "preconditions"))),
-    "",
-    timings(db, t),
-    ...report2.restart ? ["", "同一产物已按计划重启，验证用例 " + cell(report2.restart.case) + "。重启前后进程已分别核对。"] : [],
-    "",
-    "耗时按调度事件统计，包含操作和等待，不等于产品接口响应时间。",
-    "",
-    "通过 " + str(at(counts, "PASS")) + " · 失败 " + str(at(counts, "FAIL")) + " · 阻塞 " + str(at(counts, "BLOCKED")) + " · 未测 " + str(untested) + " · 渠道不符 " + str(incomplete),
-    "",
-    "已执行 " + str(tested) + "/" + str(len(at(t, "cases"))) + " 项。" + (nonempty(gaps2) ? "存在未通过项，不能判定整体通过。" : "本次选中范围逐项通过。"),
-    "## 逐项结果",
-    "",
-    "| 编号 | 优先级 | 渠道 | 结果 | 实际表现 | 证据 |",
-    "|---|---|---|---|---|---|"
-  ];
-  detail = [];
-  for ([k, c] of items(entries2(at(t, "cases")))) {
-    row = get(at(report2, "results"), k, {});
-    state = nonempty(row) ? get(gaps2, k, "PASS") : "UNTESTED";
-    if (has(get(report2, "retested", {}), k)) {
-      state = plus(state, "（前次 " + at(at(report2, "retested"), k) + "）");
-    }
-    if (nonempty(row) && !equal(at(at(report2, "refs"), k), at(report2, "ref"))) {
-      state = state + "（同版沿用）";
-    }
-    step = at(at(p, "steps"), k);
-    lines.push(
-      table([
-        k,
-        at(step, "priority"),
-        get(row, "via", "—"),
-        state,
-        get(row, "actual", "未回传"),
-        get(row, "evidence", "—")
-      ])
-    );
-    detail.push(table([k, at(c, "ac"), at(c, "action"), at(step, "input"), at(c, "expect")]));
-  }
-  if (nonempty(gaps2)) {
-    extend(lines, ["", "## 未完成项与复验范围", ""]);
-    for ([k, v] of items(entries2(gaps2))) {
-      lines.push(
-        "- " + str(cell(k)) + " · " + str(cell(v)) + " · " + str(cell(at(at(at(t, "cases"), k), "expect")))
-      );
-    }
-  }
-  extend(lines, [
-    "",
-    "## 本轮判定依据",
-    "",
-    "| 编号 | 验收项 | 操作 | 输入与条件 | 预期 |",
-    "|---|---|---|---|---|",
-    ...items(detail)
-  ]);
-  save(file, null, encode(join2("\n", lines) + "\n", "utf8"));
-  return str(file);
-}
-var priorities = ["P0", "P1", "P2", "P3"];
-var kinds = ["主路径", "分支", "边界", "异常", "回归", "状态转换", "交接"];
-var encoding = "Windows PowerShell 管道先设 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)。";
-var stepHelp = "steps 按编号填 priority（" + priorities.join("/") + "）、kind（" + kinds.join("、") + "）、input（脱敏操作输入）。" + encoding;
-function validateSteps(ids, steps) {
-  if (!steps || typeof steps !== "object" || Array.isArray(steps))
-    throw new ValueError("steps 需要对象。" + stepHelp);
-  const errors = /* @__PURE__ */ new Map();
-  const add2 = (msg, key5) => {
-    const list2 = errors.get(msg) ?? [];
-    list2.push(key5.slice(0, 24));
-    errors.set(msg, list2);
-  };
-  const allowed2 = new Set(ids);
-  let lostEncoding = false;
-  for (const key5 of ids) if (!Object.hasOwn(steps, key5)) add2("缺少步骤", key5);
-  for (const [key5, row] of Object.entries(steps)) {
-    if (!allowed2.has(key5)) {
-      add2("多余步骤，请核对编号或 extra", key5);
-      continue;
-    }
-    if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).some((f) => !["priority", "kind", "input"].includes(f))) {
-      add2("每项只能有 priority、kind、input 三个字段", key5);
-      continue;
-    }
-    if (!priorities.includes(row.priority)) add2("priority 可选 " + priorities.join("/"), key5);
-    if (!kinds.includes(row.kind)) {
-      if (typeof row.kind === "string" && /[?�]/.test(row.kind)) lostEncoding = true;
-      add2("kind 可选 " + kinds.join("、"), key5);
-    }
-    try {
-      safe(row.input, 2e3);
-    } catch {
-      add2("input 需要 1 至 2000 字脱敏文本", key5);
-    }
-  }
-  if (errors.size) {
-    const summary2 = Array.from(
-      errors,
-      ([message, keys]) => keys.slice(0, 5).join("、") + (keys.length > 5 ? " 等 " + keys.length + " 项" : "") + " 的" + message
-    );
-    throw new ValueError((lostEncoding ? "中文传输可能丢失。" + encoding : "") + summary2.join("。"));
+    return canonical(name);
+  } catch (e) {
+    throw new ValueError(e instanceof Invalid ? e.message : "账号池名称无效");
   }
 }
-function submit(db, t, x, actor) {
-  let c, cases, changed2, j, key5, kinds2, p, row, scope3, seen, signature3, source2, spec, steps;
-  j = get(at(t, "jobs"), at(x, "job"), {});
-  require2(
-    nonempty(required(t)) && at(t, "stage") === "test" && nonempty(allowed(db, t)) && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && !nonempty(get(j, "before")),
-    "仅已绑定的测试工程师在实测前登记用例"
+function load(db, requested) {
+  const path2 = joinPath(
+    Path(db.execute("PRAGMA database_list").fetchone()[2]).parent,
+    "account-pools.json"
   );
-  require2(!nonempty(get(t, "casePlan")), "本候选已有用例，请读 context.casePlan，不重复写入");
-  verify(db, t, true);
-  spec = at(x, "plan");
-  source2 = get(t, "caseSource");
-  if (nonempty(source2) && isKind(spec, "dict")) {
-    require2(
-      equal(get(spec, "module", at(source2, "module")), at(source2, "module")) && equal(get(spec, "feature", at(source2, "feature")), at(source2, "feature")),
-      "沿用原功能目录，不能把其他功能材料混入"
-    );
-    spec = {
-      ...spec,
-      module: at(source2, "module"),
-      feature: at(source2, "feature"),
-      steps: { ...at(source2, "steps"), ...get(spec, "steps", {}) }
-    };
-  }
-  require2(
-    isKind(spec, "dict") && within(
-      set(spec),
-      /* @__PURE__ */ new Set(["module", "feature", "scope", "changed", "preconditions", "steps", "limits", "extra"])
-    ),
-    "请传 module、feature、scope、preconditions、steps、limits，可附 extra 和 changed"
-  );
-  if (has(spec, "extra")) {
-    require2(
-      isKind(at(spec, "extra"), "dict") && all(
-        (function* () {
-          for (const c2 of items(values2(at(spec, "extra")))) {
-            yield chain(
-              () => isKind(c2, "dict"),
-              () => !has(["mock", "source"], get(c2, "via"))
-            );
-          }
-        })()
-      ),
-      "独立黑盒新增用例须按实际渠道验证"
-    );
-    define(t, { cases: at(spec, "extra") });
-  }
-  cases = at(t, "cases");
-  require2(
-    all(
-      (function* () {
-        for (const c2 of items(values2(cases))) {
-          yield !has(["source", "mock"], at(c2, "via"));
-        }
-      })()
-    ),
-    "黑盒验收不接受源码或模拟结果作为实测"
-  );
-  require2(
-    equal(
-      new Set(
-        (function* () {
-          for (const c2 of items(values2(cases))) {
-            yield at(c2, "ac");
-          }
-        })()
-      ),
-      set(at(t, "criteria"))
-    ),
-    "用例未覆盖全部验收项"
-  );
-  steps = get(spec, "steps");
-  validateSteps(Object.keys(cases), steps);
-  seen = set();
-  for ([key5, row] of items(entries2(steps))) {
-    c = at(cases, key5);
-    signature3 = [at(c, "action"), at(c, "expect"), strip(at(row, "input"))];
-    require2(!has(seen, signature3), "重复用例，请区分输入与预期");
-    add(seen, signature3);
-  }
-  kinds2 = new Set(
-    (function* () {
-      for (const r of items(values2(steps))) {
-        yield at(r, "kind");
-      }
-    })()
-  );
-  scope3 = get(spec, "scope", "impact");
-  require2(has(["full", "impact", "retest"], scope3), "scope 用 full、impact 或 retest");
-  if (scope3 === "full") {
-    require2(
-      has(kinds2, "主路径") && nonempty(subtract(kinds2, /* @__PURE__ */ new Set(["主路径", "交接"]))),
-      "全量验收须有主路径及分支、边界或回归"
-    );
-  } else {
-    require2(nonempty(subtract(kinds2, /* @__PURE__ */ new Set(["交接"]))), "至少需要一项真实业务操作");
-  }
-  changed2 = get(spec, "changed", []);
-  require2(
-    isKind(changed2, "list") && within(set(changed2), set(cases)),
-    "changed 只能填写本次确认变更的用例编号"
-  );
-  p = {
-    module: get(spec, "module"),
-    feature: get(spec, "feature"),
-    scope: scope3,
-    changed: changed2,
-    preconditions: safe(get(spec, "preconditions"), 2e3),
-    limits: safe(get(spec, "limits"), 2e3),
-    steps,
-    candidate: at(t, "candidate"),
-    version: at(t, "version"),
-    ref: at(j, "ref")
-  };
-  t["casePlan"] = p;
-  p["file"] = publish(db, t);
-  j["progressAt"] = now();
-  j["checkpoint"] = {
-    at: at(j, "progressAt"),
-    done: "已登记 " + str(len(cases)) + " 项用例",
-    next: "按用例实测",
-    sideEffects: "仅更新测试用例文档"
-  };
-  return null;
-}
-function blocked_report(t) {
-  let assessment, issues, ref, report2;
-  assessment = get(t, "assessment", {});
-  report2 = get(t, "caseReport", {});
-  ref = get(report2, "ref");
-  require2(
-    get(get(t, "strategy", {}), "workType") === "verify" || get(t, "mode") === "report",
-    "研发交付的阻塞仍需复验，不能仅凭报告关闭"
-  );
-  require2(
-    nonempty(required(t)) && nonempty(valid(t)) && get(assessment, "result") === "BLOCKED" && equal(get(assessment, "candidate"), at(t, "candidate")) && equal(at(t, "candidate"), get(report2, "candidate")) && equal(get(assessment, "version"), get(report2, "version")) && equal(get(report2, "version"), at(t, "version")) && nonempty(ref) && equal(ref, get(assessment, "testRef")) && equal(get(assessment, "testRef"), get(get(t, "runtimeProof", {}), "ref")) && equal(get(get(t, "runtimeProof", {}), "candidate"), at(t, "candidate")) && equal(set(get(report2, "results", {})), set(at(t, "cases"))) && nonempty(Path(get(report2, "file", "")).is_file()),
-    "仅核对有完整逐项结果、实测版本和报告的阻塞交付"
-  );
-  issues = gaps({ ...t, stage: "test", testRef: ref });
-  require2(nonempty(issues) && has(values2(issues), "BLOCKED"), "缺少与裁决一致的阻塞项");
-  update(t, {
-    stage: "done",
-    owner: "研发总负责人",
-    reportedFailures: sorted(
-      [
-        new Set(
-          (function* () {
-            for (const k of items(issues)) {
-              yield at(at(at(t, "cases"), k), "ac");
-            }
-          })()
-        )
-      ],
-      {}
-    ),
-    next: "报告已交付，产品未全通过",
-    testRef: ref,
-    reportGaps: issues
-  });
-  pop(t, "previous", null);
-  return null;
-}
-function reconcile2(db, t, x, ts) {
-  let rec;
-  rec = native(db, at(t, "item"));
-  require2(
-    at(t, "stage") === "blocked" && get(t, "previous") === "test" && nonempty(get(t, "coordinatorChat")) && !nonempty(at(t, "jobs")) && !nonempty(waits(t)) && !any(
-      (function* () {
-        for (const k of [
-          "approval",
-          "handoffs",
-          "checkStop",
-          "repair",
-          "nextBatch",
-          "changeDraft",
-          "workspaceWait",
-          "verification"
-        ]) {
-          yield get(t, k);
-        }
-      })()
-    ) && get(rec, "status") === "done" && equal(get(rec, "chat"), at(t, "coordinatorChat")) && equal(get(rec, "title"), at(t, "title")) && get(x, "reviewed") === true && equal(get(x, "candidate"), at(t, "candidate")) && get(x, "reportOnly") === true,
-    "仅同步已确认报告交付且原生卡已经关闭的独立核查，不改产品裁决"
-  );
-  blocked_report(t);
-  update(t, {
-    mode: "report",
-    scopeReason: val(x, "note"),
-    synced: at(t, "rev") + 1,
-    nativeVersion: at(rec, "nativeVersion")
-  });
-  record4(
-    db,
-    t,
-    {
-      version: at(t, "version"),
-      result: "BLOCKED",
-      candidate: at(t, "candidate"),
-      evidence: at(t, "evidence")
-    },
-    ts
-  );
-  return null;
-}
-
-// scheduler/git_maintenance.ts
-function active(t) {
-  return get(get(t, "strategy", {}), "workType") === "maintenance";
-}
-function branch(p, name) {
-  require2(
-    isKind(name, "str") && nonempty(name) && !nonempty(startswith(name, ["-", "refs/"])) && !equal(casefold(name), casefold(at(p, "integrationBranch"))),
-    "仅限已明确指定的本地非公共分支"
-  );
-  return name;
-}
-function fingerprint(path2) {
-  return hashlib.sha256(encode(git2(path2, "ls-files", "--stage", "-z"))).hexdigest();
-}
-function oid(path2, value) {
-  require2(
-    isKind(value, "str") && nonempty(re.fullmatch("[0-9a-f]{7,64}", value)),
-    "提供实际提交哈希"
-  );
-  return git2(path2, "rev-parse", "--verify", value + "^{commit}");
-}
-function setup(t, p, x) {
-  let base, before, dest, first2, kind2, m, name, path2;
-  if (!nonempty(active(t))) {
-    return null;
-  }
-  require2(
-    get(x, "mode") === "write" && !nonempty(get(x, "parallel")) && get(x, "reviewed") === true,
-    "维护只在指定主工作区，核实本次授权后传 reviewed=true"
-  );
-  name = branch(p, get(x, "branch"));
-  require2(equal(name, at(at(t, "strategy"), "branch")), "维护分支与入口授权不一致");
-  require2(
-    at(at(t, "strategy"), "operation") === "inspect" || nonempty(get(p, "autoCommit")),
-    "项目不允许自动修改 Git 历史或分支"
-  );
-  if (nonempty(get(t, "workspace"))) {
-    return null;
-  }
-  path2 = Path(at(p, "root")).resolve();
-  before = verify_root(path2, name, joinPath(path2, ".git").resolve());
-  kind2 = at(at(t, "strategy"), "operation");
-  m = { operation: kind2, before, index: fingerprint(path2) };
-  if (kind2 === "history") {
-    base = oid(path2, get(x, "base"));
-    require2(
-      !equal(base, before) && equal(git2(path2, "merge-base", base, before), base),
-      "基线必须是调整范围之前的祖先提交"
-    );
-    require2(
-      !nonempty(git2(path2, "rev-list", "--merges", plus(base + "..", before))),
-      "含合并提交，单独核实范围"
-    );
-    first2 = at(splitlines(git2(path2, "rev-list", "--reverse", plus(base + "..", before))), 0);
-    require2(
-      !nonempty(git2(path2, "branch", "-r", "--contains", first2)),
-      "范围包含已推送记录，停止重排"
-    );
-    m["base"] = base;
-  } else if (kind2 === "createBranch") {
-    dest = branch(p, at(at(t, "strategy"), "newBranch"));
-    git2(path2, "check-ref-format", "--branch", dest);
-    require2(!nonempty(git2(path2, "branch", "--list", dest)), "目标分支已存在");
-    m["newBranch"] = dest;
-  }
-  t["maintenance"] = m;
-  return null;
-}
-function guard(t, x) {
-  let op;
-  if (!nonempty(active(t))) {
-    return null;
-  }
-  op = at(x, "op");
-  require2(
-    has(
-      [
-        "new",
-        "bind",
-        "plan",
-        "workspace",
-        "guides",
-        "reserve",
-        "attach",
-        "checkpoint",
-        "release",
-        "sync",
-        "note",
-        "cancel",
-        "checked",
-        "pause",
-        "resume",
-        "blocked",
-        "escalation",
-        "priority",
-        "depend",
-        "unqueue"
-      ],
-      op
-    ),
-    "仅限本地 Git 维护，业务变更按原研发路径受理"
-  );
-  if (op === "reserve") {
-    require2(
-      nonempty(get(t, "maintenance")) && at(t, "stage") === "plan" && !nonempty(at(t, "jobs")) && !nonempty(subtract(set(waits(t)), /* @__PURE__ */ new Set([get(x, "job")]))) && has(ENGINEERS, get(x, "role")) && !any(
-        (function* () {
-          for (const k of [
-            "resources",
-            "buildTool",
-            "environmentMode",
-            "dataMode",
-            "accountPool",
-            "system",
-            "parentRef"
-          ]) {
-            yield get(x, k);
-          }
-        })()
-      ),
-      "仅派一名开发工程师，不传额外资源，不构建或更新环境"
-    );
-  }
-  if (op === "release" && nonempty(get(x, "completed"))) {
-    require2(
-      get(x, "confirmed") === true && nonempty(get(x, "ref")) && has(at(t, "jobs"), get(x, "job")) && nonempty(get(at(at(t, "jobs"), at(x, "job")), "chat")) && at(t, "stage") === "plan",
-      "核实维护派工和原岗位终态"
-    );
-  }
-  if (op === "checked") {
-    require2(!nonempty(get(x, "completed")), "未核实的维护不能补记通过");
-  }
-  return null;
-}
-function verify_history(path2, before, after, base) {
-  let ids, tree;
-  require2(
-    !equal(before, after) && equal(git2(path2, "merge-base", after, base), base) && !nonempty(git2(path2, "rev-list", "--merges", plus(base + "..", after))),
-    "需同一基线的新线性提交链"
-  );
-  tree = git2(path2, "rev-parse", after + "^{tree}");
-  require2(
-    equal(tree, git2(path2, "rev-parse", before + "^{tree}")),
-    "最终 Git tree 不一致，停止结单"
-  );
-  ids = splitlines(git2(path2, "rev-list", "--reverse", plus(base + "..", after)));
-  require2(nonempty(ids), "缺少新提交");
-  return { tree, commits: ids };
-}
-function complete2(db, t, x, ts) {
-  let after, m, p, path2, w;
-  require2(nonempty(allowed(db, t)), "原卡已暂停或变更，先核实");
-  m = at(t, "maintenance");
-  w = at(t, "workspace");
-  p = bound(db, t);
-  path2 = Path(at(p, "root")).resolve();
-  after = verify_root(path2, at(w, "branch"), joinPath(path2, ".git").resolve());
-  require2(
-    get(x, "reviewed") === true && equal(after, oid(path2, get(x, "head"))) && nonempty(get(x, "receipt")),
-    "按开发岗终态核实后传 reviewed=true、head、receipt（原回执消息 ID）"
-  );
-  require2(equal(fingerprint(path2), at(m, "index")), "暂存内容改变，先核实");
-  if (at(m, "operation") === "history") {
-    update(m, verify_history(path2, at(m, "before"), after, at(m, "base")));
-  } else {
-    require2(equal(after, at(m, "before")), "原分支发生变化");
-    if (nonempty(get(m, "newBranch"))) {
-      require2(
-        equal(git2(path2, "rev-parse", "--verify", "refs/heads/" + at(m, "newBranch")), after),
-        "目标本地分支指向不符"
-      );
-    }
-  }
-  w["head"] = after;
-  verify(db, t, true);
-  require2(
-    !any(
-      (function* () {
-        for (const d of (function* () {
-          for (const o of items(values2(tickets(db)))) {
-            yield get(o, "maintenance", {});
-          }
-        })()) {
-          yield equal(get(d, "receipt"), at(x, "receipt"));
-        }
-      })()
-    ),
-    "此回执已记入另一维护事项"
-  );
-  require2(
-    nonempty(re.fullmatch("msg_[\\w-]+", val(x, "receipt"))) && !equal(at(x, "ref"), at(x, "receipt")),
-    "需要原岗位回复编号"
-  );
-  update(m, { after, ref: at(x, "ref"), receipt: at(x, "receipt") });
-  update(t, {
-    stage: "done",
-    candidate: after,
-    owner: "研发总负责人",
-    next: "维护已核验，关闭原卡",
-    evidence: val(x, "note", 500),
-    build: { head: after, validation: "git" },
-    verification: { kind: "maintenance", label: "Git 维护核验" }
-  });
-  record4(
-    db,
-    t,
-    { version: at(t, "version"), result: "PASS", candidate: after, evidence: at(t, "evidence") },
-    ts
-  );
-  return null;
-}
-function reconcile3(db, t, x, data, ts) {
-  let bad, base, before, decisions, head, p, path2, proof2, rec;
-  rec = native(db, at(t, "item"));
-  require2(
-    at(t, "stage") === "plan" && !nonempty(get(t, "workspace")) && !nonempty(at(t, "jobs")) && !nonempty(waits(t)) && !any(
-      (function* () {
-        for (const k of [
-          "approval",
-          "handoffs",
-          "checkStop",
-          "changeDraft",
-          "repair",
-          "workspaceWait",
-          "nextBatch"
-        ]) {
-          yield get(t, k);
-        }
-      })()
-    ) && get(rec, "status") === "done" && equal(get(rec, "chat"), at(t, "coordinatorChat")) && equal(at(rec, "title"), at(t, "title")) && get(x, "reviewed") === true,
-    "仅核对原生已关闭、无在途操作的误重开维护事项"
-  );
-  p = bound(db, t);
-  path2 = Path(at(p, "root")).resolve();
-  require2(!nonempty(holders(t, data, path2)), "原项目仍有在途改动");
-  head = verify_root(path2, branch(p, get(x, "branch")), joinPath(path2, ".git").resolve());
-  before = oid(path2, get(x, "before"));
-  base = oid(path2, get(x, "base"));
-  require2(
-    equal(head, oid(path2, get(x, "head"))) && !equal(base, before) && equal(git2(path2, "merge-base", base, before), base) && any(
-      (function* () {
-        for (const v of items(versions(db, at(t, "item")))) {
-          yield chain(
-            () => at(v, "result") === "PASS",
-            () => equal(get(v, "head"), before),
-            () => at(v, "version") < at(t, "version")
-          );
-        }
-      })()
-    ),
-    "需核实原验收记录及同一分支的前后提交"
-  );
-  proof2 = verify_history(path2, before, head, base);
-  require2(
-    nonempty(re.fullmatch("msg_[\\w-]+", val(x, "receipt"))) && !equal(get(x, "ref"), at(x, "receipt")) && nonempty(re.fullmatch("msg_[\\w-]+", val(x, "ref"))),
-    "需核实原岗位派工与回复"
-  );
-  require2(
-    nonempty(get(get(t, "review", {}), "accepted")) && get(t, "version", 1) > 1 && !nonempty(get(t, "candidate")) && !nonempty(get(t, "independentRequired")) && !nonempty(get(get(t, "review", {}), "required")),
-    "仅支持已核实误用审批的历史维护结单，不能为产品需求补记通过"
-  );
-  bad = val(x, "misappliedReply");
-  decisions = Array.from(
-    (function* () {
-      for (const d of items(get(t, "decisions", []))) {
-        if (!(equal(at(d, "version"), at(t, "version")) && equal(at(d, "replyRef"), bad))) continue;
-        yield d;
-      }
-    })()
-  );
-  require2(
-    len(decisions) === 1 && equal(set(at(at(t, "review"), "accepted")), /* @__PURE__ */ new Set([at(at(decisions, 0), "step")])) && equal(
-      at(at(at(at(t, "review"), "accepted"), at(at(decisions, 0), "step")), "request"),
-      at(at(decisions, 0), "id")
-    ),
-    "误用授权与历史决策不匹配"
-  );
-  at(decisions, 0)["superseded"] = "只授权 Git 历史整理，不构成设计审批";
-  clear(at(at(t, "review"), "accepted"));
-  update(t, {
-    stage: "done",
-    owner: "研发总负责人",
-    next: "原生维护结单已核对，业务沿用原验收版本",
-    maintenance: {
-      ...proof2,
-      before,
-      after: head,
-      base,
-      ref: at(x, "ref"),
-      receipt: at(x, "receipt"),
-      operation: "history"
-    },
-    candidate: head,
-    evidence: val(x, "note", 500),
-    nativeVersion: at(rec, "nativeVersion"),
-    synced: at(t, "rev") + 1,
-    verification: { kind: "maintenance", label: "已核对本地 Git 维护" }
-  });
-  return null;
-}
-
-// scheduler/delivery.ts
-var git2 = git;
-var gitWithStatus2 = gitWithStatus;
-function clean2(path2) {
-  return !nonempty(git2(path2, "status", "--porcelain=v1", "--untracked-files=normal"));
-}
-function verify_root(root, branch2, common) {
-  let actual, marker;
-  root = Path(root).resolve({ strict: true });
-  require2(
-    equal(Path(git2(root, "rev-parse", "--show-toplevel")).resolve(), root) && equal(Path(git2(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(), common),
-    "Git 工作树或项目归属不符"
-  );
-  actual = git2(root, "branch", "--show-current");
-  require2(
-    equal(actual, branch2),
-    "当前分支 " + str(actual) + " 与登记 " + str(branch2) + " 不符。用户已指定当前开发分支时，首次 workspace 传 branch 和 reviewed=true。不要修改项目登记或自动切换。"
-  );
-  git2(root, "check-ref-format", "--branch", branch2);
-  for (marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
-    require2(
-      !nonempty(Path(git2(root, "rev-parse", "--path-format=absolute", "--git-path", marker)).exists()),
-      "先处理现有 Git 操作"
-    );
-  }
-  return git2(root, "rev-parse", "HEAD");
-}
-function primary(p) {
-  let common, head, root;
-  root = Path(at(p, "root")).resolve({ strict: true });
-  common = joinPath(root, ".git").resolve({ strict: true });
-  require2(nonempty(common.is_dir()), "主工作区必须是本项目原始仓库");
-  head = verify_root(root, at(p, "personalBranch"), common);
-  return [root, common, head];
-}
-function inspect2(p) {
-  let actual, head, root;
-  root = Path(at(p, "root")).resolve({ strict: true });
-  actual = git2(root, "branch", "--show-current");
-  head = verify_root(root, actual, joinPath(root, ".git").resolve());
-  return {
-    projectId: at(p, "id"),
-    root: str(root),
-    branch: actual,
-    personalBranch: at(p, "personalBranch"),
-    commit: head,
-    integration: at(p, "integrationBranch"),
-    clean: clean2(root),
-    environment: at(p, "environment"),
-    localTracking: git2(
-      root,
-      "rev-parse",
-      "--verify",
-      plus("refs/remotes/" + at(p, "remote") + "/", at(p, "integrationBranch"))
-    )
-  };
-}
-function verify(db, t, strict = false) {
-  let head, old, p, path2, root, w;
-  p = bound(db, t);
-  w = get(t, "workspace");
-  require2(nonempty(w) && !nonempty(get(w, "removed")), "需登记本版本工作区");
-  path2 = Path(at(w, "path")).resolve({ strict: true });
-  root = Path(at(p, "root")).resolve({ strict: true });
-  require2(
-    nonempty(
-      at(w, "kind") === "primary" ? equal(path2, root) : equal(path2, private_path(db, t, at(w, "generation")))
-    ),
-    "工作区路径异常"
-  );
-  head = verify_root(path2, at(w, "branch"), joinPath(root, ".git").resolve());
-  require2(equal(head, at(w, "head")), "提交基线已变化，先人工核实归属");
-  if (at(w, "mode") === "runtime") {
-    require2(at(w, "kind") === "primary", "网页操作仅绑定主目录作为项目入口");
-  } else if (nonempty(strict) && get(get(t, "verification", {}), "kind") === "design") {
-    old = get(w, "preserved", {});
-    require2(equal(file_states(path2, old), old), "用户已有文件发生变化，先核实当前基线");
-    require2(
-      !nonempty(
-        subtract(
-          subtract(changed_files(path2, head), set(old)),
-          /* @__PURE__ */ new Set([at(at(t, "verification"), "document")])
-        )
-      ),
-      "纯设计任务不得修改业务代码"
-    );
-  } else if (nonempty(get(w, "preserved"))) {
-    old = at(w, "preserved");
-    require2(equal(file_states(path2, old), old), "用户已有文件发生变化，先核实当前基线");
-    if (nonempty(strict) || at(w, "mode") === "read") {
-      require2(equal(changed_files(path2, head), set(old)), "本单仍有未提交内容或基线变化");
-    }
-  } else if (nonempty(strict) || at(w, "mode") === "read") {
-    require2(nonempty(clean2(path2)), "被测代码存在未提交变更，不能冻结版本");
-  }
-  return path2;
-}
-function private_path(db, t, v) {
-  let base, path2;
-  base = joinPath(joinPath(home(db).resolve(), "trees"), at(t, "projectId"));
-  path2 = joinPath(base, str(at(t, "item")) + "-v" + str(v));
-  require2(equal(path2.resolve(), path2), "团队工作树根路径含重定向");
-  return path2;
-}
-function holders(t, data, root) {
-  return workspaceOwners(t, data, String(root)).map((o) => o.item);
-}
-function assign2(db, t, x, data) {
-  let branch2, common, conflict, fork, head, kind2, large_writer, mode, old, owners, p, path2, root, writer;
-  require2(has(["plan", "build", "fix", "diagnose"], at(t, "stage")), "当前阶段不能切换工作区");
-  mode = get(x, "mode");
-  require2(has(["read", "write", "runtime"], mode), "mode 为 read、write 或 runtime");
-  p = bound(db, t);
-  old = get(t, "workspace", {});
-  if (get(x, "branch") !== null) {
-    branch2 = branch(p, at(x, "branch"));
-    require2(
-      get(x, "reviewed") === true && !nonempty(get(x, "parallel")) && mode !== "runtime" && (!nonempty(old) || nonempty(get(old, "removed")) || equal(at(old, "branch"), branch2)),
-      "指定分支须经本次授权，传 reviewed=true，主树分支必须一致"
-    );
-    p = { ...p, personalBranch: branch2 };
-  } else if (nonempty(old) && get(old, "kind") === "primary" && get(old, "mode") === "read" && mode === "write") {
-    require2(equal(at(old, "branch"), at(p, "personalBranch")), "本次写入需明确指定当前分支");
-  }
-  if (get(old, "mode") === "runtime" && !equal(get(old, "mode"), mode)) {
-    require2(
-      get(x, "reviewed") === true && nonempty(strip(get(x, "note", ""))),
-      "范围变为代码任务，需核实新授权和说明原因"
-    );
-  }
-  require2(
-    !nonempty(get(x, "isolate")),
-    "不再按 isolate 创建工作树。仅确需同时编码并分别验证的大需求使用 parallel=true 和 note"
-  );
-  if (mode === "runtime") {
-    require2(
-      !nonempty(old) || nonempty(get(old, "removed")) || get(old, "mode") === "runtime",
-      "不得用运行环境模式覆盖代码工作区"
-    );
-  }
-  if (nonempty(old) && !nonempty(get(old, "removed")) && (equal(at(old, "mode"), mode) || at(old, "mode") === "write")) {
-    verify(db, t);
-    pop(t, "workspaceWait", null);
-    return null;
-  }
-  if (nonempty(old) && !nonempty(get(old, "removed")) && at(old, "mode") === "read") {
-    verify(db, t, true);
-  }
-  if (get(old, "kind") === "temporary" && !nonempty(get(old, "removed")) && at(old, "mode") === "read" && mode === "write") {
-    update(old, { mode: "write" });
-    return null;
-  }
-  if (mode === "runtime") {
-    root = Path(at(p, "root")).resolve({ strict: true });
-    branch2 = git2(root, "branch", "--show-current");
-    common = joinPath(root, ".git").resolve({ strict: true });
-    require2(nonempty(branch2) && nonempty(common.is_dir()), "核对本机项目入口和当前分支");
-    head = verify_root(root, branch2, common);
-  } else {
-    ;
-    [root, common, head] = primary(p);
-    branch2 = at(p, "personalBranch");
-  }
-  path2 = root;
-  kind2 = "primary";
-  owners = holders(t, data, root);
-  writer = any(
-    (function* () {
-      for (const o of items(data)) {
-        yield chain(
-          () => has(owners, at(o, "item")),
-          () => get(get(o, "workspace", {}), "mode") === "write"
-        );
-      }
-    })()
-  );
-  conflict = chain(
-    () => mode !== "runtime",
-    () => first(
-      () => writer,
-      () => chain(
-        () => mode === "write",
-        () => owners
-      )
-    )
-  );
-  fork = get(x, "parallel") === true;
-  function eligible3(q) {
-    let plan3;
-    plan3 = get(q, "review", {});
-    return chain(
-      () => !nonempty(get(q, "smallBatch")),
-      () => first(
-        () => !nonempty(get(plan3, "classified")),
-        () => has(["L", "XL"], at(plan3, "size"))
-      )
-    );
-  }
-  if (nonempty(fork)) {
-    require2(nonempty(eligible3(t)), "明确判为微小或一般的需求共用主树，冲突时排队");
-    require2(
-      mode === "write" && !nonempty(get(t, "smallBatch")) && nonempty(
-        strip(
-          str(
-            first(
-              () => get(x, "note"),
-              () => ""
-            )
-          )
-        )
-      ),
-      "只有并行编码、独立验证的大需求可分叉，请说明必要性"
-    );
-  }
-  large_writer = any(
-    (function* () {
-      for (const o of items(data)) {
-        yield chain(
-          () => has(owners, at(o, "item")),
-          () => eligible3(o),
-          () => get(get(o, "workspace", {}), "mode") === "write"
-        );
-      }
-    })()
-  );
-  if (nonempty(conflict) && !(nonempty(fork) && nonempty(large_writer))) {
-    if (get(old, "mode") === "read" && !nonempty(get(old, "removed"))) {
-      require2(
-        at(t, "stage") === "plan" && !nonempty(get(t, "candidate")),
-        "已有候选，先核实原版本，重新规划后再升级"
-      );
-      pop(t, "workspace");
-    }
-    t["workspaceWait"] = { mode, owners };
-    if (nonempty(get(x, "branch")) && get(x, "reviewed") === true) {
-      at(t, "workspaceWait")["branch"] = branch2;
-    }
-    t["next"] = "等待主工作区释放，再按最新基线绑定";
-    return null;
-  }
-  setup(t, p, x);
-  if (nonempty(pop(t, "workspaceWait", null))) {
-    t["waitingGrant"] = true;
-  }
-  if (nonempty(fork) && nonempty(large_writer)) {
-    path2 = private_path(db, t, at(t, "version"));
-    branch2 = str(at(p, "temporaryBranchPrefix")) + "/" + str(at(t, "item")) + "-v" + str(at(t, "version"));
-    git2(root, "check-ref-format", "--branch", branch2);
-    require2(
-      !nonempty(path2.exists()) && !nonempty(path2.is_symlink()),
-      "目标工作树已存在，先核实原操作"
-    );
-    path2.parent.mkdir({ parents: true, exist_ok: true });
-    git2(root, "worktree", "add", "-b", branch2, path2, head);
-    verify_root(path2, branch2, common);
-    kind2 = "temporary";
-  }
-  t["workspace"] = {
-    path: str(path2),
-    branch: branch2,
-    kind: kind2,
-    mode,
-    base: head,
-    head,
-    generation: at(t, "version")
-  };
-  pop(t, "pausedWorkspace", null);
-  if (kind2 === "primary" && mode !== "runtime" && !nonempty(clean2(path2))) {
-    require2(
-      nonempty(active(t)) || !nonempty(git2(path2, "diff", "--cached", "--name-only")),
-      "已有暂存内容不能混入，需核实归属或显式隔离"
-    );
-    at(t, "workspace")["preserved"] = file_states(path2, changed_files(path2, head));
-  }
-  t["next"] = "按本单工作区和项目指南执行";
-  return null;
-}
-function commit(db, t, x) {
-  let f, files, item, j, leases, measured, message, p, path2, _protected, rel, resource, targets, w;
-  require2(
-    has(["build", "fix"], at(t, "stage")) && at(at(t, "workspace"), "mode") === "write",
-    "仅开发和修复可提交"
-  );
-  p = bound(db, t);
-  path2 = verify(db, t);
-  j = at(at(t, "jobs"), at(x, "job"));
-  require2(
-    !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")),
-    "存在待核实的任务写入"
-  );
-  require2(!nonempty(get(j, "jointCheck")), "联调仅核验，禁止提交");
-  leases = Array.from(
-    (function* () {
-      for (const k of items(at(j, "resources"))) {
-        if (!nonempty(startswith(k, "file:"))) continue;
-        yield k;
-      }
-    })()
-  );
-  measured = null;
-  if (get(get(t, "verification", {}), "kind") === "self") {
-    measured = get(get(j, "after", {}), "code");
-    require2(
-      nonempty(measured) && equal(at(j, "after"), get(j, "before")) && equal(file_states(path2, at(measured, "files")), at(measured, "files")),
-      "先完成同版自测，修改后重新核验"
-    );
-  }
-  files = names(x, "files");
-  message = val(x, "message", 500);
-  require2(
-    nonempty(get(p, "autoCommit")) && nonempty(re.search("[一-鿿]", message)),
-    "请核对本项目提交策略及中文说明"
-  );
-  require2(!nonempty(git2(path2, "diff", "--cached", "--name-only")), "已有暂存，请先核实归属");
-  targets = [];
-  for (f of items(files)) {
-    item = joinPath(path2, f).resolve();
-    require2(
-      !nonempty(Path(f).is_absolute()) && nonempty(item.is_relative_to(path2)) && !nonempty(item.is_dir()) && !nonempty(joinPath(path2, f).is_symlink()) && !has(Path(f).parts, ".."),
-      "只能按工作区相对文件路径提交"
-    );
-    rel = item.relative_to(path2).as_posix();
-    _protected = [
-      ...items(get(p, "protected", [])),
-      ...items(get(at(t, "workspace"), "preserved", {}))
-    ];
-    require2(
-      !has(
-        Array.from(
-          (function* () {
-            for (const s of items(_protected)) {
-              yield casefold(s);
-            }
-          })()
-        ),
-        casefold(rel)
-      ) && !nonempty(startswith(rel, ".git/")) && !nonempty(startswith(rel, ".env")),
-      "受保护文件不允许自动提交"
-    );
-    resource = key2("file:" + str(item));
-    require2(
-      any(
-        (function* () {
-          for (const k of items(leases)) {
-            yield first(
-              () => equal(resource, k),
-              () => startswith(resource, k + "/")
-            );
-          }
-        })()
-      ),
-      "文件不在本次开发岗位的写入范围"
-    );
-    require2(!nonempty(measured) || has(at(measured, "files"), rel), "文件不在本轮自测范围");
-    targets.push(":(literal)" + rel);
-  }
-  git2(path2, "add", "--", ...items(targets));
-  require2(nonempty(git2(path2, "diff", "--cached", "--name-only")), "没有可提交变更");
-  git2(path2, "commit", "--only", "-m", message, "--", ...items(targets));
-  w = at(t, "workspace");
-  w["head"] = git2(path2, "rev-parse", "HEAD");
-  setdefault(w, "commits", []).push(at(w, "head"));
-  setdefault(j, "commits", []).push(at(w, "head"));
-  return null;
-}
-function plan_check(t, x) {
-  let doc, kind2, label2, mode, role, w;
-  kind2 = get(x, "verification", "independent");
-  if (kind2 === "independent") {
-    return null;
-  }
-  w = get(t, "workspace", {});
-  mode = get(x, "validation", "runtime");
-  role = get(x, "role", kind2 === "runtime-edit" ? QA : null);
-  if (kind2 === "design") {
-    require2(
-      nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && get(w, "kind") === "primary" && has(["read", "write"], at(w, "mode")) && get(get(t, "strategy", {}), "workType") === "research" && get(x, "documentOnly") === true && !nonempty(get(t, "independentRequired")) && !nonempty(get(x, "independentRequired")) && !nonempty(get(t, "integrationOwner")) && !nonempty(get(t, "smallBatch")) && !nonempty(get(x, "dataMode")) && get(x, "validation", "source") === "source",
-      "仅限纯调研或设计文档，实施、数据操作和指定独立验收不可简化"
-    );
-    doc = get(x, "document", "");
-    if (at(w, "mode") === "write") {
-      require2(
-        isKind(doc, "str") && nonempty(startswith(doc, "docs/")) && nonempty(endswith(doc, ".md")) && !any(
-          (function* () {
-            for (const a of ["..", ":", chr(92)]) {
-              yield has(doc, a);
-            }
-          })()
-        ) && equal(str(Path(doc).as_posix()), doc),
-        "只写项目 docs 内明确的一份 Markdown 设计文档"
-      );
-      require2(!has(get(w, "preserved", {}), doc), "已有未提交修改，请先核实");
-      document_state(t, doc, false);
-    } else {
-      require2(!nonempty(doc) && get(t, "mode") === "report", "只读调研采用 report 和只读工作区");
-    }
-    t["verification"] = {
-      kind: "design",
-      role: "架构师",
-      label: "设计复核",
-      validation: "source",
-      document: doc
-    };
-    t["owner"] = "架构师";
-    return null;
-  }
-  require2(
-    nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && get(x, "risk") === "low" && !nonempty(get(x, "independentRequired")) && !nonempty(get(t, "integrationOwner")),
-    "只可在本单确认低风险、无需独立验收的范围内简化"
-  );
-  if (kind2 === "runtime-edit") {
-    require2(
-      equal(role, QA) && get(w, "mode") === "runtime" && mode === "runtime",
-      "网页修改实测须由测试工程师使用 runtime 工作区"
-    );
-    label2 = "测试工程师修改并实测";
-  } else {
-    require2(
-      kind2 === "self" && has(ENGINEERS, role) && get(w, "mode") === "write" && has(["source", "runtime"], mode),
-      "代码自测须为单一实现岗位和已绑定代码工作区"
-    );
-    label2 = "工程师自测";
-  }
-  t["verification"] = { kind: kind2, label: label2, role, validation: mode, reason: val(x, "note") };
-  t["owner"] = role;
-  return null;
-}
-function file_states(path2, files) {
-  let f, file, name, out;
-  out = {};
-  for (name of items(sorted([files], {}))) {
-    file = joinPath(path2, name);
-    require2(
-      !nonempty(file.is_symlink()) && nonempty(file.resolve().is_relative_to(path2)) && !nonempty(file.is_dir()),
-      "自测仅对工作区内的普通文件生效"
-    );
-    if (!nonempty(file.exists())) {
-      out[name] = null;
-    } else {
-      {
-        const _scope = scope(file.open("rb"));
-        f = _scope.value;
-        let _success = true;
-        try {
-          out[name] = hashlib.file_digest(f, "sha256").hexdigest();
-        } catch (error) {
-          _success = false;
-          throw error;
-        } finally {
-          _scope.finish(_success);
-        }
+  if (!path2.exists()) return [{}, null];
+  try {
+    const doc = readUnique(path2.read_text({ encoding: "utf-8-sig" }));
+    if (!doc || !isKind(doc.pools, "dict")) throw new Invalid("请检查 pools 或 authDomain 配置");
+    const sites = inventory(doc);
+    let selected2 = null;
+    if (requested) {
+      const [site, alias] = requested;
+      const index2 = sites.get(site)?.indexOf(alias) ?? -1;
+      if (index2 !== -1 && site.includes("://")) {
+        const key5 = Object.keys(doc.pools).find((k) => canonical(k) === site);
+        const pair = doc.pools[key5][index2];
+        const split2 = pair.indexOf("/");
+        selected2 = { origin: site, user: pair.slice(0, split2), password: pair.slice(split2 + 1) };
       }
     }
+    return [Object.fromEntries(sites), selected2];
+  } catch (e) {
+    throw new ValueError(e instanceof Invalid ? e.message : "请核对 account-pools.json 格式和可读性");
   }
-  return out;
 }
-function changed_files(path2, base) {
-  let files;
-  files = set(split(git2(path2, "diff", "--no-renames", "--name-only", "-z", base, "--"), "\0"));
-  update(files, split(git2(path2, "ls-files", "--others", "--exclude-standard", "-z"), "\0"));
-  return subtract(files, /* @__PURE__ */ new Set([""]));
-}
-function capture_code(t, j, path2) {
-  let base, files, leases;
-  base = at(at(t, "workspace"), "head");
-  files = subtract(changed_files(path2, base), set(get(at(t, "workspace"), "preserved", {})));
-  leases = Array.from(
-    (function* () {
-      for (const k of items(at(j, "resources"))) {
-        if (!nonempty(startswith(k, "file:"))) continue;
-        yield k;
-      }
-    })()
-  );
-  require2(
-    nonempty(files) && all(
-      (function* () {
-        for (const f of items(files)) {
-          yield any(
-            (function* () {
-              for (const k of items(leases)) {
-                yield overlap(k, key2("file:" + str(joinPath(path2, f))));
-              }
-            })()
-          );
-        }
-      })()
-    ),
-    "需核实实际变更仅落在已声明文件内，范围扩大改为独立测试"
-  );
-  return { base, files: file_states(path2, files) };
-}
-function document_state(t, doc, require_output = true) {
-  let f, path2;
-  path2 = Path(at(at(t, "workspace"), "path")).resolve();
-  f = joinPath(path2, doc);
-  require2(
-    nonempty(f.resolve().is_relative_to(path2)) && !nonempty(f.is_symlink()),
-    "文档路径无效"
-  );
-  if (nonempty(require_output)) {
-    require2(nonempty(f.is_file()) && f.stat().st_size > 0, "缺少设计文档");
-  }
-  return { file: doc, digest: at(file_states(path2, [doc]), doc) };
-}
-function check_design(t, path2) {
-  let diff, doc, v;
-  v = get(t, "verification", {});
-  if (get(v, "kind") !== "design") {
-    return null;
-  }
-  doc = at(v, "document");
-  diff = subtract(
-    changed_files(path2, at(at(t, "workspace"), "head")),
-    set(get(at(t, "workspace"), "preserved", {}))
-  );
-  require2(!nonempty(subtract(diff, /* @__PURE__ */ new Set([doc]))), "方案复核发现其他改动，请核实范围");
-  if (nonempty(doc)) {
-    require2(
-      equal(document_state(t, doc), get(at(t, "build"), "document")),
-      "验收文档已变更，请重新复核"
-    );
-  }
-  return null;
-}
-function inline_release(t, j, x) {
-  let proof2, v;
-  v = at(t, "verification");
-  if (at(v, "kind") === "design") {
-    require2(
-      nonempty(get(j, "chat")) && equal(at(j, "role"), at(v, "role")) && !nonempty(get(j, "parentRef")),
-      "需要原架构师交付"
-    );
-    proof2 = {
-      ref: at(j, "ref"),
-      version: at(t, "version"),
-      role: at(v, "role"),
-      rounds: at(t, "rounds"),
-      evidence: val(x, "evidence", 500),
-      observed: {}
-    };
-    if (nonempty(at(v, "document"))) {
-      at(proof2, "observed")["document"] = document_state(t, at(v, "document"));
-    }
-    t["inlineProof"] = proof2;
-    return null;
-  }
-  require2(
-    nonempty(get(j, "chat")) && equal(at(j, "role"), at(v, "role")) && !nonempty(get(j, "parentRef")) && nonempty(get(j, "after")) && equal(at(j, "after"), get(j, "before")),
-    "需原岗在本次实测前后记录同版证据"
-  );
-  t["inlineProof"] = {
-    ref: at(j, "ref"),
-    version: at(t, "version"),
-    rounds: at(t, "rounds"),
-    role: at(j, "role"),
-    observed: at(j, "after"),
-    evidence: val(x, "evidence", 500)
-  };
-  return null;
-}
-function use_proof(t, path2) {
-  let code, o, record7, v;
-  v = at(t, "verification");
-  record7 = get(t, "inlineProof", {});
-  require2(
-    nonempty(record7) && equal(at(record7, "version"), at(t, "version")) && equal(at(record7, "rounds"), at(t, "rounds")) && equal(at(record7, "role"), at(v, "role")) && equal(at(at(t, "build"), "validation"), at(v, "validation")),
-    "本次未完成同版本原岗实测，禁止沿用旧证据"
-  );
-  o = at(record7, "observed");
-  if (at(v, "kind") === "design") {
-    if (has(o, "document")) {
-      at(t, "build")["document"] = at(o, "document");
-    }
-    check_design(t, path2);
-  } else if (at(v, "kind") === "self") {
-    code = at(o, "code");
-    require2(
-      equal(
-        subtract(
-          changed_files(path2, at(code, "base")),
-          set(get(at(t, "workspace"), "preserved", {}))
-        ),
-        set(at(code, "files"))
-      ) && equal(file_states(path2, at(code, "files")), at(code, "files")),
-      "实测后代码变化，请按本次提交复验"
-    );
-  } else {
-    require2(
-      equal(get(o, "runtimeDigest"), at(at(t, "build"), "runtimeDigest")),
-      "实测对象与候选摘要不符"
-    );
-  }
-  t["testRef"] = at(record7, "ref");
-  at(t, "build")["evidence"] = at(record7, "evidence");
-  if (at(v, "validation") === "runtime") {
-    t["runtimeProof"] = { ref: at(t, "testRef"), observed: o, candidate: at(t, "candidate") };
-  }
-  pop(t, "inlineProof");
-  return null;
-}
-function candidate2(db, t, x) {
-  let mode, p, path2, w;
-  p = bound(db, t);
-  w = at(t, "workspace");
-  mode = get(x, "validation", "runtime");
-  require2(has(["source", "runtime"], mode), "验收类型无效");
-  path2 = verify(db, t, true);
-  if (at(w, "mode") === "runtime") {
-    require2(
-      mode === "runtime" && nonempty(re.fullmatch("[0-9a-f]{64}", str(get(x, "runtimeDigest", "")))),
-      "纯运行环境验收需要实际被测内容的 SHA-256，不能证明源码已通过"
-    );
-  }
-  t["build"] = {
-    head: at(w, "head"),
-    version: at(t, "version"),
-    path: str(path2),
-    validation: mode,
-    environment: at(p, "environment"),
-    candidate: at(x, "candidate"),
-    skills: at(at(t, "skillVersion"), "team")
-  };
-  if (nonempty(get(w, "preserved"))) {
-    at(t, "build")["localBaseline"] = hashlib.sha256(encode(json.dumps(at(w, "preserved"), { sort_keys: true }))).hexdigest();
-  }
-  if (at(w, "mode") === "runtime") {
-    at(t, "build")["runtimeDigest"] = at(x, "runtimeDigest");
-  }
-  pop(t, "runtimeProof", null);
-  if (nonempty(get(t, "verification"))) {
-    use_proof(t, path2);
-  }
-  return null;
-}
-function integrate(db, t, data) {
-  let additions, head, _new, p, rel, root, w, x;
-  require2(
-    at(t, "stage") === "integrate" && !nonempty(get(t, "checkStop")) && !nonempty(waits(t)),
-    "当前不可集成"
-  );
-  require2(
-    any(
-      (function* () {
-        for (const r of items(available(db, data))) {
-          yield chain(
-            () => get(r, "step") === "integrate",
-            () => equal(at(r, "item"), at(t, "item"))
-          );
-        }
-      })()
-    ),
-    "主工作区另有持有者或前序集成需求"
-  );
-  w = at(t, "workspace");
-  verify(db, t, true);
-  p = bound(db, t);
-  [root, , head] = primary(p);
-  require2(
-    nonempty(clean2(root)) && !nonempty(holders(t, data, root)),
-    "主工作区有其他需求或修改，留在集成队列"
-  );
-  require2(
-    at(w, "kind") === "temporary" && equal(at(at(t, "build"), "head"), at(w, "head")),
-    "待集成版本不一致"
-  );
-  if (!equal(git2(root, "merge-base", head, at(w, "head")), at(w, "head"))) {
-    git2(root, "merge-tree", "--write-tree", head, at(w, "head"));
-    require2(equal(git2(root, "rev-parse", "HEAD"), head) && nonempty(clean2(root)), "主分支已更新");
-    additions = split(
-      git2(root, "diff", "--name-only", "--diff-filter=ACRT", "-z", head, at(w, "head")),
-      "\0"
-    );
-    for (rel of items(additions)) {
-      if (nonempty(rel) && (nonempty(joinPath(root, rel).exists()) || nonempty(joinPath(root, rel).is_symlink()))) {
-        require2(
-          nonempty(git2(root, "ls-files", "--", ":(literal)" + rel)),
-          "目标与本地未跟踪或忽略的文件冲突"
-        );
-      }
-    }
-    git2(
-      root,
-      "merge",
-      "--no-overwrite-ignore",
-      "--no-edit",
-      "-m",
-      "集成需求 #" + str(at(t, "item")),
-      at(w, "head")
-    );
-  }
-  _new = git2(root, "rev-parse", "HEAD");
-  git2(root, "merge-base", "--is-ancestor", at(w, "head"), _new);
-  t["temporary"] = w;
-  t["workspace"] = {
-    kind: "primary",
-    path: str(root),
-    base: head,
-    head: _new,
-    mode: "write",
-    branch: at(p, "personalBranch"),
-    generation: at(t, "version")
-  };
-  t["stage"] = "build";
-  t["integrationOwner"] = true;
-  t["preIntegration"] = { candidate: at(t, "candidate"), evidence: at(t, "evidence") };
-  reset_check(t);
-  x = {
-    op: "candidate",
-    candidate: "integrated-" + str(at(t, "item")) + "-" + str(_new) + "-" + str(at(t, "version")),
-    validation: at(at(t, "build"), "validation")
-  };
-  if (at(x, "validation") === "runtime" && nonempty(pending(t))) {
-    update(t, { next: "集成后提交或工作区已变，原岗重验主路径再提交验收", candidate: "", evidence: "" });
-    return null;
-  }
-  apply(t, x, data, db);
-  candidate2(db, t, x);
-  return null;
-}
-function pending_tree(t) {
-  let w;
-  w = first(
-    () => get(t, "temporary"),
-    () => get(t, "workspace"),
-    () => ({})
-  );
-  return chain(
-    () => has(["done", "canceled"], at(t, "stage")),
-    () => get(w, "kind") === "temporary",
-    () => !nonempty(get(w, "removed"))
-  );
-}
-var process_using = processUsing;
-function cleanup(db, t, x) {
-  let field, head, o, other, p, path2, root, w;
-  p = bound(db, t);
-  w = first(
-    () => get(t, "temporary"),
-    () => get(t, "workspace")
-  );
-  require2(
-    nonempty(pending_tree(t)) && get(x, "confirmed") === true && get(p, "autoCleanup") === true && !nonempty(get(t, "jobs")) && !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")),
-    "仅回收已结束且确认无占用的团队临时工作树"
-  );
-  require2(
-    has(["read", "write"], at(w, "mode")) && !nonempty(get(w, "preserved")),
-    "保留用户文件或异常工作区"
-  );
-  if (at(t, "stage") === "canceled" || nonempty(get(t, "reportedFailures"))) {
-    require2(
-      equal(at(w, "head"), at(w, "base")) && !nonempty(get(w, "commits")),
-      "未验收的代码成果需保留，核实后处理"
-    );
-  }
-  ;
-  [root, , head] = primary(p);
-  path2 = verify(db, { ...t, workspace: w }, true);
-  require2(
-    !equal(path2, root) && equal(
-      at(w, "branch"),
-      str(at(p, "temporaryBranchPrefix")) + "/" + str(at(t, "item")) + "-v" + str(at(w, "generation"))
-    ),
-    "非本单临时分支"
-  );
-  require2(
-    !nonempty(git2(path2, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")),
-    "存在被忽略的内容，先核对是否为可回收的本次构建产物"
-  );
-  require2(
-    !any(
-      (function* () {
-        for (const line of items(splitlines(git2(path2, "ls-files", "--stage")))) {
-          yield startswith(line, "160000 ");
-        }
-      })()
-    ),
-    "含子模块，保留核实"
-  );
-  require2(!nonempty(process_using(path2)), "临时树仍被进程引用或无法确认，保留待查");
-  for (other of items(values2(tickets(db)))) {
-    if (equal(at(other, "item"), at(t, "item"))) {
-      continue;
-    }
-    for (field of ["workspace", "temporary"]) {
-      o = first(
-        () => get(other, field),
-        () => ({})
-      );
-      require2(
-        !nonempty(get(o, "path")) || nonempty(get(o, "removed")) || !equal(Path(at(o, "path")).resolve(), path2),
-        "另一事项仍登记该目录"
-      );
-    }
-  }
-  require2(
-    all(
-      (function* () {
-        for (const s of items(splitlines(git2(path2, "ls-files", "-v")))) {
-          yield startswith(s, "H ");
-        }
-      })()
-    ),
-    "有特殊索引文件，保留核实"
-  );
-  require2(
-    equal(git2(root, "merge-base", at(w, "head"), head), at(w, "head")),
-    "存在尚未集成的提交，保留工作树"
-  );
-  require2(
-    nonempty(clean2(path2)) && equal(git2(path2, "rev-parse", "HEAD"), at(w, "head")),
-    "回收前工作树已变化"
-  );
-  git2(root, "worktree", "remove", path2);
-  require2(
-    equal(git2(root, "rev-parse", "refs/heads/" + at(w, "branch")), at(w, "head")),
-    "分支已变化，保留分支"
-  );
-  git2(root, "branch", "-d", "--", at(w, "branch"));
-  w["removed"] = true;
-  return null;
-}
-var process_stamp = processStamp;
-function proof(x) {
-  let obj, p, pid, record7, stamp;
-  obj = at(x, "runtime");
-  if (isKind(obj, "dict") && has(obj, "components")) {
-    require2(
-      isKind(at(obj, "components"), "list") && nonempty(at(obj, "components")) && all(
-        (function* () {
-          for (const c of items(at(obj, "components"))) {
-            yield chain(
-              () => isKind(c, "dict"),
-              () => !has(c, "components")
-            );
-          }
-        })()
-      ),
-      "多组件验收需分别核实实际进程或镜像"
-    );
-    return {
-      components: Array.from(
-        (function* () {
-          for (const c of items(at(obj, "components"))) {
-            yield proof({ runtime: c });
-          }
-        })()
-      )
-    };
-  }
-  require2(
-    isKind(obj, "dict") && nonempty(strip(get(obj, "deployment", ""))),
-    "缺运行版本核实依据"
-  );
-  record7 = { deployment: at(obj, "deployment").slice(0, 240) };
-  if (has(obj, "pid")) {
-    pid = int(at(obj, "pid"));
-    require2(0 < pid && pid <= 4294967295, "无效 PID");
-    stamp = process_stamp(pid);
-    require2(pid > 0 && nonempty(stamp), "运行进程不可用");
-    update(record7, { pid, stamp });
-  }
-  if (has(obj, "artifact")) {
-    p = Path(at(obj, "artifact"));
-    require2(nonempty(p.is_absolute()) && nonempty(p.is_file()), "构建产物不存在");
-    update(record7, { artifact: str(p.resolve()), digest: digest2([p.resolve()]) });
-    if (has(record7, "stamp")) {
-      require2(
-        within(p.stat().st_mtime, Number(at(record7, "stamp")) / 1e7 - 11644473600 + 2),
-        "产物晚于进程，版本待核实"
-      );
-    }
-  }
-  if (has(obj, "image")) {
-    require2(
-      nonempty(re.fullmatch("sha256:[0-9a-f]{64}", at(obj, "image"))),
-      "使用实际运行镜像摘要"
-    );
-    record7["image"] = at(obj, "image");
-  }
-  require2(has(record7, "image") || has(record7, "pid"), "缺少实际进程或运行镜像");
-  return record7;
-}
-function observe(db, t, x) {
-  let current2, digest3, j, path2, source2, v;
-  if (at(t, "stage") === "test" && nonempty(required(t))) {
-    require2(
-      nonempty(valid(t)),
-      "先由测试工程师执行 rd.cjs test-plan <本次消息ID>，登记全量用例再进行实测"
-    );
-  }
-  j = get(at(t, "jobs"), get(x, "job"));
-  assertFree(t, x.job);
-  require2(!j?.restartFor, "执行人使用 services 回执，前后实测由原测试岗登记");
-  v = has(["build", "fix"], at(t, "stage")) ? get(t, "verification") : null;
-  require2(
-    nonempty(j) && (nonempty(v) || at(t, "stage") === "test" || nonempty(get(j, "jointCheck"))) && nonempty(at(j, "ref")) && equal(at(j, "ref"), get(x, "ref")),
-    "请关联已派发的实测任务"
-  );
-  path2 = verify(db, t, !nonempty(v));
-  if (nonempty(v)) {
-    require2(
-      equal(at(v, "role"), at(j, "role")) && !nonempty(get(j, "parentRef")),
-      "原岗实测不能使用辅助回执"
-    );
-  }
-  source2 = chain(
-    () => v,
-    () => at(v, "validation") === "source"
-  );
-  require2(nonempty(source2) || get(j, "environmentMode") === "exclusive", "运行实测需要独占环境");
-  current2 = nonempty(source2) ? {} : proof(x);
-  if (nonempty(v) && at(v, "kind") === "self") {
-    current2["code"] = capture_code(t, j, path2);
-  }
-  if (at(at(t, "workspace"), "mode") === "runtime") {
-    digest3 = get(at(x, "runtime"), "runtimeDigest");
-    require2(
-      nonempty(re.fullmatch("[0-9a-f]{64}", str(digest3))) && (nonempty(v) || equal(digest3, get(at(t, "build"), "runtimeDigest"))),
-      "实际运行内容与候选摘要不符"
-    );
-    current2["runtimeDigest"] = digest3;
-  }
-  if (at(x, "point") === "before") {
-    require2(!has(j, "before"), "已记录首次观测");
-    if (j.restartCase) {
-      require2(
-        current2.artifact && current2.digest && current2.stamp && current2.pid && !current2.components,
-        "重启验收须在操作前记录实际本机 PID 和产物 artifact 的绝对路径"
-      );
-    }
-    if (j.restartCase) {
-      const parts = t.smoke?.observed?.components ?? [t.smoke?.observed];
-      const prior = parts.find((c) => c?.pid === current2.pid && c?.stamp === current2.stamp);
-      if (prior?.artifact)
-        require2(
-          current2.artifact === prior.artifact && current2.digest === prior.digest,
-          "与已核实交付产物不同，停止重启验证"
-        );
-    }
-    if (!j.fullRetest && followup(t)?.passed) {
-      require2(
-        inherits(t, { ...j, before: current2, after: current2 }),
-        "前次运行基线不匹配，先核对实际进程及版本说明。已变更时由负责人明确安排重新全验。"
-      );
-    }
-    j["before"] = current2;
-  } else {
-    require2(x.point === "after" && j.before && !j.after, "需要先登记 before，每轮只接受一次 after");
-    if (j.restartResult) require2(current2.pid === j.restartResult.pid, "复测进程与执行人回执不一致");
-    verifyAfter(j, current2);
-    j.after = current2;
-  }
-  return null;
-}
-function isolate_test_data(t, x, resources) {
-  let allowed2, data, prefix, template;
-  require2(
-    get(x, "dataMode") === "write" && get(x, "environmentMode") === "exclusive",
-    "新建测试数据需要保留写入与环境独占条件"
-  );
-  data = get(x, "testData");
-  if (!nonempty(data)) {
-    prefix = "QA" + str(at(t, "item")) + "-V" + str(at(t, "version")) + "-" + str(uuid.uuid4().hex.slice(0, 12));
-    data = {
-      prefix,
-      resource: key2(
-        plus(plus("data:" + at(t, "environment") + "/", at(t, "projectId")) + "/qa/", prefix)
-      ),
-      scope: "仅本轮新建对象。名称使用此前缀加唯一后缀，按本轮实际创建的 ID 操作。接管先核对原记录，不重复创建或修改既有数据。"
-    };
-    template = nonempty(get(x, "jointCheck")) ? null : get(get(t, "caseSource", {}), "copyFrom");
-    if (nonempty(template)) {
-      data["copyFrom"] = template;
-      data["scope"] = "仅通过业务页面只读核对指定模板并复制，确认副本独立且标识与原件不同后才操作副本。副本用本次前缀加唯一后缀。不能复制则按原授权独立新建或报告阻塞。严禁改动、运行或发布原件。";
-    }
-    x["testData"] = data;
-  }
-  allowed2 = /* @__PURE__ */ new Set([key2("data:" + at(t, "dataScope")), at(data, "resource")]);
-  require2(
-    all(
-      (function* () {
-        for (const k of items(resources)) {
-          yield first(
-            () => !nonempty(startswith(k, "data:")),
-            () => has(allowed2, k)
-          );
-        }
-      })()
-    ),
-    "create 不能同时指定已有数据。已有对象用 dataMode=write 和真实 data 资源"
-  );
-  resources.push(at(data, "resource"));
-  return null;
-}
-function resource_keys(db, t, x, resources) {
-  let a, aliases, env2, expected, files, gateway, host, i, joint2, k, kind2, p, part, path2, port, prefix, runtime_only, scope3, sep2, target3, v;
-  if (!nonempty(get(t, "projectId"))) {
-    return resources;
-  }
-  p = bound(db, t);
-  path2 = verify(db, t);
-  joint2 = get(x, "jointCheck");
-  if (nonempty(joint2)) {
-    verify(db, t, true);
-    require2(
-      !any(
-        (function* () {
-          for (const k2 of items(resources)) {
-            yield startswith(k2, ["builder:", "schema:", "contract:"]);
-          }
-        })()
-      ),
-      "联调不写代码或构建"
-    );
-  }
-  if (nonempty(get(t, "maintenance"))) {
-    require2(
-      at(at(t, "workspace"), "mode") === "write" && at(at(t, "workspace"), "kind") === "primary",
-      "维护仅使用已绑定的本地主树"
-    );
-    return [key2("file:" + str(path2))];
-  }
-  for (k of items(resources)) {
-    if (nonempty(startswith(k, "file:"))) {
-      if (nonempty(joint2)) {
-        require2(equal(k, key2("file:" + str(path2))), "联调仅锁定本单工作区");
-        continue;
-      }
-      require2(nonempty(Path(k.slice(5)).resolve().is_relative_to(path2)), "不属于本单工作区");
-      require2(
-        !any(
-          (function* () {
-            for (const f of items(get(at(t, "workspace"), "preserved", {}))) {
-              yield overlap(k, key2("file:" + str(joinPath(path2, f))));
-            }
-          })()
-        ),
-        "保留已有改动，请缩小写范围或在规划时隔离重叠修改"
-      );
-    }
-  }
-  runtime_only = at(at(t, "workspace"), "mode") === "runtime";
-  v = has(["build", "fix"], at(t, "stage")) ? get(t, "verification") : null;
-  if (nonempty(v) && at(v, "kind") === "design") {
-    files = Array.from(
-      (function* () {
-        for (const k2 of items(resources)) {
-          if (!nonempty(startswith(k2, "file:"))) continue;
-          yield k2;
-        }
-      })()
-    );
-    expected = nonempty(at(v, "document")) ? [key2("file:" + str(joinPath(path2, at(v, "document"))))] : [];
-    require2(
-      equal(files, expected) && all(
-        (function* () {
-          for (const k2 of items(resources)) {
-            yield startswith(k2, ["slot:", "file:"]);
-          }
-        })()
-      ) && !any(
-        (function* () {
-          for (const k2 of ["buildTool", "dataMode", "accountPool", "environmentMode"]) {
-            yield get(x, k2);
-          }
-        })()
-      ),
-      "只读调研用默认名额，写文档仅登记该文档，不申请业务资源"
-    );
-    return resources;
-  }
-  if (nonempty(v)) {
-    require2(
-      !any(
-        (function* () {
-          for (const k2 of items(resources)) {
-            yield startswith(k2, ["schema:", "contract:"]);
-          }
-        })()
-      ),
-      "契约与结构变更需独立验收"
-    );
-    require2(
-      at(v, "validation") === "source" || get(x, "environmentMode") === "exclusive",
-      "一次完成运行实测须预留独占环境"
-    );
-    if (nonempty(runtime_only)) {
-      require2(get(x, "dataMode") === "write", "配置修改需声明 dataMode=write");
-    } else {
-      require2(get(x, "dataMode") !== "write", "有业务数据写入风险请先改为独立验收");
-    }
-  }
-  if (nonempty(runtime_only)) {
-    require2(
-      !nonempty(get(x, "buildTool")) && !any(
-        (function* () {
-          for (const k2 of items(resources)) {
-            yield startswith(k2, ["file:", "builder:"]);
-          }
-        })()
-      ),
-      "纯运行任务不可写项目文件或构建，请核实授权后再申请代码工作区"
-    );
-  } else if (!nonempty(joint2) && has(["前端工程师", "后端工程师"], at(x, "role")) && has(["build", "fix"], at(t, "stage"))) {
-    require2(
-      at(at(t, "workspace"), "mode") === "write" && any(
-        (function* () {
-          for (const k2 of items(resources)) {
-            yield startswith(k2, "file:");
-          }
-        })()
-      ),
-      "工程师写入需声明本单 file 资源"
-    );
-  }
-  if (get(x, "dataMode") === "write" && (nonempty(runtime_only) || nonempty(joint2) || at(t, "stage") === "test" && equal(at(x, "role"), QA))) {
-    require2(get(x, "environmentMode") === "exclusive", "网页写入需要 environmentMode=exclusive");
-    scope3 = key2("data:" + at(t, "dataScope"));
-    require2(
-      any(
-        (function* () {
-          for (const k2 of items(resources)) {
-            yield chain(
-              () => startswith(k2, "data:"),
-              () => !nonempty(overlap(k2, scope3))
-            );
-          }
-        })()
-      ),
-      "事项 dataScope 已自动登记，不能代替目标。独立验收仅新建用 dataMode=create，无需手填标识。修改已有对象用 write 并传 data:服务/真实对象ID"
-    );
-  }
-  env2 = get(x, "environmentMode");
-  if (at(t, "stage") === "test" && at(at(t, "build"), "validation") === "runtime" && equal(at(x, "role"), at(t, "tester"))) {
-    require2(env2 === "exclusive", "运行验收请预留独占环境");
-  }
-  if (nonempty(env2)) {
-    require2(has(["exclusive", "read"], env2), "环境模式无效");
-    prefix = env2 === "exclusive" ? "service:" : "service-read:";
-    resources = plus(
-      resources,
-      Array.from(
-        (function* () {
-          for (const v2 of [
-            "env/" + at(p, "environment"),
-            ...items(at(at(p, "runtime"), "services"))
-          ]) {
-            yield key2(plus(prefix, v2));
-          }
-        })()
-      )
-    );
-    gateway = get(at(p, "runtime"), "nginx");
-    if (nonempty(gateway)) {
-      target3 = "nginx/" + gateway;
-      if (!has(resources, key2("service:" + target3))) {
-        resources.push(key2("service-read:" + target3));
-      }
-    }
-  }
-  if (get(x, "dataMode") === "write") {
-    resources.push("data:" + at(t, "dataScope"));
-  }
-  if (get(x, "buildTool") === "maven") {
-    resources.push("builder:local/maven");
-  }
-  if (env2 === "exclusive" && (nonempty(joint2) || at(t, "stage") === "test" || at(x, "role") === "实施运维工程师") && !nonempty(runtime_only)) {
-    resources.push(key2("file:" + str(path2)));
-  }
-  aliases = get(policy2(db), "localHosts", []);
-  for ([i, a] of items(enumerate(resources))) {
-    ;
-    [kind2, part] = split(a, ":", 1);
-    [host, sep2, port] = partition(part, "/");
-    if (has(["service", "service-read"], kind2) && has(aliases, host) && nonempty(sep2)) {
-      resources[i] = plus(kind2 + ":localhost/", port);
-    }
-  }
-  return list(unique(resources));
-}
-function handle(db, t, x, data) {
-  let common, head, op, p, path2, w;
-  op = at(x, "op");
-  if (op === "observe") {
-    return observe(db, t, x);
-  }
-  if (op === "commit") {
-    return commit(db, t, x);
-  }
-  require2(
-    !nonempty(at(t, "jobs")) && !nonempty(get(t, "checkStop")),
-    "仍有在途任务或待核查写入"
-  );
-  if (op === "reconcile-branch") {
-    require2(
-      at(t, "stage") === "integrate" && at(at(t, "workspace"), "kind") === "temporary",
-      "仅待集成的临时分支可处理冲突"
-    );
-    verify(db, t, true);
-    update(t, {
-      stage: "build",
-      candidate: "",
-      evidence: "",
-      next: "在当前临时分支合入个人分支最新提交并解决冲突，然后重新验收"
-    });
-    pop(t, "testRef", null);
-    pop(t, "runtimeProof", null);
-    return null;
-  }
-  if (op === "adopt") {
-    require2(
-      has(["build", "fix", "plan"], at(t, "stage")) && at(at(t, "workspace"), "mode") === "write" && get(x, "reviewed") === true,
-      "须核实新提交和本单归属"
-    );
-    w = at(t, "workspace");
-    p = bound(db, t);
-    path2 = Path(at(w, "path"));
-    common = joinPath(Path(at(p, "root")), ".git").resolve();
-    head = verify_root(path2, at(w, "branch"), common);
-    require2(
-      equal(at(x, "previous"), at(w, "head")) && equal(at(x, "head"), head) && nonempty(clean2(path2)),
-      "工作区未清理或提交变化"
-    );
-    git2(path2, "merge-base", "--is-ancestor", at(w, "head"), head);
-    require2(
-      nonempty(
-        nonempty(get(p, "protected")) ? !nonempty(
-          git2(path2, "diff", "--name-only", at(w, "head"), head, "--", ...items(at(p, "protected")))
-        ) : true
-      ),
-      "存在受保护文件变更"
-    );
-    update(w, { head });
-    return null;
-  }
-  if (op === "workspace") {
-    require2(
-      !nonempty(get(t, "verification")) || equal(at(at(t, "workspace"), "mode"), at(x, "mode")),
-      "范围变化先切回独立验收"
-    );
-    return assign2(db, t, x, data);
-  }
-  if (op === "integrate") {
-    return integrate(db, t, data);
-  }
-  if (op === "cleanup") {
-    return cleanup(db, t, x);
-  }
-  throw new ValueError("未知工作区操作");
-}
-
-// scheduler/handoff.ts
-var OPS = "实施运维工程师";
-var CHANNELS = /* @__PURE__ */ new Set(["ui", "api", "data", "manual", "source", "mock", "ops"]);
-function define(t, x) {
-  let ac, c, cases, checks, key5;
-  if (!has(x, "cases")) {
-    return null;
-  }
-  cases = at(x, "cases");
-  require2(isKind(cases, "dict") && nonempty(cases), "用例按稳定编号提供");
-  for ([key5, c] of items(entries2(cases))) {
-    safe(key5, 64);
-    require2(
-      isKind(c, "dict") && equal(set(c), /* @__PURE__ */ new Set(["ac", "via", "action", "expect"])) && has(at(t, "criteria"), at(c, "ac")),
-      "用例需要 ac、via、action、expect 并关联本批验收项"
-    );
-    require2(
-      has(CHANNELS, at(c, "via")),
-      plus(key5 + " 的 via 可选 ", join2(", ", sorted([CHANNELS], {})))
-    );
-    safe(at(c, "action"));
-    safe(at(c, "expect"));
-    if (has(get(t, "cases", {}), key5)) {
-      require2(equal(at(at(t, "cases"), key5), c), "已冻结的用例变更走需求变更");
-    }
-  }
-  update(setdefault(t, "cases", {}), cases);
-  for ([ac, checks] of items(entries2(get(t, "checks", {})))) {
-    if (has(checks, "flow") && nonempty(get(get(t, "review", {}), "hasUI")) && any(
-      (function* () {
-        for (const c2 of items(values2(at(t, "cases")))) {
-          yield equal(at(c2, "ac"), ac);
-        }
-      })()
-    )) {
-      require2(
-        any(
-          (function* () {
-            for (const c2 of items(values2(at(t, "cases")))) {
-              yield chain(
-                () => equal(at(c2, "ac"), ac),
-                () => at(c2, "via") === "ui"
-              );
-            }
-          })()
-        ),
-        ac + " 缺少页面操作用例"
-      );
-    }
-  }
-  return null;
-}
-function prepare3(t, x) {
-  let c, key5, via;
-  define(t, x);
-  if (!has(x, "channels")) {
-    return null;
-  }
-  require2(
-    !nonempty(get(t, "history")) && !nonempty(get(t, "caseReport")) && !nonempty(get(t, "verification")) && at(t, "stage") === "build" && get(get(t, "strategy", {}), "workType") === "verify",
-    "仅首次只读核查候选前可更正结果项渠道"
-  );
-  safe(get(x, "channelReason"));
-  for ([key5, via] of items(entries2(at(x, "channels")))) {
-    c = get(get(t, "cases", {}), key5);
-    require2(
-      nonempty(c) && equal(get(get(t, "checks", {}), at(c, "ac")), ["result"]) && has(["ops", "manual"], via),
-      "仅更正运维或人工核查的结果项，不能替代页面、逻辑或布局实测"
-    );
-    c["via"] = via;
-  }
-  return null;
-}
-function usage_text(value) {
-  require2(isKind(value, "str"), "usage 需要脱敏操作说明文本");
-  return safe(value, len(value));
-}
-function record5(t, j, x) {
-  let component, data, ended, key5, old, pid, prefix, prev, r, results, retried, row, stamp, state, updates;
-  if (has(x, "usage")) {
-    require2(
-      has(ENGINEERS, at(j, "role")) && has(["build", "fix"], at(t, "stage")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")),
-      "操作提示仅随已完成的开发回执传递"
-    );
-    setdefault(t, "usage", {})[at(j, "role")] = {
-      text: usage_text(at(x, "usage")),
-      ac: first(
-        () => get(j, "scope"),
-        () => at(t, "criteria")
-      )
-    };
-  }
-  results = get(x, "results");
-  if (results !== null) {
-    require2(
-      equal(at(j, "role"), assignment(t)) && (at(t, "stage") === "test" || nonempty(get(t, "verification"))) && nonempty(get(x, "completed")) && nonempty(get(j, "ref")),
-      "仅本轮实际验收回执可登记用例"
-    );
-    require2(
-      isKind(results, "dict") && nonempty(results) && within(set(results), set(get(t, "cases", {}))),
-      "用例编号不属于本轮"
-    );
-    for ([key5, row] of items(entries2(results))) {
-      require2(
-        isKind(row, "dict") && equal(set(row), /* @__PURE__ */ new Set(["via", "status", "actual", "evidence"])) && has(CHANNELS, at(row, "via")) && has(["PASS", "FAIL", "BLOCKED", "UNTESTED"], at(row, "status")),
-        key5 + " 需带 via、status、actual、evidence"
-      );
-      safe(at(row, "actual"), 500);
-      safe(at(row, "evidence"), 500);
-    }
-    old = get(t, "caseReport", {});
-    prev = {};
-    if (t.stage === "test" && t.build?.caseDesign && !t.verification) validateResults(t, j, results);
-    if (inherits(t, j)) {
-      prev = record(
-        (function* () {
-          for (const [k, v] of items(entries2(at(old, "results")))) {
-            if (!(at(v, "status") === "PASS" && old.refs?.[k] && has(at(t, "cases"), k) && equal(at(v, "via"), at(at(at(t, "cases"), k), "via"))))
-              continue;
-            yield [k, v];
-          }
-        })()
-      );
-    }
-    retried = {};
-    if (equal(get(old, "candidate"), get(t, "candidate")) && equal(get(old, "version"), at(t, "version"))) {
-      retried = {
-        ...get(old, "retested", {}),
-        ...record(
-          (function* () {
-            for (const k of items(results)) {
-              if (!has(get(old, "results", {}), k)) continue;
-              yield [k, at(at(at(old, "results"), k), "status")];
-            }
-          })()
-        )
-      };
-    }
-    t["caseReport"] = {
-      retested: retried,
-      scopeHash: signature(t),
-      ...j.restartObserved ? { restart: { case: j.restartCase, from: j.before, to: j.after } } : {},
-      ref: at(j, "ref"),
-      version: at(t, "version"),
-      candidate: get(t, "candidate"),
-      role: at(j, "role"),
-      observed: get(j, "after"),
-      results: { ...prev, ...results },
-      refs: record(
-        (function* () {
-          for (const k of items(union(set(prev), set(results)))) {
-            yield [k, has(results, k) ? at(j, "ref") : at(at(old, "refs"), k)];
-          }
-        })()
-      )
-    };
-  }
-  if (has(x, "fixture")) {
-    data = at(x, "fixture");
-    prefix = get(get(j, "testData", {}), "prefix");
-    require2(
-      nonempty(results) && nonempty(prefix) && isKind(data, "dict") && equal(set(data), /* @__PURE__ */ new Set(["name", "method", "retained", "note"])) && has(["copy", "new"], at(data, "method")) && isKind(at(data, "retained"), "bool") && nonempty(startswith(safe(at(data, "name"), 180), prefix + "-")),
-      "只登记本轮前缀的副本或独立新建对象，填写 name、method、retained 和 note"
-    );
-    safe(at(data, "note"), 400);
-    require2(
-      at(data, "method") !== "copy" || nonempty(get(at(j, "testData"), "copyFrom")),
-      "未指定复制来源"
-    );
-    at(t, "caseReport")["fixture"] = data;
-  }
-  updates = get(x, "services");
-  if (updates !== null) {
-    require2(isKind(updates, "dict") && nonempty(updates), "services 按组件填写");
-  }
-  record3(t, j, x);
-  if (updates === null) {
-    require2(
-      !(equal(get(j, "role"), OPS) && get(j, "environmentMode") === "exclusive" && nonempty(get(x, "completed"))),
-      "实施岗更新或复用后请附 services 回执。若阻塞请按实际停止状态登记"
-    );
-    return null;
-  }
-  require2(
-    has(union(ENGINEERS, /* @__PURE__ */ new Set([OPS])), at(j, "role")) && (has(["build", "fix"], at(t, "stage")) || t.stage === "test" && !!j.restartFor) && has(["read", "exclusive"], get(j, "environmentMode")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")) && nonempty(get(t, "projectId")),
-    "仅本项目已绑定环境的开发或实施岗可登记已核实的本机运行版本"
-  );
-  for ([component, r] of items(entries2(updates))) {
-    safe(component, 70);
-    require2(
-      isKind(r, "dict") && within(set(r), /* @__PURE__ */ new Set(["action", "head", "version", "pid", "health", "state"])) && has(["started", "restarted", "hot", "reused", "stopped", "failed", "observed"], get(r, "action")),
-      component + " 需 action、pid、health、state 和实际 head 或独立 version"
-    );
-    if (at(j, "environmentMode") === "read" || nonempty(get(j, "jointCheck"))) {
-      require2(has(["observed", "reused", "failed"], at(r, "action")), "只读诊断不能登记服务更新");
-    }
-    state = get(r, "state", "unknown");
-    require2(
-      has(["ready", "degraded", "down", "unknown"], state),
-      component + " state 需 ready/degraded/down/unknown"
-    );
-    ended = has(["stopped", "failed"], at(r, "action"));
-    if (nonempty(ended)) {
-      require2(state !== "ready", "停止或失败不能标就绪");
-    }
-    if (has(r, "head")) {
-      require2(
-        equal(at(r, "head"), at(at(t, "workspace"), "head")),
-        component + " 版本不符，记录实际 version 并报告差异"
-      );
-    }
-    if (has(r, "version")) {
-      safe(at(r, "version"), 180);
-    }
-    require2(
-      nonempty(ended) || nonempty(get(r, "head")) || nonempty(get(r, "version")),
-      component + " 需要实际版本依据"
-    );
-    safe(get(r, "health"), 500);
-    pid = get(r, "pid");
-    require2(
-      nonempty(ended) && pid === null || isKind(pid, "int") && 0 < pid && pid < 2 ** 32,
-      component + " 需要实际 pid"
-    );
-    stamp = nonempty(ended) ? null : process_stamp(pid);
-    require2(nonempty(stamp) || nonempty(ended), "进程已退出，先核实运行结果");
-    setdefault(t, "services", {})[component] = {
-      ...r,
-      state,
-      stamp,
-      ref: at(j, "ref"),
-      environment: at(t, "environment"),
-      at: now()
-    };
-  }
-  return null;
-}
-function services(t) {
-  let advice2, k, live, out, r, state;
-  out = {};
-  for ([k, r] of items(entries2(get(t, "services", {})))) {
-    live = false;
-    if (nonempty(at(r, "stamp")) && equal(at(r, "environment"), get(t, "environment")) && (!nonempty(get(r, "head")) || equal(at(r, "head"), get(get(t, "workspace", {}), "head")))) {
-      try {
-        live = equal(process_stamp(at(r, "pid")), at(r, "stamp"));
-      } catch (_caught) {
-        if (_caught instanceof Exit) throw _caught;
-      }
-    }
-    state = get(r, "state", "unknown");
-    if (nonempty(re.search("(?i)\\b(?:DOWN|503|OUT_OF_SERVICE)\\b", at(r, "health")))) {
-      state = "down";
-    }
-    advice2 = "先核对版本、健康和影响范围，禁止直接重启";
-    if (nonempty(live) && state === "ready") {
-      advice2 = "核对当前就绪及实际产物一致后复用";
-    }
-    out[k] = { ...r, state, advice: advice2 };
-  }
-  return out;
-}
-function gaps(t) {
-  let c, key5, missing, r, ref, report2, results;
-  report2 = get(t, "caseReport", {});
-  ref = at(t, "stage") === "test" ? get(t, "testRef") : get(get(t, "inlineProof", {}), "ref");
-  results = nonempty(ref) && equal(get(report2, "ref"), ref) && equal(get(report2, "version"), at(t, "version")) ? get(report2, "results", {}) : {};
-  missing = {};
-  for ([key5, c] of items(entries2(get(t, "cases", {})))) {
-    r = get(results, key5, {});
-    if (get(r, "status") !== "PASS") {
-      missing[key5] = get(r, "status", "缺结果");
-    } else if (!equal(at(r, "via"), at(c, "via"))) {
-      missing[key5] = plus("需 " + at(c, "via") + "，实测 ", at(r, "via"));
-    }
-  }
-  return missing;
-}
-
-// scheduler/case_changes.ts
-var import_node_crypto3 = require("node:crypto");
-var invalidChannels = /* @__PURE__ */ new Set(["mock", "source"]);
-function inspectCoverage(t) {
-  const cases = Object.entries(t.cases || {});
-  const covered = new Set(cases.map(([, v]) => v.ac));
-  const missing = t.criteria.filter((ac) => !covered.has(ac));
-  const obsolete = cases.filter(([, v]) => !t.criteria.includes(v.ac)).map(([k]) => k);
-  const incompatible = cases.filter(([, v]) => invalidChannels.has(v.via)).map(([k]) => k);
-  if (!missing.length && !obsolete.length && !incompatible.length) return null;
-  const reason = [
-    missing.length ? "缺少用例的验收项 " + missing.join("、") : "",
-    obsolete.length ? "超出本轮范围 " + obsolete.join("、") : "",
-    incompatible.length ? "独立黑盒不接受 source 或 mock 渠道 " + incompatible.join("、") : ""
-  ].filter(Boolean).join("。");
-  return { missing, obsolete, incompatible, reason };
-}
-function requireCoverage(t) {
-  const issue = inspectCoverage(t);
-  if (issue)
-    throw Error(issue.reason + "。按真实可观测方式更正 cases。仅有模拟证据时保留未验证，不得改标签充当实测。");
-}
-function merged(t, p) {
-  const affected = new Set(p.affected || []);
-  const keep = Object.fromEntries(
-    Object.entries(t.cases || {}).filter(([, c]) => p.criteria.includes(c.ac) && !affected.has(c.ac))
-  );
-  const candidate4 = { ...t, checks: { ...t.checks, ...p.checks }, criteria: p.criteria, cases: keep };
-  if (p.cases !== void 0) {
-    ensure(
-      p.cases && typeof p.cases === "object" && !Array.isArray(p.cases) && nonempty(p.cases),
-      "变更用例应按稳定编号提供"
-    );
-    for (const [k, c] of Object.entries(p.cases)) {
-      const prior = t.cases?.[k];
-      if (!prior) ensure(affected.has(c?.ac), k + " 新增用例不在变更范围");
-      if (prior && !equal(prior, c))
-        ensure(affected.has(prior.ac) && affected.has(c?.ac), k + " 不在本次变更范围");
-    }
-    define(candidate4, { cases: p.cases });
-  }
-  return candidate4;
-}
-function validate(t, p) {
-  const next2 = merged(t, p);
-  if (p.cases && !t.verification && t.integration !== "source" && t.build?.validation !== "source")
-    requireCoverage(next2);
-}
-function install(t, p) {
-  if (p.cases) define(t, { cases: p.cases });
-}
-function repairDefinition(t, history) {
-  const change = t.changes?.at(-1);
-  ensure(
-    !t.candidate && !t.casePlan && !t.caseReport && !t.approval && !t.changeDraft && ["build", "fix"].includes(t.stage),
-    "仅修复尚未提交候选的既有变更"
-  );
-  ensure(
-    ![t.jobs, t.handoffs, t.checkStop, t.slotWait, t.accountWait, t.opsRunning, t.workspaceWait].some(
-      nonempty
-    ),
-    "存在待核对任务，不写入"
-  );
-  ensure(
-    change && change.version + 1 === t.version && equal(change.criteria, t.criteria) && equal(change.prior, t.criteria),
-    "未找到对应版本的原始变更"
-  );
-  const matches = history.filter(
-    (e) => e.op === "change" && e.item === t.item && e.version === change.version && e.reviewed === true && e.risk === "low" && !e.required && e.cases && ["origin", "criteria", "affected", "note", "impact"].every((k) => equal(e[k], change[k]))
-  );
-  const last = matches.at(-1);
-  ensure(last && matches.every((e) => equal(e.cases, last.cases)), "变更未核实或同版本有冲突，不能自动恢复");
-  const prior = history.filter(
-    (e) => e.item === t.item && e.version === change.version && e.cases && ["build", "candidate"].includes(e.op) && e.rev < last.rev
-  ).at(-1);
-  ensure(prior && equal(Object.keys(prior.cases).sort(), Object.keys(last.cases).sort()), "原用例集合不一致");
-  const restored = [], cases = structuredClone(t.cases || {});
-  for (const [id, c] of Object.entries(last.cases)) {
-    if (cases[id]) {
-      ensure(equal(cases[id], c) && equal(prior.cases[id], c), "现有定义不一致，停止修复");
-      continue;
-    }
-    ensure(
-      change.affected.includes(c.ac) && invalidChannels.has(prior.cases[id].via) && !invalidChannels.has(c.via) && equal({ ...prior.cases[id], via: c.via }, c),
-      "仅允许恢复原变更已明确的渠道更正"
-    );
-    restored.push(id);
-    cases[id] = c;
-  }
-  ensure(Object.keys(cases).length === Object.keys(last.cases).length, "范围已有新增内容");
-  const updated = { ...t, cases };
-  define(updated, { cases });
-  requireCoverage(updated);
-  return { updated, restored, origin: last.event };
-}
-function matchesSmoke(t) {
-  const proof2 = t.smoke;
-  if (!proof2) return false;
-  const expected = current(t);
-  if (equal(proof2.baseline, expected)) return true;
-  const a = t.caseRestoration;
-  if (proof2.via !== "ui" || !a?.smokeRef || !a.restored.every((id) => t.cases?.[id]?.via === "api") || proof2.ref !== a.smokeRef || kind(t) !== proof2.via || a.version !== t.version || !equal(a.cases, t.cases))
-    return false;
-  return equal(proof2.baseline, {
-    ...expected,
-    cases: expected.cases.filter((k) => !a.restored.includes(k))
-  });
-}
-function recoverCases(db, item, rev, apply3 = false) {
-  const row = db.execute("SELECT data FROM tickets WHERE id=?", [item]).fetchone();
-  ensure(row, "原事项不存在");
-  const t = json.loads(row[0]);
-  if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
-    return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length };
-  ensure(t.rev === rev, "事项版本变化，请重新读取");
-  const events = db.execute("SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid", [
-    item,
-    t.version - 1
-  ]).map((r) => json.loads(r[0]));
-  const { updated, restored, origin: origin2 } = repairDefinition(t, events);
-  ensure(restored.length, "没有需要修复的定义");
-  const saved = t.smoke;
-  const preserve = saved?.via === "ui" && restored.every((id) => updated.cases[id].via === "api") && saved.ref === t.lastSmoke?.ref && t.lastSmoke?.status === "PASS" && equal(saved.baseline, current(t)) && saved.via === kind(updated) && saved.via === kind(t);
-  const result2 = {
-    item,
-    version: t.version,
-    rev: t.rev,
-    restored,
-    cases: Object.keys(updated.cases).length,
-    keepSmoke: preserve
-  };
-  if (!apply3) return result2;
-  const at2 = (/* @__PURE__ */ new Date()).toISOString(), token = (0, import_node_crypto3.randomUUID)(), audit = {
-    op: "restore-case-definitions",
-    event: token,
-    item,
-    rev: t.rev,
-    version: t.version,
-    restored,
-    origin: origin2,
-    smokeRef: preserve ? saved.ref : null
-  };
-  updated.caseRestoration = { ...audit, cases: structuredClone(updated.cases) };
-  updated.rev++;
-  updated.updated = at2;
-  updated.next = "已按核实过的原始变更恢复用例，独立验收尚未执行。先核实原卡状态和运行基线。";
-  ensure(
-    db.execute("UPDATE tickets SET data=? WHERE id=? AND data=?", [
-      json.dumps(updated, { ensure_ascii: false, sort_keys: true }),
-      item,
-      row[0]
-    ]).rowcount === 1,
-    "事项已变化"
-  );
-  db.execute("INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)", [token, item, at2, json.dumps(audit)]);
-  return { ...result2, rev: updated.rev };
-}
-
-// scheduler/approval.ts
-var LABELS = {
-  requirements: "需求范围",
-  prototype: "交互原型",
-  experience: "需求与原型",
-  architecture: "架构取舍",
-  solution: "技术设计与代码实施计划",
-  change: "增量变更",
-  repair: "新修复方案",
-  operations: "环境更新"
-};
-var FIELDS2 = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
-function options3(x) {
+var inventory2 = (db) => load(db)[0];
+function holds(db) {
   return record(
     (function* () {
-      for (const k of items(FIELDS2)) {
-        if (!has(x, k)) continue;
-        yield [k, at(x, k)];
+      for (const [k, v] of items(
+        db.execute("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'")
+      )) {
+        yield [removeprefix(k, "hold:"), json.loads(v)];
       }
     })()
   );
 }
-function policy(x) {
-  let chosen, _default, forced, mode, normal, size, steps, ui;
-  if (get(x, "workType") === "maintenance") {
-    require2(
-      !nonempty(get(x, "requiredSteps")) && !nonempty(get(x, "reviewSteps")) && get(x, "reviewMode", "smart") === "smart" && get(x, "size", "S") === "S" && !nonempty(get(x, "hasUI")),
-      "维护不承接产品审批或功能改动，单独关联原事项"
-    );
-    x = { ...x, size: "S", hasUI: false };
+function clear2(db, account, event) {
+  if (!nonempty(startswith(account, "account:"))) {
+    throw new ValueError("需给出原账号资源键");
   }
-  size = get(x, "size", nonempty(get(x, "smallBatch")) ? "S" : "M");
-  ui = get(x, "hasUI", true);
-  mode = get(x, "reviewMode", "smart");
-  require2(has(["S", "M", "L", "XL"], size) && isKind(ui, "bool"), "规模或界面标识无效");
-  require2(
-    !nonempty(get(x, "smallBatch")) || has(["S", "M"], size),
-    "大需求不能借小项合办跳过评审"
-  );
-  require2(has(["smart", "staged", "specified", "auto"], mode), "审批模式无效");
-  normal = plus(plus(["requirements"], nonempty(ui) ? ["prototype"] : []), ["solution"]);
-  _default = at(
-    { S: [], M: [], L: [nonempty(ui) ? "experience" : "requirements", "solution"], XL: normal },
-    size
-  );
-  chosen = get(x, "reviewSteps", []);
-  forced = get(x, "requiredSteps", []);
-  for (steps of [chosen, forced]) {
-    require2(
-      isKind(steps, "list") && all(
-        (function* () {
-          for (const a of items(steps)) {
-            yield chain(
-              () => has(LABELS, a),
-              () => !has(["change", "repair", "operations"], a)
-            );
-          }
-        })()
-      ),
-      "审批节点无效"
-    );
+  if (!nonempty(event) || !equal(get(get(holds(db), account, {}), "event"), event)) {
+    throw new ValueError("待核实记录已变更，请重新核实");
   }
-  require2(mode !== "specified" || nonempty(chosen), "按需审批需指定节点");
-  if (has(["auto", "specified"], mode)) {
-    require2(
-      nonempty(
-        strip(
-          str(
-            first(
-              () => get(x, "reviewReason"),
-              () => ""
-            )
-          )
-        )
-      ),
-      "核实用户明确选择的审批方式"
-    );
-  }
-  steps = plus(
-    plus(at({ smart: _default, staged: normal, specified: [], auto: [] }, mode), chosen),
-    forced
-  );
-  if (has(steps, "experience") && (has(steps, "requirements") || has(steps, "prototype"))) {
-    steps = plus(
-      Array.from(
-        (function* () {
-          for (const s of items(steps)) {
-            if (!(s !== "experience")) continue;
-            yield s;
-          }
-        })()
-      ),
-      normal.slice(0, -1)
-    );
-  }
-  return {
-    size,
-    classified: has(x, "size"),
-    hasUI: ui,
-    mode,
-    steps: Array.from(
-      (function* () {
-        for (const k of items(LABELS)) {
-          if (!has(steps, k)) continue;
-          yield k;
-        }
-      })()
-    ),
-    required: forced,
-    reason: get(x, "reviewReason", ""),
-    accepted: {}
-  };
+  db.execute("DELETE FROM config WHERE name=?", ["hold:" + account]);
+  return null;
 }
-function pending3(t) {
-  let p;
-  p = get(t, "review", {});
+function busy2(data) {
+  return record(
+    (function* () {
+      for (const t of items(data)) {
+        for (const [k, j] of items(entries2(at(t, "jobs")))) {
+          for (const a of items(at(j, "resources"))) {
+            if (!nonempty(startswith(a, "account:"))) continue;
+            yield [a, { item: at(t, "item"), job: k }];
+          }
+        }
+      }
+    })()
+  );
+}
+function direct(db, resources) {
+  let a, blocked, domains, keys, managed, pools;
+  keys = Array.from(
+    (function* () {
+      for (const a2 of items(resources)) {
+        if (!nonempty(startswith(a2, "account:"))) continue;
+        yield a2;
+      }
+    })()
+  );
+  if (!nonempty(keys)) {
+    return null;
+  }
+  blocked = holds(db);
+  pools = inventory2(db);
+  managed = new Set(
+    (function* () {
+      for (const ids of items(values2(pools))) {
+        for (const a2 of items(ids)) {
+          yield a2;
+        }
+      }
+    })()
+  );
+  domains = new Set(
+    (function* () {
+      for (const [k, ids] of items(entries2(pools))) {
+        if (!has(k, "://")) continue;
+        for (const a2 of items(ids)) {
+          yield at(split(a2, "/"), 0);
+        }
+      }
+    })()
+  );
+  for (a of items(keys)) {
+    if (has(blocked, a)) {
+      throw new ValueError("账号待核实，不可直接使用");
+    }
+    if (has(managed, a) || has(domains, at(split(a, "/"), 0))) {
+      throw new ValueError("池内身份请按权限范围使用 accountPool 申请");
+    }
+  }
+  return null;
+}
+function allocate(db, data, name) {
+  let pools, unavailable2;
+  pools = inventory2(db);
+  if (!nonempty(get(pools, name))) {
+    throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
+  }
+  unavailable2 = union(set(busy2(data)), set(holds(db)));
   return next(
     (function* () {
-      for (const s of items(get(p, "steps", []))) {
-        if (!!has(get(p, "accepted", {}), s)) continue;
-        yield s;
+      for (const a of items(at(pools, name))) {
+        if (!!has(unavailable2, a)) continue;
+        yield a;
       }
     })(),
     null
   );
 }
-function intent(t) {
-  let a;
-  if (nonempty(get(t, "approval"))) {
-    a = at(t, "approval");
-    return {
-      awaiting: "user",
-      reviewStep: at(a, "step"),
-      request: at(a, "id"),
-      artifact: at(a, "artifact")
-    };
-  }
-  if (nonempty(get(t, "handoffs")) || nonempty(get(t, "recoveryLimit")) || nonempty(get(t, "slotWait")) || nonempty(get(t, "accountWait"))) {
-    return {};
-  }
-  if (nonempty(get(t, "changeDraft")) && !nonempty(at(t, "jobs")) && !has(["paused", "blocked", "decision", "canceled", "done"], at(t, "stage"))) {
-    return { awaiting: "change-review" };
-  }
-  if (at(t, "stage") === "plan" && nonempty(pending3(t)) && !nonempty(at(t, "jobs")) && !nonempty(get(t, "workspaceWait"))) {
-    return { nextAction: "prepare-review", reviewStep: pending3(t) };
-  }
-  return {};
-}
-function guard2(t, x) {
-  let op;
-  op = at(x, "op");
-  if (nonempty(get(t, "approval"))) {
-    require2(
-      has(["answer", "sync", "note", "cancel", "guides"], op),
-      "等待本次明确答复，不能代批或直接恢复"
-    );
-  }
-  if (nonempty(get(t, "changeDraft")) && has(
-    [
-      "build",
-      "commit",
-      "candidate",
-      "integrate",
-      "verdict",
-      "reserve",
-      "append",
-      "revise",
-      "review",
-      "ruling"
-    ],
-    op
-  ) && !(op === "reserve" && has(get(t, "handoffs", {}), get(x, "role")))) {
-    throw new ValueError("先核对待处理的增量，保留原实现");
-  }
-  if (nonempty(get(t, "approval")) && op === "cancel") {
-    require2(get(x, "wholeTask") === true, "需明确取消整单，审批选项使用 answer");
-  }
-  if (nonempty(pending3(t)) && has(["build", "commit", "candidate", "integrate", "adopt", "reconcile-branch"], op)) {
-    throw new ValueError("先完成本单审批 · " + at(LABELS, pending3(t)));
-  }
-  if (nonempty(get(t, "changeDraft")) && op === "cancel") {
-    require2(
-      get(x, "wholeTask") === true,
-      "如需取消整单请核实用户选择；仅放弃增量用 change 重新提交后答复"
-    );
-  }
-  if (op === "build" && has(["L", "XL"], get(get(t, "review", {}), "size"))) {
-    require2(
-      has(["independent", "design"], get(x, "verification", "independent")),
-      "较大研发交付保留独立验收"
-    );
-  }
-  if (op === "reserve" && at(t, "stage") === "plan" && has(["prototype", "experience"], pending3(t))) {
-    require2(get(x, "role") !== "测试工程师", "原型由前端自检后直接提交用户确认，不派测试工程师");
-  }
-  if (nonempty(pending3(t)) && op === "reserve") {
-    require2(
-      at(t, "stage") === "plan" && !(get(x, "dataMode") === "write") && !nonempty(get(x, "buildTool")) && !any(
-        (function* () {
-          for (const k of items(get(x, "resources", []))) {
-            yield startswith(lower(strip(k)), "file:");
-          }
-        })()
-      ),
-      "待审时只做分析、设计和独立原型，不写业务源码"
-    );
-  }
-  if (op === "revise" && nonempty(get(t, "projectId"))) {
-    require2(
-      has(["plan", "queued"], at(t, "stage")) && !nonempty(get(get(t, "review", {}), "accepted")),
-      "已有审批或正在实施，请使用 change 增量变更"
-    );
-  }
-  if (op === "append" && nonempty(get(get(t, "review", {}), "steps"))) {
-    throw new ValueError("审批范围内的变更走 change，保留原有结论");
-  }
-  return null;
-}
-function start2(t, x, step, extra2 = null) {
-  let a;
-  require2(
-    !nonempty(get(t, "approval")) && !nonempty(at(t, "jobs")) && !nonempty(waits(t)) && !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")) && !nonempty(get(t, "workspaceWait")),
-    "请先核实实际执行与未决派工"
-  );
-  a = {
-    id: uuid.uuid4().hex,
-    step,
-    version: at(t, "version"),
-    prior: at(t, "stage"),
-    artifact: val(x, "artifact", 600),
-    summary: val(x, "note", 800)
-  };
-  if (nonempty(extra2)) {
-    update(a, extra2);
-  }
-  update(t, { approval: a, stage: "decision", next: "待确认 · " + at(LABELS, step) });
-  return null;
-}
-function review(t, x) {
-  let step;
-  step = val(x, "step");
-  require2(
-    equal(step, pending3(t)) && at(t, "stage") === "plan" && nonempty(get(t, "run")),
-    "审批阶段不符或已确认"
-  );
-  start2(t, x, step);
-  return null;
-}
-function delta(t, x) {
-  let criteria, draft, impact, k, needs_review, prior, proposal;
-  require2(
-    nonempty(get(t, "projectId")) && has(["build", "test", "fix", "plan", "diagnose", "escalate"], at(t, "stage")) && !nonempty(get(t, "recoveryLimit")) && !nonempty(get(t, "integrationOwner")) && !nonempty(get(t, "workspaceWait")),
-    "当前不能应用新范围，先记录影响并核实执行现场"
-  );
-  criteria = names(x, "criteria");
-  require2(
-    !nonempty(intersect(set(criteria), set(get(t, "nextBatch", [])))),
-    "下一批项目不能重复计入"
-  );
-  impact = val(x, "impact", 500);
-  proposal = {
-    criteria,
-    impact,
-    note: val(x, "note", 600),
-    affected: names(x, "affected"),
-    origin: val(x, "origin", 240)
-  };
-  require2(
-    within(set(at(proposal, "affected")), union(set(at(t, "criteria")), set(criteria))),
-    "标明受影响的验收项"
-  );
-  require2(
-    within(difference(set(at(t, "criteria")), set(criteria)), set(at(proposal, "affected"))),
-    "新增、移除项必须纳入影响范围"
-  );
-  for (k of ["touches", "checks"]) {
-    if (has(x, k)) {
-      proposal[k] = at(x, k);
-    }
-  }
-  if (has(x, "cases")) {
-    proposal["cases"] = at(x, "cases");
-  } else if (nonempty(get(t, "changeDraft")) && all(
+function release(db, t, job, x) {
+  let a, keys, status3;
+  keys = Array.from(
     (function* () {
-      for (const k2 of ["criteria", "affected", "origin", "impact"]) {
-        yield equal(get(at(at(t, "changeDraft"), "proposal"), k2), get(proposal, k2));
-      }
-    })()
-  )) {
-    prior = at(at(t, "changeDraft"), "proposal");
-    if (has(prior, "cases")) {
-      proposal["cases"] = at(prior, "cases");
-    }
-  }
-  configure2({ criteria }, proposal);
-  validate(t, proposal);
-  needs_review = !(get(x, "risk") === "low" && get(x, "reviewed") === true && !nonempty(get(x, "required")) && !nonempty(get(get(t, "review", {}), "accepted")) && within(set(at(t, "criteria")), set(criteria)));
-  if (nonempty(at(t, "jobs")) || nonempty(get(t, "checkStop")) || nonempty(waits(t)) || nonempty(get(t, "handoffs"))) {
-    require2(!nonempty(get(t, "changeDraft")), "已有待决变更，核对后合并");
-    update(t, {
-      changeDraft: { proposal, required: needs_review },
-      next: "先完成不受影响的工作，核实受影响派工后处理增量"
-    });
-    return null;
-  }
-  draft = pop(t, "changeDraft", {});
-  if (!nonempty(needs_review) && !nonempty(get(draft, "required"))) {
-    apply_delta(t, proposal);
-  } else {
-    start2(t, x, "change", { proposal });
-  }
-  return null;
-}
-function apply_delta(t, p) {
-  let d, k;
-  setdefault(t, "changes", []).push({
-    version: at(t, "version"),
-    prior: at(t, "criteria"),
-    candidate: at(t, "candidate"),
-    evidence: get(t, "evidence", ""),
-    testRef: get(t, "testRef"),
-    stage: at(t, "stage"),
-    ...p
-  });
-  update(t, {
-    version: at(t, "version") + 1,
-    criteria: at(p, "criteria"),
-    candidate: "",
-    evidence: "",
-    next: "沿用已有实现，仅补变更与相关回归"
-  });
-  reset2(t, p);
-  install(t, p);
-  pop(t, "build", null);
-  pop(t, "lastStep", null);
-  reset_check(t);
-  if (has(["plan", "build", "test"], at(t, "stage"))) {
-    update(t, { stage: at(t, "stage") === "plan" ? "plan" : "build", owner: "研发总负责人" });
-  } else if (nonempty(get(t, "repair"))) {
-    for (k of ["fixRef", "diagnoseRef"]) {
-      pop(at(t, "repair"), k, null);
-    }
-    if (at(t, "stage") === "escalate") {
-      update(t, { stage: "diagnose", owner: "架构师", next: "保留缺陷次数，复核本次变更与未解决根因" });
-    }
-  }
-  if (nonempty(get(t, "repair")) && (!within(set(at(at(t, "repair"), "failed")), set(at(t, "criteria"))) || get(get(t, "repair", {}), "owner") === "测试工程师")) {
-    update(t, { stage: "build", owner: "研发总负责人" });
-    pop(t, "repair", null);
-  }
-  for (d of items(values2(get(t, "defects", {})))) {
-    if (!has(at(t, "criteria"), at(d, "criterion")) && at(d, "state") === "open") {
-      d["state"] = "scope-changed";
-    }
-  }
-  return null;
-}
-function answer(t, x) {
-  let a, note, ref, response, step;
-  a = get(t, "approval");
-  require2(
-    nonempty(a) && equal(get(x, "request"), at(a, "id")) && equal(at(a, "version"), at(t, "version")) && at(t, "stage") === "decision",
-    "找不到对应的待审版本，迟到答复不执行"
-  );
-  response = val(x, "choice");
-  require2(has(["approve", "revise", "hold", "cancel"], response), "答复无效");
-  ref = val(x, "replyRef", 240);
-  require2(
-    all(
-      (function* () {
-        for (const o of items(get(t, "decisions", []))) {
-          yield !equal(at(o, "replyRef"), ref);
-        }
-      })()
-    ),
-    "答复已经处理"
-  );
-  note = val(x, "note", 600);
-  setdefault(t, "decisions", []).push({
-    ...a,
-    replyRef: ref,
-    choice: response,
-    feedback: note,
-    at: now()
-  });
-  if (response === "hold") {
-    t["next"] = "暂缓，保留当前审批与已完成工作";
-    return null;
-  }
-  pop(t, "approval");
-  step = at(a, "step");
-  update(t, { stage: at(a, "prior"), next: note });
-  if (step === "operations") {
-    return decided(t, a, response);
-  }
-  if (response === "cancel") {
-    if (step === "change") {
-      pop(t, "changeDraft", null);
-      update(t, { next: "本次增量已取消，原计划继续" });
-    } else {
-      update(t, { stage: "canceled", next: note });
-    }
-    return null;
-  }
-  if (response === "revise") {
-    t["next"] = "原岗位只修订本次材料 · " + note;
-    if (step === "change") {
-      t["changeDraft"] = {
-        proposal: at(a, "proposal"),
-        required: true,
-        feedback: note,
-        artifact: at(a, "artifact")
-      };
-    }
-    return null;
-  }
-  if (step === "change") {
-    pop(t, "changeDraft", null);
-    apply_delta(t, at(a, "proposal"));
-  } else if (step === "repair") {
-    setdefault(t, "repairExtensions", []).push({
-      request: at(a, "id"),
-      rounds: at(t, "rounds"),
-      reason: note
-    });
-    update(t, {
-      stage: "escalate",
-      extraRepair: true,
-      owner: "研发总负责人",
-      next: "已明确授权一次新方案，负责人核实后裁决"
-    });
-    pop(t, "previous", null);
-  } else {
-    at(at(t, "review"), "accepted")[step] = {
-      artifact: at(a, "artifact"),
-      request: at(a, "id"),
-      version: at(a, "version")
-    };
-    if (nonempty(pending3(t))) {
-      t["next"] = "准备 · " + at(LABELS, pending3(t));
-    } else {
-      t["next"] = "已核实审批，按计划推进";
-    }
-  }
-  return null;
-}
-function track(t, x, failed) {
-  let ac, bugs, d, key5, keys;
-  bugs = setdefault(t, "defects", {});
-  keys = [];
-  for (ac of items(failed)) {
-    key5 = next(
-      (function* () {
-        for (const [k, d2] of items(entries2(bugs))) {
-          if (!(equal(at(d2, "criterion"), ac) && get(d2, "state") !== "passed")) continue;
-          yield k;
-        }
-      })(),
-      null
-    );
-    if (!nonempty(key5)) {
-      key5 = "BUG-" + str(len(bugs) + 1).padStart(2, "0");
-      bugs[key5] = { criterion: ac, attempts: 0, failures: 0 };
-    }
-    d = at(bugs, key5);
-    update(d, {
-      state: "open",
-      candidate: at(t, "candidate"),
-      version: at(t, "version"),
-      failures: at(d, "failures") + 1
-    });
-    keys.push(key5);
-  }
-  return keys;
-}
-function retry(t) {
-  let key5;
-  for (key5 of items(get(get(t, "repair", {}), "defects", []))) {
-    at(at(t, "defects"), key5)["attempts"] = at(at(at(t, "defects"), key5), "attempts") + 1;
-  }
-  return null;
-}
-function ask(cli2, exe, n, a, version) {
-  let cancel2, label2, msg, title;
-  label2 = at(LABELS, at(a, "step"));
-  title = "#" + str(n) + " · v" + str(at(a, "version")) + " · " + str(label2);
-  cancel2 = get({ change: "放弃本次变更", operations: "本次不更新" }, at(a, "step"), "取消需求");
-  msg = str(title) + "\n" + str(at(a, "summary")) + "\n材料 · " + str(at(a, "artifact")) + "\n审批编号 · " + str(at(a, "id"));
-  cli2(
-    exe,
-    "bot",
-    "item",
-    "set",
-    n,
-    "--expected-version",
-    version,
-    "--status",
-    "needs-you",
-    "--comment",
-    msg,
-    "--ask",
-    "是否同意本次" + str(label2) + "?",
-    "--option",
-    "同意",
-    "--option",
-    "打回修改",
-    "--option",
-    "暂缓",
-    "--option",
-    cancel2
-  );
-  return null;
-}
-function update3(cli2, exe, card2, out) {
-  let board, delta2, goal, msg, opts;
-  board = at(out, "board");
-  msg = at(board, "next");
-  opts = [];
-  if (at(board, "status") === "canceled") {
-    opts = ["--reason", msg];
-  }
-  if (nonempty(get(out, "scopeUpdate"))) {
-    delta2 = at(out, "scopeUpdate");
-    require2(has(card2, "doneMeans"), "请核实原卡验收条件");
-    msg = plus(msg, "。本次影响 · " + at(delta2, "impact"));
-    goal = plus(
-      plus(
-        rstrip(
-          first(
-            () => at(card2, "doneMeans"),
-            () => ""
-          )
-        ) + "\n当前生效 v",
-        str(at(out, "version"))
-      ) + " · ",
-      join2("、", at(delta2, "criteria"))
-    );
-    opts = ["--done-means", goal];
-  }
-  cli2(
-    exe,
-    "bot",
-    "item",
-    "set",
-    at(out, "item"),
-    "--expected-version",
-    at(card2, "version"),
-    ...items(opts),
-    "--status",
-    at(board, "status"),
-    "--comment",
-    msg
-  );
-  return null;
-}
-
-// scheduler/ops_guard.ts
-var OPS2 = ["ops-review", "ops-take", "ops-result", "ops-drop"];
-var ACTS = {
-  jenkins: { deploy: "构建并部署", rebuild: "重新构建并部署", configure: "修改流水线" },
-  k8s: { restart: "重启", deploy: "更新镜像", rollback: "回滚", scale: "调整副本", configure: "修改配置" }
-};
-var POLICY = "read-only / explicit-confirmation";
-var FIELDS3 = ["targetEnv", "system", "component", "operation", "revision", "change", "impact"];
-var BASE = /* @__PURE__ */ new Set(["event", "op", "rev", "item", "version"]);
-function dispatch_guard(x) {
-  let key5, kind2, labels, reserved, value;
-  if (get(x, "op") !== "reserve") {
-    return null;
-  }
-  if (has(["jenkins", "k8s", "kubesphere", "kubernetes"], lower(strip(str(get(x, "system", "")))))) {
-    require2(
-      get(x, "environmentMode") === "read" && get(x, "dataMode") !== "write",
-      "岗位管理站点仅可只读核查"
-    );
-  }
-  reserved = /* @__PURE__ */ new Set([
-    "jenkins",
-    "kubectl",
-    "k8s",
-    "kubernetes",
-    "kubesphere",
-    "deployment",
-    "deploy",
-    "ops",
-    "rollout"
-  ]);
-  labels = [str(get(x, "buildTool", "")), str(get(x, "environmentMode", ""))];
-  for (key5 of items(
-    first(
-      () => get(x, "resources", []),
-      () => []
-    )
-  )) {
-    ;
-    [kind2, , value] = partition(str(key5), ":");
-    labels.push(kind2);
-    if (has(["service", "builder"], casefold(strip(kind2)))) {
-      labels.push(at(split(value, "/"), 0));
-    }
-  }
-  require2(
-    !any(
-      (function* () {
-        for (const a of items(labels)) {
-          yield has(reserved, casefold(strip(a)));
-        }
-      })()
-    ) && !nonempty(
-      intersect(set(x), /* @__PURE__ */ new Set(["operation", "ops", "permit", "deploy", "opsApproval"]))
-    ),
-    "岗位只读核查 Jenkins/K8s。实际变更由本单负责人在原卡逐次询问用户，使用 ops-review，不通过 reserve 授权"
-  );
-  return null;
-}
-function target2(db, t, x) {
-  let deployment, e, job, p, s, system;
-  require2(
-    within(
-      set(x),
-      union(
-        union(BASE, set(FIELDS3)),
-        at(x, "op") === "ops-take" ? /* @__PURE__ */ new Set(["request"]) : set()
-      )
-    ),
-    "变更申请仅允许登记指定字段"
-  );
-  p = record(
-    (function* () {
-      for (const k of items(FIELDS3)) {
-        yield [k, safe(get(x, k), has(["change", "impact"], k) ? 240 : 128)];
+      for (const a2 of items(at(job, "resources"))) {
+        if (!nonempty(startswith(a2, "account:"))) continue;
+        yield a2;
       }
     })()
   );
-  system = at(p, "system");
-  require2(
-    has(ACTS, system) && has(at(ACTS, system), at(p, "operation")),
-    "未知系统或动作，请核对变更范围"
-  );
-  require2(has(["backend", "frontend"], at(p, "component")), "逐项确认目标组件");
-  e = lookup(db, {
-    projectId: at(t, "projectId"),
-    environment: at(p, "targetEnv"),
-    system
-  });
-  s = at(at(e, "systems"), system);
-  require2(
-    at(s, "access") === "read-only" && at(s, "mutation") === "ask-each-time",
-    "站点配置不允许按次确认，保持只读"
-  );
-  update(p, { projectId: at(t, "projectId"), site: at(s, "entry"), entry: at(e, "entry") });
-  if (system === "jenkins") {
-    job = get(get(s, "jobs", {}), at(p, "component"));
-    require2(
-      nonempty(job) && !nonempty(intersection(/* @__PURE__ */ new Set([".", ".."]), split(job, "/"))) && nonempty(re.fullmatch("(?:/job/[A-Za-z0-9_.-]+)+/", job)),
-      "缺少已登记的 Jenkins 作业"
-    );
-    require2(
-      nonempty(re.fullmatch("[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", at(p, "revision"))),
-      "使用完整目标 Git 提交或配置摘要，不用浮动分支代替版本"
-    );
-    update(p, {
-      job,
-      branchParameter: get(s, "branchParameter"),
-      release: get(get(s, "release", {}), at(p, "component"))
-    });
-  } else {
-    deployment = get(get(s, "workloads", {}), at(p, "component"));
-    require2(
-      nonempty(deployment) && all(
-        (function* () {
-          for (const k of ["cluster", "namespace", "workspace"]) {
-            yield get(s, k);
-          }
-        })()
-      ),
-      "此环境没有对应工作负载，禁止推测"
-    );
-    require2(
-      nonempty(re.fullmatch("(?:sha256:)?[0-9a-fA-F]{64}", at(p, "revision"))),
-      "使用完整目标镜像或配置摘要，重启、扩缩容用现有版本摘要"
-    );
-    update(p, {
-      cluster: at(s, "cluster"),
-      namespace: at(s, "namespace"),
-      workspace: at(s, "workspace"),
-      deployment
-    });
-  }
-  return p;
-}
-function ask2(db, t, x) {
-  let a, dest, p;
-  require2(
-    nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && nonempty(get(t, "run")) && get(t, "mode") === "delivery" && has(["plan", "build", "fix", "test"], at(t, "stage")) && !nonempty(get(t, "changeDraft")) && !nonempty(get(t, "recoveryLimit")) && !nonempty(get(t, "verification")) && !nonempty(pending3(t)) && !nonempty(prerequisites(t, rows(db))),
-    "实际环境变更需绑定交付事项、项目和协调人，先处理依赖、待审事项及单岗验证"
-  );
-  require2(
-    !nonempty(get(t, "opsGrant")) && !nonempty(get(t, "opsRunning")),
-    "已有本次授权或未核实的操作，先对账"
-  );
-  p = target2(db, t, x);
-  dest = first(
-    () => get(p, "job"),
-    () => join2(
-      "/",
-      (function* () {
-        for (const k of ["workspace", "cluster", "namespace", "deployment"]) {
-          yield at(p, k);
-        }
-      })()
-    )
-  );
-  a = {
-    artifact: str(at(p, "projectId")) + " · " + str(at(p, "targetEnv")) + " · " + str(at(p, "entry")) + " · " + str(at(p, "site")) + " · " + str(dest) + " · " + str(at(p, "revision")),
-    note: str(at(at(ACTS, at(p, "system")), at(p, "operation"))) + " · " + str(at(p, "component")) + " · " + str(at(p, "change")) + "。影响为 " + str(at(p, "impact")) + "。仅本次，重试需重问。"
-  };
-  start2(t, a, "operations", {
-    target: p,
-    coordinator: at(t, "coordinatorChat"),
-    run: at(t, "run"),
-    candidate: get(t, "candidate", "")
-  });
-  return null;
-}
-function decided(t, a, choice) {
-  require2(
-    equal(at(t, "coordinatorChat"), at(a, "coordinator")) && equal(at(t, "run"), at(a, "run")),
-    "负责人或 Run 变化，重新确认"
-  );
-  if (choice === "approve") {
-    t["opsGrant"] = {
-      request: at(a, "id"),
-      target: at(a, "target"),
-      version: at(a, "version"),
-      candidate: at(a, "candidate"),
-      coordinator: at(a, "coordinator"),
-      run: at(a, "run"),
-      stage: at(a, "prior"),
-      approvedAt: time.time()
-    };
-    t["next"] = "本次变更获准。核对现场后用 ops-take 一次，未执行不能报成功";
-  } else {
-    t["next"] = "本次不更新环境，保留原需求。若需调整范围须重问";
-  }
-  return null;
-}
-function busy2(t) {
-  return first(
-    () => get(t, "opsRunning"),
-    () => get(t, "opsGrant")
-  );
-}
-function apply2(db, t, x, data) {
-  let active2, grant, op, other, p, request2, services2;
-  op = at(x, "op");
-  if (op === "ops-review") {
-    return ask2(db, t, x);
-  }
-  request2 = val(x, "request");
-  if (op === "ops-result") {
-    require2(
-      within(set(x), union(BASE, /* @__PURE__ */ new Set(["request", "outcome", "note"]))) && equal(get(get(t, "opsRunning", {}), "request"), request2),
-      "仅本次已取用操作可核对结果"
-    );
-    require2(
-      has(["succeeded", "failed", "not-started"], get(x, "outcome")),
-      "结果未知请先只读核对，禁止重发"
-    );
-    t["next"] = safe(get(x, "note"));
-    t["lastOperation"] = { ...pop(t, "opsRunning"), outcome: at(x, "outcome"), evidence: at(t, "next") };
+  if (!nonempty(keys)) {
     return null;
   }
-  grant = get(t, "opsGrant");
-  require2(
-    nonempty(grant) && equal(at(grant, "request"), request2),
-    "未获本次明确确认、请求失效或已取用，请先核对原卡"
-  );
-  if (op === "ops-drop") {
-    require2(within(set(x), union(BASE, /* @__PURE__ */ new Set(["request", "note"]))), "仅记录放弃原因");
-    t["next"] = safe(get(x, "note"));
-    pop(t, "opsGrant");
-    return null;
+  status3 = get(x, "accountStatus", nonempty(at(job, "ref")) ? "unknown" : "unused");
+  if (!has(["unused", "logged-out", "online", "unknown"], status3)) {
+    throw new ValueError("需说明本次账号退出情况");
   }
-  p = target2(db, t, x);
-  require2(
-    equal(at(grant, "target"), p) && all(
-      (function* () {
-        for (const k of ["version", "run", "stage", "candidate"]) {
-          yield equal(at(grant, k), get(t, k));
-        }
-      })()
-    ) && equal(at(grant, "coordinator"), at(t, "coordinatorChat")) && !nonempty(get(t, "jobs")) && !nonempty(waits(t)) && !nonempty(get(t, "checkStop")) && !nonempty(prerequisites(t, data)),
-    "目标、版本或执行现场变化，禁止沿用批准"
-  );
-  require2(
-    0 <= subtract(time.time(), at(grant, "approvedAt")) && subtract(time.time(), at(grant, "approvedAt")) <= 900,
-    "本次确认超过 15 分钟，放弃后重新询问"
-  );
-  services2 = locks(db, p);
-  for (other of items(data)) {
-    active2 = plus(
+  if (status3 === "online" && (nonempty(get(x, "completed")) || !nonempty(get(job, "ref")))) {
+    throw new ValueError("登录冲突不能当成交付");
+  }
+  if (has(["unknown", "online"], status3)) {
+    for (a of items(keys)) {
+      db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [
+        "hold:" + a,
+        json.dumps({ event: at(x, "event"), item: at(t, "item"), reason: status3 })
+      ]);
+    }
+  }
+  if (status3 === "online" && nonempty(get(job, "accountPool"))) {
+    wait(
+      t,
+      strip(at(x, "job")),
+      at(job, "accountPool"),
+      at(job, "role"),
       Array.from(
         (function* () {
-          for (const j of items(values2(get(other, "jobs", {})))) {
-            yield at(j, "resources");
-          }
-        })()
-      ),
-      fences([other])
-    );
-    if (nonempty(get(other, "opsRunning"))) {
-      active2.push(at(at(other, "opsRunning"), "resources"));
-    }
-    require2(
-      !any(
-        (function* () {
-          for (const a of items(services2)) {
-            for (const group of items(active2)) {
-              for (const b of items(group)) {
-                yield overlap(a, b);
-              }
-            }
-          }
-        })()
-      ),
-      "目标环境正在使用，先等待释放"
-    );
-  }
-  t["opsRunning"] = { ...pop(t, "opsGrant"), resources: services2, takenAt: now() };
-  t["next"] = "仅本单负责人可按已确认范围执行一次，结果未知先对账，不重发";
-  return null;
-}
-function locks(db, p) {
-  let cfg;
-  cfg = select(db, at(p, "projectId"), at(p, "targetEnv"));
-  return Array.from(
-    (function* () {
-      for (const v of ["env/" + at(p, "targetEnv"), ...items(at(cfg, "services"))]) {
-        yield key2("service:" + v);
-      }
-    })()
-  );
-}
-function guard3(t, x) {
-  let ok;
-  dispatch_guard(x);
-  if (nonempty(busy2(t))) {
-    ok = nonempty(get(t, "opsRunning")) ? /* @__PURE__ */ new Set(["sync", "note", "ops-result"]) : /* @__PURE__ */ new Set(["sync", "note", "ops-drop", "ops-take", "cancel"]);
-    require2(
-      has(ok, at(x, "op")),
-      "当前有待取用授权或执行结果待核对。未执行用 ops-drop 放弃，已取用用 ops-result 登记事实"
-    );
-    if (at(x, "op") === "cancel") {
-      pop(t, "opsGrant", null);
-    }
-  }
-  return null;
-}
-
-// scheduler/environments.ts
-function origin(value) {
-  let u;
-  u = urlsplit(value);
-  require2(
-    has(["https", "http"], u.scheme) && nonempty(u.hostname) && u.username === null && u.password === null,
-    "请输入明确的 HTTP(S) 站点"
-  );
-  return plus(u.scheme + "://", lower(u.netloc));
-}
-function select(db, pid, name = null) {
-  let cfg, _default, e, rows2;
-  _default = at(at(at(config(db), "projects"), pid), "environment");
-  cfg = config(db, "environments");
-  name = first(
-    () => name,
-    () => _default
-  );
-  rows2 = get(cfg, "environments", {});
-  require2(
-    has(rows2, name) && (!nonempty(get(at(rows2, name), "projects")) || has(at(at(rows2, name), "projects"), pid)) && (equal(name, _default) || has(get(at(rows2, name), "projects", []), pid)),
-    "环境未登记或与项目不符"
-  );
-  e = at(rows2, name);
-  require2(
-    get(e, "mode") === "single" && nonempty(get(e, "services")),
-    "环境必须有可协调的服务"
-  );
-  return e;
-}
-function lookup(db, x) {
-  let base, cfg, _default, e, ids, item, k, key5, matches, name, pid, prop, result2, source2, system;
-  pid = match2(db, at(x, "projectId"));
-  cfg = config(db, "environments");
-  _default = at(at(at(config(db), "projects"), pid), "environment");
-  ids = Array.from(
-    (function* () {
-      for (const [k2, v] of items(entries2(at(cfg, "environments")))) {
-        if (!(equal(k2, _default) || has(get(v, "projects", []), pid))) continue;
-        yield k2;
-      }
-    })()
-  );
-  name = get(x, "environment");
-  if (has(x, "entry")) {
-    matches = Array.from(
-      (function* () {
-        for (const k2 of items(ids)) {
-          if (!equal(origin(at(select(db, pid, k2), "entry")), origin(at(x, "entry")))) continue;
-          yield k2;
-        }
-      })()
-    );
-    require2(
-      len(matches) === 1 && (!nonempty(name) || equal(name, at(matches, 0))),
-      "入口不唯一或与环境不符，先核对项目及实际运行站点"
-    );
-    name = at(matches, 0);
-  }
-  if (!nonempty(name)) {
-    return {
-      projectId: pid,
-      default: _default,
-      choices: Array.from(
-        (function* () {
-          for (const k2 of items(ids)) {
-            yield { environment: k2, entry: origin(at(select(db, pid, k2), "entry")) };
+          for (const a2 of items(at(job, "resources"))) {
+            if (!!has(keys, a2)) continue;
+            yield a2;
           }
         })()
       )
-    };
+    );
   }
-  e = select(db, pid, name);
-  result2 = {
-    projectId: pid,
-    environment: name,
-    entry: origin(at(e, "entry")),
-    services: at(e, "services")
-  };
-  if (has(get(cfg, "upstreams", {}), name)) {
-    result2["upstream"] = at(at(cfg, "upstreams"), name);
-  }
-  for (k of ["localAI", "nginx", "fallback", "note"]) {
-    if (has(e, k)) {
-      result2[k] = at(e, k);
-    }
-  }
-  for ([key5, source2] of items(entries2(get(e, "systems", {})))) {
-    if (nonempty(get(x, "system")) && !equal(key5, at(x, "system"))) {
-      continue;
-    }
-    system = at(at(cfg, "systems"), at(source2, "site"));
-    base = origin(at(system, "url"));
-    item = { entry: base };
-    if (has(["jenkins", "k8s"], key5)) {
-      item["policy"] = POLICY;
-      item["access"] = get(system, "access", "read-only");
-      item["mutation"] = get(system, "mutation", "ask-each-time");
-      for (k of ["cluster", "workspace"]) {
-        if (has(system, k)) {
-          item[k] = at(system, k);
-        }
-      }
-      if (key5 === "jenkins") {
-        for (k of ["branchParameter", "release"]) {
-          if (has(source2, k)) {
-            item[k] = at(source2, k);
-          }
-        }
-      }
-    }
-    if (nonempty(get(system, "poolRef"))) {
-      item["accountPool"] = origin(at(system, "poolRef"));
-    }
-    for (prop of [
-      "namespace",
-      "group",
-      "dataIds",
-      "jobs",
-      "workloads",
-      "logHint",
-      "note",
-      "webRoot",
-      "routes",
-      "project"
-    ]) {
-      if (has(source2, prop)) {
-        item[prop] = at(source2, prop);
-      }
-    }
-    setdefault(result2, "systems", {})[key5] = item;
-  }
-  if (nonempty(get(x, "system"))) {
-    require2(nonempty(get(result2, "systems")), "此环境未登记该系统，核实后再查");
-  }
-  return result2;
-}
-
-// scheduler/projects.ts
-var require2 = ensure;
-function home(db) {
-  return Path(at(db.execute("PRAGMA database_list").fetchone(), 2)).parent;
-}
-function config(db, file = "projects") {
-  let path2;
-  path2 = joinPath(home(db), file + ".json");
-  return nonempty(path2.is_file()) ? json.loads(path2.read_text({ encoding: "utf-8-sig" })) : {};
-}
-function get2(db, key5, _default = null) {
-  let r;
-  r = db.execute("SELECT data FROM config WHERE name=?", [key5]).fetchone();
-  return nonempty(r) ? json.loads(at(r, 0)) : _default;
-}
-function put(db, key5, value) {
-  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key5, json.dumps(value, { ensure_ascii: false })]);
   return null;
 }
-function tickets(db) {
-  return record(
-    (function* () {
-      for (const [n, v] of items(db.execute("SELECT id,data FROM tickets"))) {
-        yield [n, json.loads(v)];
-      }
-    })()
-  );
+function wait(t, job, pool, role, resources) {
+  setdefault(t, "accountWait", {})[job] = { pool, role, resources };
+  t["next"] = "等待匹配的测试账号，释放或核实后重查";
+  return null;
 }
-function match2(db, name) {
-  let candidates2, ids;
-  function norm(s) {
-    return casefold(re.sub("\\s+", "", rstrip(replace(s, "\\", "/"), "/")));
+function clear_wait(t, job) {
+  pop(get(t, "accountWait", {}), job, null);
+  if (!nonempty(get(t, "accountWait"))) {
+    pop(t, "accountWait", null);
   }
-  candidates2 = get(config(db), "projects", {});
-  if (has(candidates2, name)) {
-    return name;
-  }
-  ids = Array.from(
-    (function* () {
-      for (const [k, p] of items(entries2(candidates2))) {
-        if (!has(
-          new Set(
-            (function* () {
-              for (const z of [at(p, "name"), at(p, "root"), ...items(get(p, "aliases", []))]) {
-                yield norm(z);
-              }
-            })()
-          ),
-          norm(name)
-        ))
-          continue;
-        yield k;
-      }
-    })()
-  );
-  ensure(len(ids) === 1, "请明确项目或使用登记的完整目录");
-  return at(ids, 0);
+  return null;
 }
-function registry(db, pid) {
-  let env2, p;
-  p = at(at(config(db), "projects"), pid);
-  env2 = get(get(config(db, "environments"), "environments", {}), at(p, "environment"));
-  ensure(nonempty(env2) && get(env2, "mode") === "single", "未登记单实例环境");
-  ensure(!equal(at(p, "personalBranch"), at(p, "integrationBranch")), "个人分支和公共分支必须分开");
-  ensure(nonempty(re.fullmatch("[a-zA-Z0-9_.-]+", pid)) && !has([".", ".."], pid), "项目 ID 无效");
-  return { ...p, id: pid, runtime: env2 };
-}
-function bind(db, chat, key5) {
-  let pid;
-  ensure(
-    !any(
-      (function* () {
-        for (const t of items(values2(tickets(db)))) {
-          yield equal(get(t, "coordinatorChat"), chat);
-        }
-      })()
-    ),
-    "需求协调会话不能改为项目入口"
-  );
-  ensure(
-    !any(
-      (function* () {
-        for (const [v] of items(db.execute("SELECT data FROM config WHERE name LIKE 'intake:%'"))) {
-          yield equal(get(json.loads(v), "coordinatorChat"), chat);
-        }
-      })()
-    ),
-    "此会话正在受理需求"
-  );
-  pid = nonempty(key5) ? match2(db, key5) : null;
-  put(db, "entry:" + chat, pid);
-  put(db, "focus:" + chat, null);
-  return { projectId: pid };
-}
-function focus(db, chat, n, source2) {
-  let t;
-  ensure(source2 === "user", "只有用户明确指向的消息才改变焦点");
-  t = at(tickets(db), int(n));
-  ensure(nonempty(get(t, "projectId")), "未绑定项目的历史单须先核实");
-  ensure(has([null, at(t, "projectId")], get2(db, "entry:" + chat)), "不能改变项目专属入口的归属");
-  put(db, "focus:" + chat, {
-    item: at(t, "item"),
-    version: at(t, "version"),
-    projectId: at(t, "projectId")
-  });
-  return { focus: n };
-}
-function resolve4(db, chat, x) {
-  let candidates2, f, fixed, intent2, matches, n, options5, own, pid, ref, t, ts;
-  ts = tickets(db);
-  own = next(
-    (function* () {
-      for (const t2 of items(values2(ts))) {
-        if (!equal(get(t2, "coordinatorChat"), chat)) continue;
-        yield t2;
-      }
-    })(),
-    {}
-  );
-  fixed = get2(db, "entry:" + chat);
-  f = first(
-    () => get2(db, "focus:" + chat),
-    () => ({})
-  );
-  options5 = {
-    clarify: true,
-    choices: Array.from(
-      (function* () {
-        for (const [n2, t2] of items(entries2(ts))) {
-          if (!(nonempty(get(t2, "projectId")) && (!nonempty(fixed) || equal(get(t2, "projectId"), fixed)) && !has(["done", "canceled"], at(t2, "stage")) && (has([get(t2, "entryChat"), get(t2, "coordinatorChat"), get(t2, "parentChat")], chat) || equal(n2, get(f, "item")))))
-            continue;
-          yield { item: n2, projectId: get(t2, "projectId"), title: at(t2, "title") };
-        }
-      })()
+function ready(db, data) {
+  if (!data.some((t) => t.accountWait && Object.keys(t.accountWait).length)) return [];
+  const byId = new Map(data.map((t) => [t.item, t]));
+  return [
+    ...new Set(
+      plan2(db, data).filter(([dest]) => byId.get(dest.item)?.accountWait?.[dest.job]).map(([dest]) => dest.item)
     )
-  };
-  intent2 = get(x, "intent", "follow");
-  ensure(has(["follow", "new", "event", "query"], intent2), "意图无效");
-  try {
-    pid = nonempty(get(x, "projectId")) ? match2(db, at(x, "projectId")) : null;
-  } catch (_caught) {
-    if (_caught instanceof Exit) throw _caught;
-    return options5;
-  }
-  if (nonempty(pid) && nonempty(fixed) && !equal(pid, fixed)) {
-    return options5;
-  }
-  if (intent2 === "event") {
-    ref = get(x, "ref");
-    matches = Array.from(
-      (function* () {
-        for (const [n2, t2] of items(entries2(ts))) {
-          if (!(nonempty(ref) && (equal(ref, get(t2, "requestRef")) || equal(ref, get(t2, "run")) || any(
-            (function* () {
-              for (const j of items(values2(at(t2, "jobs")))) {
-                yield equal(ref, get(j, "ref"));
-              }
-            })()
-          ))))
-            continue;
-          yield n2;
-        }
-      })()
-    );
-    if (len(matches) !== 1 || nonempty(get(x, "item")) && !equal(at(x, "item"), at(matches, 0))) {
-      return { ignore: true };
-    }
-    t = at(ts, at(matches, 0));
-    if (nonempty(pid) && !equal(pid, get(t, "projectId")) || nonempty(get(x, "version")) && !equal(at(x, "version"), at(t, "version"))) {
-      return { ignore: true };
-    }
-    return {
-      item: at(t, "item"),
-      projectId: get(t, "projectId"),
-      coordinatorChat: get(t, "coordinatorChat"),
-      version: at(t, "version")
-    };
-  }
-  if (intent2 === "new") {
-    pid = first(
-      () => pid,
-      () => fixed,
-      () => get(f, "projectId"),
-      () => get(own, "projectId")
-    );
-    return nonempty(pid) ? { projectId: pid } : options5;
-  }
-  n = first(
-    () => get(x, "item"),
-    () => get(f, "item"),
-    () => get(own, "item")
-  );
-  if (nonempty(pid) && !nonempty(get(x, "item")) && !equal(get(get(ts, n, {}), "projectId"), pid)) {
-    n = equal(get(own, "projectId"), pid) ? get(own, "item") : null;
-  }
-  if (nonempty(get(f, "intakeId")) && !nonempty(get(x, "item")) && (!nonempty(pid) || equal(get(f, "projectId"), pid))) {
-    return { pending: at(f, "intakeId"), projectId: at(f, "projectId") };
-  }
-  if (!nonempty(n)) {
-    candidates2 = Array.from(
-      (function* () {
-        for (const a of items(at(options5, "choices"))) {
-          if (!((!nonempty(pid) || equal(at(a, "projectId"), pid)) && has(
-            [
-              get(at(ts, at(a, "item")), "parentChat"),
-              get(at(ts, at(a, "item")), "entryChat")
-            ],
-            chat
-          )))
-            continue;
-          yield at(a, "item");
-        }
-      })()
-    );
-    if (len(candidates2) !== 1) {
-      return options5;
-    }
-    n = at(candidates2, 0);
-  }
-  t = get(ts, n, {});
-  if (get(t, "stage") === "canceled" && intent2 === "follow") {
-    return options5;
-  }
-  if (!nonempty(get(t, "projectId")) || !has(
-    [null, get(t, "projectId")],
-    first(
-      () => pid,
-      () => fixed
-    )
-  )) {
-    return options5;
-  }
-  if (!nonempty(get(x, "item")) && nonempty(f) && equal(n, get(f, "item")) && !equal(at(t, "version"), get(f, "version")) && !equal(get(own, "item"), n)) {
-    return options5;
-  }
-  return {
-    item: n,
-    projectId: at(t, "projectId"),
-    stage: at(t, "stage"),
-    version: at(t, "version"),
-    coordinatorChat: at(t, "coordinatorChat")
-  };
-}
-var digest2 = fileDigest;
-function guides(root) {
-  let files, folder, name, names2, scripts, team2;
-  root = Path(root);
-  scripts = at(Path(entryFile).resolve().parents, 1);
-  names2 = [
-    "rd-orchestrator",
-    "requirement-manager",
-    "quality-gate",
-    "progress-report",
-    "task-recovery",
-    "context-manager",
-    "resource-manager"
   ];
-  team2 = Array.from(
-    (function* () {
-      for (const k of items(names2)) {
-        yield joinPath(joinPath(scripts.parent, k), "SKILL.md");
-      }
-    })()
-  );
-  for (name of [
-    "prototype-design",
-    "architecture-design",
-    "implementation-plan",
-    "approval-manager",
-    "opensource-integration",
-    "environment-diagnosis",
-    "fault-diagnosis",
-    "project-onboarding"
-  ]) {
-    extend(team2, joinPath(scripts.parent, name).rglob("*.md"));
-  }
-  team2 = plus(
-    team2,
-    plus(
-      list(joinPath(scripts, "references").glob("*.md")),
-      list(joinPath(scripts, "scripts").glob("*.cjs"))
-    )
-  );
-  files = [joinPath(root, "AGENTS.md"), joinPath(root, "wiki/index.md")];
-  for (folder of [".agents/skills", ".zcode/skills"]) {
-    extend(files, joinPath(root, folder).glob("*/SKILL.md"));
-  }
-  files = sorted(
-    [
+}
+function status(db, data) {
+  let a, accounts, keys, pending4, pools, taken;
+  pools = inventory2(db);
+  pending4 = holds(db);
+  taken = busy2(data);
+  keys = union(
+    union(set(pending4), set(taken)),
+    new Set(
       (function* () {
-        for (const p of items(files)) {
-          if (!nonempty(p.is_file())) continue;
-          yield p;
+        for (const ids of items(values2(pools))) {
+          for (const a2 of items(ids)) {
+            yield a2;
+          }
         }
       })()
-    ],
-    {}
+    )
   );
+  accounts = {};
+  for (a of items(sorted([keys], {}))) {
+    accounts[a] = has(taken, a) ? { state: "busy", ...at(taken, a) } : has(pending4, a) ? { state: "verify", hold: at(pending4, a) } : { state: "free" };
+  }
   return {
-    team: digest2(
-      sorted(
-        [
-          (function* () {
-            for (const p of items(team2)) {
-              if (!nonempty(p.is_file())) continue;
-              yield p;
-            }
-          })()
-        ],
-        {}
-      )
-    ),
-    project: digest2(files),
-    files: list(map(str, files))
-  };
-}
-function assign3(db, t, x, data) {
-  let env2, p, parent, pid, runtime;
-  if (nonempty(get(t, "parentChat"))) {
-    parent = next(
+    pools,
+    accounts,
+    ready: ready(db, data),
+    waiting: Array.from(
       (function* () {
-        for (const a of items(data)) {
-          if (!equal(get(a, "coordinatorChat"), at(t, "parentChat"))) continue;
-          yield a;
+        for (const t of items(data)) {
+          if (!nonempty(get(t, "accountWait"))) continue;
+          yield at(t, "item");
         }
-      })(),
-      {}
-    );
-    t["entryChat"] = get(parent, "entryChat", at(t, "parentChat"));
-  } else if (nonempty(get(t, "coordinatorChat"))) {
-    t["entryChat"] = at(t, "coordinatorChat");
-  }
-  if (!nonempty(get(x, "projectId"))) {
-    return null;
-  }
-  pid = match2(db, at(x, "projectId"));
-  ensure(equal(match2(db, at(x, "project")), pid), "项目与项目编号冲突");
-  p = registry(db, pid);
-  env2 = first(
-    () => get(x, "environment"),
-    () => at(p, "environment")
-  );
-  runtime = select(db, pid, env2);
-  update(p, { environment: env2, runtime });
-  update(t, {
-    projectId: pid,
-    environment: env2,
-    project: at(p, "name"),
-    policyHash: fingerprint2(p),
-    skillVersion: guides(at(p, "root")),
-    dataScope: str(pid) + "/item-" + str(at(t, "item")),
-    attemptCount: 0
-  });
-  return null;
-}
-function fingerprint2(p) {
-  return hashlib.sha256(encode(json.dumps(p, { sort_keys: true }))).hexdigest();
-}
-function bound(db, t) {
-  let p;
-  p = registry(db, at(t, "projectId"));
-  if (nonempty(get(t, "environment"))) {
-    update(p, {
-      environment: at(t, "environment"),
-      runtime: select(db, at(t, "projectId"), at(t, "environment"))
-    });
-  }
-  ensure(equal(at(t, "policyHash"), fingerprint2(p)), "项目配置变化，先核实原工作区和分支策略");
-  return p;
+      })()
+    )
+  };
 }
 
 // scheduler/action_errors.ts
@@ -10927,7 +10849,7 @@ function reserve(t, event, rows2, db) {
     "当前阶段不可派工，裁决由本单负责人处理"
   );
   if (Object.hasOwn(event, "accountPool")) {
-    event = { ...event, accountPool: canonical(val(event, "accountPool", 350)) };
+    event = { ...event, accountPool: canonical2(val(event, "accountPool", 350)) };
   }
   ensure(t.run, "请先绑定实际 Run");
   const job = val(event, "job");
@@ -11143,7 +11065,7 @@ function candidate3(t, event) {
   if (t.stage === "fix" && nonempty(t.repair)) {
     ensure(t.repair?.fixRef, "缺少对应工程师的修复派工回执");
   }
-  prepare3(t, event);
+  prepare2(t, event);
   if (t.projectId && !nonempty(t.verification) && (event.validation === void 0 || event.validation === "runtime") && (nonempty(t.cases) || t.intakeId)) {
     requireCoverage(t);
   }
@@ -11535,7 +11457,7 @@ function advance(t, event, db) {
 }
 
 // scheduler/transition.ts
-function apply(task, event, rows2, db) {
+function apply2(task, event, rows2, db) {
   at(event, "op");
   at(task, "stage");
   at(task, "jobs");
@@ -11554,7 +11476,7 @@ function apply(task, event, rows2, db) {
     case "ops-take":
     case "ops-result":
     case "ops-drop":
-      return apply2(db, task, event, rows2);
+      return apply(db, task, event, rows2);
     case "review":
       return review(task, event);
     case "change":
@@ -11564,7 +11486,7 @@ function apply(task, event, rows2, db) {
         task.stage === "decision" && nonempty(task.repair) && task.rounds >= 3 && task.previous === "escalate",
         "只有返工超限才提交新方案"
       );
-      return start2(task, event, "repair");
+      return start(task, event, "repair");
     case "reopen":
       return reopen2(task, event);
   }
@@ -11690,7 +11612,7 @@ function dump(x) {
   return json.dumps(x, { ensure_ascii: false, sort_keys: true });
 }
 function key2(k) {
-  let host, kind2, part, path2, port, s;
+  let host, kind2, part2, path2, port, s;
   s = casefold(rstrip(replace(strip(k), "\\", "/"), "/"));
   need(
     has(s, ":") && !has(split(s, "/"), "..") && nonempty(strip(at(split(s, ":", 1), 1))),
@@ -11698,8 +11620,8 @@ function key2(k) {
   );
   if (nonempty(startswith(s, ["service:", "service-read:"]))) {
     ;
-    [kind2, part] = split(s, ":", 1);
-    [host, , port] = partition(part, "/");
+    [kind2, part2] = split(s, ":", 1);
+    [host, , port] = partition(part2, "/");
     if (has(["localhost", "127.0.0.1", "[::1]", "::1"], host)) {
       s = plus(kind2 + ":localhost/", port);
     }
@@ -11778,7 +11700,7 @@ function check_chat(t, role, chat, allrows, current2) {
   return chat;
 }
 function card(t) {
-  let label2, people, phase, state, status3;
+  let label, people, phase, state, status3;
   state = at(t, "stage");
   status3 = get(
     {
@@ -11819,10 +11741,10 @@ function card(t) {
   if ((nonempty(waits(t)) || nonempty(get(t, "workspaceWait"))) && !nonempty(at(t, "jobs")) && !has(HOLD, state)) {
     status3 = "waiting";
   }
-  label2 = str(at(t, "priority")) + " · " + str(phase) + " · " + str(people) + " · 需求 v" + str(at(t, "version")) + " · 返工 " + str(at(t, "rounds"));
+  label = str(at(t, "priority")) + " · " + str(phase) + " · " + str(people) + " · 需求 v" + str(at(t, "version")) + " · 返工 " + str(at(t, "rounds"));
   return {
     status: status3,
-    summary: label2,
+    summary: label,
     title: at(t, "title"),
     next: at(t, "next"),
     item: at(t, "item")
@@ -11913,10 +11835,10 @@ function next_step(t) {
   if (nonempty(get(t, "recoveryLimit"))) {
     return { awaiting: "decision" };
   }
-  if (nonempty(busy2(t))) {
+  if (nonempty(busy(t))) {
     return {
       awaiting: nonempty(get(t, "opsRunning")) ? "ops-result" : "ops-take",
-      request: at(busy2(t), "request")
+      request: at(busy(t), "request")
     };
   }
   if (step === "escalate") {
@@ -12299,7 +12221,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     )) {
       register_route(t, x, data);
     }
-    assign3(db, t, x, data);
+    assign2(db, t, x, data);
     if (nonempty(active(t))) {
       need(
         nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")),
@@ -12353,9 +12275,9 @@ function mutate(db, x, actor = null, observed_ref = null) {
   } else if (nonempty(get(t, "coordinatorChat")) && op !== "checkpoint" && !(op === "observe" && nonempty(observed_ref) && equal(observed_ref, get(x, "ref")))) {
     need(equal(actor, at(t, "coordinatorChat")), "非本事项负责人聊天，禁止跨单写入");
   }
-  guard(t, x);
   guard2(t, x);
   guard3(t, x);
+  guard(t, x);
   if (op === "answer") {
     need(
       !has(
@@ -12526,9 +12448,9 @@ function mutate(db, x, actor = null, observed_ref = null) {
   } else if (op === "test-plan") {
     submit(db, t, x, actor);
   } else if (op === "reconcile-report") {
-    reconcile2(db, t, x, ts);
+    reconcile(db, t, x, ts);
   } else if (op === "reconcile-history") {
-    reconcile3(db, t, x, data, ts);
+    reconcile2(db, t, x, data, ts);
   } else if (op === "checkpoint") {
     progress(t, x, ts);
   } else if (op === "guides") {
@@ -12578,7 +12500,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
         testRef: get(t, "testRef")
       });
     }
-    apply(t, x, data, db);
+    apply2(t, x, data, db);
     if (op === "release" && x.completed && tracked?.restartFor)
       prepareNotice(t, tracked.restartFor, "restart", x.ref);
     if (op === "release" && nonempty(get(x, "completed")) && nonempty(active(t))) {
@@ -12623,7 +12545,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
           environment: at(x, "environment"),
           runtime: select(db, at(t, "projectId"), at(x, "environment"))
         });
-        update(t, { environment: at(x, "environment"), policyHash: fingerprint2(p) });
+        update(t, { environment: at(x, "environment"), policyHash: fingerprint(p) });
       }
       if (op === "reopen" && nonempty(get(t, "workspace"))) {
         pop(t, "workspace", null);
@@ -13198,7 +13120,7 @@ function execute(opt) {
           ).fetchone()
         ))) {
           need(!nonempty(opt.sandbox), "路由模拟使用离线测试，不访问 Orca");
-          me = at(identity(opt.orca), 0);
+          me = at(identity2(opt.orca), 0);
           actor = at(me, "id");
           if (has(["reserve", "attach"], at(ev, "op"))) {
             need(!nonempty(get(me, "home")), "主派工仅由本单协调子会话直达岗位子会话，Home 不派工");
@@ -13255,7 +13177,7 @@ function execute(opt) {
             }
           }
           if (at(ev, "op") === "reserve" && tab === null && nonempty(live_card) && equal(actor, at(at(live_card, "chat"), "id"))) {
-            reclaimed = inspect(home2, opt.orca, true, void 0, true);
+            reclaimed = inspect2(home2, opt.orca, true, void 0, true);
           }
           if (at(ev, "op") === "workspace" && has(["read", "write"], get(ev, "mode"))) {
             current2 = get(tickets(db), at(ev, "item"), {});
@@ -13550,7 +13472,7 @@ function execute(opt) {
         if (nonempty(live_card) && (nonempty(get(out, "approval")) || at(ev, "op") === "answer" || nonempty(get(out, "scopeUpdate")))) {
           try {
             if (nonempty(get(out, "approval"))) {
-              ask(
+              ask2(
                 cli,
                 opt.orca,
                 at(ev, "item"),
@@ -13559,7 +13481,7 @@ function execute(opt) {
               );
               out["cardUpdate"] = "已提交原生待确认";
             } else if (get(ev, "choice") !== "hold" && has(["in-progress", "planned", "canceled"], at(at(out, "board"), "status"))) {
-              update3(cli, opt.orca, live_card, out);
+              update2(cli, opt.orca, live_card, out);
               out["cardUpdate"] = "已记录审批结论";
             }
           } catch (_caught) {
@@ -14561,7 +14483,7 @@ function run(opt, request2, execute2) {
     );
     require2(equal(set(x), /* @__PURE__ */ new Set(["note"])), "只传已核实的结单摘要 note");
     note = safe(summary(t, at(x, "note")), 500);
-    me = at(identity(opt.orca), 0);
+    me = at(identity2(opt.orca), 0);
     require2(
       equal(at(me, "id"), at(t, "coordinatorChat")) && !nonempty(get(me, "home")),
       "仅原协调聊天可结单"
@@ -14976,7 +14898,7 @@ function send(exe, n, record7) {
 }
 function notify_one(exe, n, owner2, home2, listed, rev) {
   let actor, card2, current2, data, db, key5, live, message, rec, row, t;
-  [actor, live] = identity(exe);
+  [actor, live] = identity2(exe);
   need(nonempty(at(actor, "home")) && equal(at(actor, "id"), home2), "入口已变更");
   card2 = at(cli(exe, "bot", "item", "show", n), "item");
   key5 = plus(PREFIX, str(n));
@@ -15064,7 +14986,7 @@ function inspect_all(exe, notify2, item = null) {
   let cards, chats, i, live, me, n, owner2, result2, row;
   if (nonempty(notify2)) {
     ;
-    [me, live] = identity(exe);
+    [me, live] = identity2(exe);
     need(nonempty(at(me, "home")), "仅研发总负责人 Home 可发起全局恢复");
     discard(live, at(me, "id"));
   } else {
@@ -15112,7 +15034,7 @@ function transition(args) {
   let card2, db, info, key5, live, me, n, prior, reason, rec, response, run2, sig, state, states, t;
   n = args.item;
   key5 = plus(PREFIX, str(n));
-  [me, live] = identity(args.orca);
+  [me, live] = identity2(args.orca);
   {
     const _scope = scope(ledger2());
     db = _scope.value;

@@ -1786,6 +1786,7 @@ function cleanUrl(s) {
   }
 }
 function canonical(name) {
+  requireValid(typeof name === "string", "账号池名称无效");
   if (!name.includes("://")) {
     const list = name.split("/");
     requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
@@ -1800,7 +1801,7 @@ function canonical(name) {
 function inventory2(doc) {
   const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
   requireValid(
-    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!domain || part.test(domain)),
+    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
     "请检查 pools 或 authDomain 配置"
   );
   for (const [raw, items] of entries(doc.pools)) {

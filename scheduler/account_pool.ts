@@ -1,196 +1,51 @@
+import type { QueueTicket } from '../engine/model'
+import { canonical as canonicalSite, inventory as validateInventory, Invalid } from '../engine/config'
+import { plan } from './schedule'
 import * as R from './runtime'
 
-export const PART: any = R.re.compile('[a-z0-9][a-z0-9_.-]{0,63}')
-export function label(s: any, n: any): any {
-  if (
-    !R.isKind(s, 'str') ||
-    !R.equal(R.len(R.split(s, '/')), n) ||
-    !R.all(
-      (function* (): Generator<any> {
-        for (const q of R.items(R.split(s, '/'))) {
-          yield PART.fullmatch(q)
-        }
-      })(),
-    )
-  ) {
-    throw new R.ValueError('账号池只接受规范化的小写代号，不接受登录资料')
-  }
-  return s
-}
-
-export function canonical(name: any): any {
-  let _default: any, host: any, port: any, url: any
-  if (!R.isKind(name, 'str')) {
-    throw new R.ValueError('账号池名称无效')
-  }
-  if (!R.has(name, '://')) {
-    return label(name, 5)
-  }
+export function canonical(name: string) {
   try {
-    url = R.urlsplit(name)
-    host = R.first(
-      () => url.hostname,
-      () => '',
-    )
-    port = url.port
-  } catch (_caught: any) {
-    if (_caught instanceof R.Exit) throw _caught
-    throw new R.ValueError('账号池网址格式不正确')
+    return canonicalSite(name)
+  } catch (e) {
+    throw new R.ValueError(e instanceof Invalid ? e.message : '账号池名称无效')
   }
-  if (
-    !R.has(['https', 'http'], url.scheme) ||
-    !R.has(['', '/'], url.path) ||
-    url.username !== null ||
-    !R.nonempty(R.re.fullmatch('[a-z0-9.-]+', host)) ||
-    R.has(name, '?') ||
-    R.has(name, '#') ||
-    port === 0 ||
-    R.any(
-      (function* (): Generator<any> {
-        for (const c of R.items(name)) {
-          yield R.isspace(c)
-        }
-      })(),
-    ) ||
-    R.has(name, '\\')
-  ) {
-    throw new R.ValueError('账号池请使用完整站点根地址，不含用户、路径、查询参数或片段')
-  }
-  _default = url.scheme === 'https' ? 443 : 80
-  return R.plus(
-    R.plus(url.scheme + '://', host),
-    R.nonempty(port) && !R.equal(port, _default) ? ':' + R.str(port) : '',
-  )
 }
-
-export function unique(entries: any): any {
-  let result: any
-  result = { ...entries }
-  if (!R.equal(R.len(result), R.len(entries))) {
-    throw new R.ValueError('账号配置包含重复分组')
-  }
-  return result
-}
-
-export function load(db: any, requested: any = null): any {
-  let alias: any,
-    aliases: any,
-    cfg: any,
-    code: any,
-    domain: any,
-    ids: any,
-    name: any,
-    pair: any,
-    path: any,
-    pools: any,
-    pwd: any,
-    raw: any,
-    selected: any,
-    sep: any,
-    shared: any,
-    user: any
-  path = R.joinPath(
-    R.Path(R.at(db.execute('PRAGMA database_list').fetchone(), 2)).parent,
+type Login = { origin: string; user: string; password: string }
+export function load(
+  db: R.Connection,
+  requested?: readonly [string, string],
+): [Record<string, string[]>, Login | null] {
+  const path = R.joinPath(
+    R.Path(db.execute('PRAGMA database_list').fetchone()[2]).parent,
     'account-pools.json',
   )
-  if (!R.nonempty(path.exists())) {
-    return [{}, null]
-  }
+  if (!path.exists()) return [{}, null]
   try {
-    cfg = R.readUnique(path.read_text({ encoding: 'utf-8-sig' }))
-  } catch (_caught: any) {
-    if (_caught instanceof R.Exit) throw _caught
-    throw new R.ValueError('请核对 account-pools.json 格式和可读性')
-  }
-  if (
-    !R.isKind(cfg, 'dict') ||
-    R.nonempty(R.subtract(R.set(cfg), new Set<any>(['pools', 'authDomain']))) ||
-    !R.isKind(R.get(cfg, 'pools'), 'dict')
-  ) {
-    throw new R.ValueError('请检查 pools 或 authDomain 配置')
-  }
-  shared = R.has(cfg, 'authDomain') ? label(R.at(cfg, 'authDomain'), 1) : null
-  pools = {}
-  selected = null
-  for ([raw, aliases] of R.items(R.entries(R.at(cfg, 'pools')))) {
-    name = canonical(raw)
-    if (R.has(pools, name)) {
-      throw new R.ValueError('站点或分组重复')
-    }
-    if (!R.isKind(aliases, 'list')) {
-      throw new R.ValueError('账号代号需为数组')
-    }
-    if (R.has(name, '://')) {
-      if (!R.nonempty(shared)) {
-        throw new R.ValueError('网址分组需声明 authDomain')
+    const doc = R.readUnique(path.read_text({ encoding: 'utf-8-sig' }))
+    if (!doc || !R.isKind(doc.pools, 'dict')) throw new Invalid('请检查 pools 或 authDomain 配置')
+    const sites = validateInventory(doc)
+    let selected: Login | null = null
+    if (requested) {
+      const [site, alias] = requested
+      const index = sites.get(site)?.indexOf(alias) ?? -1
+      if (index !== -1 && site.includes('://')) {
+        const key = Object.keys(doc.pools).find((k) => canonicalSite(k) === site)!
+        const pair: string = doc.pools[key][index]
+        const split = pair.indexOf('/')
+        selected = { origin: site, user: pair.slice(0, split), password: pair.slice(split + 1) }
       }
-      ids = []
-      for (pair of R.items(aliases)) {
-        if (!R.isKind(pair, 'str')) {
-          throw new R.ValueError('站点账号需为字符串')
-        }
-        ;[user, sep, pwd] = R.partition(pair, '/')
-        if (
-          !R.nonempty(sep) ||
-          !R.nonempty(pwd) ||
-          !R.nonempty(R.strip(user)) ||
-          !R.equal(user, R.strip(user)) ||
-          R.any(
-            (function* (): Generator<any> {
-              for (const c of R.items(pair)) {
-                yield R.ord(c) < 32
-              }
-            })(),
-          )
-        ) {
-          throw new R.ValueError('站点登录资料格式无效，请检查分隔符和空值')
-        }
-        code = R.hashlib
-          .sha256(R.encode(R.plus(shared + '\u0000', R.casefold(user))))
-          .hexdigest()
-          .slice(0, 24)
-        alias = R.plus('account:' + shared + '/id-', code)
-        ids.push(alias)
-        if (R.equal(requested, [name, alias])) {
-          selected = { origin: name, user: user, password: pwd }
-        }
-      }
-    } else {
-      domain = R.at(R.split(name, '/'), 0)
-      if (R.equal(domain, shared)) {
-        throw new R.ValueError('旧代号池与网址池不能混用同一认证域')
-      }
-      ids = Array.from(
-        (function* (): Generator<any> {
-          for (const a of R.items(aliases)) {
-            yield R.plus('account:' + domain + '/', label(a, 1))
-          }
-        })(),
-      )
     }
-    if (!R.equal(R.len(ids), R.len(R.set(ids)))) {
-      throw new R.ValueError('同一池中不能重复登记账号')
-    }
-    pools[name] = ids
+    return [Object.fromEntries(sites), selected]
+  } catch (e) {
+    throw new R.ValueError(e instanceof Invalid ? e.message : '请核对 account-pools.json 格式和可读性')
   }
-  return [pools, selected]
 }
-
-export function inventory(db: any): any {
-  return R.at(load(db), 0)
-}
-
-export function assigned_login(db: any, job: any): any {
-  let selected: any, site: any
-  site = R.get(job, 'accountPool', '')
-  if (!R.has(site, '://')) {
-    return null
-  }
-  ;[, selected] = load(db, [site, R.at(job, 'account')])
-  if (!R.nonempty(selected)) {
-    throw new R.ValueError('已分配账号发生变更，请重新核对派工')
-  }
-  return selected
+export const inventory = (db: R.Connection) => load(db)[0]
+export function assigned_login(db: R.Connection, job: { accountPool?: string; account?: string }) {
+  if (!job.accountPool?.includes('://')) return null
+  const [, login] = load(db, [job.accountPool, job.account ?? ''])
+  if (!login) throw new R.ValueError('已分配账号发生变更，请重新核对派工')
+  return login
 }
 
 export function holds(db: any): any {
@@ -355,63 +210,18 @@ export function clear_wait(t: any, job: any): any {
   return null
 }
 
-export function ready(db: any, data: any): any {
-  let a: any, free: any, pools: any, result: any, t: any, unavailable: any, w: any
-  if (
-    !R.any(
-      (function* (): Generator<any> {
-        for (const t of R.items(data)) {
-          yield R.get(t, 'accountWait')
-        }
-      })(),
-    )
-  ) {
-    return []
-  }
-  try {
-    pools = inventory(db)
-  } catch (_caught: any) {
-    if (_caught instanceof R.Exit) throw _caught
-    return []
-  }
-  unavailable = R.union(R.set(busy(data)), R.set(holds(db)))
-  free = R.subtract(
-    3,
-    R.sum(
-      (function* (): Generator<any> {
-        for (const t of R.items(data)) {
-          yield R.len(R.at(t, 'jobs'))
-        }
-      })(),
+// A patrol hint must match the next grant, including double-account jobs,
+// other resource waits and the project's configured executor budget.
+export function ready(db: R.Connection, data: readonly QueueTicket[]) {
+  if (!data.some((t) => t.accountWait && Object.keys(t.accountWait).length)) return []
+  const byId = new Map(data.map((t) => [t.item, t]))
+  return [
+    ...new Set(
+      plan(db, data)
+        .filter(([dest]) => byId.get(dest.item)?.accountWait?.[dest.job])
+        .map(([dest]) => dest.item),
     ),
-  )
-  result = []
-  for (t of R.items(data)) {
-    if (free <= 0) {
-      break
-    }
-    if (!R.has(new Set<any>(['plan', 'build', 'test', 'fix', 'diagnose']), R.at(t, 'stage'))) {
-      continue
-    }
-    for (w of R.items(R.values(R.get(t, 'accountWait', {})))) {
-      a = R.next(
-        (function* (): Generator<any> {
-          for (const a of R.items(R.get(pools, R.at(w, 'pool'), []))) {
-            if (!!R.has(unavailable, a)) continue
-            yield a
-          }
-        })(),
-        null,
-      )
-      if (R.nonempty(a)) {
-        result.push(R.at(t, 'item'))
-        R.add(unavailable, a)
-        free = free - 1
-        break
-      }
-    }
-  }
-  return result
+  ]
 }
 
 export function status(db: any, data: any): any {
