@@ -986,7 +986,7 @@ function createOrcaCli() {
 // worker.ts
 import { watch, existsSync as existsSync6 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 
 // engine/health.ts
 function linked(t, job) {
@@ -2135,10 +2135,10 @@ function planQueue({ tickets, projects, native, now, held, inventory: inventory3
     ...fences(tickets),
     ...tickets.flatMap((t) => t.opsRunning?.resources ? [t.opsRunning.resources] : [])
   ];
-  const candidates = tickets.filter(
+  const candidates2 = tickets.filter(
     (t) => (queued(t) || request?.[0] === t.item) && !HOLD.has(t.stage) && !CLOSED.has(t.stage) && permits(t, native.get(t.item)) && !unmet(t, all).length
   );
-  const waits = candidates.filter((t) => !occupied(t.checkStop) && !occupied(t.recoveryLimit)).flatMap((t) => {
+  const waits = candidates2.filter((t) => !occupied(t.checkStop) && !occupied(t.recoveryLimit)).flatMap((t) => {
     const jobs = { ...t.slotWait, ...t.accountWait };
     if (request?.[0] === t.item && !Object.hasOwn(jobs, request[1])) jobs[request[1]] = request[2];
     return Object.entries(jobs).map(([job, w]) => {
@@ -2168,11 +2168,11 @@ function planQueue({ tickets, projects, native, now, held, inventory: inventory3
   }
   const ready = grants.map(([target]) => target);
   const seen = /* @__PURE__ */ new Set();
-  candidates.sort(
+  candidates2.sort(
     (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
   );
   for (const step of ["integrate", "workspace"])
-    for (const t of candidates) {
+    for (const t of candidates2) {
       const id = t.projectId, root2 = id && projects.projects?.[id]?.root;
       if (!id || !root2 || seen.has(id) || (step === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
         continue;
@@ -2222,7 +2222,7 @@ function available(db, cfg, { tickets, held }) {
   }).ready;
 }
 var pending = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
-function notifications(db, before, after) {
+function notifications(db, before, after, local) {
   const records = pending(db), wake = [];
   const keys = new Set(before.map(canonicalJson)), active = new Set(after.map(canonicalJson));
   for (const r of records) {
@@ -2231,7 +2231,9 @@ function notifications(db, before, after) {
     keys.add(key2);
   }
   for (const target of after) {
-    if (!target.coordinatorChat || keys.has(canonicalJson(target))) continue;
+    const key2 = canonicalJson(target);
+    if (!target.coordinatorChat || target.item === local || keys.has(key2)) continue;
+    keys.add(key2);
     const id = uid();
     db.put("wake:" + id, { id, target, status: "pending", since: Date.now() / 1e3 });
     wake.push(target);
@@ -2659,21 +2661,40 @@ function saveResources(p, request, write = writeFileAtomic) {
 
 // engine/native.ts
 import { existsSync as existsSync5, readFileSync as readFileSync5, realpathSync as realpathSync3, lstatSync as lstatSync2 } from "node:fs";
-import { join as join9, resolve as resolve3, relative as relative3, isAbsolute as isAbsolute4 } from "node:path";
+import { join as join10, resolve as resolve3, relative as relative3, isAbsolute as isAbsolute4 } from "node:path";
 import { execFileSync } from "node:child_process";
+
+// engine/manual-policy.ts
+import { join as join9 } from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
+var cardPath = (cache) => join9(cache, "bot-items.sqlite");
+var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
+var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current(db, owner, t) {
-  const rows = db.all(
-    "SELECT i.status,i.version,i.updated_at updated,i.title,i.chat_id chat,e.id event,e.created_at at,json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
+  const found = db.all(
+    "SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
     owner,
     t.item
   );
-  const r = rows[0];
-  if (rows.length === 1 && r.chat && r.chat === t.coordinatorChat && r.title === t.title) return r;
+  const r = found[0];
+  if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null;
+  return {
+    number: t.item,
+    title: t.title,
+    chat: { id: r.chat },
+    owner: { botId: owner },
+    status: r.status,
+    version: r.version,
+    updatedAt: r.updatedAt,
+    event: r.event,
+    at: r.at,
+    manual: r.actor === "owner" && r.status === r.target
+  };
 }
-function idle(p, t) {
-  const chats = /* @__PURE__ */ new Set([...t.usedChats || [], ...values(t.chats), t.coordinatorChat]);
+function idle(cache, t) {
+  const chats = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
   return withDb(
-    join9(p.cache, "agent-session-domain.db"),
+    join9(cache, "agent-session-domain.db"),
     (db) => [...chats].every(
       (c) => !!c && db.one(
         "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
@@ -2682,9 +2703,156 @@ function idle(p, t) {
     )
   );
 }
+function eligible(t) {
+  const w = t.workspace;
+  return w?.kind === "primary" && (w.mode === "write" || w.mode === "read") && !w.removed && !!t.coordinatorChat && !CLOSED.has(t.stage) && !t.externalClosure;
+}
+function matchesOwner(t, card, m) {
+  return !!card?.manual && ["done", "canceled", "planned", "paused"].includes(card.status) && (CLOSED.has(card.status) || t.stage !== "paused" && !!t.startedNative) && card.version >= Math.max(t.nativeVersion ?? 0, m?.nativeVersion ?? 0) && m?.title === t.title && m.chat === t.coordinatorChat && card.at >= Date.parse(t.created ?? "");
+}
+function candidates(db, cache, tasks) {
+  const owner = ownerOf(db);
+  if (!owner) return [];
+  return withDb(cardPath(cache), (cards) => {
+    const result2 = [];
+    for (const task of tasks) {
+      if (!eligible(task)) continue;
+      const card = current(cards, owner, task);
+      if (matchesOwner(task, card, mirror(db, task.item))) result2.push({ owner, task, card });
+    }
+    return result2;
+  });
+}
+function releasable(cache, t) {
+  const blockers = [
+    t.jobs,
+    t.checkStop,
+    t.handoffs,
+    t.opsRunning,
+    t.opsGrant,
+    t.opsApproval,
+    t.integrationOwner,
+    t.temporary,
+    t.recoveryLimit,
+    t.approval,
+    t.changeDraft
+  ];
+  return Number.isSafeInteger(t.rev) && !blockers.some(populated) && idle(cache, t);
+}
+function reconcile(db, cache, expected, tasks, options2) {
+  const owner = ownerOf(db);
+  const result2 = { released: [], held: [], wake: [] };
+  if (!owner) return result2;
+  const byId = new Map(tasks.map((t) => [t.item, t]));
+  for (const old of expected) {
+    const item = old.task.item;
+    const t = byId.get(item);
+    if (owner !== old.owner || !t || !isDeepStrictEqual2(t, old.task)) continue;
+    const lookup = () => withDb(cardPath(cache), (cards) => current(cards, owner, t));
+    const card = lookup();
+    const m = mirror(db, item);
+    if (!matchesOwner(t, card, m) || !isDeepStrictEqual2(card, old.card)) continue;
+    const token = "manual-state-" + item + "-" + card.event;
+    if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
+    const allow = options2.safe(t);
+    if (!isDeepStrictEqual2(lookup(), card)) continue;
+    if (allow || card.version > (m?.nativeVersion ?? 0)) options2.importCard(card);
+    if (!allow || t.rev == null) {
+      result2.held.push(item);
+      continue;
+    }
+    const status = card.status;
+    const pause = status === "planned" || status === "paused";
+    const audit = {
+      op: "manual-state",
+      event: token,
+      item,
+      version: t.version,
+      rev: t.rev,
+      nativeVersion: card.version,
+      nativeEvent: card.event,
+      prior: t.stage,
+      status,
+      source: "owner",
+      head: t.workspace?.head,
+      reviewed: options2.reviewed?.(t) ?? false,
+      ...!pause && { externalClosure: status }
+    };
+    delete t.slotWait;
+    delete t.accountWait;
+    delete t.waitingGrant;
+    delete t.workspaceWait;
+    if (pause) {
+      t.pausedWorkspace = t.workspace;
+      delete t.workspace;
+      Object.assign(t, {
+        stage: "paused",
+        previous: "plan",
+        next: "用户已暂停，恢复后重新核对基线并申请工作区"
+      });
+    } else {
+      Object.assign(t, {
+        stage: status,
+        externalClosure: true,
+        next: "原生事项由用户结束，保留代码与历史，未判验收通过"
+      });
+    }
+    const rev = t.rev + 1;
+    Object.assign(t, {
+      updated: iso(Number(card.updatedAt)),
+      nativeVersion: card.version,
+      rev,
+      synced: rev,
+      owner: LEAD
+    });
+    db.run("UPDATE tickets SET data=? WHERE id=?", options2.encode(t), item);
+    db.run(
+      "INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)",
+      token,
+      item,
+      options2.now(),
+      options2.encode(audit)
+    );
+    result2.released.push(item);
+  }
+  return result2;
+}
+function activeChild(listing, chat) {
+  return listing.bot === LEAD && listing.chats?.some((c) => c.id === chat && !c.closed && !c.home);
+}
+function readyText(t) {
+  const req = t.workspaceWait;
+  const hint = req.branch ? "沿用本单已确认的分支并传 branch 和 reviewed=true。" : "沿用本单已确认分支。";
+  return "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
+}
+function claimWake(db, cache, target, tasks, ready) {
+  const record = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual2(r.target, target));
+  if (!record || !ready.some((d) => isDeepStrictEqual2(d, target))) return { error: "stale" };
+  const t = tasks.find((v) => v.item === target.item);
+  const owner = ownerOf(db);
+  if (!t?.workspaceWait || !owner || t.coordinatorChat !== target.coordinatorChat)
+    return { error: "blocked" };
+  const card = withDb(cardPath(cache), (cards) => current(cards, owner, t));
+  if (!card || !["working", "waiting", "in_progress", "in-progress"].includes(card.status) || [t.jobs, t.checkStop, t.approval].some(populated))
+    return { error: "blocked" };
+  if (!idle(cache, t)) return { error: "busy" };
+  const id = record.id;
+  db.put("wake:" + id, { ...record, status: "verify" });
+  return { id, text: readyText(t) };
+}
+function accepted(out, chat) {
+  return out.status === "accepted" && out.receipt?.orcaSessionId === chat ? out.receipt.requestId : void 0;
+}
+function markSent(db, id, requestId) {
+  const record = pending(db).find((r) => r.id === id && r.status === "verify");
+  if (record) db.put("wake:" + id, { ...record, status: "sent", requestId });
+}
+
+// engine/native.ts
 function baseline(cfg, t) {
+  if (!t.projectId || !t.workspace?.path || !t.workspace.head) return false;
   const project2 = cfg.projects.projects?.[t.projectId], env = t.environment || project2?.environment;
-  const runtime = cfg.environments.environments?.[env], defaults = cfg.environments.environments?.[project2?.environment];
+  const runtime = env && cfg.environments.environments?.[env], defaults = cfg.environments.environments?.[project2?.environment];
   if (!project2 || defaults?.mode !== "single" || runtime?.mode !== "single" || project2.personalBranch === project2.integrationBranch)
     return false;
   if (t.environment && (!runtime.services?.length || (env !== project2.environment || runtime.projects?.length) && !runtime.projects?.includes(t.projectId)))
@@ -2692,7 +2860,8 @@ function baseline(cfg, t) {
   if (t.policyHash !== digest(canonicalJson({ ...project2, id: t.projectId, environment: env, runtime })))
     return false;
   const w = t.workspace, root2 = realpathSync3(project2.root);
-  if (root2 !== realpathSync3(w.path) || !w.branch || !/^[a-f0-9]{40,64}$/.test(w.head)) return false;
+  if (root2 !== realpathSync3(t.workspace.path) || !w.branch || !/^[a-f0-9]{40,64}$/.test(t.workspace.head))
+    return false;
   const git = (...args) => execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args], {
     cwd: root2,
     windowsHide: true,
@@ -2701,7 +2870,7 @@ function baseline(cfg, t) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   const rev = (...args) => git("rev-parse", ...args).trim();
-  if (realpathSync3(rev("--show-toplevel")) !== root2 || realpathSync3(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync3(join9(root2, ".git")))
+  if (realpathSync3(rev("--show-toplevel")) !== root2 || realpathSync3(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync3(join10(root2, ".git")))
     return false;
   if (git("branch", "--show-current").trim() !== w.branch || git("check-ref-format", "--branch", w.branch).trim() !== w.branch)
     return false;
@@ -2709,7 +2878,7 @@ function baseline(cfg, t) {
     if (existsSync5(rev("--path-format=absolute", "--git-path", marker))) return false;
   if (rev("HEAD") !== w.head || git("diff", "--cached", "--name-only")) return false;
   const changed = new Set(
-    (git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", w.head, "--") + git("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
+    (git("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", t.workspace.head, "--") + git("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
   );
   const old = w.preserved || {};
   if (changed.size !== Object.keys(old).length) return false;
@@ -2726,122 +2895,37 @@ function baseline(cfg, t) {
   }
   return true;
 }
-function manual(t, r, m) {
-  return !!r && r.actor === "owner" && r.target === r.status && ["done", "canceled", "planned", "paused"].includes(r.status) && (!["planned", "paused"].includes(r.status) || t.stage !== "paused" && !!t.startedNative) && r.version >= Math.max(t.nativeVersion || 0, m?.nativeVersion || 0) && m?.title === t.title && m?.chat === t.coordinatorChat && r.at >= Date.parse(t.created || "");
-}
-function canRelease(p, cfg, t) {
-  try {
-    if ([
-      "jobs",
-      "checkStop",
-      "handoffs",
-      "opsRunning",
-      "opsGrant",
-      "opsApproval",
-      "integrationOwner",
-      "temporary",
-      "recoveryLimit",
-      "approval",
-      "changeDraft"
-    ].some((k) => any(t[k])))
-      return false;
-    return Number.isSafeInteger(t.rev) && idle(p, t) && baseline(cfg, t);
-  } catch {
-    return false;
-  }
-}
-var cardPath = (p) => join9(p.cache, "bot-items.sqlite");
-var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
-function reconcile(p) {
-  const result2 = { released: [], held: [], wake: [] };
-  if (!existsSync5(cardPath(p))) return result2;
-  const candidates = withDb(p.db, (db) => {
-    const owner = ownerOf(db);
-    if (!owner) return [];
-    return db.tickets().filter(
-      (t) => t.workspace?.kind === "primary" && ["write", "read"].includes(t.workspace.mode) && !t.workspace.removed && t.coordinatorChat && !["done", "canceled"].includes(t.stage) && !t.externalClosure
-    ).flatMap((t) => {
-      const r = withDb(cardPath(p), (cards) => current(cards, owner, t));
-      return manual(t, r, mirror(db, t.item)) ? [{ owner, t, r }] : [];
-    });
-  });
-  if (!candidates.length) return result2;
+function sync(p) {
+  const cache = p.cache;
+  const expected = existsSync5(cardPath(cache)) ? withDb(p.db, (db) => candidates(db, cache, db.tickets())) : [];
+  if (!expected.length) return { released: [], held: [], wake: [] };
   return withDb(
     p.db,
     (db) => {
-      const owner = ownerOf(db), cfg = config(bytes(p)), state = resources(db), before = available(db, cfg, state);
-      for (const expected of candidates) {
-        if (owner !== expected.owner) continue;
-        const t = state.tickets.find((v) => v.item === expected.t.item);
-        if (!t || canonicalJson(t) !== canonicalJson(expected.t)) continue;
-        const lookup = () => withDb(cardPath(p), (cards) => current(cards, owner, t));
-        const r = lookup(), m = mirror(db, t.item);
-        if (!manual(t, r, m) || canonicalJson(r) !== canonicalJson(expected.r)) continue;
-        const token = "manual-state-" + t.item + "-" + r.event;
-        if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
-        const allow = canRelease(p, cfg, t);
-        const latest = lookup();
-        if (!latest || canonicalJson(latest) !== canonicalJson(r)) continue;
-        const updated = iso(r.updated), status = r.status;
-        if (allow || r.version > (m?.nativeVersion || 0))
+      const cfg = config(bytes(p));
+      const state = resources(db);
+      const before = available(db, cfg, state);
+      const result2 = reconcile(db, cache, expected, state.tickets, {
+        safe(t) {
+          try {
+            return releasable(cache, t) && baseline(cfg, t);
+          } catch {
+            return false;
+          }
+        },
+        importCard(card) {
+          const { number: item, title: title2, status, chat, updatedAt } = card;
+          const data = { item, title: title2, status, chat: chat.id, updated: iso(updatedAt) };
           db.run(
             "INSERT INTO native(id,data,version) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version",
-            t.item,
-            JSON.stringify({ item: t.item, title: t.title, status, chat: r.chat, updated }),
-            r.version
+            item,
+            JSON.stringify(data),
+            card.version
           );
-        if (!allow) {
-          result2.held.push(t.item);
-          continue;
-        }
-        const audit = {
-          op: "manual-state",
-          event: token,
-          item: t.item,
-          version: t.version,
-          rev: t.rev,
-          nativeVersion: r.version,
-          nativeEvent: r.event,
-          prior: t.stage,
-          status,
-          source: "owner",
-          head: t.workspace.head,
-          reviewed: false
-        };
-        for (const k of ["slotWait", "accountWait", "waitingGrant", "workspaceWait"]) delete t[k];
-        if (["planned", "paused"].includes(status)) {
-          t.pausedWorkspace = t.workspace;
-          delete t.workspace;
-          Object.assign(t, {
-            stage: "paused",
-            previous: "plan",
-            next: "用户已暂停，恢复后重新核对基线并申请工作区"
-          });
-        } else {
-          Object.assign(t, {
-            stage: status,
-            externalClosure: true,
-            next: "原生事项由用户结束，保留代码与历史，未判验收通过"
-          });
-          audit.externalClosure = status;
-        }
-        Object.assign(t, {
-          updated,
-          nativeVersion: r.version,
-          rev: t.rev + 1,
-          synced: t.rev + 1,
-          owner: LEAD
-        });
-        db.run("UPDATE tickets SET data=? WHERE id=?", encodeLedger(t, { ensure_ascii: false }), t.item);
-        db.run(
-          "INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)",
-          token,
-          t.item,
-          iso(),
-          JSON.stringify(audit)
-        );
-        result2.released.push(t.item);
-      }
+        },
+        encode: (data) => encodeLedger(data, { ensure_ascii: false }),
+        now: iso
+      });
       if (result2.released.length) result2.wake = notifications(db, before, available(db, cfg, resources(db)));
       return result2;
     },
@@ -2852,49 +2936,34 @@ async function notify(p, target, cli) {
   const chat = target.coordinatorChat;
   if (!valid(chat)) return "unavailable";
   const listing = await cli("bot", "chats", "--bot", LEAD, "--environment", "local");
-  if (listing.bot !== LEAD || !listing.chats?.some((c) => c.id === chat && !c.closed && !c.home))
-    return "unavailable";
-  const match = (d) => canonicalJson(d) === canonicalJson(target);
+  if (!activeChild(listing, chat)) return "unavailable";
   const claim = withDb(
     p.db,
     (db) => {
-      const record2 = pending(db).find((r2) => r2.status === "pending" && match(r2.target));
       const state = resources(db);
-      if (!record2 || !available(db, config(bytes(p)), state).some(match)) return { error: "stale" };
-      const t = state.tickets.find((v) => v.item === target.item);
-      const r = withDb(cardPath(p), (cards) => current(cards, ownerOf(db), t));
-      if (!r || !["working", "waiting", "in_progress", "in-progress"].includes(r.status) || any(t.jobs) || any(t.checkStop) || any(t.approval))
-        return { error: "blocked" };
-      if (!idle(p, t)) return { error: "busy" };
-      const key3 = "wake:" + record2.id;
-      record2.status = "verify";
-      db.put(key3, record2);
-      const req = t.workspaceWait;
-      const hint = req.branch ? "沿用本单已确认的分支并传 branch 和 reviewed=true。" : "沿用本单已确认分支。";
-      const text4 = "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
-      return { key: key3, text: text4, record: record2 };
+      return claimWake(db, p.cache, target, state.tickets, available(db, config(bytes(p)), state));
     },
     "write"
   );
   if (claim.error) return claim.error;
-  const { key: key2, text: text3, record } = claim;
-  const out = await cli("agent", "send", "orca_session_id:" + chat, "--text", text3, "--environment", "local");
-  if (out.status !== "accepted" || out.receipt?.orcaSessionId !== chat || !out.receipt.requestId)
-    return "verify";
-  withDb(
-    p.db,
-    (db) => {
-      if (pending(db).some((r) => r.id === record.id && r.status === "verify"))
-        db.put(key2, { ...record, status: "sent", requestId: out.receipt.requestId });
-    },
-    "write"
+  const out = await cli(
+    "agent",
+    "send",
+    "orca_session_id:" + chat,
+    "--text",
+    claim.text,
+    "--environment",
+    "local"
   );
+  const request = accepted(out, chat);
+  if (!request) return "verify";
+  withDb(p.db, (db) => markSent(db, claim.id, request), "write");
   return "sent";
 }
 async function nativeEvent(p, cli) {
-  if (!existsSync5(join9(p.base, "manual-workspace-events.enabled")) || !existsSync5(p.db))
+  if (!existsSync5(join10(p.base, "manual-workspace-events.enabled")) || !existsSync5(p.db))
     return { enabled: false };
-  const { released, held, wake } = reconcile(p);
+  const { released, held, wake } = sync(p);
   const notified = [];
   for (const target of wake) if (target.step === "workspace") notified.push(await notify(p, target, cli));
   return { released, held, notified };
@@ -2913,7 +2982,7 @@ import {
   cp,
   symlink
 } from "node:fs/promises";
-import { join as join10, dirname as dirname4, relative as relative4, isAbsolute as isAbsolute5 } from "node:path";
+import { join as join11, dirname as dirname4, relative as relative4, isAbsolute as isAbsolute5 } from "node:path";
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
 import { fileURLToPath } from "node:url";
 var root = fileURLToPath(new URL("./skills/", import.meta.url));
@@ -2936,7 +3005,7 @@ var catalog = {
 };
 var digest3 = (text3) => createHash4("sha256").update(text3).digest("hex");
 var normalize3 = (text3) => text3.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
-var pathFor = (folder, id) => join10(folder, id, "SKILL.md");
+var pathFor = (folder, id) => join11(folder, id, "SKILL.md");
 var valid3 = (id) => typeof id === "string" && Object.hasOwn(catalog, id);
 async function maybe(f) {
   try {
@@ -2955,19 +3024,19 @@ function check(id, raw) {
   return text3;
 }
 async function mounts(home) {
-  const dir = join10(home, ".orca", "bots"), rows = [];
+  const dir = join11(home, ".orca", "bots"), rows = [];
   for (const entry of await readdir3(dir, { withFileTypes: true }).catch(() => [])) {
     if (!entry.isDirectory()) continue;
     try {
-      const base = join10(dir, entry.name);
-      const bot = JSON.parse(await readFile3(join10(base, "bot.json"), "utf8"));
+      const base = join11(dir, entry.name);
+      const bot = JSON.parse(await readFile3(join11(base, "bot.json"), "utf8"));
       if (!bot.name || !bot.id) continue;
       const skills = [], shared = [];
       for (const id of Object.keys(catalog)) {
-        const m = await realpath3(pathFor(join10(base, "skills"), id)).catch(() => null);
+        const m = await realpath3(pathFor(join11(base, "skills"), id)).catch(() => null);
         if (!m) continue;
         skills.push(id);
-        if (m === await realpath3(pathFor(join10(home, ".agents", "skills"), id)).catch(() => null))
+        if (m === await realpath3(pathFor(join11(home, ".agents", "skills"), id)).catch(() => null))
           shared.push(id);
       }
       rows.push({ name: bot.name, id: bot.id, skills, shared });
@@ -2977,14 +3046,14 @@ async function mounts(home) {
   return rows;
 }
 function library(home, storage) {
-  const active = join10(home, ".agents", "skills");
+  const active = join11(home, ".agents", "skills");
   async function read(id) {
     if (!valid3(id)) throw Error("unknown");
     const builtin = check(id, await maybe(pathFor(root, id)));
     const f = pathFor(active, id);
     const resolved = await realpath3(f).catch(() => null);
     const rel = resolved ? relative4(active, resolved) : "";
-    if (resolved && (isAbsolute5(rel) || rel.startsWith("..") || rel !== join10(id, "SKILL.md")))
+    if (resolved && (isAbsolute5(rel) || rel.startsWith("..") || rel !== join11(id, "SKILL.md")))
       throw Error("external link");
     const local = await maybe(f);
     const override = await storage.get("skill." + id);
@@ -3017,9 +3086,9 @@ function library(home, storage) {
     if (await realpath3(active) !== active) throw Error("redirected skill root");
     if (value.local === null) {
       if (await lstat2(dirname4(target)).catch(() => null)) throw Error("existing skill directory");
-      const stage = join10(active, ".podweft-" + randomUUID3());
-      await cp(join10(root, id), stage, { recursive: true, force: false, errorOnExist: true });
-      await writeFile2(join10(stage, "SKILL.md"), text3);
+      const stage = join11(active, ".podweft-" + randomUUID3());
+      await cp(join11(root, id), stage, { recursive: true, force: false, errorOnExist: true });
+      await writeFile2(join11(stage, "SKILL.md"), text3);
       await rename2(stage, dirname4(target));
     } else if (text3 !== value.local) {
       const tmp = target + "." + randomUUID3() + ".tmp";
@@ -3039,21 +3108,21 @@ function library(home, storage) {
 async function setMount(home, { botId, id, attach, confirmed }) {
   if (!valid3(id) || confirmed !== true || typeof attach !== "boolean" || typeof botId !== "string")
     throw Error("invalid request");
-  const agents = join10(home, ".orca", "bots");
+  const agents = join11(home, ".orca", "bots");
   const roots = [];
   for (const entry of await readdir3(agents, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const root2 = join10(agents, entry.name);
+    const root2 = join11(agents, entry.name);
     try {
-      if (JSON.parse(await readFile3(join10(root2, "bot.json"), "utf8")).id === botId) roots.push(root2);
+      if (JSON.parse(await readFile3(join11(root2, "bot.json"), "utf8")).id === botId) roots.push(root2);
     } catch {
     }
   }
   if (roots.length !== 1) throw Error("unknown Bot");
-  const dir = join10(roots[0], "skills"), local = join10(home, ".agents", "skills", id), link = join10(dir, id);
+  const dir = join11(roots[0], "skills"), local = join11(home, ".agents", "skills", id), link = join11(dir, id);
   if (await realpath3(roots[0]) !== roots[0] || await realpath3(local) !== local)
     throw Error("unexpected path");
-  if (!await maybe(join10(local, "SKILL.md"))) throw Error("missing skill");
+  if (!await maybe(join11(local, "SKILL.md"))) throw Error("missing skill");
   if (attach) await mkdir(dir, { recursive: true });
   if (await realpath3(dir) !== dir) throw Error("redirected directory");
   const stat2 = await lstat2(link).catch((e) => {
@@ -3080,9 +3149,9 @@ async function boardKey(run) {
     (p) => p.pluginKey?.endsWith(".podweft") && p.commands?.some((c) => c.id === "podweft.open") && p.panels?.some((v) => v.id === "podweft")
   );
   const running = matches.filter((p) => p.status === "running");
-  const candidates = running.length ? running : matches;
-  if (candidates.length !== 1) throw Error("请在 Orca 插件设置中仅启用一份 Podweft");
-  return candidates[0].pluginKey;
+  const candidates2 = running.length ? running : matches;
+  if (candidates2.length !== 1) throw Error("请在 Orca 插件设置中仅启用一份 Podweft");
+  return candidates2[0].pluginKey;
 }
 async function showBoard(run, panels, key2) {
   const result2 = await run("plugin", "open", key2, "--panel", "podweft");
@@ -3374,7 +3443,7 @@ function start(orca, paths, run) {
   function watchLedger() {
     if (watcher) return;
     try {
-      watcher = watch(join11(home, ".orca-rd"), { persistent: false }, (_, file) => {
+      watcher = watch(join12(home, ".orca-rd"), { persistent: false }, (_, file) => {
         if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
         reads.clear();
         clearTimeout(initial);

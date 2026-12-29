@@ -41,9 +41,20 @@ export function available(db: Store, cfg: Config, { tickets, held }: State): Des
     held,
   }).ready
 }
-export const pending = (db: Store): Row[] =>
+export interface WakeRecord {
+  id: string
+  status: 'pending' | 'verify' | 'sent'
+  target: Destination
+  since: number
+}
+export const pending = (db: Store): WakeRecord[] =>
   db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data))
-export function notifications(db: Store, before: Destination[], after: Destination[]) {
+export function notifications(
+  db: Store,
+  before: readonly Destination[],
+  after: readonly Destination[],
+  local?: number | null,
+) {
   const records = pending(db),
     wake: Destination[] = []
   const keys = new Set(before.map(canonicalJson)),
@@ -54,7 +65,9 @@ export function notifications(db: Store, before: Destination[], after: Destinati
     keys.add(key)
   }
   for (const target of after) {
-    if (!target.coordinatorChat || keys.has(canonicalJson(target))) continue
+    const key = canonicalJson(target)
+    if (!target.coordinatorChat || target.item === local || keys.has(key)) continue
+    keys.add(key)
     const id = uid()
     db.put('wake:' + id, { id, target, status: 'pending', since: Date.now() / 1000 })
     wake.push(target)
