@@ -18,6 +18,10 @@ export interface Panels {
   post(key: string, payload: Row): unknown
 }
 export interface Host {
+  readonly grantedCapabilities?: readonly string[]
+  readonly events?: {
+    on(name: 'agent.status.changed', fn: (event: { state: string }) => void): { dispose(): void }
+  }
   panels: Panels
   storage: Storage
   commands: { register(key: string, fn: () => Promise<void>): void }

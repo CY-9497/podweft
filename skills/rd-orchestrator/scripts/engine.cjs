@@ -11,9 +11,9 @@ var __export = (target2, all2) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key4 of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key4) && key4 !== except)
-        __defProp(to, key4, { get: () => from[key4], enumerable: !(desc = __getOwnPropDesc(from, key4)) || desc.enumerable });
+    for (let key5 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key5) && key5 !== except)
+        __defProp(to, key5, { get: () => from[key5], enumerable: !(desc = __getOwnPropDesc(from, key5)) || desc.enumerable });
   }
   return to;
 };
@@ -45,9 +45,9 @@ function slotCost(request2, jobs) {
 function selectAccounts(pool, held, busy3, count2 = 1) {
   if (!Number.isInteger(count2) || count2 < 1) return;
   const selected2 = [];
-  for (const key4 of new Set(pool)) {
-    if (held[key4] || busy3.some((group) => group.includes(key4))) continue;
-    selected2.push(key4);
+  for (const key5 of new Set(pool)) {
+    if (held[key5] || busy3.some((group) => group.includes(key5))) continue;
+    selected2.push(key5);
     if (selected2.length === count2) return selected2;
   }
 }
@@ -86,9 +86,9 @@ function fences(data) {
   );
 }
 function workspaceOwners(t, data, root) {
-  const key4 = pathKey(root);
+  const key5 = pathKey(root);
   return data.filter(
-    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key4) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key5) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
   );
 }
 var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
@@ -152,39 +152,11 @@ function planQueue({ tickets: tickets2, projects, native: native2, now: now2, he
   return { grants, ready: ready2 };
 }
 
-// engine/codec.ts
-function decodeLedger(raw) {
-  return JSON.parse(raw, (_key, value, ctx) => {
-    const literal = ctx?.source;
-    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal && /^-?\d+$/.test(literal) ? BigInt(literal) : value;
-  });
-}
-function encodeLedger(value, options4 = {}) {
-  const encode2 = (v) => {
-    if (v == null) return "null";
-    if (typeof v === "bigint") return v.toString();
-    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
-    if (typeof v === "object") {
-      if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
-      const record7 = v;
-      const keys = Object.keys(record7);
-      if (options4.sort_keys) keys.sort();
-      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record7[k])).join(", ") + "}";
-    }
-    const encoded = JSON.stringify(v);
-    return options4.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-  };
-  return encode2(value);
-}
-
-// scheduler/runtime.ts
-var import_node_sqlite = require("node:sqlite");
-var fs = __toESM(require("node:fs"), 1);
-var path = __toESM(require("node:path"), 1);
-var env = __toESM(require("node:os"), 1);
-var import_node_crypto = require("node:crypto");
-var import_node_url = require("node:url");
+// host/cli.ts
 var import_node_child_process = require("node:child_process");
+var import_node_fs = require("node:fs");
+var import_node_os = require("node:os");
+var import_node_path2 = require("node:path");
 
 // scheduler/collections.ts
 var import_node_util = require("node:util");
@@ -232,20 +204,20 @@ function nonempty(v) {
 }
 var bool = nonempty;
 var first = (...f) => {
-  let result;
+  let result2;
   for (const x of f) {
-    result = x();
-    if (nonempty(result)) break;
+    result2 = x();
+    if (nonempty(result2)) break;
   }
-  return result;
+  return result2;
 };
 var chain = (...f) => {
-  let result;
+  let result2;
   for (const x of f) {
-    result = x();
-    if (!nonempty(result)) break;
+    result2 = x();
+    if (!nonempty(result2)) break;
   }
-  return result;
+  return result2;
 };
 var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
 var int = (n) => {
@@ -372,9 +344,9 @@ function sort(v, opts = {}) {
 }
 var sorted = ([v], opts = {}) => sort(list(v), opts);
 function max(args, opts = {}) {
-  const a = args.length === 1 ? items(args[0]) : args, key4 = opts.key || ((x) => x);
+  const a = args.length === 1 ? items(args[0]) : args, key5 = opts.key || ((x) => x);
   let best;
-  for (const v of a) if (best === void 0 || order(key4(v), key4(best)) > 0) best = v;
+  for (const v of a) if (best === void 0 || order(key5(v), key5(best)) > 0) best = v;
   return best === void 0 ? opts.default : best;
 }
 var min = (args, opts = {}) => sorted([args.length === 1 ? args[0] : args], opts)[0];
@@ -384,19 +356,116 @@ var count = (v, k) => typeof v === "string" ? v.split(k).length - 1 : v.filter((
 function TopologicalSorter(graph) {
   return {
     static_order: () => {
-      const pending4 = new Map(Object.entries(graph)), result = [];
+      const pending4 = new Map(Object.entries(graph)), result2 = [];
       while (pending4.size) {
         const ready2 = [...pending4].filter(([, deps]) => deps.every((d) => !pending4.has(d)));
         if (!ready2.length) throw new ValueError("任务之间存在循环依赖");
-        for (const [key4] of ready2) {
-          pending4.delete(key4);
-          result.push(key4);
+        for (const [key5] of ready2) {
+          pending4.delete(key5);
+          result2.push(key5);
         }
       }
-      return result;
+      return result2;
     }
   };
 }
+
+// host/cli.ts
+var windows = process.platform === "win32";
+var key = (file) => windows ? (0, import_node_path2.normalize)(file).toLowerCase() : (0, import_node_path2.normalize)(file);
+var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
+var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
+function orcaProfile(env2 = process.env) {
+  return env2.ORCA_USER_DATA_PATH ? (0, import_node_path2.resolve)(env2.ORCA_USER_DATA_PATH) : (0, import_node_path2.join)(env2.APPDATA || (0, import_node_path2.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
+}
+function executable(option, env2) {
+  const pinned2 = env2.ORCA_CLI_COMMAND;
+  if (option && pinned2 && key(option) !== key(pinned2))
+    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
+  let file = option || pinned2;
+  if (!file) {
+    const resources = env2.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
+    if (resources) file = (0, import_node_path2.join)(resources, "bin", windows ? "orca.exe" : "orca");
+    else if (windows && !env2.ORCA_DEV_REPO_ROOT) {
+      const local = env2.LOCALAPPDATA || (0, import_node_path2.join)((0, import_node_os.homedir)(), "AppData", "Local");
+      file = (0, import_node_path2.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
+    }
+  }
+  if (!file || !(0, import_node_path2.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
+  try {
+    if ((0, import_node_fs.statSync)(file).isFile()) return file;
+  } catch {
+  }
+  throw unavailable();
+}
+function argsFor(args) {
+  const at2 = args.indexOf("--environment");
+  if (at2 >= 0 && (args[at2 + 1] !== "local" || at2 !== args.lastIndexOf("--environment")) || args.some((arg) => /^--(?:environment=|pairing-code(?:=|$))/.test(arg))) throw new CliError({ message: "只能使用当前实例的本机环境。" });
+  return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
+}
+function result(status3, stdout, parse3) {
+  if (status3 === null) throw uncertain();
+  let doc;
+  try {
+    doc = parse3(stdout.replace(/^\uFEFF/, ""));
+  } catch {
+    throw uncertain();
+  }
+  if (doc?.ok === false) {
+    const code = doc.error?.code;
+    throw new CliError({ code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0 });
+  }
+  if (status3 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
+    throw uncertain();
+  return doc.result;
+}
+var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
+function runOrcaSync(option, args, parse3) {
+  const file = executable(option, process.env);
+  const argv = argsFor(args);
+  let response;
+  try {
+    response = (0, import_node_child_process.spawnSync)(file, argv, { ...options, env: process.env, timeout: 45e3 });
+  } catch {
+    throw uncertain();
+  }
+  if (response.error) throw uncertain();
+  return result(response.status, response.stdout, parse3);
+}
+
+// engine/codec.ts
+function decodeLedger(raw) {
+  return JSON.parse(raw, (_key, value, ctx) => {
+    const literal = ctx?.source;
+    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal && /^-?\d+$/.test(literal) ? BigInt(literal) : value;
+  });
+}
+function encodeLedger(value, options5 = {}) {
+  const encode2 = (v) => {
+    if (v == null) return "null";
+    if (typeof v === "bigint") return v.toString();
+    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
+    if (typeof v === "object") {
+      if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
+      const record7 = v;
+      const keys = Object.keys(record7);
+      if (options5.sort_keys) keys.sort();
+      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record7[k])).join(", ") + "}";
+    }
+    const encoded = JSON.stringify(v);
+    return options5.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  };
+  return encode2(value);
+}
+
+// scheduler/runtime.ts
+var import_node_sqlite = require("node:sqlite");
+var fs = __toESM(require("node:fs"), 1);
+var path = __toESM(require("node:path"), 1);
+var env = __toESM(require("node:os"), 1);
+var import_node_crypto = require("node:crypto");
+var import_node_url = require("node:url");
+var import_node_child_process2 = require("node:child_process");
 
 // scheduler/strings.ts
 var chr = String.fromCodePoint;
@@ -425,7 +494,7 @@ var rstrip = (s, c) => {
 };
 var strip = (s, c) => rstrip(lstrip(s, c), c);
 var replace = (v, a, b) => v.replaceAll(a, () => b);
-var join = (sep2, v) => Array.from(items(v), str).join(sep2);
+var join2 = (sep2, v) => Array.from(items(v), str).join(sep2);
 var partition = (s, sep2) => {
   const i = s.indexOf(sep2);
   return i === -1 ? [s, "", ""] : [s.slice(0, i), sep2, s.slice(i + sep2.length)];
@@ -510,7 +579,7 @@ var entryFile = typeof __filename === "string" ? __filename : process.argv[1];
 var os = {
   name: process.platform === "win32" ? "nt" : "posix",
   environ: process.env,
-  getenv: (key4, d) => process.env[key4] ?? d ?? null,
+  getenv: (key5, d) => process.env[key5] ?? d ?? null,
   path: { normcase: (v) => path.normalize(v).toLowerCase() },
   link: (a, b) => fs.linkSync(String(a), String(b)),
   replace: (a, b) => fs.renameSync(String(a), String(b))
@@ -771,7 +840,7 @@ function ledger(home2, write = false) {
 }
 var transaction = (home2) => ledger(home2, true);
 function command(exe, args, timeout, environment = process.env) {
-  const r = (0, import_node_child_process.spawnSync)(exe, args, {
+  const r = (0, import_node_child_process2.spawnSync)(exe, args, {
     encoding: "utf8",
     timeout,
     env: environment,
@@ -800,18 +869,7 @@ function git(root, ...args) {
   return gitWithStatus(root, args, [0]);
 }
 function orca(exe, ...args) {
-  const selected2 = process.env.ORCA_CLI_COMMAND;
-  if (selected2 && exe) ensure(os.path.normcase(exe) === os.path.normcase(selected2), "使用 Orca 指定的 CLI");
-  const cmd = exe || selected2 || path.join(process.env.LOCALAPPDATA || "", "Programs/orca/resources/bin/orca.exe");
-  const r = command(cmd, [...args.map(String), "--environment", "local", "--json"], 45e3);
-  let doc;
-  try {
-    doc = parse2(r.stdout.replace(/^\uFEFF/, ""));
-  } catch {
-    throw new CliError({ message: "命令未返回有效 JSON" });
-  }
-  if (r.status || !doc.ok) throw new CliError(doc.error || {});
-  return doc.result;
+  return runOrcaSync(exe, args.map(String), parse2);
 }
 function processUsing(dir) {
   if (process.platform !== "win32") return true;
@@ -1314,16 +1372,16 @@ function direct(db, resources) {
   return null;
 }
 function allocate(db, data, name) {
-  let pools, unavailable;
+  let pools, unavailable2;
   pools = inventory(db);
   if (!nonempty(get(pools, name))) {
     throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
   }
-  unavailable = union(set(busy(data)), set(holds(db)));
+  unavailable2 = union(set(busy(data)), set(holds(db)));
   return next(
     (function* () {
       for (const a of items(at(pools, name))) {
-        if (!!has(unavailable, a)) continue;
+        if (!!has(unavailable2, a)) continue;
         yield a;
       }
     })(),
@@ -1389,7 +1447,7 @@ function clear_wait(t, job) {
   return null;
 }
 function ready(db, data) {
-  let a, free, pools, result, t, unavailable, w;
+  let a, free, pools, result2, t, unavailable2, w;
   if (!any(
     (function* () {
       for (const t2 of items(data)) {
@@ -1405,7 +1463,7 @@ function ready(db, data) {
     if (_caught instanceof Exit) throw _caught;
     return [];
   }
-  unavailable = union(set(busy(data)), set(holds(db)));
+  unavailable2 = union(set(busy(data)), set(holds(db)));
   free = subtract(
     3,
     sum(
@@ -1416,7 +1474,7 @@ function ready(db, data) {
       })()
     )
   );
-  result = [];
+  result2 = [];
   for (t of items(data)) {
     if (free <= 0) {
       break;
@@ -1428,21 +1486,21 @@ function ready(db, data) {
       a = next(
         (function* () {
           for (const a2 of items(get(pools, at(w, "pool"), []))) {
-            if (!!has(unavailable, a2)) continue;
+            if (!!has(unavailable2, a2)) continue;
             yield a2;
           }
         })(),
         null
       );
       if (nonempty(a)) {
-        result.push(at(t, "item"));
-        add(unavailable, a);
+        result2.push(at(t, "item"));
+        add(unavailable2, a);
         free = free - 1;
         break;
       }
     }
   }
-  return result;
+  return result2;
 }
 function status(db, data) {
   let a, accounts, keys, pending4, pools, taken;
@@ -1584,7 +1642,7 @@ function reset(t, nodes) {
   return null;
 }
 function record2(t, x, active2) {
-  let g, key4, node, nodes;
+  let g, key5, node, nodes;
   g = get(t, "graph");
   if (!nonempty(g)) {
     return null;
@@ -1597,8 +1655,8 @@ function record2(t, x, active2) {
     return null;
   }
   nodes = at(g, "nodes");
-  key4 = strip(at(x, "job"));
-  node = get(nodes, key4);
+  key5 = strip(at(x, "job"));
+  node = get(nodes, key5);
   if (!nonempty(node) || !equal(at(node, "role"), get(active2, "role")) || !nonempty(get(x, "completed"))) {
     return null;
   }
@@ -1986,8 +2044,8 @@ function prepare(t, x, prior) {
     require2(
       all(
         (function* () {
-          for (const key4 of items(get(x, "resources", []))) {
-            yield startswith(key(key4), ["data:", "slot:", "account:"]);
+          for (const key5 of items(get(x, "resources", []))) {
+            yield startswith(key2(key5), ["data:", "slot:", "account:"]);
           }
         })()
       ),
@@ -2164,7 +2222,7 @@ function unfinished(t) {
 }
 function candidate(t, x) {
   let explicit, planned, via;
-  require2(!nonempty(unfinished(t)), "公共逻辑回归尚未通过：" + join("、", unfinished(t)));
+  require2(!nonempty(unfinished(t)), "公共逻辑回归尚未通过：" + join2("、", unfinished(t)));
   explicit = has(["ui", "api"], get(t, "integration"));
   planned = chain(
     () => get(t, "intakeId"),
@@ -2198,22 +2256,22 @@ function candidate(t, x) {
   }
   return null;
 }
-function brief(t, j, result) {
+function brief(t, j, result2) {
   let failed, role;
   role = at(j, "role");
   if (role === "架构师") {
-    result["navigationHint"] = "跨端设计按需在原稿列入口、调用链、既有能力、责任边界、相邻回归、未决点，回执附 navigation。";
+    result2["navigationHint"] = "跨端设计按需在原稿列入口、调用链、既有能力、责任边界、相邻回归、未决点，回执附 navigation。";
   }
   if (!has(ROLES, role)) {
     return null;
   }
   if (nonempty(get(t, "navigation"))) {
-    result["navigation"] = at(t, "navigation");
+    result2["navigation"] = at(t, "navigation");
   }
   if (nonempty(get(j, "jointCheck"))) {
-    pop(result, "commit", null);
-    pop(result, "local", null);
-    result["jointCheck"] = {
+    pop(result2, "commit", null);
+    pop(result2, "local", null);
+    result2["jointCheck"] = {
       via: kind(t),
       baseline: at(j, "smokeBaseline"),
       handoff: get(t, "developers", {}),
@@ -2225,9 +2283,9 @@ function brief(t, j, result) {
         })()
       )
     };
-    result["goal"] = "先核服务与提交一致，再实测最短主路径。使用本次 ref 登记 observe before/after，回传 smokeStatus 与 evidence。不得改代码、重启或替代 QA。";
+    result2["goal"] = "先核服务与提交一致，再实测最短主路径。使用本次 ref 登记 observe before/after，回传 smokeStatus 与 evidence。不得改代码、重启或替代 QA。";
   } else if (has(["build", "fix"], at(t, "stage"))) {
-    result["validationHint"] = "先定向验证，交付按项目门禁补齐。公共逻辑变更按业务意图列 regression，单个缺陷不能代替相邻回归。";
+    result2["validationHint"] = "先定向验证，交付按项目门禁补齐。公共逻辑变更按业务意图列 regression，单个缺陷不能代替相邻回归。";
     failed = Array.from(
       (function* () {
         for (const r of items(get(get(t, "regressions", {}), role, []))) {
@@ -2237,10 +2295,10 @@ function brief(t, j, result) {
       })()
     );
     if (nonempty(failed)) {
-      result["regressionGaps"] = failed;
+      result2["regressionGaps"] = failed;
     }
     if (nonempty(get(j, "sharedLogic")) || nonempty(failed)) {
-      result["regressionRequired"] = true;
+      result2["regressionRequired"] = true;
     }
   }
   return null;
@@ -2287,7 +2345,7 @@ var OUTPUT = {
   测试工程师: "同版逐项预期与实际，合并所有已知阻塞点"
 };
 var safe = safeText;
-function options(x) {
+function options2(x) {
   let fields;
   fields = plus(FIELDS, get(x, "workType") === "maintenance" ? ["operation", "branch", "newBranch"] : []);
   return record(
@@ -2300,7 +2358,7 @@ function options(x) {
   );
 }
 function route(x) {
-  let docs, entry, kind2, result, risk;
+  let docs, entry, kind2, result2, risk;
   docs = get(x, "materials", {});
   require2(isKind(docs, "dict") && within(set(docs), set(DOCUMENTS)), "材料类型不在支持范围");
   docs = record(
@@ -2321,7 +2379,7 @@ function route(x) {
       has(["history", "createBranch", "inspect"], get(x, "operation")) && !nonempty(get(x, "smallBatch")) && risk !== "high" && !nonempty(get(x, "independentRequired")),
       "维护仅支持本地历史整理、从当前 HEAD 新建分支或核查"
     );
-    result = {
+    result2 = {
       workType: kind2,
       entry: kind2,
       label: at(ENTRIES, kind2),
@@ -2331,9 +2389,9 @@ function route(x) {
       branch: safe(get(x, "branch"), 150)
     };
     if (at(x, "operation") === "createBranch") {
-      result["newBranch"] = safe(get(x, "newBranch"), 150);
+      result2["newBranch"] = safe(get(x, "newBranch"), 150);
     }
-    return result;
+    return result2;
   }
   entry = kind2 !== "delivery" ? kind2 : next(
     (function* () {
@@ -2354,7 +2412,7 @@ function route(x) {
   return { workType: kind2, exposure: risk, materials: docs, entry, label: at(ENTRIES, entry) };
 }
 function preview2(x) {
-  let design, gates, independent, r, result, size;
+  let design, gates, independent, r, result2, size;
   r = route(x);
   gates = policy(x);
   size = at(gates, "size");
@@ -2374,7 +2432,7 @@ function preview2(x) {
       () => bool(get(x, "independentRequired"))
     )
   );
-  result = {
+  result2 = {
     ...r,
     size,
     steps: at(gates, "steps"),
@@ -2382,9 +2440,9 @@ function preview2(x) {
     reuse: list(at(r, "materials"))
   };
   if (nonempty(design)) {
-    update(result, { verification: "design", role: "架构师", validation: "source" });
+    update(result2, { verification: "design", role: "架构师", validation: "source" });
   }
-  return result;
+  return result2;
 }
 function plan(t, x) {
   configure2(t, x);
@@ -2419,16 +2477,16 @@ function reasons(t, x) {
   return null;
 }
 function configure2(t, x, criteria = null) {
-  let ac, current2, key4, lst, values3;
+  let ac, current2, key5, lst, values3;
   criteria = first(
     () => criteria,
     () => at(t, "criteria")
   );
-  for (key4 of ["checks", "touches"]) {
-    values3 = get(x, key4, {});
+  for (key5 of ["checks", "touches"]) {
+    values3 = get(x, key5, {});
     require2(
       isKind(values3, "dict") && within(set(values3), set(criteria)),
-      "按本次验收编号登记 " + key4
+      "按本次验收编号登记 " + key5
     );
     for ([ac, lst] of items(entries(values3))) {
       require2(
@@ -2441,17 +2499,17 @@ function configure2(t, x, criteria = null) {
         ),
         "验收维度或影响点需要非空数组"
       );
-      if (key4 === "checks") {
+      if (key5 === "checks") {
         require2(
           within(set(lst), /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"])),
           "可用 logic、layout、flow 或 result"
         );
       }
-      current2 = get(setdefault(t, key4, {}), ac, []);
-      if (key4 === "checks" && equal(current2, ["result"])) {
+      current2 = get(setdefault(t, key5, {}), ac, []);
+      if (key5 === "checks" && equal(current2, ["result"])) {
         current2 = [];
       }
-      at(t, key4)[ac] = list(
+      at(t, key5)[ac] = list(
         unique([
           ...items(current2),
           ...(function* () {
@@ -2483,7 +2541,7 @@ function begin(t, x) {
   return null;
 }
 function reset2(t, x, next_batch = false) {
-  let field, follow, key4, name;
+  let field, follow, key5, name;
   pop(t, "caseReport", null);
   pop(t, "casePlan", null);
   pop(t, "caseSource", null);
@@ -2548,11 +2606,11 @@ function reset2(t, x, next_batch = false) {
         })()
       );
     }
-    for (key4 of ["touches", "checks"]) {
-      if (has(t, key4)) {
-        t[key4] = record(
+    for (key5 of ["touches", "checks"]) {
+      if (has(t, key5)) {
+        t[key5] = record(
           (function* () {
-            for (const [k, v] of items(entries(at(t, key4)))) {
+            for (const [k, v] of items(entries(at(t, key5)))) {
               if (!has(at(t, "criteria"), k)) continue;
               yield [k, v];
             }
@@ -2597,7 +2655,7 @@ function track_scope(t, j) {
   return null;
 }
 function joint(t) {
-  let ac, area, areas, groups, ids, k, path2, result;
+  let ac, area, areas, groups, ids, k, path2, result2;
   groups = {};
   if (nonempty(get(t, "smallBatch"))) {
     for ([ac, areas] of items(entries(get(t, "touches", {})))) {
@@ -2611,7 +2669,7 @@ function joint(t) {
       }
     }
   }
-  result = record(
+  result2 = record(
     (function* () {
       for (const [k2, v] of items(entries(groups))) {
         if (!(len(set(v)) > 1)) continue;
@@ -2620,9 +2678,9 @@ function joint(t) {
     })()
   );
   for (k of items(get(t, "jointReasons", []))) {
-    result[k] = list(at(t, "criteria"));
+    result2[k] = list(at(t, "criteria"));
   }
-  return result;
+  return result2;
 }
 function engine(t, role, config2) {
   let args, deep, model, size, tier;
@@ -2689,7 +2747,7 @@ function limit_worker(x, parent) {
   return null;
 }
 function brief2(t, j) {
-  let awaiting, docs, failed, groups, ids, result, review2, role, selected2, strategy, usage;
+  let awaiting, docs, failed, groups, ids, result2, review2, role, selected2, strategy, usage;
   ids = first(
     () => get(j, "scope"),
     () => at(t, "criteria")
@@ -2708,7 +2766,7 @@ function brief2(t, j) {
       }
     })()
   );
-  result = {
+  result2 = {
     criteria: ids,
     materials: docs,
     goal: get(OUTPUT, role, "本次子步骤的事实与证据"),
@@ -2717,7 +2775,7 @@ function brief2(t, j) {
     operations: "Jenkins/K8s 只读。需更新先交本单负责人逐次询问用户。"
   };
   if (get(strategy, "workType") === "maintenance") {
-    update(result, {
+    update(result2, {
       goal: "原生 Git 仅按授权维护，保留索引与本地修改，不改业务、不推送、不切分支。回传实际 HEAD、提交清单及一致性证据。",
       maintenance: record(
         (function* () {
@@ -2728,21 +2786,21 @@ function brief2(t, j) {
         })()
       )
     });
-    return result;
+    return result2;
   }
   if (has(["前端工程师", "后端工程师"], role) && has(["build", "fix"], at(t, "stage")) && get(get(t, "workspace", {}), "mode") === "write") {
-    result["commit"] = "有提交授权时由本岗在 release 前用 rd.cjs commit <ref> 按功能分批本地提交，限定本岗文件。单岗自测先完成前后观测。";
-    result["local"] = "本机项目更新无需另问。按派工独占环境后按需启停，回传版本、主路径实测和未验项。联调复用本单原岗。";
+    result2["commit"] = "有提交授权时由本岗在 release 前用 rd.cjs commit <ref> 按功能分批本地提交，限定本岗文件。单岗自测先完成前后观测。";
+    result2["local"] = "本机项目更新无需另问。按派工独占环境后按需启停，回传版本、主路径实测和未验项。联调复用本单原岗。";
   }
   if (equal(role, OPS)) {
-    result["goal"] = j.restartFor ? "仅执行本机重启验证，按 localRestart 核实后重启同一产物，保留原始参数并反馈 services。" : "本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。";
-    result["materials"] = {};
+    result2["goal"] = j.restartFor ? "仅执行本机重启验证，按 localRestart 核实后重启同一产物，保留原始参数并反馈 services。" : "本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。";
+    result2["materials"] = {};
   }
   if (nonempty(get(t, "services"))) {
-    result["services"] = services(t);
+    result2["services"] = services(t);
   }
   if (nonempty(get(t, "cases")) && !equal(role, OPS)) {
-    result["cases"] = record(
+    result2["cases"] = record(
       (function* () {
         for (const [k, v] of items(entries(at(t, "cases")))) {
           if (!has(ids, at(v, "ac"))) continue;
@@ -2752,7 +2810,7 @@ function brief2(t, j) {
     );
   }
   if (nonempty(get(j, "accountPool"))) {
-    result["loginRule"] = "仅在内存使用本次已分配身份，禁止输出账号池、登录参数和表单值。无法安全填充则报告阻塞。";
+    result2["loginRule"] = "仅在内存使用本次已分配身份，禁止输出账号池、登录参数和表单值。无法安全填充则报告阻塞。";
   }
   if (role === "测试工程师" && at(t, "stage") === "test") {
     usage = record(
@@ -2764,14 +2822,14 @@ function brief2(t, j) {
       })()
     );
     if (nonempty(usage)) {
-      result["usage"] = usage;
+      result2["usage"] = usage;
     } else if (nonempty(get(get(t, "caseSource", {}), "usage"))) {
-      result["usage"] = at(at(t, "caseSource"), "usage");
+      result2["usage"] = at(at(t, "caseSource"), "usage");
     }
-    result["goal"] = "按用例先走真实主路径，回传操作、预期、实际和证据。默认黑盒，阻塞先反馈，源码定位交开发岗。页面必验动作缺证不得报通过。";
+    result2["goal"] = "按用例先走真实主路径，回传操作、预期、实际和证据。默认黑盒，阻塞先反馈，源码定位交开发岗。页面必验动作缺证不得报通过。";
   }
   if (has(["前端工程师", "测试工程师"], role)) {
-    result["browser"] = "涉及网页才用。遵守项目指定工具和账号池。普通页面优先 Orca 内置浏览器，固定 --page，按需独立 Profile，用完回收。不重建浏览器框架。";
+    result2["browser"] = "涉及网页才用。遵守项目指定工具和账号池。普通页面优先 Orca 内置浏览器，固定 --page，按需独立 Profile，用完回收。不重建浏览器框架。";
   }
   review2 = get(t, "review", {});
   awaiting = next(
@@ -2784,17 +2842,17 @@ function brief2(t, j) {
     null
   );
   if (at(t, "stage") === "plan" && role === "前端工程师" && (has(["prototype", "experience"], awaiting) || !nonempty(get(review2, "steps")) && has(["delivery", "amend"], get(strategy, "workType", "delivery")) && (has(docs, "prototype") || nonempty(get(review2, "hasUI"))))) {
-    result["prototype"] = {
+    result2["prototype"] = {
       runner: "原型自检优先 Orca 原生命令，项目指定工具优先。",
       steps: "如需制作原型，实际点击主路径，核对关键结果、明显错位和控制台后直接交用户确认。按明确要求补查，不写测试套件、不派测试。",
       guide: "~/.agents/skills/prototype-design/SKILL.md"
     };
     if (!has(j, "include") && has(get(strategy, "materials", {}), "architecture")) {
-      at(result, "materials")["architecture"] = at(at(strategy, "materials"), "architecture");
+      at(result2, "materials")["architecture"] = at(at(strategy, "materials"), "architecture");
     }
   }
   if (nonempty(get(t, "checks"))) {
-    result["checks"] = record(
+    result2["checks"] = record(
       (function* () {
         for (const k of items(ids)) {
           yield [k, get(at(t, "checks"), k, ["result"])];
@@ -2804,7 +2862,7 @@ function brief2(t, j) {
   }
   if (has(["test", "fix", "diagnose"], at(t, "stage")) && nonempty(get(t, "repair"))) {
     failed = at(at(t, "repair"), "failed");
-    result["focus"] = Array.from(
+    result2["focus"] = Array.from(
       (function* () {
         for (const k of items(ids)) {
           if (!(has(failed, k) || any(
@@ -2833,11 +2891,11 @@ function brief2(t, j) {
       })()
     );
     if (nonempty(groups)) {
-      result["joint"] = groups;
+      result2["joint"] = groups;
     }
   }
-  brief(t, j, result);
-  return result;
+  brief(t, j, result2);
+  return result2;
 }
 function compact(t, j, out) {
   update(out, brief2(t, j));
@@ -2868,7 +2926,7 @@ function compact(t, j, out) {
   return out;
 }
 function assess(t, x) {
-  let actual, checks, entries3, failed, groups, key4, needed, outcome, passed, required2, union2, v;
+  let actual, checks, entries3, failed, groups, key5, needed, outcome, passed, required2, union2, v;
   outcome = at(x, "result");
   actual = get(x, "observations", {});
   union2 = get(x, "jointEvidence", {});
@@ -2879,7 +2937,7 @@ function assess(t, x) {
     within(set(actual), set(at(t, "criteria"))) && within(set(union2), set(groups)),
     "证据不属于本轮验收范围"
   );
-  for ([key4, entries3] of items(entries(actual))) {
+  for ([key5, entries3] of items(entries(actual))) {
     require2(
       isKind(entries3, "dict") && nonempty(entries3) && within(set(entries3), /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"])),
       "验收维度不正确"
@@ -2892,19 +2950,19 @@ function assess(t, x) {
     safe(v, 500);
   }
   if (outcome === "PASS") {
-    for ([key4, checks] of items(entries(needed))) {
+    for ([key5, checks] of items(entries(needed))) {
       required2 = subtract(set(checks), /* @__PURE__ */ new Set(["result"]));
       require2(
-        within(required2, set(get(actual, key4, {}))),
-        str(key4) + " 尚缺 " + join(",", sorted([subtract(required2, set(get(actual, key4, {})))], {}))
+        within(required2, set(get(actual, key5, {}))),
+        str(key5) + " 尚缺 " + join2(",", sorted([subtract(required2, set(get(actual, key5, {})))], {}))
       );
       if (len(needed) > 1 && !nonempty(required2)) {
-        require2(has(actual, key4), str(key4) + " 缺可核实结果");
+        require2(has(actual, key5), str(key5) + " 缺可核实结果");
       }
     }
     require2(
       equal(set(groups), set(union2)),
-      "待补本轮关联验证 · " + join("、", subtract(set(groups), set(union2)))
+      "待补本轮关联验证 · " + join2("、", subtract(set(groups), set(union2)))
     );
   }
   ;
@@ -2992,7 +3050,7 @@ function compare2(x) {
   require2(len(scores) === 2, "请给两个不同的方案");
   return {
     scores,
-    preferred: len(set(values(scores))) > 1 ? max([scores], { key: (key4) => get(scores, key4) }) : null
+    preferred: len(set(values(scores))) > 1 ? max([scores], { key: (key5) => get(scores, key5) }) : null
   };
 }
 
@@ -3007,7 +3065,7 @@ var IDENTITY = re.compile(
   "(?i)\\b(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:msg|run|ctx)_[\\w-]+)\\b"
 );
 function clean(s, size = 400) {
-  s = join(
+  s = join2(
     " ",
     split(
       str(
@@ -3077,7 +3135,7 @@ function references(t) {
     {}
   );
 }
-function key2(n, v) {
+function key3(n, v) {
   return "delivery:" + str(n) + ":" + str(v);
 }
 function record4(db, t, x, ts, legacy = false) {
@@ -3087,7 +3145,7 @@ function record4(db, t, x, ts, legacy = false) {
     () => get(x, "version"),
     () => at(t, "version")
   );
-  if (!nonempty(get(t, "projectId")) || nonempty(get2(db, key2(n, v)))) {
+  if (!nonempty(get(t, "projectId")) || nonempty(get2(db, key3(n, v)))) {
     return null;
   }
   current2 = equal(get(t, "version"), v);
@@ -3112,7 +3170,7 @@ function record4(db, t, x, ts, legacy = false) {
         if (!isKind(rec, "dict")) continue;
         yield clean(
           str(k2) + " · " + str(
-            join(
+            join2(
               ", ",
               (function* () {
                 for (const v2 of items(values(rec))) {
@@ -3175,7 +3233,7 @@ function record4(db, t, x, ts, legacy = false) {
   if (nonempty(get(build, "runtimeDigest"))) {
     row["runtimeDigest"] = at(build, "runtimeDigest");
   }
-  put(db, key2(n, v), row);
+  put(db, key3(n, v), row);
   return null;
 }
 function versions(db, n) {
@@ -3241,7 +3299,7 @@ function terms(s) {
 function candidates(db, pid, x) {
   let cited, common, files, linked2, n, needles, old, query, reason, results, t, title, topic;
   title = get(x, "title", "");
-  query = join(" ", [
+  query = join2(" ", [
     title,
     get(x, "topic", ""),
     ...items(values(get(x, "materials", {}))),
@@ -3435,8 +3493,8 @@ function reopen(t, x) {
   }
   if (has(x, "workType") || has(x, "materials") || has(x, "exposure")) {
     t["strategy"] = route({
-      ...options(get(t, "strategy", {})),
-      ...options(x)
+      ...options2(get(t, "strategy", {})),
+      ...options2(x)
     });
   }
   if (nonempty(get(t, "projectId")) && (has(x, "size") || has(x, "reviewMode"))) {
@@ -3486,8 +3544,8 @@ var Store = class {
   tickets() {
     return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
   }
-  put(key4, value) {
-    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key4, JSON.stringify(value));
+  put(key5, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key5, JSON.stringify(value));
   }
 };
 
@@ -3514,10 +3572,7 @@ var transaction2 = transaction;
 
 // scheduler/manual_state.ts
 function source() {
-  return joinPath(
-    Path(get(os.environ, "APPDATA", joinPath(Path.home(), "AppData/Roaming"))),
-    "Orca"
-  );
+  return Path(orcaProfile());
 }
 function reader(path2) {
   return sqlite3.connect(path2, { readOnly: true });
@@ -3582,7 +3637,7 @@ function idle(root, t) {
   return true;
 }
 function baseline(db, t) {
-  let actual, files, head, key4, old, root, w;
+  let actual, files, head, key5, old, root, w;
   w = at(t, "workspace");
   root = Path(at(bound(db, t), "root")).resolve({ strict: true });
   if (!equal(Path(at(w, "path")).resolve({ strict: true }), root)) {
@@ -3598,8 +3653,8 @@ function baseline(db, t) {
     throw new ValueError("unaccounted edits");
   }
   actual = file_states(root, files);
-  key4 = hashlib.sha256(encode(json.dumps([at(t, "item"), at(t, "rev"), head, actual], { sort_keys: true }))).hexdigest();
-  return [equal(actual, old), key4];
+  key5 = hashlib.sha256(encode(json.dumps([at(t, "item"), at(t, "rev"), head, actual], { sort_keys: true }))).hexdigest();
+  return [equal(actual, old), key5];
 }
 function metadata_ok(t, card2, mirror2) {
   if (!nonempty(card2) || !nonempty(at(card2, "manual")) || !has(["done", "canceled", "planned", "paused"], at(card2, "status"))) {
@@ -3666,14 +3721,14 @@ function safe2(db, t, root, review2) {
   );
 }
 function sync(home2, root = null, only = null, project = null, review2 = null, local = null) {
-  let after, allowed2, audit, before, candidates2, card2, cards, db, expected, key4, n, owner2, pause, record7, result, status3, t, token;
+  let after, allowed2, audit, before, candidates2, card2, cards, db, expected, key5, n, owner2, pause, record7, result2, status3, t, token;
   root = first(
     () => root,
     () => source()
   );
-  result = { released: [], held: [], wake: [] };
+  result2 = { released: [], held: [], wake: [] };
   if (!nonempty(joinPath(root, "bot-items.sqlite").is_file()) || !nonempty(joinPath(home2, "state.sqlite").is_file())) {
-    return result;
+    return result2;
   }
   {
     const _scope = scope(reader(joinPath(home2, "state.sqlite")));
@@ -3687,7 +3742,7 @@ function sync(home2, root = null, only = null, project = null, review2 = null, l
         try {
           owner2 = db.execute("SELECT data FROM config WHERE name='bot'").fetchone();
           if (!nonempty(owner2)) {
-            return result;
+            return result2;
           }
           owner2 = at(owner2, 0);
           candidates2 = [];
@@ -3702,7 +3757,7 @@ function sync(home2, root = null, only = null, project = null, review2 = null, l
             candidates2.push([t, card2]);
           }
           if (!nonempty(candidates2)) {
-            return result;
+            return result2;
           }
         } catch (error) {
           _success2 = false;
@@ -3729,7 +3784,7 @@ function sync(home2, root = null, only = null, project = null, review2 = null, l
         let _success2 = true;
         try {
           if (!equal(at(db.execute("SELECT data FROM config WHERE name='bot'").fetchone(), 0), owner2)) {
-            return result;
+            return result2;
           }
           before = available(db, rows(db));
           for ([expected, record7] of items(candidates2)) {
@@ -3749,7 +3804,7 @@ function sync(home2, root = null, only = null, project = null, review2 = null, l
               allowed2 = false;
             }
             if (!nonempty(allowed2)) {
-              at(result, "held").push(n);
+              at(result2, "held").push(n);
               if (get(native(db, n), "nativeVersion", 0) < at(card2, "version")) {
                 import_native(db, { botId: owner2, items: [card2] });
               }
@@ -3784,8 +3839,8 @@ function sync(home2, root = null, only = null, project = null, review2 = null, l
                 )
               )
             };
-            for (key4 of ["slotWait", "accountWait", "waitingGrant", "workspaceWait"]) {
-              pop(t, key4, null);
+            for (key5 of ["slotWait", "accountWait", "waitingGrant", "workspaceWait"]) {
+              pop(t, key5, null);
             }
             if (nonempty(pause)) {
               t["pausedWorkspace"] = pop(t, "workspace");
@@ -3811,11 +3866,11 @@ function sync(home2, root = null, only = null, project = null, review2 = null, l
             t["synced"] = at(t, "rev");
             db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), n]);
             db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, n, now(), dump(audit)]);
-            at(result, "released").push(n);
+            at(result2, "released").push(n);
           }
-          if (nonempty(at(result, "released"))) {
+          if (nonempty(at(result2, "released"))) {
             after = available(db, rows(db));
-            result["wake"] = notifications(db, before, after, local);
+            result2["wake"] = notifications(db, before, after, local);
           }
         } catch (error) {
           _success2 = false;
@@ -3831,7 +3886,7 @@ function sync(home2, root = null, only = null, project = null, review2 = null, l
       _scope.finish(_success);
     }
   }
-  return result;
+  return result2;
 }
 function check(home2, root = null, only = null, project = null, review2 = null, local = null) {
   try {
@@ -3947,13 +4002,13 @@ function probe(exe, t, j) {
   }
   return null;
 }
-function retire(db, expected, key4, proof2) {
+function retire(db, expected, key5, proof2) {
   let before, card2, closed, ev, j, note, t, ts;
   t = get(tickets(db), at(expected, "item"));
   if (!equal(t, expected) || has(union(CLOSED, HOLD), at(t, "stage")) || nonempty(get(t, "approval"))) {
     return false;
   }
-  j = at(at(t, "jobs"), key4);
+  j = at(at(t, "jobs"), key5);
   if (!nonempty(readonly(t, j)) || !nonempty(get(j, "chat")) || !nonempty(get(j, "ref"))) {
     return false;
   }
@@ -3987,7 +4042,7 @@ function retire(db, expected, key4, proof2) {
   ts = now();
   ev = {
     op: "release",
-    job: key4,
+    job: key5,
     item: at(t, "item"),
     rev: at(t, "rev"),
     version: at(t, "version"),
@@ -4021,7 +4076,7 @@ function retire(db, expected, key4, proof2) {
   return true;
 }
 function inspect(home2, exe = null, apply3 = false, only = null, pressure = false) {
-  let db, info, j, key4, out, proof2, rows2, t;
+  let db, info, j, key5, out, proof2, rows2, t;
   out = [];
   {
     const _scope = scope(
@@ -4051,11 +4106,11 @@ function inspect(home2, exe = null, apply3 = false, only = null, pressure = fals
     if (nonempty(only) && !equal(only, at(t, "item"))) {
       continue;
     }
-    for ([key4, j] of items(entries(at(t, "jobs")))) {
+    for ([key5, j] of items(entries(at(t, "jobs")))) {
       if (!nonempty(get(j, "ref")) || !nonempty(get(j, "chat")) || !nonempty(get(t, "coordinatorChat"))) {
         continue;
       }
-      info = { item: at(t, "item"), job: key4 };
+      info = { item: at(t, "item"), job: key5 };
       try {
         if (nonempty(pressure) && total_seconds(
           subtract(
@@ -4082,7 +4137,7 @@ function inspect(home2, exe = null, apply3 = false, only = null, pressure = fals
             db = _scope.value;
             let _success = true;
             try {
-              info["released"] = retire(db, t, key4, proof2);
+              info["released"] = retire(db, t, key5, proof2);
             } catch (error) {
               _success = false;
               throw error;
@@ -4180,16 +4235,16 @@ function preflight(exe, t, ev) {
   return null;
 }
 function open_tab(exe, role, chat) {
-  let result;
-  result = { role, chat, opened: false };
+  let result2;
+  result2 = { role, chat, opened: false };
   try {
     cli(exe, "bot", "chats", "open", chat, "--bot", role);
-    result["opened"] = true;
+    result2["opened"] = true;
   } catch (_caught) {
     if (_caught instanceof Exit) throw _caught;
-    result["notice"] = "派工已登记，标签显示待核实。仅用 bot chats open 恢复显示，禁止重发任务";
+    result2["notice"] = "派工已登记，标签显示待核实。仅用 bot chats open 恢复显示，禁止重发任务";
   }
-  return result;
+  return result2;
 }
 function manager_item(exe, t, include_closed = false) {
   let args, cursor, matches, owner2, page, seen;
@@ -4426,7 +4481,7 @@ function start(exe, me, x, live = null) {
       let _success = true;
       try {
         if (nonempty(get(config(db), "projects"))) {
-          match2 = resolve3(db, chat, { intent: "new", projectId: get(x, "projectId") });
+          match2 = resolve4(db, chat, { intent: "new", projectId: get(x, "projectId") });
           if (nonempty(get(match2, "clarify"))) {
             return match2;
           }
@@ -4513,7 +4568,7 @@ function start_new(exe, me, x) {
     try {
       binding = {};
       if (nonempty(get(config(db), "projects")) && !nonempty(get(x, "nonProject"))) {
-        binding = resolve3(db, at(me, "id"), { intent: "new", projectId: get(x, "projectId") });
+        binding = resolve4(db, at(me, "id"), { intent: "new", projectId: get(x, "projectId") });
         if (nonempty(get(binding, "clarify"))) {
           return binding;
         }
@@ -4582,7 +4637,7 @@ function start_new(exe, me, x) {
         nonProject: get(x, "nonProject") === true,
         smallBatch: get(x, "smallBatch") === true
       });
-      record7["planning"] = union(union(options2(x), options(x)), intake_options(x));
+      record7["planning"] = union(union(options3(x), options2(x)), intake_options(x));
       put(db, "intake:" + k, record7);
       if (nonempty(get(binding, "projectId")) && get(x, "source") === "user") {
         put(db, "focus:" + at(me, "id"), { projectId: at(binding, "projectId"), intakeId: k });
@@ -4721,7 +4776,7 @@ function intake_options(x) {
   );
 }
 function init(exe, me, x) {
-  let a, configured, criteria, db, description, destination, done, e, extra2, field, item, label2, n, opts, out, priority, project, r, related, result, rid, run2;
+  let a, configured, criteria, db, description, destination, done, e, extra2, field, item, label2, n, opts, out, priority, project, r, related, result2, rid, run2;
   criteria = names(x, "criteria");
   project = val(x, "project");
   done = val(x, "doneMeans", 3e3);
@@ -4739,7 +4794,7 @@ function init(exe, me, x) {
     try {
       a = prepare2(db, me, x);
       configured = get(a, "planning", {});
-      opts = union(union(options2(x), options(x)), intake_options(x));
+      opts = union(union(options3(x), options2(x)), intake_options(x));
       need(
         all(
           (function* () {
@@ -4812,7 +4867,7 @@ function init(exe, me, x) {
   } else {
     destination = nonempty(get(a, "requestRef")) ? "最初提出需求的聊天" : "当前聊天";
     description = str(project) + " · " + str(at(a, "title")) + "\n\n进度和验收结论见本事项评论。最终答复回到" + str(destination) + "。";
-    result = cli(
+    result2 = cli(
       exe,
       "bot",
       "item",
@@ -4826,7 +4881,7 @@ function init(exe, me, x) {
       "--status",
       "planned"
     );
-    item = get(result, "item", result);
+    item = get(result2, "item", result2);
   }
   need(
     equal(get(get(item, "chat", {}), "id"), at(me, "id")) && equal(get(item, "title"), at(a, "title")) && get(item, "status") === "planned",
@@ -4907,25 +4962,25 @@ function init(exe, me, x) {
       _scope.finish(_success);
     }
   }
-  result = { ...out, run: rid, coordinatorChat: at(me, "id"), strategy: route(extra2) };
+  result2 = { ...out, run: rid, coordinatorChat: at(me, "id"), strategy: route(extra2) };
   if (nonempty(get(a, "requestRef")) && !nonempty(get(x, "existing")) && equal(get(me, "title"), at(a, "title"))) {
     label2 = ("协作 #" + str(n) + " · " + str(at(a, "title"))).slice(0, 80);
     try {
       cli(exe, "chat", "rename", "--session", at(me, "id"), "--name", label2);
-      result["chatLabel"] = label2;
+      result2["chatLabel"] = label2;
     } catch (_caught) {
       if (_caught instanceof Exit) throw _caught;
-      result["labelNotice"] = "协作标题未确认，事项已登记，无需重新建卡";
+      result2["labelNotice"] = "协作标题未确认，事项已登记，无需重新建卡";
     }
   }
-  return result;
+  return result2;
 }
 function update_batch(exe, card2, out, ev) {
   let batch, changed2, goal, label2, msg, opts;
   batch = at(out, "batch");
   if (at(ev, "op") === "append") {
     label2 = at(out, "placement") === "current" ? "并入本批" : "排入下一批";
-    changed2 = join("、", names(ev, "criteria"));
+    changed2 = join2("、", names(ev, "criteria"));
     msg = str(label2) + " · " + str(changed2) + "。" + str(at(ev, "note"));
     need(has(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
     goal = plus(
@@ -4942,9 +4997,9 @@ function update_batch(exe, card2, out, ev) {
     msg = "上一批已通过，开始第 " + str(at(batch, "passed") + 1) + " 批。";
     opts = [];
   }
-  msg = plus(msg, "\n本批 · " + join("、", at(batch, "criteria")));
+  msg = plus(msg, "\n本批 · " + join2("、", at(batch, "criteria")));
   if (nonempty(at(batch, "nextBatch"))) {
-    msg = plus(msg, "\n下一批 · " + join("、", at(batch, "nextBatch")));
+    msg = plus(msg, "\n下一批 · " + join2("、", at(batch, "nextBatch")));
   }
   cli(
     exe,
@@ -5054,7 +5109,7 @@ function transfer(db, me, live, x, card2) {
   return { item: n, rev: at(t, "rev"), review: "核对原 Run、在途和检查点后继续" };
 }
 function main(args) {
-  let a, b, card2, chat, closed, data, db, endings, followup2, inspected, key4, limit, live, me, missing, notice, out, own, pending4, r, result, starters, targets, x;
+  let a, b, card2, chat, closed, data, db, endings, followup2, inspected, key5, limit, live, me, missing, notice, out, own, pending4, r, result2, starters, targets, x;
   if (args.action === "projects") {
     const db2 = ledger(HOME);
     try {
@@ -5076,20 +5131,20 @@ function main(args) {
       let _success = true;
       try {
         chat = at(me, "id");
-        result = routes(db, chat);
+        result2 = routes(db, chat);
         limit = get(policy2(db), "summaryLimit", 24);
         closed = Array.from(
           (function* () {
-            for (const r2 of items(at(result, "routes"))) {
+            for (const r2 of items(at(result2, "routes"))) {
               if (!has(CLOSED, at(r2, "stage"))) continue;
               yield r2;
             }
           })()
         );
-        result["routes"] = plus(
+        result2["routes"] = plus(
           Array.from(
             (function* () {
-              for (const r2 of items(at(result, "routes"))) {
+              for (const r2 of items(at(result2, "routes"))) {
                 if (!!has(CLOSED, at(r2, "stage"))) continue;
                 yield r2;
               }
@@ -5098,10 +5153,10 @@ function main(args) {
           sorted([closed], { key: (r2) => -at(r2, "item") }).slice(0, limit)
         );
         if (len(closed) > limit) {
-          result["moreClosed"] = { count: subtract(len(closed), limit), full: "rd.cjs routes" };
+          result2["moreClosed"] = { count: subtract(len(closed), limit), full: "rd.cjs routes" };
         }
         return {
-          ...result,
+          ...result2,
           chat,
           home: at(me, "home"),
           projectId: get2(db, "entry:" + chat),
@@ -5197,17 +5252,17 @@ function main(args) {
           return focus(db, at(me, "id"), at(x, "item"), at(x, "source"));
         }
         if (args.action === "review") {
-          key4 = "wake:" + val(x, "id");
-          r = get2(db, key4);
+          key5 = "wake:" + val(x, "id");
+          r = get2(db, key5);
           need(
             nonempty(r) && at(r, "status") === "verify" && get(x, "confirmedAbsent") === true && has(live, at(at(r, "target"), "coordinatorChat")) && !equal(at(at(r, "target"), "coordinatorChat"), at(me, "id")),
             "请先核实未送达及收件人"
           );
           r["status"] = "pending";
-          put(db, key4, r);
+          put(db, key5, r);
           return { pending: at(r, "id") };
         }
-        return resolve3(db, at(me, "id"), x);
+        return resolve4(db, at(me, "id"), x);
       } catch (error) {
         _success = false;
         throw error;
@@ -5249,7 +5304,7 @@ function main(args) {
         targets = Array.from(
           (function* () {
             for (const a2 of items(x)) {
-              yield resolve3(db, at(me, "id"), { intent: "new", projectId: get(a2, "projectId") });
+              yield resolve4(db, at(me, "id"), { intent: "new", projectId: get(a2, "projectId") });
             }
           })()
         );
@@ -5466,7 +5521,7 @@ function notifications(db, before, after, local = null) {
   return wake;
 }
 function deliver(home2, exe, dest) {
-  let answer2, db, key4, r;
+  let answer2, db, key5, r;
   {
     const _scope = scope(transaction2(home2));
     db = _scope.value;
@@ -5485,8 +5540,8 @@ function deliver(home2, exe, dest) {
         return "已由其他事件处理";
       }
       r["status"] = "verify";
-      key4 = "wake:" + at(r, "id");
-      put(db, key4, r);
+      key5 = "wake:" + at(r, "id");
+      put(db, key5, r);
     } catch (error) {
       _success = false;
       throw error;
@@ -5500,9 +5555,9 @@ function deliver(home2, exe, dest) {
     db = _scope.value;
     let _success = true;
     try {
-      if (nonempty(get2(db, key4))) {
+      if (nonempty(get2(db, key5))) {
         r["status"] = "sent";
-        put(db, key4, r);
+        put(db, key5, r);
       }
     } catch (error) {
       _success = false;
@@ -5648,7 +5703,7 @@ function save(path2, old, data) {
   return null;
 }
 function table(row) {
-  return "| " + join(" | ", map(cell, row)) + " |";
+  return "| " + join2(" | ", map(cell, row)) + " |";
 }
 function selected(db, t, request2) {
   let ac, _case, cases, k, mapping, original, p, path2, row, src, step, steps, text;
@@ -5830,7 +5885,7 @@ function disposition(t, rows2) {
 function block(k, c, row) {
   let identity2;
   identity2 = slug(k);
-  return join("\n", [
+  return join2("\n", [
     "<!-- case " + str(identity2) + " -->",
     "### " + str(cell(k)) + " · " + str(cell(at(c, "action"))),
     "",
@@ -5866,7 +5921,7 @@ function timings(db, t) {
       );
     }
   }
-  return join(" · ", parts);
+  return join2(" · ", parts);
 }
 function catalog(path2, t, p) {
   let a, b, c, existing, i, identity2, j, k, old, row, section, text, title;
@@ -6026,7 +6081,7 @@ function publish(db, t, results = false) {
     "|---|---|---|---|---|",
     ...items(detail)
   ]);
-  save(file, null, encode(join("\n", lines) + "\n", "utf8"));
+  save(file, null, encode(join2("\n", lines) + "\n", "utf8"));
   return str(file);
 }
 var priorities = ["P0", "P1", "P2", "P3"];
@@ -6037,32 +6092,32 @@ function validateSteps(ids, steps) {
   if (!steps || typeof steps !== "object" || Array.isArray(steps))
     throw new ValueError("steps 需要对象。" + stepHelp);
   const errors = /* @__PURE__ */ new Map();
-  const add2 = (msg, key4) => {
+  const add2 = (msg, key5) => {
     const list2 = errors.get(msg) ?? [];
-    list2.push(key4.slice(0, 24));
+    list2.push(key5.slice(0, 24));
     errors.set(msg, list2);
   };
   const allowed2 = new Set(ids);
   let lostEncoding = false;
-  for (const key4 of ids) if (!Object.hasOwn(steps, key4)) add2("缺少步骤", key4);
-  for (const [key4, row] of Object.entries(steps)) {
-    if (!allowed2.has(key4)) {
-      add2("多余步骤，请核对编号或 extra", key4);
+  for (const key5 of ids) if (!Object.hasOwn(steps, key5)) add2("缺少步骤", key5);
+  for (const [key5, row] of Object.entries(steps)) {
+    if (!allowed2.has(key5)) {
+      add2("多余步骤，请核对编号或 extra", key5);
       continue;
     }
     if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).some((f) => !["priority", "kind", "input"].includes(f))) {
-      add2("每项只能有 priority、kind、input 三个字段", key4);
+      add2("每项只能有 priority、kind、input 三个字段", key5);
       continue;
     }
-    if (!priorities.includes(row.priority)) add2("priority 可选 " + priorities.join("/"), key4);
+    if (!priorities.includes(row.priority)) add2("priority 可选 " + priorities.join("/"), key5);
     if (!kinds.includes(row.kind)) {
       if (typeof row.kind === "string" && /[?�]/.test(row.kind)) lostEncoding = true;
-      add2("kind 可选 " + kinds.join("、"), key4);
+      add2("kind 可选 " + kinds.join("、"), key5);
     }
     try {
       safe(row.input, 2e3);
     } catch {
-      add2("input 需要 1 至 2000 字脱敏文本", key4);
+      add2("input 需要 1 至 2000 字脱敏文本", key5);
     }
   }
   if (errors.size) {
@@ -6074,7 +6129,7 @@ function validateSteps(ids, steps) {
   }
 }
 function submit(db, t, x, actor) {
-  let c, cases, changed2, j, key4, kinds2, p, row, scope3, seen, signature3, source2, spec, steps;
+  let c, cases, changed2, j, key5, kinds2, p, row, scope3, seen, signature3, source2, spec, steps;
   j = get(at(t, "jobs"), at(x, "job"), {});
   require2(
     nonempty(required(t)) && at(t, "stage") === "test" && nonempty(allowed(db, t)) && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && !nonempty(get(j, "before")),
@@ -6146,8 +6201,8 @@ function submit(db, t, x, actor) {
   steps = get(spec, "steps");
   validateSteps(Object.keys(cases), steps);
   seen = set();
-  for ([key4, row] of items(entries(steps))) {
-    c = at(cases, key4);
+  for ([key5, row] of items(entries(steps))) {
+    c = at(cases, key5);
     signature3 = [at(c, "action"), at(c, "expect"), strip(at(row, "input"))];
     require2(!has(seen, signature3), "重复用例，请区分输入与预期");
     add(seen, signature3);
@@ -6916,7 +6971,7 @@ function commit(db, t, x) {
       ) && !nonempty(startswith(rel, ".git/")) && !nonempty(startswith(rel, ".env")),
       "受保护文件不允许自动提交"
     );
-    resource = key("file:" + str(item));
+    resource = key2("file:" + str(item));
     require2(
       any(
         (function* () {
@@ -7058,7 +7113,7 @@ function capture_code(t, j, path2) {
           yield any(
             (function* () {
               for (const k of items(leases)) {
-                yield overlap(k, key("file:" + str(joinPath(path2, f))));
+                yield overlap(k, key2("file:" + str(joinPath(path2, f))));
               }
             })()
           );
@@ -7543,7 +7598,7 @@ function isolate_test_data(t, x, resources) {
     prefix = "QA" + str(at(t, "item")) + "-V" + str(at(t, "version")) + "-" + str(uuid.uuid4().hex.slice(0, 12));
     data = {
       prefix,
-      resource: key(
+      resource: key2(
         plus(plus("data:" + at(t, "environment") + "/", at(t, "projectId")) + "/qa/", prefix)
       ),
       scope: "仅本轮新建对象。名称使用此前缀加唯一后缀，按本轮实际创建的 ID 操作。接管先核对原记录，不重复创建或修改既有数据。"
@@ -7555,7 +7610,7 @@ function isolate_test_data(t, x, resources) {
     }
     x["testData"] = data;
   }
-  allowed2 = /* @__PURE__ */ new Set([key("data:" + at(t, "dataScope")), at(data, "resource")]);
+  allowed2 = /* @__PURE__ */ new Set([key2("data:" + at(t, "dataScope")), at(data, "resource")]);
   require2(
     all(
       (function* () {
@@ -7598,12 +7653,12 @@ function resource_keys(db, t, x, resources) {
       at(at(t, "workspace"), "mode") === "write" && at(at(t, "workspace"), "kind") === "primary",
       "维护仅使用已绑定的本地主树"
     );
-    return [key("file:" + str(path2))];
+    return [key2("file:" + str(path2))];
   }
   for (k of items(resources)) {
     if (nonempty(startswith(k, "file:"))) {
       if (nonempty(joint2)) {
-        require2(equal(k, key("file:" + str(path2))), "联调仅锁定本单工作区");
+        require2(equal(k, key2("file:" + str(path2))), "联调仅锁定本单工作区");
         continue;
       }
       require2(nonempty(Path(k.slice(5)).resolve().is_relative_to(path2)), "不属于本单工作区");
@@ -7611,7 +7666,7 @@ function resource_keys(db, t, x, resources) {
         !any(
           (function* () {
             for (const f of items(get(at(t, "workspace"), "preserved", {}))) {
-              yield overlap(k, key("file:" + str(joinPath(path2, f))));
+              yield overlap(k, key2("file:" + str(joinPath(path2, f))));
             }
           })()
         ),
@@ -7630,7 +7685,7 @@ function resource_keys(db, t, x, resources) {
         }
       })()
     );
-    expected = nonempty(at(v, "document")) ? [key("file:" + str(joinPath(path2, at(v, "document"))))] : [];
+    expected = nonempty(at(v, "document")) ? [key2("file:" + str(joinPath(path2, at(v, "document"))))] : [];
     require2(
       equal(files, expected) && all(
         (function* () {
@@ -7695,7 +7750,7 @@ function resource_keys(db, t, x, resources) {
   }
   if (get(x, "dataMode") === "write" && (nonempty(runtime_only) || nonempty(joint2) || at(t, "stage") === "test" && equal(at(x, "role"), QA))) {
     require2(get(x, "environmentMode") === "exclusive", "网页写入需要 environmentMode=exclusive");
-    scope3 = key("data:" + at(t, "dataScope"));
+    scope3 = key2("data:" + at(t, "dataScope"));
     require2(
       any(
         (function* () {
@@ -7725,7 +7780,7 @@ function resource_keys(db, t, x, resources) {
             "env/" + at(p, "environment"),
             ...items(at(at(p, "runtime"), "services"))
           ]) {
-            yield key(plus(prefix, v2));
+            yield key2(plus(prefix, v2));
           }
         })()
       )
@@ -7733,8 +7788,8 @@ function resource_keys(db, t, x, resources) {
     gateway = get(at(p, "runtime"), "nginx");
     if (nonempty(gateway)) {
       target2 = "nginx/" + gateway;
-      if (!has(resources, key("service:" + target2))) {
-        resources.push(key("service-read:" + target2));
+      if (!has(resources, key2("service:" + target2))) {
+        resources.push(key2("service-read:" + target2));
       }
     }
   }
@@ -7745,7 +7800,7 @@ function resource_keys(db, t, x, resources) {
     resources.push("builder:local/maven");
   }
   if (env2 === "exclusive" && (nonempty(joint2) || at(t, "stage") === "test" || at(x, "role") === "实施运维工程师") && !nonempty(runtime_only)) {
-    resources.push(key("file:" + str(path2)));
+    resources.push(key2("file:" + str(path2)));
   }
   aliases = get(policy2(db), "localHosts", []);
   for ([i, a] of items(enumerate(resources))) {
@@ -7833,26 +7888,26 @@ function handle(db, t, x, data) {
 var OPS = "实施运维工程师";
 var CHANNELS = /* @__PURE__ */ new Set(["ui", "api", "data", "manual", "source", "mock", "ops"]);
 function define(t, x) {
-  let ac, c, cases, checks, key4;
+  let ac, c, cases, checks, key5;
   if (!has(x, "cases")) {
     return null;
   }
   cases = at(x, "cases");
   require2(isKind(cases, "dict") && nonempty(cases), "用例按稳定编号提供");
-  for ([key4, c] of items(entries(cases))) {
-    safe(key4, 64);
+  for ([key5, c] of items(entries(cases))) {
+    safe(key5, 64);
     require2(
       isKind(c, "dict") && equal(set(c), /* @__PURE__ */ new Set(["ac", "via", "action", "expect"])) && has(at(t, "criteria"), at(c, "ac")),
       "用例需要 ac、via、action、expect 并关联本批验收项"
     );
     require2(
       has(CHANNELS, at(c, "via")),
-      plus(key4 + " 的 via 可选 ", join(", ", sorted([CHANNELS], {})))
+      plus(key5 + " 的 via 可选 ", join2(", ", sorted([CHANNELS], {})))
     );
     safe(at(c, "action"));
     safe(at(c, "expect"));
-    if (has(get(t, "cases", {}), key4)) {
-      require2(equal(at(at(t, "cases"), key4), c), "已冻结的用例变更走需求变更");
+    if (has(get(t, "cases", {}), key5)) {
+      require2(equal(at(at(t, "cases"), key5), c), "已冻结的用例变更走需求变更");
     }
   }
   update(setdefault(t, "cases", {}), cases);
@@ -7882,7 +7937,7 @@ function define(t, x) {
   return null;
 }
 function prepare3(t, x) {
-  let c, key4, via;
+  let c, key5, via;
   define(t, x);
   if (!has(x, "channels")) {
     return null;
@@ -7892,8 +7947,8 @@ function prepare3(t, x) {
     "仅首次只读核查候选前可更正结果项渠道"
   );
   safe(get(x, "channelReason"));
-  for ([key4, via] of items(entries(at(x, "channels")))) {
-    c = get(get(t, "cases", {}), key4);
+  for ([key5, via] of items(entries(at(x, "channels")))) {
+    c = get(get(t, "cases", {}), key5);
     require2(
       nonempty(c) && equal(get(get(t, "checks", {}), at(c, "ac")), ["result"]) && has(["ops", "manual"], via),
       "仅更正运维或人工核查的结果项，不能替代页面、逻辑或布局实测"
@@ -7907,7 +7962,7 @@ function usage_text(value) {
   return safe(value, len(value));
 }
 function record5(t, j, x) {
-  let component, data, ended, key4, old, pid, prefix, prev, r, results, retried, row, stamp, state, updates;
+  let component, data, ended, key5, old, pid, prefix, prev, r, results, retried, row, stamp, state, updates;
   if (has(x, "usage")) {
     require2(
       has(ENGINEERS, at(j, "role")) && has(["build", "fix"], at(t, "stage")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")),
@@ -7931,10 +7986,10 @@ function record5(t, j, x) {
       isKind(results, "dict") && nonempty(results) && within(set(results), set(get(t, "cases", {}))),
       "用例编号不属于本轮"
     );
-    for ([key4, row] of items(entries(results))) {
+    for ([key5, row] of items(entries(results))) {
       require2(
         isKind(row, "dict") && equal(set(row), /* @__PURE__ */ new Set(["via", "status", "actual", "evidence"])) && has(CHANNELS, at(row, "via")) && has(["PASS", "FAIL", "BLOCKED", "UNTESTED"], at(row, "status")),
-        key4 + " 需带 via、status、actual、evidence"
+        key5 + " 需带 via、status、actual、evidence"
       );
       safe(at(row, "actual"), 500);
       safe(at(row, "evidence"), 500);
@@ -8091,17 +8146,17 @@ function services(t) {
   return out;
 }
 function gaps(t) {
-  let c, key4, missing, r, ref, report2, results;
+  let c, key5, missing, r, ref, report2, results;
   report2 = get(t, "caseReport", {});
   ref = at(t, "stage") === "test" ? get(t, "testRef") : get(get(t, "inlineProof", {}), "ref");
   results = nonempty(ref) && equal(get(report2, "ref"), ref) && equal(get(report2, "version"), at(t, "version")) ? get(report2, "results", {}) : {};
   missing = {};
-  for ([key4, c] of items(entries(get(t, "cases", {})))) {
-    r = get(results, key4, {});
+  for ([key5, c] of items(entries(get(t, "cases", {})))) {
+    r = get(results, key5, {});
     if (get(r, "status") !== "PASS") {
-      missing[key4] = get(r, "status", "缺结果");
+      missing[key5] = get(r, "status", "缺结果");
     } else if (!equal(at(r, "via"), at(c, "via"))) {
-      missing[key4] = plus("需 " + at(c, "via") + "，实测 ", at(r, "via"));
+      missing[key5] = plus("需 " + at(c, "via") + "，实测 ", at(r, "via"));
     }
   }
   return missing;
@@ -8230,7 +8285,7 @@ function recoverCases(db, item, rev, apply3 = false) {
   ensure(restored.length, "没有需要修复的定义");
   const saved = t.smoke;
   const preserve = saved?.via === "ui" && restored.every((id) => updated.cases[id].via === "api") && saved.ref === t.lastSmoke?.ref && t.lastSmoke?.status === "PASS" && equal(saved.baseline, current(t)) && saved.via === kind(updated) && saved.via === kind(t);
-  const result = {
+  const result2 = {
     item,
     version: t.version,
     rev: t.rev,
@@ -8238,7 +8293,7 @@ function recoverCases(db, item, rev, apply3 = false) {
     cases: Object.keys(updated.cases).length,
     keepSmoke: preserve
   };
-  if (!apply3) return result;
+  if (!apply3) return result2;
   const at2 = (/* @__PURE__ */ new Date()).toISOString(), token = (0, import_node_crypto3.randomUUID)(), audit = {
     op: "restore-case-definitions",
     event: token,
@@ -8262,7 +8317,7 @@ function recoverCases(db, item, rev, apply3 = false) {
     "事项已变化"
   );
   db.execute("INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)", [token, item, at2, json.dumps(audit)]);
-  return { ...result, rev: updated.rev };
+  return { ...result2, rev: updated.rev };
 }
 
 // scheduler/approval.ts
@@ -8277,7 +8332,7 @@ var LABELS = {
   operations: "环境更新"
 };
 var FIELDS2 = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
-function options2(x) {
+function options3(x) {
   return record(
     (function* () {
       for (const k of items(FIELDS2)) {
@@ -8712,11 +8767,11 @@ function answer(t, x) {
   return null;
 }
 function track(t, x, failed) {
-  let ac, bugs, d, key4, keys;
+  let ac, bugs, d, key5, keys;
   bugs = setdefault(t, "defects", {});
   keys = [];
   for (ac of items(failed)) {
-    key4 = next(
+    key5 = next(
       (function* () {
         for (const [k, d2] of items(entries(bugs))) {
           if (!(equal(at(d2, "criterion"), ac) && get(d2, "state") !== "passed")) continue;
@@ -8725,25 +8780,25 @@ function track(t, x, failed) {
       })(),
       null
     );
-    if (!nonempty(key4)) {
-      key4 = "BUG-" + str(len(bugs) + 1).padStart(2, "0");
-      bugs[key4] = { criterion: ac, attempts: 0, failures: 0 };
+    if (!nonempty(key5)) {
+      key5 = "BUG-" + str(len(bugs) + 1).padStart(2, "0");
+      bugs[key5] = { criterion: ac, attempts: 0, failures: 0 };
     }
-    d = at(bugs, key4);
+    d = at(bugs, key5);
     update(d, {
       state: "open",
       candidate: at(t, "candidate"),
       version: at(t, "version"),
       failures: at(d, "failures") + 1
     });
-    keys.push(key4);
+    keys.push(key5);
   }
   return keys;
 }
 function retry(t) {
-  let key4;
-  for (key4 of items(get(get(t, "repair", {}), "defects", []))) {
-    at(at(t, "defects"), key4)["attempts"] = at(at(at(t, "defects"), key4), "attempts") + 1;
+  let key5;
+  for (key5 of items(get(get(t, "repair", {}), "defects", []))) {
+    at(at(t, "defects"), key5)["attempts"] = at(at(at(t, "defects"), key5), "attempts") + 1;
   }
   return null;
 }
@@ -8800,7 +8855,7 @@ function update3(cli2, exe, card2, out) {
         ) + "\n当前生效 v",
         str(at(out, "version"))
       ) + " · ",
-      join("、", at(delta2, "criteria"))
+      join2("、", at(delta2, "criteria"))
     );
     opts = ["--done-means", goal];
   }
@@ -8831,7 +8886,7 @@ var POLICY = "read-only / explicit-confirmation";
 var FIELDS3 = ["targetEnv", "system", "component", "operation", "revision", "change", "impact"];
 var BASE = /* @__PURE__ */ new Set(["event", "op", "rev", "item", "version"]);
 function dispatch_guard(x) {
-  let key4, kind2, labels, reserved, value;
+  let key5, kind2, labels, reserved, value;
   if (get(x, "op") !== "reserve") {
     return null;
   }
@@ -8853,14 +8908,14 @@ function dispatch_guard(x) {
     "rollout"
   ]);
   labels = [str(get(x, "buildTool", "")), str(get(x, "environmentMode", ""))];
-  for (key4 of items(
+  for (key5 of items(
     first(
       () => get(x, "resources", []),
       () => []
     )
   )) {
     ;
-    [kind2, , value] = partition(str(key4), ":");
+    [kind2, , value] = partition(str(key5), ":");
     labels.push(kind2);
     if (has(["service", "builder"], casefold(strip(kind2)))) {
       labels.push(at(split(value, "/"), 0));
@@ -8969,7 +9024,7 @@ function ask2(db, t, x) {
   p = target(db, t, x);
   dest = first(
     () => get(p, "job"),
-    () => join(
+    () => join2(
       "/",
       (function* () {
         for (const k of ["workspace", "cluster", "namespace", "deployment"]) {
@@ -9104,7 +9159,7 @@ function locks(db, p) {
   return Array.from(
     (function* () {
       for (const v of ["env/" + at(p, "targetEnv"), ...items(at(cfg, "services"))]) {
-        yield key("service:" + v);
+        yield key2("service:" + v);
       }
     })()
   );
@@ -9156,7 +9211,7 @@ function select(db, pid, name = null) {
   return e;
 }
 function lookup(db, x) {
-  let base, cfg, _default, e, ids, item, k, key4, matches, name, pid, prop, result, source2, system;
+  let base, cfg, _default, e, ids, item, k, key5, matches, name, pid, prop, result2, source2, system;
   pid = match(db, at(x, "projectId"));
   cfg = config(db, "environments");
   _default = at(at(at(config(db), "projects"), pid), "environment");
@@ -9198,28 +9253,28 @@ function lookup(db, x) {
     };
   }
   e = select(db, pid, name);
-  result = {
+  result2 = {
     projectId: pid,
     environment: name,
     entry: origin(at(e, "entry")),
     services: at(e, "services")
   };
   if (has(get(cfg, "upstreams", {}), name)) {
-    result["upstream"] = at(at(cfg, "upstreams"), name);
+    result2["upstream"] = at(at(cfg, "upstreams"), name);
   }
   for (k of ["localAI", "nginx", "fallback", "note"]) {
     if (has(e, k)) {
-      result[k] = at(e, k);
+      result2[k] = at(e, k);
     }
   }
-  for ([key4, source2] of items(entries(get(e, "systems", {})))) {
-    if (nonempty(get(x, "system")) && !equal(key4, at(x, "system"))) {
+  for ([key5, source2] of items(entries(get(e, "systems", {})))) {
+    if (nonempty(get(x, "system")) && !equal(key5, at(x, "system"))) {
       continue;
     }
     system = at(at(cfg, "systems"), at(source2, "site"));
     base = origin(at(system, "url"));
     item = { entry: base };
-    if (has(["jenkins", "k8s"], key4)) {
+    if (has(["jenkins", "k8s"], key5)) {
       item["policy"] = POLICY;
       item["access"] = get(system, "access", "read-only");
       item["mutation"] = get(system, "mutation", "ask-each-time");
@@ -9228,7 +9283,7 @@ function lookup(db, x) {
           item[k] = at(system, k);
         }
       }
-      if (key4 === "jenkins") {
+      if (key5 === "jenkins") {
         for (k of ["branchParameter", "release"]) {
           if (has(source2, k)) {
             item[k] = at(source2, k);
@@ -9255,12 +9310,12 @@ function lookup(db, x) {
         item[prop] = at(source2, prop);
       }
     }
-    setdefault(result, "systems", {})[key4] = item;
+    setdefault(result2, "systems", {})[key5] = item;
   }
   if (nonempty(get(x, "system"))) {
-    require2(nonempty(get(result, "systems")), "此环境未登记该系统，核实后再查");
+    require2(nonempty(get(result2, "systems")), "此环境未登记该系统，核实后再查");
   }
-  return result;
+  return result2;
 }
 
 // scheduler/projects.ts
@@ -9273,13 +9328,13 @@ function config(db, file = "projects") {
   path2 = joinPath(home(db), file + ".json");
   return nonempty(path2.is_file()) ? json.loads(path2.read_text({ encoding: "utf-8-sig" })) : {};
 }
-function get2(db, key4, _default = null) {
+function get2(db, key5, _default = null) {
   let r;
-  r = db.execute("SELECT data FROM config WHERE name=?", [key4]).fetchone();
+  r = db.execute("SELECT data FROM config WHERE name=?", [key5]).fetchone();
   return nonempty(r) ? json.loads(at(r, 0)) : _default;
 }
-function put(db, key4, value) {
-  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key4, json.dumps(value, { ensure_ascii: false })]);
+function put(db, key5, value) {
+  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key5, json.dumps(value, { ensure_ascii: false })]);
   return null;
 }
 function tickets(db) {
@@ -9330,7 +9385,7 @@ function registry(db, pid) {
   ensure(nonempty(re.fullmatch("[a-zA-Z0-9_.-]+", pid)) && !has([".", ".."], pid), "项目 ID 无效");
   return { ...p, id: pid, runtime: env2 };
 }
-function bind(db, chat, key4) {
+function bind(db, chat, key5) {
   let pid;
   ensure(
     !any(
@@ -9352,7 +9407,7 @@ function bind(db, chat, key4) {
     ),
     "此会话正在受理需求"
   );
-  pid = nonempty(key4) ? match(db, key4) : null;
+  pid = nonempty(key5) ? match(db, key5) : null;
   put(db, "entry:" + chat, pid);
   put(db, "focus:" + chat, null);
   return { projectId: pid };
@@ -9370,8 +9425,8 @@ function focus(db, chat, n, source2) {
   });
   return { focus: n };
 }
-function resolve3(db, chat, x) {
-  let candidates2, f, fixed, intent2, matches, n, options4, own, pid, ref, t, ts;
+function resolve4(db, chat, x) {
+  let candidates2, f, fixed, intent2, matches, n, options5, own, pid, ref, t, ts;
   ts = tickets(db);
   own = next(
     (function* () {
@@ -9387,7 +9442,7 @@ function resolve3(db, chat, x) {
     () => get2(db, "focus:" + chat),
     () => ({})
   );
-  options4 = {
+  options5 = {
     clarify: true,
     choices: Array.from(
       (function* () {
@@ -9405,10 +9460,10 @@ function resolve3(db, chat, x) {
     pid = nonempty(get(x, "projectId")) ? match(db, at(x, "projectId")) : null;
   } catch (_caught) {
     if (_caught instanceof Exit) throw _caught;
-    return options4;
+    return options5;
   }
   if (nonempty(pid) && nonempty(fixed) && !equal(pid, fixed)) {
-    return options4;
+    return options5;
   }
   if (intent2 === "event") {
     ref = get(x, "ref");
@@ -9448,7 +9503,7 @@ function resolve3(db, chat, x) {
       () => get(f, "projectId"),
       () => get(own, "projectId")
     );
-    return nonempty(pid) ? { projectId: pid } : options4;
+    return nonempty(pid) ? { projectId: pid } : options5;
   }
   n = first(
     () => get(x, "item"),
@@ -9464,7 +9519,7 @@ function resolve3(db, chat, x) {
   if (!nonempty(n)) {
     candidates2 = Array.from(
       (function* () {
-        for (const a of items(at(options4, "choices"))) {
+        for (const a of items(at(options5, "choices"))) {
           if (!((!nonempty(pid) || equal(at(a, "projectId"), pid)) && has(
             [
               get(at(ts, at(a, "item")), "parentChat"),
@@ -9478,13 +9533,13 @@ function resolve3(db, chat, x) {
       })()
     );
     if (len(candidates2) !== 1) {
-      return options4;
+      return options5;
     }
     n = at(candidates2, 0);
   }
   t = get(ts, n, {});
   if (get(t, "stage") === "canceled" && intent2 === "follow") {
-    return options4;
+    return options5;
   }
   if (!nonempty(get(t, "projectId")) || !has(
     [null, get(t, "projectId")],
@@ -9493,10 +9548,10 @@ function resolve3(db, chat, x) {
       () => fixed
     )
   )) {
-    return options4;
+    return options5;
   }
   if (!nonempty(get(x, "item")) && nonempty(f) && equal(n, get(f, "item")) && !equal(at(t, "version"), get(f, "version")) && !equal(get(own, "item"), n)) {
-    return options4;
+    return options5;
   }
   return {
     item: n,
@@ -9648,7 +9703,7 @@ var OPS3 = [
   "change",
   "release"
 ];
-function key3(t, ev, actor) {
+function key4(t, ev, actor) {
   if (!nonempty(t) || !nonempty(actor) || !equal(get(t, "coordinatorChat"), actor) || !equal(at(t, "rev"), get(ev, "rev"))) {
     return null;
   }
@@ -9659,7 +9714,7 @@ function key3(t, ev, actor) {
 }
 function check2(db, t, ev, actor) {
   let name, seen;
-  name = key3(t, ev, actor);
+  name = key4(t, ev, actor);
   if (!nonempty(name)) {
     return null;
   }
@@ -9691,15 +9746,15 @@ function record6(db, name, t, error) {
   return null;
 }
 function stopped(db, t) {
-  let op, result, row;
-  result = [];
+  let op, result2, row;
+  result2 = [];
   for (op of items(OPS3)) {
     row = get2(db, plus("action-errors:" + str(at(t, "item")) + ":", op), {});
     if (equal(get(row, "rev"), at(t, "rev")) && get(row, "count", 0) >= 2) {
-      result.push(op);
+      result2.push(op);
     }
   }
-  return result;
+  return result2;
 }
 
 // scheduler/efficiency.ts
@@ -9726,7 +9781,7 @@ function mismatch(cmd, code) {
   );
 }
 function summarize(samples) {
-  let batches, first2, level, repeats, result, when;
+  let batches, first2, level, repeats, result2, when;
   batches = [];
   for (when of items(
     sorted(
@@ -9762,11 +9817,11 @@ function summarize(samples) {
     })()
   );
   level = first2 !== null ? "lead" : nonempty(repeats) ? "hint" : nonempty(batches) ? "record" : "ok";
-  result = { level, batches: len(batches), errors: len(samples) };
+  result2 = { level, batches: len(batches), errors: len(samples) };
   if (first2 !== null) {
-    result["firstAlert"] = dt.datetime.fromtimestamp(Number(first2) / 1e3, dt.timezone.utc).isoformat();
+    result2["firstAlert"] = dt.datetime.fromtimestamp(Number(first2) / 1e3, dt.timezone.utc).isoformat();
   }
-  return result;
+  return result2;
 }
 function category(cmd, code, head) {
   let family, kind2, runner;
@@ -9839,16 +9894,16 @@ function build_key(cmd) {
 }
 var COST_TIP = "同一耗时构建或测试在本次派工重复至少三次，合计至少两分钟。核对中间改动和新假设，优先定向检查。保留项目规定的完整验证。";
 function aggregate(rows2) {
-  let best, calls, cmd, costly, count2, duration, failed, family, groups, head, key4, kind2, matches, ms, out, rc, samples, state, summaries, top, unknown, when;
+  let best, calls, cmd, costly, count2, duration, failed, family, groups, head, key5, kind2, matches, ms, out, rc, samples, state, summaries, top, unknown, when;
   groups = Counter();
   samples = defaultdict(list);
   failed = duration = unknown = calls = 0;
   costly = defaultdict(list);
   for ([when, cmd, rc, ms, head, state] of items(rows2)) {
     if (isKind(ms, "number") && ms >= 2e4 && !has(["running", "cancelled", "canceled"], state)) {
-      key4 = build_key(cmd);
-      if (nonempty(key4)) {
-        at(costly, key4).push(ms);
+      key5 = build_key(cmd);
+      if (nonempty(key5)) {
+        at(costly, key5).push(ms);
       }
     }
     calls = calls + 1;
@@ -9883,8 +9938,8 @@ function aggregate(rows2) {
   }
   summaries = record(
     (function* () {
-      for (const [key5, values3] of items(entries(samples))) {
-        yield [key5, summarize(values3)];
+      for (const [key6, values3] of items(entries(samples))) {
+        yield [key6, summarize(values3)];
       }
     })()
   );
@@ -9941,7 +9996,7 @@ function probe2(chat, since, until = null, path2 = null) {
     hi = nonempty(until) ? ms2(until) + 999 : 2 ** 62;
     filename = first(
       () => path2,
-      () => joinPath(joinPath(Path(at(os.environ, "APPDATA")), "Orca"), "agent-session-domain.db")
+      () => joinPath(Path(orcaProfile()), "agent-session-domain.db")
     );
     {
       const _scope = scope(
@@ -10157,7 +10212,7 @@ function progress(t, x, ts) {
   pop(a, "attention", null);
   return null;
 }
-function record_stop(t, key4, j) {
+function record_stop(t, key5, j) {
   let fields;
   fields = [
     "role",
@@ -10176,7 +10231,7 @@ function record_stop(t, key4, j) {
     "parentRef",
     ...items(PLACEMENT_FIELDS)
   ];
-  setdefault(t, "checkStop", {})[key4] = record(
+  setdefault(t, "checkStop", {})[key5] = record(
     (function* () {
       for (const k of items(fields)) {
         if (!has(j, k)) continue;
@@ -10388,7 +10443,7 @@ function handover(t) {
   );
 }
 function due(db, rows2, now2, claim2 = false) {
-  let age, count2, job_age, jobs, key4, memo, out, ready2, reason, saved, signature3, slow, stage, state, t;
+  let age, count2, job_age, jobs, key5, memo, out, ready2, reason, saved, signature3, slow, stage, state, t;
   ready2 = set(ready(db, rows2));
   out = [];
   for (t of items(rows2)) {
@@ -10431,8 +10486,8 @@ function due(db, rows2, now2, claim2 = false) {
     } else {
       reason = "check-coordinator";
     }
-    key4 = "patrol:" + str(at(t, "item"));
-    saved = db.execute("SELECT data FROM config WHERE name=?", [key4]).fetchone();
+    key5 = "patrol:" + str(at(t, "item"));
+    saved = db.execute("SELECT data FROM config WHERE name=?", [key5]).fetchone();
     memo = nonempty(saved) ? json.loads(at(saved, 0)) : {};
     signature3 = [
       at(t, "version"),
@@ -10461,7 +10516,7 @@ function due(db, rows2, now2, claim2 = false) {
     }
     if (nonempty(claim2)) {
       state = { signature: signature3, count: count2 + 1, at: now2.isoformat() };
-      db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key4, json.dumps(state)]);
+      db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key5, json.dumps(state)]);
     }
     out.push({
       item: at(t, "item"),
@@ -10542,7 +10597,7 @@ function now() {
 function dump(x) {
   return json.dumps(x, { ensure_ascii: false, sort_keys: true });
 }
-function key(k) {
+function key2(k) {
   let host, kind2, part, path2, port, s;
   s = casefold(rstrip(replace(strip(k), "\\", "/"), "/"));
   need(
@@ -10646,7 +10701,7 @@ function card(t) {
     "in-progress"
   );
   people = first(
-    () => join(
+    () => join2(
       "、",
       (function* () {
         for (const j of items(values(at(t, "jobs")))) {
@@ -11017,7 +11072,7 @@ function advance_batch(t) {
   return null;
 }
 function apply(t, x, allrows, db) {
-  let a, account, active2, b, c, chat, completed, creating, defect, dest, expected, failed, field, handoff, j, job, jobs, k, mode, num, ok, old, oldWait, op, parent, pool, prior, q, r, reason, ref, result, role, route2, routes2, run2, s, tester, v, w;
+  let a, account, active2, b, c, chat, completed, creating, defect, dest, expected, failed, field, handoff, j, job, jobs, k, mode, num, ok, old, oldWait, op, parent, pool, prior, q, r, reason, ref, result2, role, route2, routes2, run2, s, tester, v, w;
   op = at(x, "op");
   s = at(t, "stage");
   jobs = at(t, "jobs");
@@ -11297,7 +11352,7 @@ function apply(t, x, allrows, db) {
     r = has(x, "resources") ? Array.from(
       (function* () {
         for (const a2 of items(names(x, "resources"))) {
-          yield key(a2);
+          yield key2(a2);
         }
       })()
     ) : ["slot:" + str(at(t, "item")) + "/" + str(job)];
@@ -11859,17 +11914,17 @@ function apply(t, x, allrows, db) {
     });
   } else if (op === "verdict") {
     need(s === "test" && equal(val(x, "candidate"), at(t, "candidate")), "非当前待验收版本");
-    result = val(x, "result");
+    result2 = val(x, "result");
     validateFailure(t, x);
-    need(has(["PASS", "FAIL", "BLOCKED"], result), "无效结论");
+    need(has(["PASS", "FAIL", "BLOCKED"], result2), "无效结论");
     t["evidence"] = val(x, "evidence", 500);
-    if (result !== "BLOCKED") {
+    if (result2 !== "BLOCKED") {
       need(nonempty(get(t, "testRef")), "需要当前候选版本的交付或实测回执");
     }
     if (has(x, "tester")) {
       need(equal(val(x, "tester"), assignment(t)), "验收人与本轮派工不符");
     }
-    if (result === "PASS") {
+    if (result2 === "PASS") {
       if (!nonempty(get(t, "verification")) && nonempty(required(t))) {
         need(
           nonempty(valid(t)) && nonempty(get(get(t, "caseReport", {}), "file")),
@@ -11892,7 +11947,7 @@ function apply(t, x, allrows, db) {
       need(!nonempty(gaps(t)), "必验场景缺证或验证方式不符 " + dump(gaps(t)));
     }
     assess(t, x);
-    if (result === "PASS") {
+    if (result2 === "PASS") {
       need(equal(set(names(x, "passed")), set(at(t, "criteria"))), "用例不全或未匹配");
       need(!nonempty(get(x, "failed")) && !nonempty(get(x, "blocked")), "仍有失败或阻塞");
       if (nonempty(get(t, "verification"))) {
@@ -11910,7 +11965,7 @@ function apply(t, x, allrows, db) {
       }
       pop(t, "repair", null);
       update(t, { stage: "done", owner: "研发总负责人", next: "已验收" });
-    } else if (result === "BLOCKED") {
+    } else if (result2 === "BLOCKED") {
       if (get(t, "mode") === "report" && nonempty(required(t)) && nonempty(get(t, "testRef")) && equal(set(get(get(t, "caseReport", {}), "results", {})), set(at(t, "cases"))) && has(values(gaps(t)), "BLOCKED")) {
         return blocked_report(t);
       }
@@ -12073,7 +12128,7 @@ function register_route(t, x, data) {
   return null;
 }
 function mutate(db, x, actor = null, observed_ref = null) {
-  let actual, before, changes_queue, current2, data, item, j, job, observed, old, op, p, previous, ready2, rec, record7, ref, resubmit, result, saved, signal2, t, token, tracked, ts, v, w;
+  let actual, before, changes_queue, current2, data, item, j, job, observed, old, op, p, previous, ready2, rec, record7, ref, resubmit, result2, saved, signal2, t, token, tracked, ts, v, w;
   need(isKind(x, "dict"), "只接受单个事件对象");
   need(
     all(
@@ -12479,7 +12534,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
   }
   db.execute("INSERT OR REPLACE INTO tickets VALUES(?,?)", [item, dump(t)]);
   db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, item, ts, dump(x)]);
-  result = {
+  result2 = {
     item,
     version: at(t, "version"),
     rev: at(t, "rev"),
@@ -12487,66 +12542,66 @@ function mutate(db, x, actor = null, observed_ref = null) {
     pending: !equal(at(t, "rev"), at(t, "synced"))
   };
   if (op === "release" && nonempty(get(x, "services"))) {
-    result["services"] = services(t);
+    result2["services"] = services(t);
   }
   if (op === "reserve") {
     job = get(at(t, "jobs"), strip(at(x, "job")));
     if (!nonempty(job)) {
-      result["queued"] = true;
+      result2["queued"] = true;
     } else {
-      result["brief"] = brief2(t, job);
+      result2["brief"] = brief2(t, job);
       if (!equal(at(job, "role"), QA)) {
         saved = carry(db, t);
         if (nonempty(saved)) {
-          at(result, "brief")["priorDelivery"] = saved;
+          at(result2, "brief")["priorDelivery"] = saved;
         }
       }
       if (nonempty(get(job, "account"))) {
-        result["account"] = at(job, "account");
+        result2["account"] = at(job, "account");
       }
       if (has(job, "target")) {
-        result["route"] = {
+        result2["route"] = {
           kind: "bot",
           to: "bot:" + at(job, "role"),
           chat: at(job, "target"),
           type: "question"
         };
       } else if (nonempty(get(job, "parentRef"))) {
-        result["route"] = { kind: "worker", parentRef: at(job, "parentRef") };
+        result2["route"] = { kind: "worker", parentRef: at(job, "parentRef") };
       }
     }
   }
   if (nonempty(signal2) && op !== "release") {
-    result["executionSignal"] = signal2;
+    result2["executionSignal"] = signal2;
   }
   if (op === "release" && nonempty(observed) && get(get(observed, "shellHealth", {}), "level") === "lead") {
-    result["reviewSignal"] = {
+    result2["reviewSignal"] = {
       ...at(observed, "shellHealth"),
       role: at(observed, "role"),
       advice: advice(at(observed, "shellHealth"))
     };
   }
   if (op === "release" && nonempty(observed) && nonempty(get(observed, "costHint"))) {
-    setdefault(result, "reviewSignal", at(observed, "costHint"));
+    setdefault(result2, "reviewSignal", at(observed, "costHint"));
   }
   if (op === "answer" && nonempty(get(t, "projectId")) && !has(CLOSED, at(t, "stage")) && !nonempty(get(t, "approval"))) {
     current2 = guides(at(registry(db, at(t, "projectId")), "root"));
     if (!equal(current2, get(t, "skillVersion"))) {
-      result["guideNotice"] = "指南已变化。先核对本次变更，再按 guides 记录，不重复发起已完成的审批。";
+      result2["guideNotice"] = "指南已变化。先核对本次变更，再按 guides 记录，不重复发起已完成的审批。";
     }
   }
   if (has(["new", "plan", "bind", "build"], op)) {
-    result["strategy"] = get(t, "strategy", {});
+    result2["strategy"] = get(t, "strategy", {});
   }
   if (has(["plan", "build"], op) && has(t, "comparison")) {
-    result["comparison"] = at(t, "comparison");
+    result2["comparison"] = at(t, "comparison");
   }
   if (has(["plan", "build", "candidate", "append", "integrate", "verdict", "change", "answer"], op) && nonempty(joint(t))) {
-    result["joint"] = joint(t);
+    result2["joint"] = joint(t);
   }
   if (nonempty(changes_queue)) {
     ready2 = available(db, rows(db));
-    result["ready"] = list(
+    result2["ready"] = list(
       unique(
         (function* () {
           for (const a of items(ready2)) {
@@ -12555,68 +12610,68 @@ function mutate(db, x, actor = null, observed_ref = null) {
         })()
       )
     );
-    result["wake"] = notifications(db, before, ready2, item);
+    result2["wake"] = notifications(db, before, ready2, item);
   }
   if (nonempty(get(t, "workspace"))) {
-    result["workspace"] = at(t, "workspace");
+    result2["workspace"] = at(t, "workspace");
   }
   if (get(t, "stage") === "integrate") {
-    result["nextAction"] = "integrate";
+    result2["nextAction"] = "integrate";
   }
   if (op === "workspace" && nonempty(get(t, "workspaceWait"))) {
-    update(result, { queued: true, workspaceWait: at(t, "workspaceWait") });
+    update(result2, { queued: true, workspaceWait: at(t, "workspaceWait") });
   }
   if (op === "append") {
-    result["placement"] = nonempty(get(t, "nextBatch")) ? "next" : "current";
+    result2["placement"] = nonempty(get(t, "nextBatch")) ? "next" : "current";
   }
   if (nonempty(get(t, "smallBatch")) && has(["new", "append", "verdict", "revise"], op)) {
-    result["batch"] = {
+    result2["batch"] = {
       criteria: at(t, "criteria"),
       nextBatch: get(t, "nextBatch", []),
       passed: len(get(t, "batches", []))
     };
     if (op === "verdict" && at(t, "stage") === "plan") {
-      result["nextAction"] = "plan";
+      result2["nextAction"] = "plan";
     }
   }
-  if (nonempty(get(t, "projectId")) && op === "reserve" && !nonempty(get(result, "queued"))) {
-    result["dataScope"] = at(t, "dataScope");
+  if (nonempty(get(t, "projectId")) && op === "reserve" && !nonempty(get(result2, "queued"))) {
+    result2["dataScope"] = at(t, "dataScope");
     if (nonempty(get(job, "testData"))) {
-      result["testData"] = at(job, "testData");
+      result2["testData"] = at(job, "testData");
     }
-    result["environment"] = at(t, "environment");
+    result2["environment"] = at(t, "environment");
   }
   if (op === "ops-take") {
-    result["permit"] = {
+    result2["permit"] = {
       request: at(at(t, "opsRunning"), "request"),
       target: at(at(t, "opsRunning"), "target"),
       singleUse: true
     };
   }
   if (nonempty(get(t, "approval")) && has(["review", "change", "repair-review", "ops-review", "answer"], op)) {
-    result["approval"] = { ...at(t, "approval") };
+    result2["approval"] = { ...at(t, "approval") };
     if (op === "answer") {
-      at(result, "approval")["summary"] = "已暂缓，原请求保留。" + at(at(result, "approval"), "summary");
+      at(result2, "approval")["summary"] = "已暂缓，原请求保留。" + at(at(result2, "approval"), "summary");
     }
   }
   if (op === "change" && nonempty(get(t, "changeDraft"))) {
-    result["deferred"] = true;
+    result2["deferred"] = true;
   }
   if (has(["change", "answer"], op) && !equal(at(t, "version"), get(x, "version"))) {
-    result["scopeUpdate"] = {
+    result2["scopeUpdate"] = {
       criteria: at(t, "criteria"),
       affected: at(at(t, "changes").at(-1), "affected"),
       impact: at(at(t, "changes").at(-1), "impact")
     };
   }
   if (nonempty(get(t, "dependsOn"))) {
-    result["waitingFor"] = prerequisites(t, data);
+    result2["waitingFor"] = prerequisites(t, data);
   }
-  update(result, next_step(t));
+  update(result2, next_step(t));
   if (op !== "checkpoint") {
-    update(result, preview(t));
+    update(result2, preview(t));
   }
-  return result;
+  return result2;
 }
 function native_view(db, data) {
   let display, mirrored, r, record7, stage, status3, t;
@@ -13485,7 +13540,7 @@ function service_notice(records) {
     })()
   );
   if (nonempty(bad)) {
-    return "交接时健康异常（" + join(", ", bad) + "），不可据此认定可用。单列实际影响，不推断需重启。";
+    return "交接时健康异常（" + join2(", ", bad) + "），不可据此认定可用。单列实际影响，不推断需重启。";
   }
   return "";
 }
@@ -13502,7 +13557,7 @@ function summary(t, value) {
   return plus(notice, value);
 }
 function status2(t) {
-  let current2, gaps2, hint, hint_progress, issue, job, jobs, key4, n, records, step;
+  let current2, gaps2, hint, hint_progress, issue, job, jobs, key5, n, records, step;
   n = next_step(t);
   step = at(t, "stage");
   records = services(t);
@@ -13526,13 +13581,13 @@ function status2(t) {
       }
     })()
   );
-  for ([key4, job] of items(entries(at(t, "jobs")))) {
+  for ([key5, job] of items(entries(at(t, "jobs")))) {
     if (nonempty(get(job, "receipt"))) {
-      at(jobs, key4)["receipt"] = at(job, "receipt");
+      at(jobs, key5)["receipt"] = at(job, "receipt");
     }
     hint_progress = progress_hint(job);
     if (nonempty(hint_progress)) {
-      at(jobs, key4)["progressHint"] = hint_progress;
+      at(jobs, key5)["progressHint"] = hint_progress;
     }
   }
   current2 = bool(
@@ -13739,7 +13794,7 @@ function qa_note(t) {
   return msg + '仅按本次原消息关联回复，无需读脚本或登记裁决。按 cases 编号和实际渠道逐项回传 results，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，actual 和 evidence 各限500字，脱敏且不带查询串。如 {"C1":{"via":"ui","status":"PASS","actual":"实际结果","evidence":"可复核证据"}}，按实测填写。';
 }
 function dispatch(exe, t, x, out, apply3) {
-  let body, chat, data, f, found, latest, listing, ref, result, role, route2, subject, tag, tmp;
+  let body, chat, data, f, found, latest, listing, ref, result2, role, route2, subject, tag, tmp;
   route2 = at(out, "route");
   require2(at(route2, "kind") === "bot" && at(route2, "type") === "question", "只处理在用岗位 Bot");
   role = at(x, "role");
@@ -13800,7 +13855,7 @@ function dispatch(exe, t, x, out, apply3) {
     try {
       f = joinPath(Path(tmp), "body.txt");
       f.write_text(body, { encoding: "utf8" });
-      result = cli(
+      result2 = cli(
         exe,
         "orchestration",
         "send",
@@ -13824,7 +13879,7 @@ function dispatch(exe, t, x, out, apply3) {
       _scope.finish(_success);
     }
   }
-  ref = get(result, "messageId");
+  ref = get(result2, "messageId");
   if (!nonempty(ref)) {
     return { pending: "核实原消息后 attach，勿重发", subject };
   }
@@ -13920,11 +13975,11 @@ function retest(opt, t, x, execute2) {
     }
   }
   function step(action, payload = {}) {
-    let result;
-    result = run(opt, { action, rev: at(t, "rev"), ...payload }, execute2);
+    let result2;
+    result2 = run(opt, { action, rev: at(t, "rev"), ...payload }, execute2);
     t = load2(home2, at(t, "item"));
-    require2(equal(at(t, "rev"), at(result, "rev")), "状态有变，请核对 next");
-    return result;
+    require2(equal(at(t, "rev"), at(result2, "rev")), "状态有变，请核对 next");
+    return result2;
   }
   step("plan", { note });
   step("workspace", { mode: "runtime" });
@@ -13990,7 +14045,7 @@ function close_report(opt, t, x, execute2) {
   summaryText = plus(
     plus(
       verdict + " · ",
-      join(
+      join2(
         ", ",
         (function* () {
           for (const [k, v] of items(entries(at(d, "counts")))) {
@@ -14051,12 +14106,12 @@ function close_report(opt, t, x, execute2) {
   };
 }
 function run(opt, request2, execute2) {
-  let action, c, card2, cases, db, dim, final, home2, j, k, key4, me, note, obs, out, parts, prior, result, rev, row, sent, stopped2, stored, t, value, x;
+  let action, c, card2, cases, db, dim, final, home2, j, k, key5, me, note, obs, out, parts, prior, result2, rev, row, sent, stopped2, stored, t, value, x;
   home2 = joinPath(Path.home(), ".orca-rd");
   require2(!nonempty(opt.sandbox), "现场操作由真实协调聊天执行，沙盒用离线模拟");
   t = load2(home2, int(opt.arg));
   if (opt.action === "next") {
-    result = status2(t);
+    result2 = status2(t);
     if (nonempty(get(t, "projectId")) && !has(CLOSED, at(t, "stage"))) {
       {
         const _scope = scope(
@@ -14069,16 +14124,16 @@ function run(opt, request2, execute2) {
         try {
           stopped2 = stopped(db, t);
           if (nonempty(stopped2)) {
-            result["stopNotice"] = { operations: stopped2, next: "先反馈，条件改变后传 correction 简述变化" };
+            result2["stopNotice"] = { operations: stopped2, next: "先反馈，条件改变后传 correction 简述变化" };
           }
           if (!nonempty(allowed(db, t))) {
-            result["cardNotice"] = "核实原卡状态与归属。已获恢复指令时先更新原卡进度，勿新开单。";
+            result2["cardNotice"] = "核实原卡状态与归属。已获恢复指令时先更新原卡进度，勿新开单。";
           }
           if (!equal(
             guides(at(registry(db, at(t, "projectId")), "root")),
             get(t, "skillVersion")
           )) {
-            result["guideNotice"] = "无在途且核实变化后 act guides，传 reviewed=true 与 note";
+            result2["guideNotice"] = "无在途且核实变化后 act guides，传 reviewed=true 与 note";
           }
         } catch (error) {
           _success = false;
@@ -14088,7 +14143,7 @@ function run(opt, request2, execute2) {
         }
       }
     }
-    return result;
+    return result2;
   }
   require2(isKind(request2, "dict"), "传一个 JSON 对象");
   x = { ...request2 };
@@ -14107,7 +14162,7 @@ function run(opt, request2, execute2) {
   }
   require2(
     has(ACTIONS, action) || has(["report", "retest"], action),
-    "可用 joint, retest, report, " + join(", ", ACTIONS)
+    "可用 joint, retest, report, " + join2(", ", ACTIONS)
   );
   require2(
     !nonempty(
@@ -14311,13 +14366,13 @@ function run(opt, request2, execute2) {
         );
         if (!nonempty(get(x, "observations"))) {
           obs = {};
-          for ([key4, c] of items(entries(at(t, "cases")))) {
-            row = at(at(at(t, "caseReport"), "results"), key4);
+          for ([key5, c] of items(entries(at(t, "cases")))) {
+            row = at(at(at(t, "caseReport"), "results"), key5);
             dim = get({ ui: "flow", api: "logic", data: "logic" }, at(row, "via"), "result");
             parts = setdefault(obs, at(c, "ac"), {});
             parts[dim] = strip(
               plus(
-                plus(plus(get(parts, dim, "") + " ", key4) + " ", at(row, "actual")) + " ",
+                plus(plus(get(parts, dim, "") + " ", key5) + " ", at(row, "actual")) + " ",
                 at(row, "evidence")
               )
             );
@@ -14386,7 +14441,7 @@ function run(opt, request2, execute2) {
     x = { nativeVersion: at(card2, "version") };
   }
   out = apply3(at(ACTIONS, action), x, rev);
-  result = record(
+  result2 = record(
     (function* () {
       for (const k2 of [
         "queued",
@@ -14433,11 +14488,11 @@ function run(opt, request2, execute2) {
   }
   if (action === "dispatch" && !nonempty(get(out, "queued"))) {
     try {
-      result["delivery"] = dispatch(opt.orca, t, x, out, apply3);
+      result2["delivery"] = dispatch(opt.orca, t, x, out, apply3);
     } catch (_caught) {
       if (_caught instanceof Exit) throw _caught;
       const exc = _caught;
-      result["delivery"] = {
+      result2["delivery"] = {
         pending: "保留预留。先查原消息及收件人，禁止重发",
         reason: getattr(exc, "code", errorName(exc)),
         tag: at(x, "event").slice(-10)
@@ -14447,12 +14502,12 @@ function run(opt, request2, execute2) {
   final = load2(home2, at(t, "item"));
   if (action === "review" && x.completed && t.jobs[x.job]?.restartFor && !out.duplicate) {
     const job = t.jobs[x.job].restartFor;
-    result.continuation = notify(final, job, x.ref, (...argv) => cli(opt.orca, ...argv));
+    result2.continuation = notify(final, job, x.ref, (...argv) => cli(opt.orca, ...argv));
   }
   if (action === "finish" && nonempty(get(final, "requestRef"))) {
-    result["replyHint"] = "核实以原 requestRef 关联回复入口一次，勿重复发送";
+    result2["replyHint"] = "核实以原 requestRef 关联回复入口一次，勿重复发送";
   }
-  return { ...status2(final), ...result };
+  return { ...status2(final), ...result2 };
 }
 
 // scheduler/recover_all.ts
@@ -14597,10 +14652,10 @@ function disposition2(db, t, card2, owner2, live, data) {
   return ["inspect", "仅通知原协调者核对在途、检查点和实际结果"];
 }
 function classify(db, t, card2, owner2, live, data) {
-  let n, reason, rec, result, status3;
+  let n, reason, rec, result2, status3;
   n = at(t, "item");
   [status3, reason] = disposition2(db, t, card2, owner2, live, data);
-  result = {
+  result2 = {
     item: n,
     stage: at(t, "stage"),
     rev: at(t, "rev"),
@@ -14618,22 +14673,22 @@ function classify(db, t, card2, owner2, live, data) {
   };
   rec = get2(db, plus(PREFIX, str(n)));
   if (nonempty(rec) && at(rec, "status") !== "resolved") {
-    update(result, { notice: at(rec, "notice"), noticeStatus: at(rec, "status") });
+    update(result2, { notice: at(rec, "notice"), noticeStatus: at(rec, "status") });
     if (nonempty(get(rec, "message"))) {
-      result["message"] = at(rec, "message");
+      result2["message"] = at(rec, "message");
     }
     if (nonempty(get(rec, "outcome"))) {
-      result["outcome"] = at(rec, "outcome");
+      result2["outcome"] = at(rec, "outcome");
     }
     if (status3 === "inspect") {
       if (has(["verify", "notified"], at(rec, "status")) && (!equal(at(rec, "signature"), signature2(t)) || !equal(at(rec, "nativeVersion"), at(card2, "version")))) {
-        update(result, { status: "review", reason: "原通知已过期，核实原消息后处理" });
+        update(result2, { status: "review", reason: "原通知已过期，核实原消息后处理" });
       } else {
-        update(result, { status: at(rec, "status"), reason: "已有恢复记录，请核实原消息和回执" });
+        update(result2, { status: at(rec, "status"), reason: "已有恢复记录，请核实原消息和回执" });
       }
     }
   }
-  return result;
+  return result2;
 }
 function discover(owner2, cards, live) {
   let a, bound2, c, card2, cleanup2, closed, data, db, items2, known, n, pending4, raw, rec, starting, t, temporary;
@@ -14765,11 +14820,11 @@ function send(exe, n, record7) {
   return pop(ids);
 }
 function notify_one(exe, n, owner2, home2, listed, rev) {
-  let actor, card2, current2, data, db, key4, live, message, rec, row, t;
+  let actor, card2, current2, data, db, key5, live, message, rec, row, t;
   [actor, live] = identity(exe);
   need(nonempty(at(actor, "home")) && equal(at(actor, "id"), home2), "入口已变更");
   card2 = at(cli(exe, "bot", "item", "show", n), "item");
-  key4 = plus(PREFIX, str(n));
+  key5 = plus(PREFIX, str(n));
   {
     const _scope = scope(ledger2(true));
     db = _scope.value;
@@ -14801,7 +14856,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
         nativeVersion: at(card2, "version"),
         at: now()
       };
-      put(db, key4, rec);
+      put(db, key5, rec);
     } catch (error) {
       _success = false;
       throw error;
@@ -14825,11 +14880,11 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
     db = _scope.value;
     let _success = true;
     try {
-      current2 = get2(db, key4);
+      current2 = get2(db, key5);
       need(equal(at(current2, "notice"), at(rec, "notice")), "恢复批次已变更");
       if (at(current2, "status") === "verify") {
         update(current2, { status: "notified", message });
-        put(db, key4, current2);
+        put(db, key5, current2);
       }
       if (nonempty(get(current2, "outcome"))) {
         row["outcome"] = at(current2, "outcome");
@@ -14851,7 +14906,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
   return null;
 }
 function inspect_all(exe, notify2, item = null) {
-  let cards, chats, i, live, me, n, owner2, result, row;
+  let cards, chats, i, live, me, n, owner2, result2, row;
   if (nonempty(notify2)) {
     ;
     [me, live] = identity(exe);
@@ -14870,15 +14925,15 @@ function inspect_all(exe, notify2, item = null) {
   }
   ;
   [owner2, cards] = inventory3(exe);
-  result = discover(owner2, cards, live);
+  result2 = discover(owner2, cards, live);
   if (nonempty(notify2)) {
-    for ([i, row] of items(enumerate(at(result, "items")))) {
+    for ([i, row] of items(enumerate(at(result2, "items")))) {
       if (at(row, "status") !== "inspect" || item !== null && !equal(item, at(row, "item"))) {
         continue;
       }
       n = at(row, "item");
       try {
-        at(result, "items")[i] = notify_one(exe, n, owner2, at(me, "id"), at(cards, n), at(row, "rev"));
+        at(result2, "items")[i] = notify_one(exe, n, owner2, at(me, "id"), at(cards, n), at(row, "rev"));
       } catch (_caught) {
         if (_caught instanceof Exit) throw _caught;
         update(row, { status: "review", reason: "核对失败或记录变化，先 scan 查明投递状态" });
@@ -14886,11 +14941,11 @@ function inspect_all(exe, notify2, item = null) {
     }
   }
   return {
-    ...result,
+    ...result2,
     counts: {
       ...Counter(
         (function* () {
-          for (const r of items(at(result, "items"))) {
+          for (const r of items(at(result2, "items"))) {
             yield at(r, "status");
           }
         })()
@@ -14899,16 +14954,16 @@ function inspect_all(exe, notify2, item = null) {
   };
 }
 function transition(args) {
-  let card2, db, info, key4, live, me, n, prior, reason, rec, response, run2, sig, state, states, t;
+  let card2, db, info, key5, live, me, n, prior, reason, rec, response, run2, sig, state, states, t;
   n = args.item;
-  key4 = plus(PREFIX, str(n));
+  key5 = plus(PREFIX, str(n));
   [me, live] = identity(args.orca);
   {
     const _scope = scope(ledger2());
     db = _scope.value;
     let _success = true;
     try {
-      prior = get2(db, key4);
+      prior = get2(db, key5);
       need(nonempty(prior) && equal(at(prior, "notice"), args.notice), "通知已失效或不存在");
       need(
         nonempty(
@@ -14949,7 +15004,7 @@ function transition(args) {
     db = _scope.value;
     let _success = true;
     try {
-      rec = get2(db, key4);
+      rec = get2(db, key5);
       need(nonempty(rec) && equal(at(rec, "notice"), args.notice), "通知已更新");
       check_owner(db, at(rec, "owner"));
       t = at(tickets(db), n);
@@ -15044,7 +15099,7 @@ function transition(args) {
         update(rec, { status: "resolved", proof: args.proof });
       }
       rec["updated"] = now();
-      put(db, key4, rec);
+      put(db, key5, rec);
       return {
         item: n,
         status: at(rec, "status"),
@@ -15068,21 +15123,21 @@ function transition(args) {
 }
 
 // scheduler/cli.ts
-var import_node_path2 = require("node:path");
-function options3(args) {
+var import_node_path3 = require("node:path");
+function options4(args) {
   const fields = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
-    const key4 = args[i];
-    if (!key4.startsWith("--")) pos.push(key4);
-    else if (key4 === "--precheck" || key4 === "--apply") fields[key4.slice(2)] = true;
+    const key5 = args[i];
+    if (!key5.startsWith("--")) pos.push(key5);
+    else if (key5 === "--precheck" || key5 === "--apply") fields[key5.slice(2)] = true;
     else {
       ensure(
         ["--orca", "--sandbox", "--item", "--notice", "--message", "--outcome", "--proof", "--rev"].includes(
-          key4
+          key5
         ) && args[i + 1],
         "请检查命令参数"
       );
-      fields[key4.slice(2)] = args[++i];
+      fields[key5.slice(2)] = args[++i];
     }
   }
   ensure(pos.length > 0 && pos.length <= 2, "请指定调度命令与事项或原消息编号");
@@ -15109,9 +15164,9 @@ function team(opt) {
     );
     const db = ledger(opt.sandbox || HOME, !!opt.apply);
     try {
-      const result = recoverCases(db, id, rev, !!opt.apply);
+      const result2 = recoverCases(db, id, rev, !!opt.apply);
       db.finish(true);
-      return result;
+      return result2;
     } catch (e) {
       db.finish(false);
       throw e;
@@ -15147,9 +15202,9 @@ function recover2(opt) {
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
-function main2(name = (0, import_node_path2.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+function main2(name = (0, import_node_path3.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
   try {
-    const opt = options3(argv);
+    const opt = options4(argv);
     const out = name === "coord" ? router(opt) : name === "recover_all" ? recover2(opt) : team(opt);
     if (out != null) console.log(dump(out));
     if (name === "coord" && Array.isArray(out) && out.some((x) => x?.error)) process.exitCode = 2;

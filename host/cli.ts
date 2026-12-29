@@ -1,0 +1,98 @@
+import { execFile, spawnSync } from 'node:child_process'
+import { statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, normalize, resolve } from 'node:path'
+import { CliError } from '../scheduler/collections'
+import type { Cli, Row } from '../engine/store'
+
+const windows = process.platform === 'win32'
+const key = (file: string) => windows ? normalize(file).toLowerCase() : normalize(file)
+const unavailable = () => new CliError({ message: '请核对当前实例的 Orca CLI 路径与安装状态。' })
+const uncertain = () => new CliError({ message: '无法确认本次命令的执行结果。' })
+
+export function orcaProfile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ORCA_USER_DATA_PATH
+    ? resolve(env.ORCA_USER_DATA_PATH)
+    : join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Orca')
+}
+
+// Select one installation before dispatch. A broken pin is not a reason to
+// send the same request to a different running desktop or PATH entry.
+function executable(option: string | null, env: NodeJS.ProcessEnv) {
+  const pinned = env.ORCA_CLI_COMMAND
+  if (option && pinned && key(option) !== key(pinned))
+    throw new CliError({ message: '请使用当前 Orca 实例指定的 CLI。' })
+  let file = option || pinned
+  if (!file) {
+    const resources = env.ORCA_APP_RESOURCES_PATH || (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+    if (resources) file = join(resources, 'bin', windows ? 'orca.exe' : 'orca')
+    else if (windows && !env.ORCA_DEV_REPO_ROOT) {
+      const local = env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
+      file = join(local, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
+    }
+  }
+  if (!file || !isAbsolute(file) || (windows && !/^[a-z]:[\\/].*\.exe$/i.test(file))) throw unavailable()
+  try {
+    if (statSync(file).isFile()) return file
+  } catch { /* Never forward filesystem errors to the panel. */ }
+  throw unavailable()
+}
+
+function argsFor(args: string[]) {
+  const at = args.indexOf('--environment')
+  if (
+    (at >= 0 && (args[at + 1] !== 'local' || at !== args.lastIndexOf('--environment'))) ||
+    args.some(arg => /^--(?:environment=|pairing-code(?:=|$))/.test(arg))
+  ) throw new CliError({ message: '只能使用当前实例的本机环境。' })
+  return at < 0 ? [...args, '--environment', 'local', '--json'] : [...args, '--json']
+}
+
+type Parser = (raw: string) => Row
+function result(status: number | null, stdout: string, parse: Parser): Row {
+  if (status === null) throw uncertain()
+  let doc: Row
+  try {
+    doc = parse(stdout.replace(/^\uFEFF/, ''))
+  } catch {
+    throw uncertain()
+  }
+  if (doc?.ok === false) {
+    const code = doc.error?.code
+    throw new CliError({ code: typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined })
+  }
+  if (status !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== 'object' || Array.isArray(doc.result))
+    throw uncertain()
+  return doc.result
+}
+
+const options = { encoding: 'utf8' as const, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }
+
+export function runOrcaSync(option: string | null, args: string[], parse: Parser) {
+  const file = executable(option, process.env)
+  const argv = argsFor(args)
+  let response
+  try {
+    response = spawnSync(file, argv, { ...options, env: process.env, timeout: 45000 })
+  } catch {
+    throw uncertain()
+  }
+  if (response.error) throw uncertain()
+  return result(response.status, response.stdout, parse)
+}
+
+// Capture the worker's original profile. Missing CLI must not block offline
+// board reads, so validate lazily when an operation actually needs the host.
+export function createOrcaCli(): Cli {
+  const env = { ...process.env }
+  return async (...args) => {
+    const file = executable(null, env)
+    const argv = argsFor(args)
+    const response = await new Promise<{ status: number | null; stdout: string }>((resolve) => {
+      execFile(file, argv, { ...options, env, timeout: 18000 }, (error, stdout) => {
+        const status = !error ? 0 : !error.killed && typeof error.code === 'number' ? error.code : null
+        resolve({ status, stdout })
+      })
+    }).catch(() => { throw uncertain() })
+    return result(response.status, response.stdout, JSON.parse)
+  }
+}

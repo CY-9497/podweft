@@ -1,3 +1,4 @@
+import { orcaProfile } from '../host/cli'
 import * as R from './runtime'
 import * as coord from './coord'
 import * as delivery from './delivery'
@@ -6,11 +7,8 @@ import * as projects from './projects'
 import * as rd from './rd'
 import * as schedule from './schedule'
 
-export function source(): any {
-  return R.joinPath(
-    R.Path(R.get(R.os.environ, 'APPDATA', R.joinPath(R.Path.home(), 'AppData/Roaming'))),
-    'Orca',
-  )
+export function source() {
+  return R.Path(orcaProfile())
 }
 
 function reader(path: any) {

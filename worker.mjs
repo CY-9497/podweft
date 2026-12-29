@@ -385,9 +385,9 @@ async function propose(run, storage, { confirmed, host, missing, retry, language
   const source = bots.find((b) => b.id === host && !b.paused);
   const rows = inventory(bots).filter((r) => r.state === "missing");
   if (!source || !rows.length || rows.map((r) => r.id).join() !== missing.join()) return { changed: true };
-  const key = rows.map((r) => r.id);
+  const key2 = rows.map((r) => r.id);
   const last = await storage.get("setup-pending");
-  if (last?.key?.some((id) => key.includes(id)) && retry !== true) return { pending: true };
+  if (last?.key?.some((id) => key2.includes(id)) && retry !== true) return { pending: true };
   const profiles2 = roleProfiles(language);
   const body = [
     "这是用户通过 Podweft 发起的建队请求。仅在本机当前 Bot 聊天中，先用 orca bot list 复核同名 Bot，跳过已存在或已提议的岗位。为每个仍缺失的岗位分别执行下面的原生提议命令。不要创建项目顾问，不修改已有 Bot，不派发业务任务，不操作项目文件。回复各项提议是否成功，等待用户在卡片确认。",
@@ -395,7 +395,7 @@ async function propose(run, storage, { confirmed, host, missing, retry, language
       (r) => 'orca bot create --offer --agent codex --name "' + r.name + '" --purpose "' + profiles2.find((p) => p.id === r.id).purpose + '" --does "' + profiles2.find((p) => p.id === r.id).summary + '" --reports "' + profiles2.find((p) => p.id === r.id).delivery + '" --json'
     )
   ].join("\n");
-  await storage.set("setup-pending", { key });
+  await storage.set("setup-pending", { key: key2 });
   try {
     await run(
       "orchestration",
@@ -424,7 +424,7 @@ async function installSkills({
   confirmed
 }) {
   if (!confirmed || !team?.starter) throw Error("confirmation required");
-  const result = { installed: 0, linked: 0, existing: 0, failed: [] };
+  const result2 = { installed: 0, linked: 0, existing: 0, failed: [] };
   const ready = inventory(bots).filter((r) => r.state === "ready");
   const seen = /* @__PURE__ */ new Set();
   for (const role of team.roles) {
@@ -434,7 +434,7 @@ async function installSkills({
     for (const id of new Set(role.skills)) {
       try {
         if (bot.skills?.includes(id)) {
-          result.existing++;
+          result2.existing++;
           continue;
         }
         if (!seen.has(id)) {
@@ -442,25 +442,25 @@ async function installSkills({
           if (value.local === null) {
             const applied = await api.apply({ id, rev: value.rev, confirmed: true, missingOnly: true });
             if ("conflict" in applied) throw Error("changed");
-            result.installed++;
+            result2.installed++;
           }
           seen.add(id);
         }
         await mount({ id, botId: bot.id, attach: true, confirmed: true });
-        result.linked++;
+        result2.linked++;
       } catch {
-        result.failed.push(row.name + " / " + id);
+        result2.failed.push(row.name + " / " + id);
       }
     }
   }
-  return result;
+  return result2;
 }
 
 // host/role-sync.ts
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath, readdir, lstat, writeFile, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
-var normalize = (text2) => text2.replace(/\r\n/g, "\n").trim();
+var normalize = (text3) => text3.replace(/\r\n/g, "\n").trim();
 var digest = (bytes2) => createHash("sha256").update(bytes2).digest("hex");
 function section(raw) {
   const title2 = raw.match(/^\uFEFF?# [^\r\n]+\r?\n/);
@@ -473,8 +473,8 @@ function section(raw) {
   const duty = normalize(body);
   return {
     duty,
-    replace(text2) {
-      const next = normalize(text2);
+    replace(text3) {
+      const next = normalize(text3);
       if (!next || /^ {0,3}#{1,6}(?:\s|$)/m.test(next) || next.includes("\0")) throw Error("invalid duty");
       const start2 = body.match(/^\s*/)[0];
       const end = body.match(/\s*$/)[0];
@@ -498,8 +498,8 @@ async function locate(home, bot) {
   }
   if (matches.length !== 1) throw Error("unknown bot");
   const file = join(matches[0], "SOUL.md");
-  const stat = await lstat(file);
-  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 256 * 1024 || await realpath(file) !== file)
+  const stat2 = await lstat(file);
+  if (!stat2.isFile() || stat2.nlink !== 1 || stat2.size > 256 * 1024 || await realpath(file) !== file)
     throw Error("unexpected soul file");
   return file;
 }
@@ -527,11 +527,137 @@ async function syncDuty(home, bot, request) {
   }
 }
 
+// host/diagnostics.ts
+import { readFile as readFile2, readdir as readdir2, realpath as realpath2, stat } from "node:fs/promises";
+import { join as join2, relative } from "node:path";
+var text = async (file) => (await readFile2(file, "utf8")).replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+async function diagnostics(home, bundled) {
+  const local = join2(home, ".agents", "skills", "rd-orchestrator");
+  async function compare2(name) {
+    const file = join2(local, name);
+    try {
+      if (relative(file, await realpath2(file)) || !(await stat(file)).isFile()) return "unknown";
+    } catch (err) {
+      return err.code === "ENOENT" ? "missing" : "unknown";
+    }
+    try {
+      return await text(join2(bundled, name)) === await text(file) ? "match" : "different";
+    } catch {
+      return "unknown";
+    }
+  }
+  const skill = await compare2("SKILL.md");
+  try {
+    const files = await readdir2(join2(bundled, "scripts"), { withFileTypes: true });
+    const results = /* @__PURE__ */ new Set();
+    for (const file of files)
+      if (file.isFile() && /\.(?:cjs|mjs|js|ps1)$/i.test(file.name))
+        results.add(await compare2(join2("scripts", file.name)));
+    for (const scripts of ["unknown", "missing", "different", "match"])
+      if (results.has(scripts)) return { skill, scripts };
+  } catch {
+  }
+  return { skill, scripts: "unknown" };
+}
+
 // worker.ts
-import { execFile } from "node:child_process";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// host/cli.ts
+import { execFile, spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join as join3, normalize as normalize2, resolve } from "node:path";
+
+// scheduler/collections.ts
+var ValueError = class extends Error {
+  constructor(s) {
+    super(s);
+    this.name = "ValueError";
+  }
+};
+var CliError = class extends ValueError {
+  code;
+  constructor(err) {
+    super(
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送"
+    );
+    this.code = err?.code;
+  }
+};
+var clone = structuredClone;
+
+// host/cli.ts
+var windows = process.platform === "win32";
+var key = (file) => windows ? normalize2(file).toLowerCase() : normalize2(file);
+var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
+var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
+function orcaProfile(env = process.env) {
+  return env.ORCA_USER_DATA_PATH ? resolve(env.ORCA_USER_DATA_PATH) : join3(env.APPDATA || join3(homedir(), "AppData", "Roaming"), "Orca");
+}
+function executable(option, env) {
+  const pinned = env.ORCA_CLI_COMMAND;
+  if (option && pinned && key(option) !== key(pinned))
+    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
+  let file = option || pinned;
+  if (!file) {
+    const resources2 = env.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
+    if (resources2) file = join3(resources2, "bin", windows ? "orca.exe" : "orca");
+    else if (windows && !env.ORCA_DEV_REPO_ROOT) {
+      const local = env.LOCALAPPDATA || join3(homedir(), "AppData", "Local");
+      file = join3(local, "Programs", "orca", "resources", "bin", "orca.exe");
+    }
+  }
+  if (!file || !isAbsolute(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
+  try {
+    if (statSync(file).isFile()) return file;
+  } catch {
+  }
+  throw unavailable();
+}
+function argsFor(args) {
+  const at = args.indexOf("--environment");
+  if (at >= 0 && (args[at + 1] !== "local" || at !== args.lastIndexOf("--environment")) || args.some((arg) => /^--(?:environment=|pairing-code(?:=|$))/.test(arg))) throw new CliError({ message: "只能使用当前实例的本机环境。" });
+  return at < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
+}
+function result(status, stdout, parse) {
+  if (status === null) throw uncertain();
+  let doc;
+  try {
+    doc = parse(stdout.replace(/^\uFEFF/, ""));
+  } catch {
+    throw uncertain();
+  }
+  if (doc?.ok === false) {
+    const code = doc.error?.code;
+    throw new CliError({ code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0 });
+  }
+  if (status !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
+    throw uncertain();
+  return doc.result;
+}
+var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
+function createOrcaCli() {
+  const env = { ...process.env };
+  return async (...args) => {
+    const file = executable(null, env);
+    const argv = argsFor(args);
+    const response = await new Promise((resolve4) => {
+      execFile(file, argv, { ...options, env, timeout: 18e3 }, (error, stdout) => {
+        const status = !error ? 0 : !error.killed && typeof error.code === "number" ? error.code : null;
+        resolve4({ status, stdout });
+      });
+    }).catch(() => {
+      throw uncertain();
+    });
+    return result(response.status, response.stdout, JSON.parse);
+  };
+}
+
+// worker.ts
 import { watch, existsSync as existsSync5 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { join as join9 } from "node:path";
+import { homedir as homedir3 } from "node:os";
+import { join as join11 } from "node:path";
 
 // engine/codec.ts
 function decodeLedger(raw) {
@@ -573,10 +699,10 @@ import {
   unlinkSync,
   writeFileSync
 } from "node:fs";
-import { dirname, join as join2 } from "node:path";
-function locations(home, roaming = join2(home, "AppData", "Roaming")) {
-  const base = join2(home, ".orca-rd");
-  return { home, base, db: join2(base, "state.sqlite"), cache: join2(roaming, "Orca") };
+import { dirname, join as join4 } from "node:path";
+function locations(home, roaming = join4(home, "AppData", "Roaming")) {
+  const base = join4(home, ".orca-rd");
+  return { home, base, db: join4(base, "state.sqlite"), cache: join4(roaming, "Orca") };
 }
 var entries = (v) => Object.entries(v || {});
 var values = (v) => Object.values(v || {});
@@ -593,7 +719,7 @@ function jsonFile(path) {
   return {};
 }
 function writeFileAtomic(path, data) {
-  const tmp = join2(dirname(path), ".pw-" + uid() + ".tmp");
+  const tmp = join4(dirname(path), ".pw-" + uid() + ".tmp");
   const fd = openSync(tmp, "wx", 384);
   try {
     try {
@@ -630,8 +756,8 @@ var Store = class {
   tickets() {
     return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
   }
-  put(key, value) {
-    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key, JSON.stringify(value));
+  put(key2, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key2, JSON.stringify(value));
   }
 };
 function withDb(path, work, mode = "read") {
@@ -642,10 +768,10 @@ function withDb(path, work, mode = "read") {
     con.exec(
       ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
     );
-    const result = work(new Store(con));
-    if (result instanceof Promise) throw Error("Database transactions must be synchronous");
+    const result2 = work(new Store(con));
+    if (result2 instanceof Promise) throw Error("Database transactions must be synchronous");
     con.exec("COMMIT");
-    return result;
+    return result2;
   } finally {
     con.close();
   }
@@ -670,7 +796,7 @@ function initialize(p) {
 
 // engine/ledger.ts
 import { existsSync as existsSync2 } from "node:fs";
-import { join as join4 } from "node:path";
+import { join as join6 } from "node:path";
 
 // engine/labels.ts
 var STAGES = {
@@ -753,7 +879,7 @@ function ownership(t) {
   for (const [role, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role);
   return links;
 }
-function text(s, n = 120) {
+function text2(s, n = 120) {
   const v = String(s || "").trim().replace(/\s+/g, " ");
   if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
     v
@@ -762,7 +888,7 @@ function text(s, n = 120) {
   return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
 }
 function display(s, n) {
-  return text(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+  return text2(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
     /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
     ""
   );
@@ -796,7 +922,7 @@ function trace(t, records, now, brief = false) {
     if (chat) chats.set(chat, role);
     const task = stage === "test" && role === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
     const idx = add2("send", ts, {
-      role: brief ? role : text(role, 26),
+      role: brief ? role : text2(role, 26),
       chat,
       task,
       note: describe(a.note, 210),
@@ -903,7 +1029,7 @@ function trace(t, records, now, brief = false) {
       "verdict"
     ].includes(op))
       note = describe(x.stopReason || x.evidence || x.note, 115);
-    if (name) timeline.push({ ts, op, role: text(role, 26), name, info, note });
+    if (name) timeline.push({ ts, op, role: text2(role, 26), name, info, note });
   }
   for (const j of values(t.jobs)) {
     if (!j.ref) continue;
@@ -942,7 +1068,7 @@ function project(t, h, metrics, now, native = {}, brief = false) {
         const running = jobs.filter((j) => j.role === role && (j.chat ?? null) === chat && j.ref);
         const completed = runs.filter((r) => r.role === role && r.chat === chat);
         people.push({
-          role: text(role, 26),
+          role: text2(role, 26),
           chat,
           openable: !!chat && ROLES.has(role) && owners.get(chat) === role && !t.coordinatorHistory?.includes(chat),
           state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
@@ -958,22 +1084,22 @@ function project(t, h, metrics, now, native = {}, brief = false) {
       }
     }
   const closed = ["done", "canceled"].includes(t.stage), waits = [...values(t.slotWait), ...values(t.accountWait)];
-  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
-  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
+  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text2(j.role) + " · " + text2(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues.push(text2(e.role) + " · 待核实中断现场");
   if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
   if (any(t.handoffs)) issues.push("中断已核实，待接管");
   const cases = (brief ? [] : t.criteria || []).map((k) => ({
     title: label(k, 80),
     needs: t.checks?.[k] || [],
-    observed: Object.fromEntries(entries(proof?.observations?.[k]).map(([key, v]) => [key, label(v, 100)])),
+    observed: Object.fromEntries(entries(proof?.observations?.[k]).map(([key2, v]) => [key2, label(v, 100)])),
     status: proof?.failed?.includes(k) ? "FAIL" : proof?.passed?.includes(k) ? "PASS" : ""
   }));
   const resources2 = {};
   for (const j of jobs)
     for (const r of j.resources || []) {
-      const key = r.split(":")[0];
-      if (["file", "service", "service-read", "account", "data", "build"].includes(key))
-        resources2[key] = (resources2[key] || 0) + 1;
+      const key2 = r.split(":")[0];
+      if (["file", "service", "service-read", "account", "data", "build"].includes(key2))
+        resources2[key2] = (resources2[key2] || 0) + 1;
     }
   const joint = /* @__PURE__ */ new Map();
   function area(k, v) {
@@ -1017,7 +1143,7 @@ function project(t, h, metrics, now, native = {}, brief = false) {
     batch: t.batches?.length || 0,
     attempts: flow.filter((e) => e.kind === "send").length,
     fails: h.fails,
-    waitingRoles: waits.map((w) => text(w.role)),
+    waitingRoles: waits.map((w) => text2(w.role)),
     unfinished: h.unfinished,
     events: timeline.length,
     changes: h.changes,
@@ -1049,13 +1175,13 @@ import {
   readdirSync,
   mkdirSync as mkdirSync2,
   realpathSync,
-  statSync,
+  statSync as statSync2,
   openSync as openSync2,
   readSync,
   closeSync as closeSync2
 } from "node:fs";
-import { join as join3, relative, isAbsolute, basename, dirname as dirname2 } from "node:path";
-import { homedir } from "node:os";
+import { join as join5, relative as relative2, isAbsolute as isAbsolute2, basename, dirname as dirname2 } from "node:path";
+import { homedir as homedir2 } from "node:os";
 import { gunzipSync } from "node:zlib";
 function saveCache(path, data) {
   try {
@@ -1070,7 +1196,7 @@ var number = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ?
 function* reverseLines(path) {
   const fd = openSync2(path, "r");
   try {
-    let end = statSync(path).size, tail = Buffer.alloc(0);
+    let end = statSync2(path).size, tail = Buffer.alloc(0);
     while (end > 0) {
       const size = Math.min(end, 65536);
       end -= size;
@@ -1091,17 +1217,17 @@ function* reverseLines(path) {
     closeSync2(fd);
   }
 }
-function breakdown(root2, file, key, folder) {
+function breakdown(root2, file, key2, folder) {
   if (!file) return {};
   try {
     const path = realpathSync(file.replace(/^\\\\\?\\/, ""));
-    if (!basename(path).endsWith("-" + key + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = relative(join3(realpathSync(root2), d), path);
-      return !!name && !isAbsolute(name) && !name.startsWith("..");
+    if (!basename(path).endsWith("-" + key2 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
+      const name = relative2(join5(realpathSync(root2), d), path);
+      return !!name && !isAbsolute2(name) && !name.startsWith("..");
     }))
       return {};
-    const st = statSync(path, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
-    const cache = join3(folder, "logs", digest2(path + "\0" + key) + ".json");
+    const st = statSync2(path, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
+    const cache = join5(folder, "logs", digest2(path + "\0" + key2) + ".json");
     const old = jsonFile(cache);
     if (old.stamp === stamp && old.counts) return old.counts;
     for (const line of reverseLines(path)) {
@@ -1128,18 +1254,18 @@ function breakdown(root2, file, key, folder) {
   return {};
 }
 function provider(home, keys, folder) {
-  const result = /* @__PURE__ */ new Map();
-  if (!keys.length) return result;
+  const result2 = /* @__PURE__ */ new Map();
+  if (!keys.length) return result2;
   const roots = /* @__PURE__ */ new Set();
   try {
-    for (const r of readdirSync(home)) if (r.startsWith(".codex")) roots.add(join3(home, r));
+    for (const r of readdirSync(home)) if (r.startsWith(".codex")) roots.add(join5(home, r));
   } catch {
   }
-  const extras = jsonFile(join3(home, ".orca-rd", "podweft-usage.json")).roots;
+  const extras = jsonFile(join5(home, ".orca-rd", "podweft-usage.json")).roots;
   if (Array.isArray(extras)) {
-    for (const p of extras) if (typeof p === "string" && isAbsolute(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
+    for (const p of extras) if (typeof p === "string" && isAbsolute2(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
   }
-  if (home === homedir() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
+  if (home === homedir2() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
   for (const root2 of roots) {
     let names2;
     try {
@@ -1149,7 +1275,7 @@ function provider(home, keys, folder) {
     }
     for (const name of names2)
       try {
-        const rows = withDb(join3(root2, name), (db) => {
+        const rows = withDb(join5(root2, name), (db) => {
           const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
           const rows2 = [];
           for (let i = 0; i < keys.length; i += 500) {
@@ -1169,27 +1295,27 @@ function provider(home, keys, folder) {
           if (total > (row.total || 0)) row = { total };
           if (!row.total) continue;
           row.source = total === row.total ? "Codex 索引" : "Codex 用量日志";
-          const old = result.get(r.id);
+          const old = result2.get(r.id);
           if (!old || row.total > old.total || row.total === old.total && Object.keys(row).length > Object.keys(old).length)
-            result.set(r.id, row);
+            result2.set(r.id, row);
         }
       } catch {
       }
   }
-  return result;
+  return result2;
 }
 function executionWindows(db, chat) {
   const rows = db.all(
     "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
     chat
   );
-  const windows = [];
+  const windows2 = [];
   for (const [i, { start: start2, finish, state }] of rows.entries()) {
     if (!Number.isSafeInteger(start2) || start2 <= 0) continue;
-    if (Number.isSafeInteger(finish) && finish >= start2) windows.push([start2, finish]);
-    else if (state === "running" && i === rows.length - 1) windows.push([start2, null]);
+    if (Number.isSafeInteger(finish) && finish >= start2) windows2.push([start2, finish]);
+    else if (state === "running" && i === rows.length - 1) windows2.push([start2, null]);
   }
-  return { windows, incomplete: windows.length !== rows.length };
+  return { windows: windows2, incomplete: windows2.length !== rows.length };
 }
 function activity(db, chat) {
   const seen = /* @__PURE__ */ new Set();
@@ -1211,9 +1337,9 @@ function activity(db, chat) {
     if (name !== "read" && !(name === "shell" && typeof command === "string" && /(?:^|[\s;|"'])(Get-Content|cat|type|more|head|tail|sed\s+-n)\s/i.test(command)))
       continue;
     reads++;
-    const key = digest2(raw);
-    if (seen.has(key)) repeat++;
-    seen.add(key);
+    const key2 = digest2(raw);
+    if (seen.has(key2)) repeat++;
+    seen.add(key2);
   }
   return { tools: stats.tools, turns: stats.turns, peak: number(stats.peak), failed, reads, repeat };
 }
@@ -1227,11 +1353,11 @@ function frozenKey(item, range, chat) {
 }
 function usage(p, links, closed, focus) {
   const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
-  const folder = join3(p.base, "podweft-usage");
+  const folder = join5(p.base, "podweft-usage");
   const filtered = [...links].filter(([, items]) => focus === void 0 || items.has(focus));
   if (!filtered.length) return { stats, at: null };
   try {
-    withDb(join3(p.cache, "agent-session-domain.db"), (db) => {
+    withDb(join5(p.cache, "agent-session-domain.db"), (db) => {
       const cols = db.columns("journal_items"), hasRecords = db.has("agent_session_records");
       for (const { chat, k } of db.all(
         "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
@@ -1274,7 +1400,7 @@ function usage(p, links, closed, focus) {
     const [item] = items, keys = [...ids.get(chat) || []];
     const range = closed.get(item);
     if (range) {
-      const path = join3(folder, "closed", frozenKey(item, range, chat) + ".json");
+      const path = join5(folder, "closed", frozenKey(item, range, chat) + ".json");
       paths.set(chat, path);
       const old = jsonFile(path);
       if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
@@ -1292,16 +1418,16 @@ function usage(p, links, closed, focus) {
   const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
   if (unique.size)
     try {
-      const raw = readFileSync2(join3(p.cache, "orca-codex-usage.json"));
+      const raw = readFileSync2(join5(p.cache, "orca-codex-usage.json"));
       for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? gunzipSync(raw) : raw).toString()).sessions)
         if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
     } catch {
     }
   for (const [chat, keys] of wanted) {
     const rows = [], s = stats.get(chat);
-    for (const key of keys) {
-      if (!unique.has(key)) continue;
-      const v = cache.get(key) || {};
+    for (const key2 of keys) {
+      if (!unique.has(key2)) continue;
+      const v = cache.get(key2) || {};
       const fallback = {
         total: number(v.totalTokens),
         cached: number(v.totalCachedInputTokens),
@@ -1310,7 +1436,7 @@ function usage(p, links, closed, focus) {
         reasoning: number(v.totalReasoningOutputTokens),
         source: "Orca 缓存"
       };
-      let row = indexed.get(key) || fallback;
+      let row = indexed.get(key2) || fallback;
       if ((fallback.total || 0) > (row.total || 0)) row = fallback;
       if (!row.total) continue;
       if (row.total === fallback.total) for (const k in fallback) row[k] ??= fallback[k];
@@ -1465,7 +1591,7 @@ function activeSpan(chats, stats, created, until, live) {
 function reflect(p, cards, owner, versions) {
   if (!owner || !cards.length) return;
   try {
-    const states = withDb(join4(p.cache, "bot-items.sqlite"), (db) => {
+    const states = withDb(join6(p.cache, "bot-items.sqlite"), (db) => {
       const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
       return new Map(
         db.all(
@@ -1582,16 +1708,16 @@ function readCards(p, op, item) {
 }
 function snapshot(p) {
   if (!existsSync2(p.db)) return;
-  const stamp = join4(p.base, "podweft-usage", "closed-state.json");
+  const stamp = join6(p.base, "podweft-usage", "closed-state.json");
   const closed = withDb(
     p.db,
     (db) => db.tickets().filter((t) => ["canceled", "done"].includes(t.stage)).map((t) => [String(t.item), t.updated]).sort()
   );
   if (!closed.length) return;
-  const key = digest2("(2, [" + closed.map(([k, v]) => "('" + k + "', '" + v + "')").join(", ") + "])");
-  if (jsonFile(stamp).key === key) return;
+  const key2 = digest2("(2, [" + closed.map(([k, v]) => "('" + k + "', '" + v + "')").join(", ") + "])");
+  if (jsonFile(stamp).key === key2) return;
   const out = readCards(p, "snapshot");
-  if (out?.covered) saveCache(stamp, { key });
+  if (out?.covered) saveCache(stamp, { key: key2 });
 }
 async function openChat(p, item, chat, run) {
   if (!valid(chat) || !existsSync2(p.db)) return false;
@@ -1610,12 +1736,12 @@ async function openChat(p, item, chat, run) {
 
 // engine/resources.ts
 import { existsSync as existsSync3, readFileSync as readFileSync4, unlinkSync as unlinkSync2 } from "node:fs";
-import { join as join6, isAbsolute as isAbsolute2 } from "node:path";
+import { join as join8, isAbsolute as isAbsolute3 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // engine/config.ts
 import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2 } from "node:fs";
-import { dirname as dirname3, join as join5 } from "node:path";
+import { dirname as dirname3, join as join7 } from "node:path";
 import { createHash as createHash3 } from "node:crypto";
 var Invalid = class extends Error {
 };
@@ -1690,7 +1816,7 @@ function busy(tickets) {
 function bytes(p) {
   return Object.fromEntries(
     names.map((k) => {
-      const f = join5(p.base, k + ".json"), st = lstatSync(f, { throwIfNoEntry: false });
+      const f = join7(p.base, k + ".json"), st = lstatSync(f, { throwIfNoEntry: false });
       if (!st) return [k, null];
       requireValid(
         st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync2(f)) === realpathSync2(p.base),
@@ -1737,9 +1863,9 @@ function revision(raw, s) {
   for (const k of names) hash.update(raw[k] || "");
   return hash.update(canonicalJson([s.meta, s.held])).digest("hex");
 }
-function envView(key, v, systems) {
+function envView(key2, v, systems) {
   const out = {
-    key,
+    key: key2,
     entry: cleanUrl(v.entry),
     services: (v.services || []).join(", "),
     projects: (v.projects || []).join(", "),
@@ -1776,7 +1902,7 @@ function envView(key, v, systems) {
 }
 
 // engine/queue-policy.ts
-import { resolve } from "node:path";
+import { resolve as resolve2 } from "node:path";
 
 // engine/resource-policy.ts
 function slotCost(request, jobs) {
@@ -1786,9 +1912,9 @@ function slotCost(request, jobs) {
 function selectAccounts(pool, held, busy2, count = 1) {
   if (!Number.isInteger(count) || count < 1) return;
   const selected = [];
-  for (const key of new Set(pool)) {
-    if (held[key] || busy2.some((group) => group.includes(key))) continue;
-    selected.push(key);
+  for (const key2 of new Set(pool)) {
+    if (held[key2] || busy2.some((group) => group.includes(key2))) continue;
+    selected.push(key2);
     if (selected.length === count) return selected;
   }
 }
@@ -1802,7 +1928,7 @@ function overlap(a, b) {
 var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
 var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
 var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
-var pathKey = (s) => process.platform === "win32" ? resolve(s).toLowerCase() : resolve(s);
+var pathKey = (s) => process.platform === "win32" ? resolve2(s).toLowerCase() : resolve2(s);
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card) {
   if (!card || !occupied(card)) return true;
@@ -1827,9 +1953,9 @@ function fences(data) {
   );
 }
 function workspaceOwners(t, data, root2) {
-  const key = pathKey(root2);
+  const key2 = pathKey(root2);
   return data.filter(
-    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key2) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
   );
 }
 var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
@@ -1926,9 +2052,9 @@ function notifications(db, before, after) {
   const records = pending(db), wake = [];
   const keys = new Set(before.map(canonicalJson)), active = new Set(after.map(canonicalJson));
   for (const r of records) {
-    const key = canonicalJson(r.target);
-    if (!active.has(key)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
-    keys.add(key);
+    const key2 = canonicalJson(r.target);
+    if (!active.has(key2)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
+    keys.add(key2);
   }
   for (const target of after) {
     if (!target.coordinatorChat || keys.has(canonicalJson(target))) continue;
@@ -1960,12 +2086,12 @@ function resourceView(p) {
     });
     for (const pair of items) {
       const login = pair.split("/")[0], id = web ? identity(domain, login) : "account:" + prefix + "/" + login;
-      const task = used.get(id), record = held[id], key = slot(site, login), pending2 = !!record && record.reason !== disabled;
+      const task = used.get(id), record = held[id], key2 = slot(site, login), pending2 = !!record && record.reason !== disabled;
       lookup.set(id + "\0" + site, login);
       if (!lookup.has(id)) lookup.set(id, login);
       accounts.push({
         login,
-        key,
+        key: key2,
         pool: site,
         domain: prefix,
         web,
@@ -1974,7 +2100,7 @@ function resourceView(p) {
         pending: pending2,
         reason: record?.reason === "unknown" ? "上次任务未报告退出结果" : record?.reason === "online" ? "上次登录提示账号在线" : "",
         shared: shared.get(id),
-        alias: meta.notes?.[key] || "",
+        alias: meta.notes?.[key2] || "",
         role: task?.j.role || "",
         title: task ? title(task.t.title) : "",
         since: task?.j.since ?? null
@@ -1983,12 +2109,12 @@ function resourceView(p) {
   }
   for (const t of tickets)
     for (const j of values(t.jobs)) {
-      const key = j.account || j.resources?.find((r) => r.startsWith("account:"));
+      const key2 = j.account || j.resources?.find((r) => r.startsWith("account:"));
       jobs.push({
-        role: text(j.role),
+        role: text2(j.role),
         title: title(t.title),
         project: label(t.project),
-        account: lookup.get(key + "\0" + j.accountPool) ?? lookup.get(key) ?? (key ? "待核对" : ""),
+        account: lookup.get(key2 + "\0" + j.accountPool) ?? lookup.get(key2) ?? (key2 ? "待核对" : ""),
         pool: j.accountPool || "",
         since: j.since ?? null
       });
@@ -1996,10 +2122,10 @@ function resourceView(p) {
   return {
     rev: revision(raw, state),
     envs: entries(e.environments).map(([k, v]) => envView(k, v, systems)),
-    projects: entries(projects.projects).map(([key, r]) => {
+    projects: entries(projects.projects).map(([key2, r]) => {
       const env = r.environment, site = (e.environments?.[env]?.entry || "").replace(/\/+$/, "");
       return {
-        key,
+        key: key2,
         name: r.name,
         repo: r.root,
         branch: r.integrationBranch,
@@ -2007,7 +2133,7 @@ function resourceView(p) {
         remote: r.remote || "origin",
         aliases: (r.aliases || []).join(", "),
         env,
-        pool: meta.bindings?.[key] ?? (Object.hasOwn(sites, site) ? site : "")
+        pool: meta.bindings?.[key2] ?? (Object.hasOwn(sites, site) ? site : "")
       };
     }),
     pools,
@@ -2039,16 +2165,16 @@ function url(v) {
   return v;
 }
 function keyOf(d, rows, create) {
-  const key = prop(d, "key", true);
-  requireValid(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$/.test(key), "标识仅允许字母、数字、点、下划线及短横线");
-  requireValid(Object.hasOwn(rows, key) !== create, "标识重复或原记录已变更");
-  return key;
+  const key2 = prop(d, "key", true);
+  requireValid(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$/.test(key2), "标识仅允许字母、数字、点、下划线及短横线");
+  requireValid(Object.hasOwn(rows, key2) !== create, "标识重复或原记录已变更");
+  return key2;
 }
 function editProject(cfg, { meta }, d, create) {
-  const rows = cfg.projects.projects ??= {}, key = keyOf(d, rows, create), env = prop(d, "env", true);
+  const rows = cfg.projects.projects ??= {}, key2 = keyOf(d, rows, create), env = prop(d, "env", true);
   const target = cfg.environments.environments?.[env];
   requireValid(
-    target && (!target.projects?.length || target.projects.includes(key)),
+    target && (!target.projects?.length || target.projects.includes(key2)),
     "目标环境未允许此项目，请先检查环境关联"
   );
   const [branch, mine, remote] = ["branch", "mine", "remote"].map((k) => prop(d, k, true));
@@ -2056,17 +2182,17 @@ function editProject(cfg, { meta }, d, create) {
   for (const b of [branch, mine, remote])
     requireValid(!/(^[-./]|[ /]$|[~^:?*\[\\\s]|\/\/|\.\.|@{|\.lock$)/.test(b), "请检查 Git 远程名及分支名");
   const repo = prop(d, "repo", true), name = prop(d, "name", true), aliases = csv(prop(d, "aliases")), pool = prop(d, "pool");
-  requireValid(isAbsolute2(repo), "请输入仓库的本机绝对路径");
+  requireValid(isAbsolute3(repo), "请输入仓库的本机绝对路径");
   const norm = (s) => fold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
-  const used = new Set([key, name, repo, ...aliases].map(norm));
+  const used = new Set([key2, name, repo, ...aliases].map(norm));
   for (const [id, v] of entries(rows))
-    if (id !== key)
+    if (id !== key2)
       requireValid(
         ![id, v.name, v.root, ...v.aliases || []].some((s) => used.has(norm(s))),
         "仓库、项目名或别名已在其他项目使用"
       );
   requireValid(!pool || Object.hasOwn(cfg["account-pools"].pools || {}, pool), "资源池不存在");
-  rows[key] = {
+  rows[key2] = {
     ...create ? {
       temporaryBranchPrefix: "podweft",
       protected: [],
@@ -2075,7 +2201,7 @@ function editProject(cfg, { meta }, d, create) {
       autoPush: false,
       autoMergeToIntegration: false,
       publication: "explicit-authorization"
-    } : rows[key],
+    } : rows[key2],
     name,
     root: repo,
     personalBranch: mine,
@@ -2084,7 +2210,7 @@ function editProject(cfg, { meta }, d, create) {
     remote,
     aliases
   };
-  (meta.bindings ??= {})[key] = pool;
+  (meta.bindings ??= {})[key2] = pool;
 }
 function jobPath(s) {
   const path = s.startsWith("/job/") ? s.replace(/\/+$/, "") + "/" : s.replace(/^\/+|\/+$/g, "").split("/").map((v) => "/job/" + v).join("") + "/";
@@ -2100,9 +2226,9 @@ var systemKeys = {
   nacos: ["group", "space", "dataIds"]
 };
 function editEnvironment(cfg, d, create) {
-  const doc = cfg.environments, rows = doc.environments ??= {}, systems = doc.systems ??= {}, key = keyOf(d, rows, create);
-  if (create) rows[key] = { mode: "single" };
-  const row = rows[key], old = envView(key, row, systems);
+  const doc = cfg.environments, rows = doc.environments ??= {}, systems = doc.systems ??= {}, key2 = keyOf(d, rows, create);
+  if (create) rows[key2] = { mode: "single" };
+  const row = rows[key2], old = envView(key2, row, systems);
   const get = (k) => prop(d, k);
   const entry = url(prop(d, "entry", true)), services = csv(get("services")), projects = csv(get("projects"));
   if (!services.length) {
@@ -2118,7 +2244,7 @@ function editEnvironment(cfg, d, create) {
     "关联项目请使用项目标识"
   );
   requireValid(
-    !projects.length || entries(cfg.projects.projects).every(([k, v]) => v.environment !== key || projects.includes(k)),
+    !projects.length || entries(cfg.projects.projects).every(([k, v]) => v.environment !== key2 || projects.includes(k)),
     "请保留将当前环境作为默认值的项目"
   );
   Object.assign(row, { entry, services });
@@ -2140,9 +2266,9 @@ function editEnvironment(cfg, d, create) {
     }
     url(value);
     if (value !== old[kind] || kind === "k8s" && ["cluster", "workspace"].some((k) => get(k) !== old[k])) {
-      let ref = "podweft-" + key + "-" + kind;
+      let ref = "podweft-" + key2 + "-" + kind;
       requireValid(!Object.hasOwn(systems, ref) || spec.site === ref, "目标系统名称冲突");
-      if (entries(rows).some(([k, v]) => k !== key && v.systems?.[kind]?.site === ref))
+      if (entries(rows).some(([k, v]) => k !== key2 && v.systems?.[kind]?.site === ref))
         ref += "-" + uid().slice(0, 10);
       const site = { ...systems[spec.site], url: value }, host = canonical(new URL(value).origin);
       if (value !== old[kind]) {
@@ -2157,9 +2283,9 @@ function editEnvironment(cfg, d, create) {
     const fields = kind === "jenkins" ? ["front", "back"] : kind === "k8s" ? ["deployFront", "deployBack"] : [];
     fields.forEach((f, i) => {
       if (get(f) === old[f]) return;
-      const group = kind === "jenkins" ? "jobs" : "workloads", key2 = i ? "backend" : "frontend";
-      if (get(f)) (spec[group] ??= {})[key2] = kind === "jenkins" ? jobPath(get(f)) : get(f);
-      else if (spec[group]) delete spec[group][key2];
+      const group = kind === "jenkins" ? "jobs" : "workloads", key3 = i ? "backend" : "frontend";
+      if (get(f)) (spec[group] ??= {})[key3] = kind === "jenkins" ? jobPath(get(f)) : get(f);
+      else if (spec[group]) delete spec[group][key3];
     });
     for (const k of keys) {
       if (fields.includes(k) || ["workspace", "cluster"].includes(k) || get(k) === old[k]) continue;
@@ -2172,8 +2298,8 @@ function editEnvironment(cfg, d, create) {
 }
 function editPool(cfg, { tickets, held, meta }, d, create) {
   const doc = cfg["account-pools"], pools = doc.pools ??= {}, id = prop(d, "key", true), domain = prop(d, "domain", true);
-  let key = canonical(id);
-  requireValid(key.includes("://"), "请使用完整站点根地址");
+  let key2 = canonical(id);
+  requireValid(key2.includes("://"), "请使用完整站点根地址");
   requireValid(part.test(domain), "统一认证域使用小写字母、数字、点、短横线或下划线");
   if (doc.authDomain && doc.authDomain !== domain) {
     requireValid(d.confirmDomain === true, "认证域为所有站点共享，请确认变更范围");
@@ -2188,27 +2314,27 @@ function editPool(cfg, { tickets, held, meta }, d, create) {
   );
   doc.authDomain = domain;
   if (create) {
-    requireValid(!Object.keys(pools).some((k) => canonical(k) === key), "此站点已配置资源池");
-    pools[key] = [];
+    requireValid(!Object.keys(pools).some((k) => canonical(k) === key2), "此站点已配置资源池");
+    pools[key2] = [];
   } else {
     requireValid(Object.hasOwn(pools, id), "原站点已变更");
-    key = id;
+    key2 = id;
   }
   ;
-  (meta.pools ??= {})[key] = {
+  (meta.pools ??= {})[key2] = {
     name: prop(d, "name", true),
     browsers: number2(d, "browsers"),
     idle: number2(d, "idle")
   };
   (cfg.projects.policy ??= {}).maxExecutors = number2(d, "workers");
 }
-function accountState(db, key, d, { tickets, held }, shared) {
-  const record = held[key];
+function accountState(db, key2, d, { tickets, held }, shared) {
+  const record = held[key2];
   let enable = d.on;
   if (record && record.reason !== disabled) {
     requireValid(["keep", "available", "disabled"].includes(d.review), "待核实账号请选择保留、确认可用或停用");
     if (d.review === "keep") return;
-    requireValid(!busy(tickets).has(key), "账号正在占用，任务释放后才能确认可用");
+    requireValid(!busy(tickets).has(key2), "账号正在占用，任务释放后才能确认可用");
     enable = d.review === "available";
   } else {
     requireValid(!d.review, "账号状态已变化，请刷新核对");
@@ -2221,13 +2347,13 @@ function accountState(db, key, d, { tickets, held }, shared) {
     requireValid(
       db.run(
         "DELETE FROM config WHERE name=? AND json_extract(data,'$.event')=?",
-        "hold:" + key,
+        "hold:" + key2,
         record.event
       ).changes === 1,
       "待核实记录已变更，请刷新"
     );
   }
-  if (!enable) db.put("hold:" + key, { reason: disabled, event: uid(), item: null });
+  if (!enable) db.put("hold:" + key2, { reason: disabled, event: uid(), item: null });
 }
 function editAccount(db, cfg, state, d, create) {
   const { meta, tickets, held } = state, doc = cfg["account-pools"], domain = doc.authDomain, pools = doc.pools || {};
@@ -2337,7 +2463,7 @@ function saveResources(p, request, write = writeFileAtomic) {
         db.put("podweft:resources", state.meta);
         requireValid(isDeepStrictEqual(bytes(p), raw), "文件已变化，请核对后重试");
         for (const k of changed) {
-          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join6(p.base, k + ".json"), prior = raw[k];
+          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join8(p.base, k + ".json"), prior = raw[k];
           write(file, content);
           rollback.push(() => {
             if (readFileSync4(file).equals(content)) {
@@ -2359,7 +2485,7 @@ function saveResources(p, request, write = writeFileAtomic) {
 
 // engine/native.ts
 import { existsSync as existsSync4, readFileSync as readFileSync5, realpathSync as realpathSync3, lstatSync as lstatSync2 } from "node:fs";
-import { join as join7, resolve as resolve2, relative as relative2, isAbsolute as isAbsolute3 } from "node:path";
+import { join as join9, resolve as resolve3, relative as relative3, isAbsolute as isAbsolute4 } from "node:path";
 import { execFileSync } from "node:child_process";
 function current(db, owner, t) {
   const rows = db.all(
@@ -2373,7 +2499,7 @@ function current(db, owner, t) {
 function idle(p, t) {
   const chats = /* @__PURE__ */ new Set([...t.usedChats || [], ...values(t.chats), t.coordinatorChat]);
   return withDb(
-    join7(p.cache, "agent-session-domain.db"),
+    join9(p.cache, "agent-session-domain.db"),
     (db) => [...chats].every(
       (c) => !!c && db.one(
         "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
@@ -2401,7 +2527,7 @@ function baseline(cfg, t) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   const rev = (...args) => git("rev-parse", ...args).trim();
-  if (realpathSync3(rev("--show-toplevel")) !== root2 || realpathSync3(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync3(join7(root2, ".git")))
+  if (realpathSync3(rev("--show-toplevel")) !== root2 || realpathSync3(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync3(join9(root2, ".git")))
     return false;
   if (git("branch", "--show-current").trim() !== w.branch || git("check-ref-format", "--branch", w.branch).trim() !== w.branch)
     return false;
@@ -2413,16 +2539,16 @@ function baseline(cfg, t) {
   );
   const old = w.preserved || {};
   if (changed.size !== Object.keys(old).length) return false;
-  for (const key of changed) {
-    if (!Object.hasOwn(old, key)) return false;
-    const path = resolve2(root2, key), st = lstatSync2(path, { throwIfNoEntry: false });
+  for (const key2 of changed) {
+    if (!Object.hasOwn(old, key2)) return false;
+    const path = resolve3(root2, key2), st = lstatSync2(path, { throwIfNoEntry: false });
     if (!st) {
-      if (old[key] !== null) return false;
+      if (old[key2] !== null) return false;
       continue;
     }
     if (!st.isFile() || st.isSymbolicLink()) return false;
-    const rel = relative2(root2, realpathSync3(path));
-    if (isAbsolute3(rel) || rel.startsWith("..") || digest2(readFileSync5(path)) !== old[key]) return false;
+    const rel = relative3(root2, realpathSync3(path));
+    if (isAbsolute4(rel) || rel.startsWith("..") || digest2(readFileSync5(path)) !== old[key2]) return false;
   }
   return true;
 }
@@ -2450,11 +2576,11 @@ function canRelease(p, cfg, t) {
     return false;
   }
 }
-var cardPath = (p) => join7(p.cache, "bot-items.sqlite");
+var cardPath = (p) => join9(p.cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 function reconcile(p) {
-  const result = { released: [], held: [], wake: [] };
-  if (!existsSync4(cardPath(p))) return result;
+  const result2 = { released: [], held: [], wake: [] };
+  if (!existsSync4(cardPath(p))) return result2;
   const candidates = withDb(p.db, (db) => {
     const owner = ownerOf(db);
     if (!owner) return [];
@@ -2465,7 +2591,7 @@ function reconcile(p) {
       return manual(t, r, mirror(db, t.item)) ? [{ owner, t, r }] : [];
     });
   });
-  if (!candidates.length) return result;
+  if (!candidates.length) return result2;
   return withDb(
     p.db,
     (db) => {
@@ -2491,7 +2617,7 @@ function reconcile(p) {
             r.version
           );
         if (!allow) {
-          result.held.push(t.item);
+          result2.held.push(t.item);
           continue;
         }
         const audit = {
@@ -2540,18 +2666,18 @@ function reconcile(p) {
           iso(),
           JSON.stringify(audit)
         );
-        result.released.push(t.item);
+        result2.released.push(t.item);
       }
-      if (result.released.length) result.wake = notifications(db, before, available(db, cfg, resources(db)));
-      return result;
+      if (result2.released.length) result2.wake = notifications(db, before, available(db, cfg, resources(db)));
+      return result2;
     },
     "write"
   );
 }
-async function notify(p, target, cli2) {
+async function notify(p, target, cli) {
   const chat = target.coordinatorChat;
   if (!valid(chat)) return "unavailable";
-  const listing = await cli2("bot", "chats", "--bot", LEAD, "--environment", "local");
+  const listing = await cli("bot", "chats", "--bot", LEAD, "--environment", "local");
   if (listing.bot !== LEAD || !listing.chats?.some((c) => c.id === chat && !c.closed && !c.home))
     return "unavailable";
   const match = (d) => canonicalJson(d) === canonicalJson(target);
@@ -2566,48 +2692,45 @@ async function notify(p, target, cli2) {
       if (!r || !["working", "waiting", "in_progress", "in-progress"].includes(r.status) || any(t.jobs) || any(t.checkStop) || any(t.approval))
         return { error: "blocked" };
       if (!idle(p, t)) return { error: "busy" };
-      const key2 = "wake:" + record2.id;
+      const key3 = "wake:" + record2.id;
       record2.status = "verify";
-      db.put(key2, record2);
+      db.put(key3, record2);
       const req = t.workspaceWait;
       const hint = req.branch ? "沿用本单已确认的分支并传 branch 和 reviewed=true。" : "沿用本单已确认分支。";
-      const text3 = "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
-      return { key: key2, text: text3, record: record2 };
+      const text4 = "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
+      return { key: key3, text: text4, record: record2 };
     },
     "write"
   );
   if (claim.error) return claim.error;
-  const { key, text: text2, record } = claim;
-  const out = await cli2("agent", "send", "orca_session_id:" + chat, "--text", text2, "--environment", "local");
+  const { key: key2, text: text3, record } = claim;
+  const out = await cli("agent", "send", "orca_session_id:" + chat, "--text", text3, "--environment", "local");
   if (out.status !== "accepted" || out.receipt?.orcaSessionId !== chat || !out.receipt.requestId)
     return "verify";
   withDb(
     p.db,
     (db) => {
       if (pending(db).some((r) => r.id === record.id && r.status === "verify"))
-        db.put(key, { ...record, status: "sent", requestId: out.receipt.requestId });
+        db.put(key2, { ...record, status: "sent", requestId: out.receipt.requestId });
     },
     "write"
   );
   return "sent";
 }
-async function nativeEvent(p, cli2) {
-  if (!existsSync4(join7(p.base, "manual-workspace-events.enabled")) || !existsSync4(p.db))
+async function nativeEvent(p, cli) {
+  if (!existsSync4(join9(p.base, "manual-workspace-events.enabled")) || !existsSync4(p.db))
     return { enabled: false };
   const { released, held, wake } = reconcile(p);
   const notified = [];
-  for (const target of wake) if (target.step === "workspace") notified.push(await notify(p, target, cli2));
+  for (const target of wake) if (target.step === "workspace") notified.push(await notify(p, target, cli));
   return { released, held, notified };
 }
 
-// worker.ts
-import { promisify } from "node:util";
-
 // library.ts
 import {
-  readFile as readFile2,
-  readdir as readdir2,
-  realpath as realpath2,
+  readFile as readFile3,
+  readdir as readdir3,
+  realpath as realpath3,
   lstat as lstat2,
   mkdir,
   writeFile as writeFile2,
@@ -2616,7 +2739,7 @@ import {
   cp,
   symlink
 } from "node:fs/promises";
-import { join as join8, dirname as dirname4, relative as relative3, isAbsolute as isAbsolute4 } from "node:path";
+import { join as join10, dirname as dirname4, relative as relative4, isAbsolute as isAbsolute5 } from "node:path";
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
 import { fileURLToPath } from "node:url";
 var root = fileURLToPath(new URL("./skills/", import.meta.url));
@@ -2637,13 +2760,13 @@ var catalog = {
   "progress-report": "进度汇报",
   "opensource-integration": "开源集成"
 };
-var digest3 = (text2) => createHash4("sha256").update(text2).digest("hex");
-var normalize2 = (text2) => text2.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
-var pathFor = (folder, id) => join8(folder, id, "SKILL.md");
+var digest3 = (text3) => createHash4("sha256").update(text3).digest("hex");
+var normalize3 = (text3) => text3.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var pathFor = (folder, id) => join10(folder, id, "SKILL.md");
 var valid2 = (id) => typeof id === "string" && Object.hasOwn(catalog, id);
 async function maybe(f) {
   try {
-    return normalize2(await readFile2(f, "utf8"));
+    return normalize3(await readFile3(f, "utf8"));
   } catch (e) {
     if (e.code === "ENOENT") return null;
     throw e;
@@ -2651,26 +2774,26 @@ async function maybe(f) {
 }
 function check(id, raw) {
   if (!valid2(id) || typeof raw !== "string" || raw.length > 58e3) throw Error("invalid skill");
-  const text2 = normalize2(raw);
-  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text2);
+  const text3 = normalize3(raw);
+  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text3);
   if (!parts || !parts[2].trim() || parts[1].match(/^name:[ \t]*(.+)$/m)?.[1].trim() !== id || !/^description:[ \t]+\S/m.test(parts[1]) || parts[1].match(/^name:/gm)?.length !== 1 || parts[1].match(/^description:/gm)?.length !== 1)
     throw Error("invalid metadata");
-  return text2;
+  return text3;
 }
 async function mounts(home) {
-  const dir = join8(home, ".orca", "bots"), rows = [];
-  for (const entry of await readdir2(dir, { withFileTypes: true }).catch(() => [])) {
+  const dir = join10(home, ".orca", "bots"), rows = [];
+  for (const entry of await readdir3(dir, { withFileTypes: true }).catch(() => [])) {
     if (!entry.isDirectory()) continue;
     try {
-      const base = join8(dir, entry.name);
-      const bot = JSON.parse(await readFile2(join8(base, "bot.json"), "utf8"));
+      const base = join10(dir, entry.name);
+      const bot = JSON.parse(await readFile3(join10(base, "bot.json"), "utf8"));
       if (!bot.name || !bot.id) continue;
       const skills = [], shared = [];
       for (const id of Object.keys(catalog)) {
-        const m = await realpath2(pathFor(join8(base, "skills"), id)).catch(() => null);
+        const m = await realpath3(pathFor(join10(base, "skills"), id)).catch(() => null);
         if (!m) continue;
         skills.push(id);
-        if (m === await realpath2(pathFor(join8(home, ".agents", "skills"), id)).catch(() => null))
+        if (m === await realpath3(pathFor(join10(home, ".agents", "skills"), id)).catch(() => null))
           shared.push(id);
       }
       rows.push({ name: bot.name, id: bot.id, skills, shared });
@@ -2680,33 +2803,33 @@ async function mounts(home) {
   return rows;
 }
 function library(home, storage) {
-  const active = join8(home, ".agents", "skills");
+  const active = join10(home, ".agents", "skills");
   async function read(id) {
     if (!valid2(id)) throw Error("unknown");
     const builtin = check(id, await maybe(pathFor(root, id)));
     const f = pathFor(active, id);
-    const resolved = await realpath2(f).catch(() => null);
-    const rel = resolved ? relative3(active, resolved) : "";
-    if (resolved && (isAbsolute4(rel) || rel.startsWith("..") || rel !== join8(id, "SKILL.md")))
+    const resolved = await realpath3(f).catch(() => null);
+    const rel = resolved ? relative4(active, resolved) : "";
+    if (resolved && (isAbsolute5(rel) || rel.startsWith("..") || rel !== join10(id, "SKILL.md")))
       throw Error("external link");
     const local = await maybe(f);
     const override = await storage.get("skill." + id);
-    const text2 = override?.text ?? builtin;
+    const text3 = override?.text ?? builtin;
     return {
       id,
       builtin,
-      text: text2,
+      text: text3,
       local,
-      custom: text2 !== builtin,
-      rev: digest3(JSON.stringify([builtin, local, text2]))
+      custom: text3 !== builtin,
+      rev: digest3(JSON.stringify([builtin, local, text3]))
     };
   }
-  async function update({ id, rev, op, text: text2 }) {
+  async function update({ id, rev, op, text: text3 }) {
     const current2 = await read(id);
     if (!rev || rev !== current2.rev) return { conflict: true };
     if (op === "reset") await storage.delete("skill." + id);
     else if (op === "save") {
-      const clean = check(id, text2);
+      const clean = check(id, text3);
       if (clean === current2.builtin) await storage.delete("skill." + id);
       else await storage.set("skill." + id, { text: clean });
     } else throw Error("invalid operation");
@@ -2715,19 +2838,19 @@ function library(home, storage) {
   async function apply({ id, rev, confirmed, missingOnly }) {
     const value = await read(id);
     if (!confirmed || rev !== value.rev || missingOnly && value.local !== null) return { conflict: true };
-    const text2 = check(id, value.text), target = pathFor(active, id);
+    const text3 = check(id, value.text), target = pathFor(active, id);
     await mkdir(active, { recursive: true });
-    if (await realpath2(active) !== active) throw Error("redirected skill root");
+    if (await realpath3(active) !== active) throw Error("redirected skill root");
     if (value.local === null) {
       if (await lstat2(dirname4(target)).catch(() => null)) throw Error("existing skill directory");
-      const stage = join8(active, ".podweft-" + randomUUID3());
-      await cp(join8(root, id), stage, { recursive: true, force: false, errorOnExist: true });
-      await writeFile2(join8(stage, "SKILL.md"), text2);
+      const stage = join10(active, ".podweft-" + randomUUID3());
+      await cp(join10(root, id), stage, { recursive: true, force: false, errorOnExist: true });
+      await writeFile2(join10(stage, "SKILL.md"), text3);
       await rename2(stage, dirname4(target));
-    } else if (text2 !== value.local) {
+    } else if (text3 !== value.local) {
       const tmp = target + "." + randomUUID3() + ".tmp";
       try {
-        await writeFile2(tmp, text2, { flag: "wx" });
+        await writeFile2(tmp, text3, { flag: "wx" });
         if ((await read(id)).rev !== rev) return { conflict: true };
         await rename2(tmp, target);
       } finally {
@@ -2742,48 +2865,37 @@ function library(home, storage) {
 async function setMount(home, { botId, id, attach, confirmed }) {
   if (!valid2(id) || confirmed !== true || typeof attach !== "boolean" || typeof botId !== "string")
     throw Error("invalid request");
-  const agents = join8(home, ".orca", "bots");
+  const agents = join10(home, ".orca", "bots");
   const roots = [];
-  for (const entry of await readdir2(agents, { withFileTypes: true })) {
+  for (const entry of await readdir3(agents, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const root2 = join8(agents, entry.name);
+    const root2 = join10(agents, entry.name);
     try {
-      if (JSON.parse(await readFile2(join8(root2, "bot.json"), "utf8")).id === botId) roots.push(root2);
+      if (JSON.parse(await readFile3(join10(root2, "bot.json"), "utf8")).id === botId) roots.push(root2);
     } catch {
     }
   }
   if (roots.length !== 1) throw Error("unknown Bot");
-  const dir = join8(roots[0], "skills"), local = join8(home, ".agents", "skills", id), link = join8(dir, id);
-  if (await realpath2(roots[0]) !== roots[0] || await realpath2(local) !== local)
+  const dir = join10(roots[0], "skills"), local = join10(home, ".agents", "skills", id), link = join10(dir, id);
+  if (await realpath3(roots[0]) !== roots[0] || await realpath3(local) !== local)
     throw Error("unexpected path");
-  if (!await maybe(join8(local, "SKILL.md"))) throw Error("missing skill");
+  if (!await maybe(join10(local, "SKILL.md"))) throw Error("missing skill");
   if (attach) await mkdir(dir, { recursive: true });
-  if (await realpath2(dir) !== dir) throw Error("redirected directory");
-  const stat = await lstat2(link).catch((e) => {
+  if (await realpath3(dir) !== dir) throw Error("redirected directory");
+  const stat2 = await lstat2(link).catch((e) => {
     if (e.code !== "ENOENT") throw e;
   });
   if (attach) {
-    if (stat) throw Error("already exists");
+    if (stat2) throw Error("already exists");
     await symlink(local, link, process.platform === "win32" ? "junction" : "dir");
   } else {
-    if (!stat?.isSymbolicLink() || await realpath2(link) !== local) throw Error("not shared");
+    if (!stat2?.isSymbolicLink() || await realpath3(link) !== local) throw Error("not shared");
     await unlink2(link);
   }
   return { changed: true };
 }
 
 // worker.ts
-var execute = promisify(execFile);
-var cli = process.env.ORCA_CLI_COMMAND || join9(
-  process.env.LOCALAPPDATA || join9(homedir2(), "AppData", "Local"),
-  "Programs/orca/resources/bin/orca.exe"
-);
-var options = { encoding: "utf8", windowsHide: true, timeout: 18e3, maxBuffer: 16 * 1024 * 1024 };
-async function orcaCli(...argv) {
-  const result = JSON.parse((await execute(cli, [...argv, "--json"], options)).stdout);
-  if (!result.ok) throw Error("Orca CLI unavailable");
-  return result.result;
-}
 var checkItem = (item) => {
   if (!Number.isSafeInteger(item) || item <= 0) throw Error("invalid item");
   return item;
@@ -2798,28 +2910,31 @@ async function boardKey(run) {
   if (candidates.length !== 1) throw Error("请在 Orca 插件设置中仅启用一份 Podweft");
   return candidates[0].pluginKey;
 }
-async function showBoard(run, panels, key) {
-  const result = await run("plugin", "open", key, "--panel", "podweft");
-  if (result?.opened === false) throw Error("无法打开 Podweft 右侧面板");
+async function showBoard(run, panels, key2) {
+  const result2 = await run("plugin", "open", key2, "--panel", "podweft");
+  if (result2?.opened === false) throw Error("无法打开 Podweft 右侧面板");
   await panels.post("pw.showBoard", {});
   return { opened: true };
 }
 var dispose;
 function activate(orca) {
-  return start(orca, locations(homedir2(), process.env.APPDATA), orcaCli);
+  return start(orca, { ...locations(homedir3()), cache: orcaProfile() }, createOrcaCli());
 }
 function start(orca, paths, run) {
+  dispose?.();
   const home = paths.home;
-  let timer, itemTimer, watcher, itemWatcher;
+  let timer, statusTimer, subscription, itemTimer, watcher, itemWatcher;
   let initial;
   let stopped = false;
   dispose = () => {
     stopped = true;
     clearTimeout(initial);
+    clearTimeout(statusTimer);
     clearTimeout(timer);
     clearTimeout(itemTimer);
     watcher?.close();
     itemWatcher?.close();
+    subscription?.dispose();
   };
   function available2() {
     return !existsSync5(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
@@ -2834,18 +2949,18 @@ function start(orca, paths, run) {
   let queue = Promise.resolve();
   let pendingBots = null, botCache = null, checkedAt = 0;
   function serial(work) {
-    const result = queue.then(work);
-    queue = result.catch(() => {
+    const result2 = queue.then(work);
+    queue = result2.catch(() => {
     });
-    return result;
+    return result2;
   }
   const api = library(home, orca.storage);
-  const handle = (key2, fn) => orca.panels.handle("pw." + key2, fn);
+  const handle = (key3, fn) => orca.panels.handle("pw." + key3, fn);
   const notify2 = (event, data) => Promise.resolve(orca.panels.post(event, data)).catch(() => {
   });
   const reads = /* @__PURE__ */ new Map();
-  function cached(key2, force, request) {
-    const old = reads.get(key2);
+  function cached(key3, force, request) {
+    const old = reads.get(key3);
     if (!force && old && (!old.ready || Date.now() - old.time < 15e3)) return old.pending;
     const cell = { time: Date.now(), ready: false, pending: Promise.resolve(null) };
     cell.pending = request().then(
@@ -2854,11 +2969,11 @@ function start(orca, paths, run) {
         return value;
       },
       (err) => {
-        if (reads.get(key2) === cell) reads.delete(key2);
+        if (reads.get(key3) === cell) reads.delete(key3);
         throw err;
       }
     );
-    reads.set(key2, cell);
+    reads.set(key3, cell);
     if (reads.size > 15) reads.delete(reads.keys().next().value);
     return cell.pending;
   }
@@ -2878,7 +2993,7 @@ function start(orca, paths, run) {
         throw Error("refresh required");
       if (!available2()) return { busy: true };
       const [{ bots }, dirs] = await Promise.all([run("bot", "list"), mounts(home)]);
-      const result = await installSkills({
+      const result2 = await installSkills({
         team: saved.settings.templates[input.team],
         bots: bots.map((b) => ({ ...b, skills: dirs.find((d) => d.id === b.id)?.skills || [] })),
         api,
@@ -2887,16 +3002,16 @@ function start(orca, paths, run) {
       });
       reads.delete("directory");
       botCache = null;
-      return result;
+      return result2;
     })
   );
   handle(
     "initialize",
     () => serial(async () => {
-      const result = initialize(paths);
+      const result2 = initialize(paths);
       watchLedger();
       reads.clear();
-      return result;
+      return result2;
     })
   );
   handle("list", (input) => cached("list", input?.force, async () => readCards(paths, "list")));
@@ -2962,6 +3077,10 @@ function start(orca, paths, run) {
     return pendingBots;
   });
   handle(
+    "diagnostics",
+    () => diagnostics(home, fileURLToPath2(new URL("./skills/rd-orchestrator/", import.meta.url)))
+  );
+  handle(
     "catalog",
     async () => Promise.all(
       Object.entries(catalog).map(async ([id, name]) => {
@@ -3006,10 +3125,10 @@ function start(orca, paths, run) {
       if (!available2()) return { busy: true };
       const native = await run("bot", "list");
       if (!native.bots.some((b) => b.id === payload.botId && !b.paused)) throw Error("unknown bot");
-      const result = await setMount(home, payload);
+      const result2 = await setMount(home, payload);
       botCache = null;
       reads.delete("directory");
-      return result;
+      return result2;
     })
   );
   handle("language", async (input) => {
@@ -3057,10 +3176,10 @@ function start(orca, paths, run) {
     if (typeof chat !== "string" || !/^[a-f0-9-]{36}$/i.test(chat)) return { opened: false };
     return { opened: await openChat(paths, checkItem(item), chat, run) };
   });
-  let key;
+  let key2;
   const openBoard = async () => {
-    key ??= await boardKey(run);
-    return showBoard(run, orca.panels, key);
+    key2 ??= await boardKey(run);
+    return showBoard(run, orca.panels, key2);
   };
   handle("studio", openBoard);
   handle("teamView", async ({ section: section2 }) => {
@@ -3074,7 +3193,7 @@ function start(orca, paths, run) {
   function watchLedger() {
     if (watcher) return;
     try {
-      watcher = watch(join9(home, ".orca-rd"), { persistent: false }, (_, file) => {
+      watcher = watch(join11(home, ".orca-rd"), { persistent: false }, (_, file) => {
         if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
         reads.clear();
         clearTimeout(initial);
@@ -3094,6 +3213,20 @@ function start(orca, paths, run) {
     }
   }
   watchLedger();
+  try {
+    if (!orca.grantedCapabilities || orca.grantedCapabilities.includes("agent:read"))
+      subscription = orca.events?.on("agent.status.changed", (event) => {
+        if (stopped || !["working", "waiting", "blocked", "done"].includes(event?.state)) return;
+        if (!existsSync5(paths.db)) return;
+        reads.clear();
+        if (timer || itemTimer || statusTimer) return;
+        statusTimer = setTimeout(() => {
+          statusTimer = void 0;
+          notify2("pw.changed", {});
+        }, 650);
+      });
+  } catch {
+  }
   let reconciling = false, changedAgain = false;
   async function reconcileNative() {
     if (stopped) return;
@@ -3105,10 +3238,10 @@ function start(orca, paths, run) {
     try {
       do {
         changedAgain = false;
-        const result = await nativeEvent(paths, run);
-        if (result.unavailable || result.held?.length)
+        const result2 = await nativeEvent(paths, run);
+        if (result2.unavailable || result2.held?.length)
           orca.log("原生事项仍有占用或证据不足，保留工作区待核实。");
-        if (result.released?.length) {
+        if (result2.released?.length) {
           reads.clear();
           notify2("pw.changed", {});
         }

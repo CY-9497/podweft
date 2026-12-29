@@ -11,6 +11,11 @@
   "pluginApi": 1,
   "main": "worker.mjs",
   "contributes": {
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
     "commands": [
       {
         "id": "podweft.open",
@@ -39,6 +44,9 @@
   "capabilities": [
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "agent:read"
     }
   ]
 }

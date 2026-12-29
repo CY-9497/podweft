@@ -1,7 +1,9 @@
 import { roleProfiles } from './host/profiles'
 import { inventory, propose, installSkills } from './host/provision'
 import { syncDuty } from './host/role-sync'
-import { execFile } from 'node:child_process'
+import { diagnostics } from './host/diagnostics'
+import { fileURLToPath } from 'node:url'
+import { createOrcaCli, orcaProfile } from './host/cli'
 import { watch, existsSync, type FSWatcher } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -11,22 +13,8 @@ import { readCards, snapshot, openChat } from './engine/ledger'
 import { resourceView, saveResources } from './engine/resources'
 import { Invalid } from './engine/config'
 import { nativeEvent } from './engine/native'
-import { promisify } from 'node:util'
 import { library, catalog, mounts, setMount } from './library'
 
-const execute = promisify(execFile)
-const cli =
-  process.env.ORCA_CLI_COMMAND ||
-  join(
-    process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
-    'Programs/orca/resources/bin/orca.exe',
-  )
-const options = { encoding: 'utf8' as const, windowsHide: true, timeout: 18000, maxBuffer: 16 * 1024 * 1024 }
-async function orcaCli(...argv: string[]) {
-  const result = JSON.parse((await execute(cli, [...argv, '--json'], options)).stdout)
-  if (!result.ok) throw Error('Orca CLI unavailable')
-  return result.result
-}
 const checkItem = (item: number) => {
   if (!Number.isSafeInteger(item) || item <= 0) throw Error('invalid item')
   return item
@@ -53,11 +41,14 @@ export async function showBoard(run: Cli, panels: Pick<Panels, 'post'>, key: str
 }
 let dispose: (() => void) | undefined
 export default function activate(orca: Host) {
-  return start(orca, locations(homedir(), process.env.APPDATA), orcaCli)
+  return start(orca, { ...locations(homedir()), cache: orcaProfile() }, createOrcaCli())
 }
 export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli) {
+  dispose?.()
   const home = paths.home
   let timer: NodeJS.Timeout | undefined,
+    statusTimer: NodeJS.Timeout | undefined,
+    subscription: { dispose(): void } | undefined,
     itemTimer: NodeJS.Timeout | undefined,
     watcher: FSWatcher | undefined,
     itemWatcher: FSWatcher | undefined
@@ -66,10 +57,12 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   dispose = () => {
     stopped = true
     clearTimeout(initial)
+    clearTimeout(statusTimer)
     clearTimeout(timer)
     clearTimeout(itemTimer)
     watcher?.close()
     itemWatcher?.close()
+    subscription?.dispose()
   }
   function available() {
     return !existsSync(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)))
@@ -206,6 +199,9 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     })
     return pendingBots
   })
+  handle('diagnostics', () =>
+    diagnostics(home, fileURLToPath(new URL('./skills/rd-orchestrator/', import.meta.url))),
+  )
   handle('catalog', async () =>
     Promise.all(
       Object.entries(catalog).map(async ([id, name]) => {
@@ -355,6 +351,23 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     }
   }
   watchLedger()
+  // Terminal activity is only an invalidation hint. It cannot release work,
+  // dispatch a message, or stand in for a verified native item transition.
+  try {
+    if (!orca.grantedCapabilities || orca.grantedCapabilities.includes('agent:read'))
+      subscription = orca.events?.on('agent.status.changed', (event) => {
+        if (stopped || !['working', 'waiting', 'blocked', 'done'].includes(event?.state)) return
+        if (!existsSync(paths.db)) return
+        reads.clear()
+        if (timer || itemTimer || statusTimer) return
+        statusTimer = setTimeout(() => {
+          statusTimer = undefined
+          notify('pw.changed', {})
+        }, 650)
+      })
+  } catch {
+    // Older hosts still have both file watchers and manual refresh.
+  }
   let reconciling = false,
     changedAgain = false
   async function reconcileNative() {

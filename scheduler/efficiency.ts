@@ -1,3 +1,4 @@
+import { orcaProfile } from '../host/cli'
 import * as R from './runtime'
 
 export const CMD: any = R.re.compile(
@@ -289,7 +290,7 @@ export function probe(chat: any, since: any, until: any = null, path: any = null
     hi = R.nonempty(until) ? ms(until) + 999 : 2 ** 62
     filename = R.first(
       () => path,
-      () => R.joinPath(R.joinPath(R.Path(R.at(R.os.environ, 'APPDATA')), 'Orca'), 'agent-session-domain.db'),
+      () => R.joinPath(R.Path(orcaProfile()), 'agent-session-domain.db'),
     )
     {
       const _scope = R.scope(

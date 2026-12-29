@@ -1,3 +1,4 @@
+import { runOrcaSync } from '../host/cli'
 import { decodeLedger, encodeLedger } from '../engine/codec'
 import { DatabaseSync } from 'node:sqlite'
 import * as fs from 'node:fs'
@@ -6,7 +7,7 @@ import * as env from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { ensure, ValueError, CliError, Exit } from './collections'
+import { ensure, ValueError, Exit } from './collections'
 export * from './collections'
 export * from './strings'
 
@@ -309,19 +310,7 @@ export function git(root: any, ...args: any[]) {
   return gitWithStatus(root, args, [0])
 }
 export function orca(exe: string | null, ...args: any[]) {
-  const selected = process.env.ORCA_CLI_COMMAND
-  if (selected && exe) ensure(os.path.normcase(exe) === os.path.normcase(selected), '使用 Orca 指定的 CLI')
-  const cmd =
-    exe || selected || path.join(process.env.LOCALAPPDATA || '', 'Programs/orca/resources/bin/orca.exe')
-  const r = command(cmd, [...args.map(String), '--environment', 'local', '--json'], 45000)
-  let doc
-  try {
-    doc = parse(r.stdout.replace(/^\uFEFF/, ''))
-  } catch {
-    throw new CliError({ message: '命令未返回有效 JSON' })
-  }
-  if (r.status || !doc.ok) throw new CliError(doc.error || {})
-  return doc.result
+  return runOrcaSync(exe, args.map(String), parse)
 }
 export function processUsing(dir: any) {
   if (process.platform !== 'win32') return true
