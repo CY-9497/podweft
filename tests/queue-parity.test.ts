@@ -45,10 +45,29 @@ it('keeps a busy Windows workspace fenced regardless of trailing separators', ()
       ),
     'write',
   )
-  for (const path of [root, root + sep, root.replaceAll('\\', '/') + '/']) {
+  for (const path of [
+    root,
+    root + sep,
+    root.replaceAll('\\', '/') + '/',
+    ...(process.platform === 'win32' ? [root.toUpperCase()] : []),
+  ]) {
     configure(path)
     expect(check()).toEqual([])
   }
+})
+it('does not let an empty recovery marker suppress just the worker decision', () => {
+  const { check } = setup([{ recoveryLimit: {}, slotWait: { qa: { resources: [] } } }])
+  expect(check()).toEqual([[1, 'qa']])
+})
+it('orders the integration lane ahead of workspace grants, and retains paused write fences', () => {
+  const { check, p } = setup([
+    { workspaceWait: { mode: 'read' } },
+    { stage: 'integrate' },
+    { stage: 'paused', integrationOwner: true, workspace: { mode: 'write' } },
+  ])
+  expect(check()).toEqual([])
+  withDb(p.db, (db) => db.run('DELETE FROM tickets WHERE id=3'), 'write')
+  expect(check()).toEqual([[2, 'integrate']])
 })
 it('uses a stable tie break, respects manual holds and versioned dependencies', () => {
   const w = { resources: ['service:local/dev'], since: 1 }

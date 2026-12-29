@@ -1775,6 +1775,9 @@ function envView(key, v, systems) {
   return out;
 }
 
+// engine/queue-policy.ts
+import { resolve } from "node:path";
+
 // engine/resource-policy.ts
 function slotCost(request, jobs) {
   const owner = request.restartFor && jobs?.[request.restartFor];
@@ -1795,88 +1798,128 @@ function overlap(a, b) {
   return first === second || first.startsWith(second + "/") || second.startsWith(first + "/");
 }
 
+// engine/queue-policy.ts
+var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
+var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
+var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
+var pathKey = (s) => process.platform === "win32" ? resolve(s).toLowerCase() : resolve(s);
+var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
+function permits(t, card) {
+  if (!card || !occupied(card)) return true;
+  if (card.chat && t.coordinatorChat && t.coordinatorChat !== card.chat) return false;
+  if (card.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card.status ?? ""))
+    return false;
+  if (card.status === "planned" && (t.startedNative || (t.nativeVersion ?? card.nativeVersion ?? 0) < (card.nativeVersion ?? 0)))
+    return false;
+  return card.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
+}
+function unmet(t, all) {
+  return (t.dependsOn ?? []).filter((id) => {
+    const d = all.get(id);
+    return d?.stage !== "done" || occupied(d.reportedFailures) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
+  });
+}
+function fences(data) {
+  return data.flatMap(
+    (t) => Object.values(t.checkStop ?? {}).map(
+      (j) => (j.resources ?? []).filter((r) => !/^slot:|^account:/.test(r))
+    )
+  );
+}
+function workspaceOwners(t, data, root2) {
+  const key = pathKey(root2);
+  return data.filter(
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+  );
+}
+var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
+function planQueue({ tickets, projects, native, now, held, inventory: inventory3, request }) {
+  const policy = { maxExecutors: 3, agingMinutes: 30, ...projects.policy };
+  const all = new Map(tickets.map((t) => [t.item, t]));
+  const running = tickets.flatMap((t) => Object.values(t.jobs ?? {}).map((j) => j.resources ?? []));
+  let slots = policy.maxExecutors - running.length;
+  const busy2 = [
+    ...running,
+    ...fences(tickets),
+    ...tickets.flatMap((t) => t.opsRunning?.resources ? [t.opsRunning.resources] : [])
+  ];
+  const candidates = tickets.filter(
+    (t) => (queued(t) || request?.[0] === t.item) && !HOLD.has(t.stage) && !CLOSED.has(t.stage) && permits(t, native.get(t.item)) && !unmet(t, all).length
+  );
+  const waits = candidates.filter((t) => !occupied(t.checkStop) && !occupied(t.recoveryLimit)).flatMap((t) => {
+    const jobs = { ...t.slotWait, ...t.accountWait };
+    if (request?.[0] === t.item && !Object.hasOwn(jobs, request[1])) jobs[request[1]] = request[2];
+    return Object.entries(jobs).map(([job, w]) => {
+      const age = Math.max(0, now - (w.since ?? now));
+      const rank = Math.max(0, Number(t.priority?.[1] || 0) - Math.floor(age / (60 * policy.agingMinutes)));
+      return { job, w, t, rank };
+    });
+  }).sort(
+    (a, b) => Number(!!a.w.deferred) - Number(!!b.w.deferred) || a.rank - b.rank || (a.w.since ?? 0) - (b.w.since ?? 0) || a.t.item - b.t.item || compare(a.job, b.job)
+  );
+  const grants = [];
+  for (const { job, w, t } of waits) {
+    const cost = slotCost(w, t.jobs);
+    if (cost && slots <= 0) continue;
+    const resources2 = [...w.resources];
+    let account = null;
+    if (w.pool) {
+      const ids = selectAccounts(inventory3.get(w.pool) ?? [], held, busy2, w.accountCount);
+      if (!ids) continue;
+      resources2.push(...ids);
+      account = ids.length === 1 ? ids[0] : ids;
+    }
+    if (resources2.some((a) => busy2.some((group) => group.some((b) => overlap(a, b))))) continue;
+    busy2.push(resources2);
+    slots -= cost;
+    grants.push([{ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat }, account]);
+  }
+  const ready = grants.map(([target]) => target);
+  const seen = /* @__PURE__ */ new Set();
+  candidates.sort(
+    (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
+  );
+  for (const step of ["integrate", "workspace"])
+    for (const t of candidates) {
+      const id = t.projectId, root2 = id && projects.projects?.[id]?.root;
+      if (!id || !root2 || seen.has(id) || (step === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
+        continue;
+      const holders = workspaceOwners(t, tickets, root2);
+      if (holders.length && (step !== "workspace" || t.workspaceWait?.mode !== "read" || holders.some((o) => o.workspace?.mode === "write")))
+        continue;
+      seen.add(id);
+      ready.push({ item: t.item, version: t.version, job: step, step, coordinatorChat: t.coordinatorChat });
+    }
+  return { grants, ready };
+}
+
 // engine/queue.ts
-import { resolve } from "node:path";
 function mirror(db, id) {
   if (!db.has("native")) return;
   const row = db.one("SELECT data,version FROM native WHERE id=?", id);
   if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
 }
-function allowed(db, t, all) {
-  if (["done", "canceled", "blocked", "paused", "decision"].includes(t.stage)) return false;
-  if (t.dependsOn?.some((id) => {
-    const d = all.get(id);
-    return d?.stage !== "done" || any(d.reportedFailures) || d.externalClosure || t.dependencyVersions?.[id] !== d.version;
-  }))
-    return false;
-  const m = mirror(db, t.item);
-  if (!m) return true;
-  if (m.chat && t.coordinatorChat && t.coordinatorChat !== m.chat || m.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(m.status))
-    return false;
-  if (m.status === "planned" && (t.startedNative || t.nativeVersion < m.nativeVersion)) return false;
-  return m.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(any);
+function queueSnapshot(db, tickets, request) {
+  const native = /* @__PURE__ */ new Map();
+  let needsPool = !!request?.[2].pool;
+  for (const t of tickets) {
+    if (!queued(t) && t.item !== request?.[0]) continue;
+    const card = mirror(db, t.item);
+    if (card) native.set(t.item, card);
+    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
+  }
+  return { native, needsPool };
 }
 function available(db, cfg, { tickets, held }) {
-  const policy = { maxExecutors: 3, agingMinutes: 30, ...cfg.projects.policy };
-  const all = new Map(tickets.map((t) => [t.item, t])), now = Date.now() / 1e3;
-  const running = tickets.flatMap((t) => values(t.jobs).map((j) => j.resources || []));
-  let slots = policy.maxExecutors - running.length;
-  const busy2 = [
-    ...running,
-    ...tickets.flatMap(
-      (t) => values(t.checkStop).map((j) => (j.resources || []).filter((r) => !/^slot:|^account:/.test(r)))
-    ),
-    ...tickets.filter((t) => t.opsRunning).map((t) => t.opsRunning.resources)
-  ];
-  const candidates = tickets.filter(
-    (t) => (t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate") && allowed(db, t, all)
-  );
-  const waits = candidates.filter((t) => !any(t.checkStop) && !t.recoveryLimit).flatMap(
-    (t) => entries({ ...t.slotWait, ...t.accountWait }).map(([job, w]) => {
-      const rank = Math.max(
-        0,
-        Number(t.priority?.[1] || 0) - Math.floor(Math.max(0, now - (w.since ?? now)) / (60 * policy.agingMinutes))
-      );
-      return { t, job, w, rank };
-    })
-  ).sort(
-    (a, b) => Number(!!a.w.deferred) - Number(!!b.w.deferred) || a.rank - b.rank || (a.w.since || 0) - (b.w.since || 0) || a.t.item - b.t.item || (a.job < b.job ? -1 : 1)
-  );
-  const ready = [];
-  let pools;
-  for (const { t, job, w } of waits) {
-    const cost = slotCost(w, t.jobs);
-    if (cost && slots <= 0) continue;
-    const resources2 = [...w.resources];
-    if (w.pool) {
-      pools ??= inventory2(cfg["account-pools"]);
-      const free = selectAccounts(pools.get(w.pool) ?? [], held, busy2, w.accountCount);
-      if (!free) continue;
-      resources2.push(...free);
-    }
-    if (resources2.some((a) => busy2.some((set) => set.some((b) => overlap(a, b))))) continue;
-    busy2.push(resources2);
-    slots -= cost;
-    ready.push({ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat });
-  }
-  candidates.sort(
-    (a, b) => String(a.priority ?? "").localeCompare(b.priority ?? "") || String(a.created ?? "").localeCompare(b.created ?? "") || a.item - b.item
-  );
-  const seen = /* @__PURE__ */ new Set();
-  for (const step of ["integrate", "workspace"])
-    for (const t of candidates) {
-      const pid = t.projectId, root2 = cfg.projects.projects?.[pid]?.root;
-      if (!root2 || seen.has(pid) || (step === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
-        continue;
-      const holders = tickets.filter(
-        (o) => o.item !== t.item && o.projectId === pid && o.workspace?.mode !== "runtime" && (o.integrationOwner || o.workspace?.path && resolve(o.workspace.path) === resolve(root2) && !o.workspace.removed) && (!["done", "canceled"].includes(o.stage) || any(o.jobs) || any(o.checkStop))
-      );
-      if (holders.length && (step !== "workspace" || t.workspaceWait.mode !== "read" || holders.some((o) => o.workspace?.mode === "write")))
-        continue;
-      seen.add(pid);
-      ready.push({ item: t.item, version: t.version, job: step, step, coordinatorChat: t.coordinatorChat });
-    }
-  return ready;
+  const { native, needsPool } = queueSnapshot(db, tickets);
+  return planQueue({
+    native,
+    inventory: needsPool ? inventory2(cfg["account-pools"]) : /* @__PURE__ */ new Map(),
+    tickets,
+    now: Date.now() / 1e3,
+    projects: cfg.projects,
+    held
+  }).ready;
 }
 var pending = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
 function notifications(db, before, after) {

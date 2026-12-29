@@ -1,3 +1,5 @@
+import { HOLD, CLOSED } from '../engine/queue-policy'
+import type { QueueTicket } from '../engine/model'
 import * as R from './runtime'
 import * as restart from './restart'
 import { overlap, slotCost } from '../engine/resource-policy'
@@ -40,8 +42,7 @@ export const PHASES: any = {
   done: '完成',
   canceled: '取消',
 }
-export const HOLD: any = new Set<any>(['blocked', 'paused', 'decision'])
-export const CLOSED: any = new Set<any>(['done', 'canceled'])
+export { HOLD, CLOSED }
 export const ENGINEERS: any = new Set<any>(['前端工程师', '后端工程师'])
 export const QA: any = '测试工程师'
 export const SPECIALISTS: any = R.union(
@@ -505,82 +506,8 @@ export function clear_wait(t: any, job: any): any {
   return null
 }
 
-export function available(db: any, data: any): any {
-  let owners: any, pid: any, ready: any, req: any, root: any, seen: any, t: any
-  ready = Array.from(
-    (function* (): Generator<any> {
-      for (const [a, _] of R.items(schedule.plan(db, data))) {
-        yield a
-      }
-    })(),
-  )
-  seen = R.set()
-  for (t of R.items(data)) {
-    pid = R.get(t, 'projectId')
-    if (
-      R.at(t, 'stage') !== 'integrate' ||
-      !R.nonempty(pid) ||
-      R.has(seen, pid) ||
-      !R.nonempty(schedule.allowed(db, t)) ||
-      R.nonempty(schedule.prerequisites(t, data))
-    ) {
-      continue
-    }
-    root = R.get(R.get(R.get(projects.config(db), 'projects', {}), pid, {}), 'root')
-    if (R.nonempty(root) && !R.nonempty(delivery.holders(t, data, R.Path(root)))) {
-      R.add(seen, pid)
-      ready.push({
-        item: R.at(t, 'item'),
-        version: R.at(t, 'version'),
-        job: 'integrate',
-        step: 'integrate',
-        coordinatorChat: R.at(t, 'coordinatorChat'),
-      })
-    }
-  }
-  for (t of R.items(data)) {
-    req = R.get(t, 'workspaceWait')
-    if (R.has(seen, R.get(t, 'projectId'))) {
-      continue
-    }
-    if (
-      !R.nonempty(req) ||
-      R.has(R.union(HOLD, CLOSED), R.at(t, 'stage')) ||
-      !R.nonempty(schedule.allowed(db, t)) ||
-      R.nonempty(schedule.prerequisites(t, data))
-    ) {
-      continue
-    }
-    root = R.get(R.get(R.get(projects.config(db), 'projects', {}), R.at(t, 'projectId'), {}), 'root')
-    if (!R.nonempty(root)) {
-      continue
-    }
-    owners = delivery.holders(t, data, R.Path(root))
-    if (
-      !R.nonempty(owners) ||
-      (R.at(req, 'mode') === 'read' &&
-        !R.any(
-          (function* (): Generator<any> {
-            for (const o of R.items(data)) {
-              yield R.chain(
-                () => R.has(owners, R.at(o, 'item')),
-                () => R.at(R.at(o, 'workspace'), 'mode') === 'write',
-              )
-            }
-          })(),
-        ))
-    ) {
-      R.add(seen, R.at(t, 'projectId'))
-      ready.push({
-        item: R.at(t, 'item'),
-        version: R.at(t, 'version'),
-        job: 'workspace',
-        step: 'workspace',
-        coordinatorChat: R.get(t, 'coordinatorChat'),
-      })
-    }
-  }
-  return ready
+export function available(db: R.Connection, data: readonly QueueTicket[]) {
+  return schedule.available(db,data)
 }
 
 export function append_small(t: any, x: any): any {

@@ -143,6 +143,7 @@ it('reserves both test identities atomically and will not lend them again', () =
     const chosen = plan(db, [request])
     expect(chosen).toHaveLength(1)
     const ids = chosen[0][1]
+    if (!Array.isArray(ids)) throw Error('Expected two distinct reserved identities')
     expect(new Set(ids).size).toBe(2)
     const busy = { ...task(), item: 2, stage: 'build', jobs: { work: { resources: [ids[0]] } } }
     expect(plan(db, [request, busy])).toEqual([])
@@ -225,7 +226,7 @@ it('makes identical choices in the panel and dispatcher with one slot and a paus
     )
   try {
     expect(visible().map((w) => w.job)).toEqual(['ops'])
-    expect(plan(db, [t]).map(([v]: [{ job: string }]) => v.job)).toEqual(['ops'])
+    expect(plan(db, [t]).map(([v]) => v.job)).toEqual(['ops'])
     expect(slotCost({ restartFor: 'absent' }, t.jobs)).toBe(1)
     t.jobs.qa.restartReady = false
     expect(visible()).toEqual([])

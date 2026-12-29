@@ -34,6 +34,124 @@ __export(cli_exports, {
 });
 module.exports = __toCommonJS(cli_exports);
 
+// engine/queue-policy.ts
+var import_node_path = require("node:path");
+
+// engine/resource-policy.ts
+function slotCost(request2, jobs) {
+  const owner2 = request2.restartFor && jobs?.[request2.restartFor];
+  return owner2 && owner2.restartReady && !owner2.restartResult && !owner2.after ? 0 : 1;
+}
+function selectAccounts(pool, held, busy3, count2 = 1) {
+  if (!Number.isInteger(count2) || count2 < 1) return;
+  const selected2 = [];
+  for (const key4 of new Set(pool)) {
+    if (held[key4] || busy3.some((group) => group.includes(key4))) continue;
+    selected2.push(key4);
+    if (selected2.length === count2) return selected2;
+  }
+}
+function overlap(a, b) {
+  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
+  const first2 = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
+  return first2 === second || first2.startsWith(second + "/") || second.startsWith(first2 + "/");
+}
+
+// engine/queue-policy.ts
+var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
+var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
+var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
+var pathKey = (s) => process.platform === "win32" ? (0, import_node_path.resolve)(s).toLowerCase() : (0, import_node_path.resolve)(s);
+var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
+function permits(t, card2) {
+  if (!card2 || !occupied(card2)) return true;
+  if (card2.chat && t.coordinatorChat && t.coordinatorChat !== card2.chat) return false;
+  if (card2.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card2.status ?? ""))
+    return false;
+  if (card2.status === "planned" && (t.startedNative || (t.nativeVersion ?? card2.nativeVersion ?? 0) < (card2.nativeVersion ?? 0)))
+    return false;
+  return card2.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
+}
+function unmet(t, all2) {
+  return (t.dependsOn ?? []).filter((id) => {
+    const d = all2.get(id);
+    return d?.stage !== "done" || occupied(d.reportedFailures) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
+  });
+}
+function fences(data) {
+  return data.flatMap(
+    (t) => Object.values(t.checkStop ?? {}).map(
+      (j) => (j.resources ?? []).filter((r) => !/^slot:|^account:/.test(r))
+    )
+  );
+}
+function workspaceOwners(t, data, root) {
+  const key4 = pathKey(root);
+  return data.filter(
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key4) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+  );
+}
+var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
+function planQueue({ tickets: tickets2, projects, native: native2, now: now2, held, inventory: inventory4, request: request2 }) {
+  const policy3 = { maxExecutors: 3, agingMinutes: 30, ...projects.policy };
+  const all2 = new Map(tickets2.map((t) => [t.item, t]));
+  const running = tickets2.flatMap((t) => Object.values(t.jobs ?? {}).map((j) => j.resources ?? []));
+  let slots = policy3.maxExecutors - running.length;
+  const busy3 = [
+    ...running,
+    ...fences(tickets2),
+    ...tickets2.flatMap((t) => t.opsRunning?.resources ? [t.opsRunning.resources] : [])
+  ];
+  const candidates2 = tickets2.filter(
+    (t) => (queued(t) || request2?.[0] === t.item) && !HOLD.has(t.stage) && !CLOSED.has(t.stage) && permits(t, native2.get(t.item)) && !unmet(t, all2).length
+  );
+  const waits2 = candidates2.filter((t) => !occupied(t.checkStop) && !occupied(t.recoveryLimit)).flatMap((t) => {
+    const jobs = { ...t.slotWait, ...t.accountWait };
+    if (request2?.[0] === t.item && !Object.hasOwn(jobs, request2[1])) jobs[request2[1]] = request2[2];
+    return Object.entries(jobs).map(([job, w]) => {
+      const age = Math.max(0, now2 - (w.since ?? now2));
+      const rank = Math.max(0, Number(t.priority?.[1] || 0) - Math.floor(age / (60 * policy3.agingMinutes)));
+      return { job, w, t, rank };
+    });
+  }).sort(
+    (a, b) => Number(!!a.w.deferred) - Number(!!b.w.deferred) || a.rank - b.rank || (a.w.since ?? 0) - (b.w.since ?? 0) || a.t.item - b.t.item || compare(a.job, b.job)
+  );
+  const grants = [];
+  for (const { job, w, t } of waits2) {
+    const cost = slotCost(w, t.jobs);
+    if (cost && slots <= 0) continue;
+    const resources = [...w.resources];
+    let account = null;
+    if (w.pool) {
+      const ids = selectAccounts(inventory4.get(w.pool) ?? [], held, busy3, w.accountCount);
+      if (!ids) continue;
+      resources.push(...ids);
+      account = ids.length === 1 ? ids[0] : ids;
+    }
+    if (resources.some((a) => busy3.some((group) => group.some((b) => overlap(a, b))))) continue;
+    busy3.push(resources);
+    slots -= cost;
+    grants.push([{ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat }, account]);
+  }
+  const ready2 = grants.map(([target2]) => target2);
+  const seen = /* @__PURE__ */ new Set();
+  candidates2.sort(
+    (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
+  );
+  for (const step of ["integrate", "workspace"])
+    for (const t of candidates2) {
+      const id = t.projectId, root = id && projects.projects?.[id]?.root;
+      if (!id || !root || seen.has(id) || (step === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
+        continue;
+      const holders2 = workspaceOwners(t, tickets2, root);
+      if (holders2.length && (step !== "workspace" || t.workspaceWait?.mode !== "read" || holders2.some((o) => o.workspace?.mode === "write")))
+        continue;
+      seen.add(id);
+      ready2.push({ item: t.item, version: t.version, job: step, step, coordinatorChat: t.coordinatorChat });
+    }
+  return { grants, ready: ready2 };
+}
+
 // engine/codec.ts
 function decodeLedger(raw) {
   return JSON.parse(raw, (_key, value, ctx) => {
@@ -783,9 +901,9 @@ function currentTarget(t, j) {
 }
 function pinned(t, j) {
   const q = currentTarget(t, j);
-  const { artifact, digest: digest2, pid, stamp } = q.before;
+  const { artifact, digest: digest3, pid, stamp } = q.before;
   ensure(
-    processStamp(pid) === stamp && fileDigest([Path(artifact)]) === digest2,
+    processStamp(pid) === stamp && fileDigest([Path(artifact)]) === digest3,
     "交接后进程或产物已变化，核对是否已重启，禁止再次执行"
   );
   return {
@@ -864,26 +982,6 @@ function notify(t, job, ref, send2) {
     subject,
     note: "重启回执已保存，核对原测试会话消息。仅补缺失通知，不重启不重派"
   };
-}
-
-// engine/resource-policy.ts
-function slotCost(request2, jobs) {
-  const owner2 = request2.restartFor && jobs?.[request2.restartFor];
-  return owner2 && owner2.restartReady && !owner2.restartResult && !owner2.after ? 0 : 1;
-}
-function selectAccounts(pool, held, busy3, count2 = 1) {
-  if (!Number.isInteger(count2) || count2 < 1) return;
-  const selected2 = [];
-  for (const key4 of new Set(pool)) {
-    if (held[key4] || busy3.some((group) => group.includes(key4))) continue;
-    selected2.push(key4);
-    if (selected2.length === count2) return selected2;
-  }
-}
-function overlap(a, b) {
-  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
-  const first2 = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
-  return first2 === second || first2.startsWith(second + "/") || second.startsWith(first2 + "/");
 }
 
 // scheduler/followup.ts
@@ -1700,15 +1798,15 @@ function current(t) {
   };
 }
 function fresh(t, check_artifacts = true) {
-  let c, p, values2;
+  let c, p, values3;
   p = get(t, "smoke", {});
   if (!nonempty(p) || !matchesSmoke(t) || !equal(at(p, "via"), kind(t))) {
     return false;
   }
-  values2 = get(at(p, "observed"), "components", [at(p, "observed")]);
+  values3 = get(at(p, "observed"), "components", [at(p, "observed")]);
   try {
-    const stamps = processStamps(values2.filter((v) => Object.hasOwn(v, "pid")).map((v) => v.pid));
-    for (c of items(values2)) {
+    const stamps = processStamps(values3.filter((v) => Object.hasOwn(v, "pid")).map((v) => v.pid));
+    for (c of items(values3)) {
       if (has(c, "pid") && !equal(stamps.get(at(c, "pid")), get(c, "stamp"))) {
         return false;
       }
@@ -2293,7 +2391,7 @@ function plan(t, x) {
   define(t, x);
   reasons(t, x);
   if (nonempty(get(x, "trial"))) {
-    t["comparison"] = compare(at(x, "trial"));
+    t["comparison"] = compare2(at(x, "trial"));
   }
   return null;
 }
@@ -2321,18 +2419,18 @@ function reasons(t, x) {
   return null;
 }
 function configure2(t, x, criteria = null) {
-  let ac, current2, key4, lst, values2;
+  let ac, current2, key4, lst, values3;
   criteria = first(
     () => criteria,
     () => at(t, "criteria")
   );
   for (key4 of ["checks", "touches"]) {
-    values2 = get(x, key4, {});
+    values3 = get(x, key4, {});
     require2(
-      isKind(values2, "dict") && within(set(values2), set(criteria)),
+      isKind(values3, "dict") && within(set(values3), set(criteria)),
       "按本次验收编号登记 " + key4
     );
-    for ([ac, lst] of items(entries(values2))) {
+    for ([ac, lst] of items(entries(values3))) {
       require2(
         isKind(lst, "list") && nonempty(lst) && all(
           (function* () {
@@ -2466,12 +2564,12 @@ function reset2(t, x, next_batch = false) {
   }
   return null;
 }
-function extend2(t, x, queued) {
+function extend2(t, x, queued2) {
   let ac, target2;
-  target2 = nonempty(queued) ? setdefault(t, "nextPolicy", nonempty(get(t, "intakeId")) ? { checks: {} } : {}) : t;
+  target2 = nonempty(queued2) ? setdefault(t, "nextPolicy", nonempty(get(t, "intakeId")) ? { checks: {} } : {}) : t;
   configure2(target2, x, at(x, "criteria"));
   if (has(target2, "checks")) {
-    for (ac of items(nonempty(queued) ? at(t, "nextBatch") : at(t, "criteria"))) {
+    for (ac of items(nonempty(queued2) ? at(t, "nextBatch") : at(t, "criteria"))) {
       setdefault(at(target2, "checks"), ac, ["result"]);
     }
   }
@@ -2770,7 +2868,7 @@ function compact(t, j, out) {
   return out;
 }
 function assess(t, x) {
-  let actual, checks, entries2, failed, groups, key4, needed, outcome, passed, required2, union2, v;
+  let actual, checks, entries3, failed, groups, key4, needed, outcome, passed, required2, union2, v;
   outcome = at(x, "result");
   actual = get(x, "observations", {});
   union2 = get(x, "jointEvidence", {});
@@ -2781,12 +2879,12 @@ function assess(t, x) {
     within(set(actual), set(at(t, "criteria"))) && within(set(union2), set(groups)),
     "证据不属于本轮验收范围"
   );
-  for ([key4, entries2] of items(entries(actual))) {
+  for ([key4, entries3] of items(entries(actual))) {
     require2(
-      isKind(entries2, "dict") && nonempty(entries2) && within(set(entries2), /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"])),
+      isKind(entries3, "dict") && nonempty(entries3) && within(set(entries3), /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"])),
       "验收维度不正确"
     );
-    for (v of items(values(entries2))) {
+    for (v of items(values(entries3))) {
       safe(v, 500);
     }
   }
@@ -2828,7 +2926,7 @@ function assess(t, x) {
   };
   return null;
 }
-function compare(x) {
+function compare2(x) {
   let metrics, option, opts, s, scores, weights;
   [metrics, opts] = [get(x, "metrics"), get(x, "options")];
   require2(
@@ -3363,6 +3461,54 @@ function reopen(t, x) {
   return null;
 }
 
+// engine/store.ts
+var import_node_sqlite2 = require("node:sqlite");
+var Store = class {
+  constructor(db) {
+    this.db = db;
+  }
+  db;
+  all(sql, ...args) {
+    return this.db.prepare(sql).all(...args);
+  }
+  one(sql, ...args) {
+    return this.db.prepare(sql).get(...args);
+  }
+  run(sql, ...args) {
+    return this.db.prepare(sql).run(...args);
+  }
+  has(table2) {
+    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table2);
+  }
+  columns(table2) {
+    return new Set(this.all("PRAGMA table_info(" + table2 + ")").map((r) => r.name));
+  }
+  tickets() {
+    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
+  }
+  put(key4, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key4, JSON.stringify(value));
+  }
+};
+
+// engine/queue.ts
+function mirror(db, id) {
+  if (!db.has("native")) return;
+  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
+  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+}
+function queueSnapshot(db, tickets2, request2) {
+  const native2 = /* @__PURE__ */ new Map();
+  let needsPool = !!request2?.[2].pool;
+  for (const t of tickets2) {
+    if (!queued(t) && t.item !== request2?.[0]) continue;
+    const card2 = mirror(db, t.item);
+    if (card2) native2.set(t.item, card2);
+    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
+  }
+  return { native: native2, needsPool };
+}
+
 // scheduler/ledger.ts
 var transaction2 = transaction;
 
@@ -3455,19 +3601,19 @@ function baseline(db, t) {
   key4 = hashlib.sha256(encode(json.dumps([at(t, "item"), at(t, "rev"), head, actual], { sort_keys: true }))).hexdigest();
   return [equal(actual, old), key4];
 }
-function metadata_ok(t, card2, mirror) {
+function metadata_ok(t, card2, mirror2) {
   if (!nonempty(card2) || !nonempty(at(card2, "manual")) || !has(["done", "canceled", "planned", "paused"], at(card2, "status"))) {
     return false;
   }
   if (has(["planned", "paused"], at(card2, "status")) && (at(t, "stage") === "paused" || !nonempty(get(t, "startedNative")))) {
     return false;
   }
-  if (at(card2, "version") < max([get(t, "nativeVersion", 0), get(mirror, "nativeVersion", 0)], {})) {
+  if (at(card2, "version") < max([get(t, "nativeVersion", 0), get(mirror2, "nativeVersion", 0)], {})) {
     return false;
   }
   return chain(
-    () => equal(get(mirror, "title"), at(t, "title")),
-    () => equal(get(mirror, "chat"), at(t, "coordinatorChat")),
+    () => equal(get(mirror2, "title"), at(t, "title")),
+    () => equal(get(mirror2, "chat"), at(t, "coordinatorChat")),
     () => at(card2, "at") >= dt.datetime.fromisoformat(at(t, "created")).timestamp() * 1e3
   );
 }
@@ -4280,7 +4426,7 @@ function start(exe, me, x, live = null) {
       let _success = true;
       try {
         if (nonempty(get(config(db), "projects"))) {
-          match2 = resolve2(db, chat, { intent: "new", projectId: get(x, "projectId") });
+          match2 = resolve3(db, chat, { intent: "new", projectId: get(x, "projectId") });
           if (nonempty(get(match2, "clarify"))) {
             return match2;
           }
@@ -4367,7 +4513,7 @@ function start_new(exe, me, x) {
     try {
       binding = {};
       if (nonempty(get(config(db), "projects")) && !nonempty(get(x, "nonProject"))) {
-        binding = resolve2(db, at(me, "id"), { intent: "new", projectId: get(x, "projectId") });
+        binding = resolve3(db, at(me, "id"), { intent: "new", projectId: get(x, "projectId") });
         if (nonempty(get(binding, "clarify"))) {
           return binding;
         }
@@ -5061,7 +5207,7 @@ function main(args) {
           put(db, key4, r);
           return { pending: at(r, "id") };
         }
-        return resolve2(db, at(me, "id"), x);
+        return resolve3(db, at(me, "id"), x);
       } catch (error) {
         _success = false;
         throw error;
@@ -5103,7 +5249,7 @@ function main(args) {
         targets = Array.from(
           (function* () {
             for (const a2 of items(x)) {
-              yield resolve2(db, at(me, "id"), { intent: "new", projectId: get(a2, "projectId") });
+              yield resolve3(db, at(me, "id"), { intent: "new", projectId: get(a2, "projectId") });
             }
           })()
         );
@@ -5134,56 +5280,9 @@ function main(args) {
 }
 
 // scheduler/schedule.ts
-function native(db, n) {
-  let row;
-  if (!nonempty(db.execute("SELECT 1 FROM sqlite_master WHERE name='native'").fetchone())) {
-    return {};
-  }
-  row = db.execute("SELECT data,version FROM native WHERE id=?", [n]).fetchone();
-  return nonempty(row) ? { ...json.loads(at(row, 0)), nativeVersion: at(row, 1) } : {};
-}
-function allowed(db, t) {
-  let r;
-  r = native(db, at(t, "item"));
-  if (!nonempty(r)) {
-    return true;
-  }
-  if (nonempty(get(r, "chat")) && nonempty(get(t, "coordinatorChat")) && !equal(at(t, "coordinatorChat"), at(r, "chat"))) {
-    return false;
-  }
-  if (!equal(at(r, "title"), at(t, "title")) || has(["canceled", "done", "needs-you", "paused"], at(r, "status"))) {
-    return false;
-  }
-  if (at(r, "status") === "planned" && nonempty(get(t, "startedNative"))) {
-    return false;
-  }
-  if (at(r, "status") === "planned" && get(t, "nativeVersion", at(r, "nativeVersion")) < at(r, "nativeVersion")) {
-    return false;
-  }
-  if (at(r, "status") === "waiting" && !(nonempty(get(t, "slotWait")) || nonempty(get(t, "accountWait")) || nonempty(get(t, "workspaceWait")) || nonempty(get(t, "waitingGrant")))) {
-    return false;
-  }
-  return true;
-}
-function prerequisites(t, data) {
-  let by_id;
-  by_id = record(
-    (function* () {
-      for (const o of items(data)) {
-        yield [at(o, "item"), o];
-      }
-    })()
-  );
-  return Array.from(
-    (function* () {
-      for (const n of items(get(t, "dependsOn", []))) {
-        if (!(get(get(by_id, n, {}), "stage") !== "done" || nonempty(get(at(by_id, n), "reportedFailures")) || nonempty(get(at(by_id, n), "externalClosure")) || !equal(get(get(t, "dependencyVersions", {}), str(n)), at(at(by_id, n), "version"))))
-          continue;
-        yield n;
-      }
-    })()
-  );
-}
+var native = (db, n) => mirror(new Store(db.db), n) ?? {};
+var allowed = (db, t) => permits(t, native(db, t.item));
+var prerequisites = (t, data) => unmet(t, new Map(data.map((d) => [d.item, d])));
 function depend(t, x, data) {
   let by_id, i, pending4, seen, targets;
   targets = at(x, "items");
@@ -5224,140 +5323,34 @@ function depend(t, x, data) {
   );
   return null;
 }
-function fences(data) {
-  return Array.from(
-    (function* () {
-      for (const t of items(data)) {
-        for (const j of items(values(get(t, "checkStop", {})))) {
-          yield Array.from(
-            (function* () {
-              for (const a of items(at(j, "resources"))) {
-                if (!!nonempty(startswith(a, ["slot:", "account:"]))) continue;
-                yield a;
-              }
-            })()
-          );
-        }
-      }
-    })()
-  );
-}
 function policy2(db) {
   return union(
     { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30 },
     get(config(db), "policy", {})
   );
 }
-function rank(t, w, p, ts) {
-  let age;
-  age = max([0, subtract(ts, get(w, "since", ts))], {});
-  return [
-    max(
-      [
-        0,
-        subtract(
-          int(at(at(t, "priority"), 1)),
-          int(Math.floor(age / (60 * at(p, "agingMinutes"))))
-        )
-      ],
-      {}
-    ),
-    get(w, "since", 0),
-    at(t, "item")
-  ];
-}
-function plan2(db, data, extra2 = null) {
-  let account, blocked, busy3, candidates2, free, job, p, r, running, selected2, slots, t, ts, w, waits2;
-  p = policy2(db);
-  ts = time.time();
-  running = Array.from(
-    (function* () {
-      for (const t2 of items(data)) {
-        for (const j of items(values(at(t2, "jobs")))) {
-          yield at(j, "resources");
-        }
-      }
-    })()
-  );
-  slots = subtract(at(p, "maxExecutors"), len(running));
-  busy3 = plus(
-    plus(running, fences(data)),
-    Array.from(
-      (function* () {
-        for (const t2 of items(data)) {
-          if (!nonempty(get(t2, "opsRunning"))) continue;
-          yield at(at(t2, "opsRunning"), "resources");
-        }
-      })()
-    )
-  );
-  blocked = holds(db);
-  candidates2 = [];
-  for (t of items(data)) {
-    if (has(union(HOLD, CLOSED), at(t, "stage")) || nonempty(get(t, "checkStop")) || nonempty(get(t, "recoveryLimit")) || nonempty(prerequisites(t, data))) {
-      continue;
-    }
-    waits2 = waits(t);
-    if (nonempty(extra2) && equal(at(extra2, 0), at(t, "item")) && !has(waits2, at(extra2, 1))) {
-      waits2[at(extra2, 1)] = at(extra2, 2);
-    }
-    if (!nonempty(waits2) || !nonempty(allowed(db, t))) {
-      continue;
-    }
-    for ([job, w] of items(entries(waits2))) {
-      candidates2.push([rank(t, w, p, ts), job, t, w]);
+function snapshot(db, tickets2, request2) {
+  const { native: native2, needsPool } = queueSnapshot(new Store(db.db), tickets2, request2);
+  let inventory4 = /* @__PURE__ */ new Map();
+  if (needsPool) {
+    try {
+      inventory4 = new Map(Object.entries(inventory(db)));
+    } catch (error) {
+      if (!(error instanceof ValueError)) throw error;
     }
   }
-  selected2 = [];
-  for ([, job, t, w] of items(
-    sorted([candidates2], {
-      key: (a) => [bool(get(at(a, 3), "deferred")), at(a, 0), at(a, 1)]
-    })
-  )) {
-    const cost = slotCost(w, t.jobs);
-    if (cost && slots <= 0) continue;
-    r = list(at(w, "resources"));
-    account = null;
-    if (nonempty(get(w, "pool"))) {
-      try {
-        free = get(inventory(db), at(w, "pool"), []);
-      } catch (_caught) {
-        if (_caught instanceof Exit) throw _caught;
-        continue;
-      }
-      const count2 = w.accountCount ?? 1;
-      const selectedAccounts = selectAccounts(free, blocked, busy3, count2);
-      if (!selectedAccounts) continue;
-      account = count2 === 1 ? selectedAccounts[0] : selectedAccounts;
-      r.push(...selectedAccounts);
-    }
-    if (any(
-      (function* () {
-        for (const a of items(r)) {
-          for (const bag of items(busy3)) {
-            for (const b of items(bag)) {
-              yield overlap(a, b);
-            }
-          }
-        }
-      })()
-    )) {
-      continue;
-    }
-    selected2.push([
-      {
-        item: at(t, "item"),
-        job,
-        version: at(t, "version"),
-        coordinatorChat: get(t, "coordinatorChat")
-      },
-      account
-    ]);
-    busy3.push(r);
-    slots -= cost;
-  }
-  return selected2;
+  return planQueue({
+    tickets: tickets2,
+    native: native2,
+    request: request2,
+    inventory: inventory4,
+    projects: config(db),
+    held: holds(db),
+    now: time.time()
+  });
 }
+var plan2 = (db, tickets2, request2) => snapshot(db, tickets2, request2).grants;
+var available2 = (db, tickets2) => snapshot(db, tickets2).ready;
 function request(db, data, t, x, job, role, resources) {
   let a, choice, host, i, k, kind2, old, part, sep2, tail, w;
   old = get(waits(t), job, {});
@@ -6689,15 +6682,7 @@ function private_path(db, t, v) {
   return path2;
 }
 function holders(t, data, root) {
-  return Array.from(
-    (function* () {
-      for (const o of items(data)) {
-        if (!(!equal(at(o, "item"), at(t, "item")) && get(get(o, "workspace", {}), "mode") !== "runtime" && (nonempty(get(o, "integrationOwner")) || equal(get(get(o, "workspace", {}), "path"), str(root.resolve())) && !nonempty(get(at(o, "workspace"), "removed"))) && (!has(/* @__PURE__ */ new Set(["done", "canceled"]), at(o, "stage")) || nonempty(get(o, "jobs")) || nonempty(get(o, "checkStop"))) && equal(get(o, "projectId"), at(t, "projectId"))))
-          continue;
-        yield at(o, "item");
-      }
-    })()
-  );
+  return workspaceOwners(t, data, String(root)).map((o) => o.item);
 }
 function assign2(db, t, x, data) {
   let branch2, common, conflict, fork, head, kind2, large_writer, mode, old, owners, p, path2, root, writer;
@@ -7476,7 +7461,7 @@ function proof(x) {
   return record7;
 }
 function observe(db, t, x) {
-  let current2, digest2, j, path2, source2, v;
+  let current2, digest3, j, path2, source2, v;
   if (at(t, "stage") === "test" && nonempty(required(t))) {
     require2(
       nonempty(valid(t)),
@@ -7508,12 +7493,12 @@ function observe(db, t, x) {
     current2["code"] = capture_code(t, j, path2);
   }
   if (at(at(t, "workspace"), "mode") === "runtime") {
-    digest2 = get(at(x, "runtime"), "runtimeDigest");
+    digest3 = get(at(x, "runtime"), "runtimeDigest");
     require2(
-      nonempty(re.fullmatch("[0-9a-f]{64}", str(digest2))) && (nonempty(v) || equal(digest2, get(at(t, "build"), "runtimeDigest"))),
+      nonempty(re.fullmatch("[0-9a-f]{64}", str(digest3))) && (nonempty(v) || equal(digest3, get(at(t, "build"), "runtimeDigest"))),
       "实际运行内容与候选摘要不符"
     );
-    current2["runtimeDigest"] = digest2;
+    current2["runtimeDigest"] = digest3;
   }
   if (at(x, "point") === "before") {
     require2(!has(j, "before"), "已记录首次观测");
@@ -9385,7 +9370,7 @@ function focus(db, chat, n, source2) {
   });
   return { focus: n };
 }
-function resolve2(db, chat, x) {
+function resolve3(db, chat, x) {
   let candidates2, f, fixed, intent2, matches, n, options4, own, pid, ref, t, ts;
   ts = tickets(db);
   own = next(
@@ -9898,8 +9883,8 @@ function aggregate(rows2) {
   }
   summaries = record(
     (function* () {
-      for (const [key5, values2] of items(entries(samples))) {
-        yield [key5, summarize(values2)];
+      for (const [key5, values3] of items(entries(samples))) {
+        yield [key5, summarize(values3)];
       }
     })()
   );
@@ -10506,8 +10491,6 @@ var PHASES = {
   done: "完成",
   canceled: "取消"
 };
-var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
-var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
 var ENGINEERS = /* @__PURE__ */ new Set(["前端工程师", "后端工程师"]);
 var QA = "测试工程师";
 var SPECIALISTS = union(
@@ -10528,12 +10511,12 @@ function val(x, k, n = 200) {
   return strip(v);
 }
 function names(x, k) {
-  let entries2, out;
-  entries2 = get(x, k);
+  let entries3, out;
+  entries3 = get(x, k);
   need(
-    isKind(entries2, "list") && nonempty(entries2) && all(
+    isKind(entries3, "list") && nonempty(entries3) && all(
       (function* () {
-        for (const a of items(entries2)) {
+        for (const a of items(entries3)) {
           yield chain(
             () => isKind(a, "str"),
             () => strip(a)
@@ -10545,7 +10528,7 @@ function names(x, k) {
   );
   out = Array.from(
     (function* () {
-      for (const a of items(entries2)) {
+      for (const a of items(entries3)) {
         yield strip(a);
       }
     })()
@@ -10913,66 +10896,7 @@ function clear_wait2(t, job) {
   return null;
 }
 function available(db, data) {
-  let owners, pid, ready2, req, root, seen, t;
-  ready2 = Array.from(
-    (function* () {
-      for (const [a, _] of items(plan2(db, data))) {
-        yield a;
-      }
-    })()
-  );
-  seen = set();
-  for (t of items(data)) {
-    pid = get(t, "projectId");
-    if (at(t, "stage") !== "integrate" || !nonempty(pid) || has(seen, pid) || !nonempty(allowed(db, t)) || nonempty(prerequisites(t, data))) {
-      continue;
-    }
-    root = get(get(get(config(db), "projects", {}), pid, {}), "root");
-    if (nonempty(root) && !nonempty(holders(t, data, Path(root)))) {
-      add(seen, pid);
-      ready2.push({
-        item: at(t, "item"),
-        version: at(t, "version"),
-        job: "integrate",
-        step: "integrate",
-        coordinatorChat: at(t, "coordinatorChat")
-      });
-    }
-  }
-  for (t of items(data)) {
-    req = get(t, "workspaceWait");
-    if (has(seen, get(t, "projectId"))) {
-      continue;
-    }
-    if (!nonempty(req) || has(union(HOLD, CLOSED), at(t, "stage")) || !nonempty(allowed(db, t)) || nonempty(prerequisites(t, data))) {
-      continue;
-    }
-    root = get(get(get(config(db), "projects", {}), at(t, "projectId"), {}), "root");
-    if (!nonempty(root)) {
-      continue;
-    }
-    owners = holders(t, data, Path(root));
-    if (!nonempty(owners) || at(req, "mode") === "read" && !any(
-      (function* () {
-        for (const o of items(data)) {
-          yield chain(
-            () => has(owners, at(o, "item")),
-            () => at(at(o, "workspace"), "mode") === "write"
-          );
-        }
-      })()
-    )) {
-      add(seen, at(t, "projectId"));
-      ready2.push({
-        item: at(t, "item"),
-        version: at(t, "version"),
-        job: "workspace",
-        step: "workspace",
-        coordinatorChat: get(t, "coordinatorChat")
-      });
-    }
-  }
-  return ready2;
+  return available2(db, data);
 }
 function append_small(t, x) {
   let added, early, prior, safe3;
@@ -12962,7 +12886,7 @@ function execute(opt) {
   let active2, actor, alerts, before, board, counter, current2, data, db, e, ev, event, event_result, fields, hits, home2, j, job, k, latest, live_card, match2, matches, me, mine, other, out, prior, query, raw, ready2, reclaimed, recorded, ref, req, roles, signal2, t, tab, ticket, ts, w;
   if (has(["strategy", "compare"], opt.action)) {
     req = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
-    print(dump(opt.action === "strategy" ? preview2(req) : compare(req)));
+    print(dump(opt.action === "strategy" ? preview2(req) : compare2(req)));
     return null;
   }
   home2 = first(
@@ -13788,7 +13712,7 @@ function status2(t) {
   };
 }
 function qa_note(t) {
-  let digest2, msg;
+  let digest3, msg;
   if (at(t, "stage") !== "test") {
     return "";
   }
@@ -13803,12 +13727,12 @@ function qa_note(t) {
     );
   }
   if (get(get(t, "build", {}), "validation") === "runtime") {
-    digest2 = nonempty(get(get(t, "build", {}), "runtimeDigest")) ? ";runtimeDigest=$actualDigest" : "";
+    digest3 = nonempty(get(get(t, "build", {}), "runtimeDigest")) ? ";runtimeDigest=$actualDigest" : "";
     msg = plus(
       msg,
       plus(
-        "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (nonempty(digest2) ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + "PowerShell 示例，后测改为 after。\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild",
-        digest2
+        "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (nonempty(digest3) ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + "PowerShell 示例，后测改为 after。\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild",
+        digest3
       ) + "}} | ConvertTo-Json -Depth 6 -Compress | node $rd observe $ref\n"
     );
   }
@@ -14537,7 +14461,7 @@ var PREFIX = "recovery-notice:";
 function ledger2(write = false) {
   return ledger(HOME, write);
 }
-function inventory2(exe) {
+function inventory3(exe) {
   let args, card2, cards, cursor, n, owner2, page, seen;
   args = ["bot", "item", "list", "--bot", MANAGER, "--all", "--limit", "100"];
   cards = {};
@@ -14945,7 +14869,7 @@ function inspect_all(exe, notify2, item = null) {
     );
   }
   ;
-  [owner2, cards] = inventory2(exe);
+  [owner2, cards] = inventory3(exe);
   result = discover(owner2, cards, live);
   if (nonempty(notify2)) {
     for ([i, row] of items(enumerate(at(result, "items")))) {
@@ -15144,7 +15068,7 @@ function transition(args) {
 }
 
 // scheduler/cli.ts
-var import_node_path = require("node:path");
+var import_node_path2 = require("node:path");
 function options3(args) {
   const fields = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
@@ -15223,7 +15147,7 @@ function recover2(opt) {
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
-function main2(name = (0, import_node_path.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+function main2(name = (0, import_node_path2.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
   try {
     const opt = options3(argv);
     const out = name === "coord" ? router(opt) : name === "recover_all" ? recover2(opt) : team(opt);

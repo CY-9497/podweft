@@ -1,89 +1,19 @@
+import { Store } from '../engine/store'
+import { mirror, queueSnapshot } from '../engine/queue'
+import type { QueueTicket, Request } from '../engine/model'
+import { permits, unmet, planQueue } from '../engine/queue-policy'
+export { fences } from '../engine/queue-policy'
 import * as R from './runtime'
-import { selectAccounts, slotCost } from '../engine/resource-policy'
 import * as account_pool from './account_pool'
 import * as coord from './coord'
 import * as ledger from './ledger'
 import * as projects from './projects'
 import * as rd from './rd'
 
-export function native(db: any, n: any): any {
-  let row: any
-  if (!R.nonempty(db.execute("SELECT 1 FROM sqlite_master WHERE name='native'").fetchone())) {
-    return {}
-  }
-  row = db.execute('SELECT data,version FROM native WHERE id=?', [n]).fetchone()
-  return R.nonempty(row) ? { ...R.json.loads(R.at(row, 0)), nativeVersion: R.at(row, 1) } : {}
-}
-
-export function allowed(db: any, t: any): any {
-  let r: any
-  r = native(db, R.at(t, 'item'))
-  if (!R.nonempty(r)) {
-    return true
-  }
-  if (
-    R.nonempty(R.get(r, 'chat')) &&
-    R.nonempty(R.get(t, 'coordinatorChat')) &&
-    !R.equal(R.at(t, 'coordinatorChat'), R.at(r, 'chat'))
-  ) {
-    return false
-  }
-  if (
-    !R.equal(R.at(r, 'title'), R.at(t, 'title')) ||
-    R.has(['canceled', 'done', 'needs-you', 'paused'], R.at(r, 'status'))
-  ) {
-    return false
-  }
-  if (R.at(r, 'status') === 'planned' && R.nonempty(R.get(t, 'startedNative'))) {
-    return false
-  }
-  if (
-    R.at(r, 'status') === 'planned' &&
-    R.get(t, 'nativeVersion', R.at(r, 'nativeVersion')) < R.at(r, 'nativeVersion')
-  ) {
-    return false
-  }
-  if (
-    R.at(r, 'status') === 'waiting' &&
-    !(
-      R.nonempty(R.get(t, 'slotWait')) ||
-      R.nonempty(R.get(t, 'accountWait')) ||
-      R.nonempty(R.get(t, 'workspaceWait')) ||
-      R.nonempty(R.get(t, 'waitingGrant'))
-    )
-  ) {
-    return false
-  }
-  return true
-}
-
-export function prerequisites(t: any, data: any): any {
-  let by_id: any
-  by_id = R.record(
-    (function* (): Generator<any> {
-      for (const o of R.items(data)) {
-        yield [R.at(o, 'item'), o]
-      }
-    })(),
-  )
-  return Array.from(
-    (function* (): Generator<any> {
-      for (const n of R.items(R.get(t, 'dependsOn', []))) {
-        if (
-          !(
-            R.get(R.get(by_id, n, {}), 'stage') !== 'done' ||
-            R.nonempty(R.get(R.at(by_id, n), 'reportedFailures')) ||
-            R.nonempty(R.get(R.at(by_id, n), 'externalClosure')) ||
-            !R.equal(R.get(R.get(t, 'dependencyVersions', {}), R.str(n)), R.at(R.at(by_id, n), 'version'))
-          )
-        )
-          continue
-        yield n
-      }
-    })(),
-  )
-}
-
+export const native = (db: R.Connection, n: number) => mirror(new Store(db.db), n) ?? {}
+export const allowed = (db: R.Connection, t: QueueTicket) => permits(t, native(db, t.item))
+export const prerequisites = (t: QueueTicket, data: readonly QueueTicket[]) =>
+  unmet(t, new Map(data.map((d) => [d.item, d])))
 export function depend(t: any, x: any, data: any): any {
   let by_id: any, i: any, pending: any, seen: any, targets: any
   targets = R.at(x, 'items')
@@ -127,25 +57,6 @@ export function depend(t: any, x: any, data: any): any {
   return null
 }
 
-export function fences(data: any): any {
-  return Array.from(
-    (function* (): Generator<any> {
-      for (const t of R.items(data)) {
-        for (const j of R.items(R.values(R.get(t, 'checkStop', {})))) {
-          yield Array.from(
-            (function* (): Generator<any> {
-              for (const a of R.items(R.at(j, 'resources'))) {
-                if (!!R.nonempty(R.startswith(a, ['slot:', 'account:']))) continue
-                yield a
-              }
-            })(),
-          )
-        }
-      }
-    })(),
-  )
-}
-
 export function policy(db: any): any {
   return R.union(
     { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30 },
@@ -153,140 +64,30 @@ export function policy(db: any): any {
   )
 }
 
-export function rank(t: any, w: any, p: any, ts: any): any {
-  let age: any
-  age = R.max([0, R.subtract(ts, R.get(w, 'since', ts))], {})
-  return [
-    R.max(
-      [
-        0,
-        R.subtract(
-          R.int(R.at(R.at(t, 'priority'), 1)),
-          R.int(Math.floor(age / (60 * R.at(p, 'agingMinutes')))),
-        ),
-      ],
-      {},
-    ),
-    R.get(w, 'since', 0),
-    R.at(t, 'item'),
-  ]
-}
-
-export function plan(db: any, data: any, extra: any = null): any {
-  let account: any,
-    blocked: any,
-    busy: any,
-    candidates: any,
-    free: any,
-    job: any,
-    p: any,
-    r: any,
-    running: any,
-    selected: any,
-    slots: any,
-    t: any,
-    ts: any,
-    w: any,
-    waits: any
-
-  p = policy(db)
-  ts = R.time.time()
-  running = Array.from(
-    (function* (): Generator<any> {
-      for (const t of R.items(data)) {
-        for (const j of R.items(R.values(R.at(t, 'jobs')))) {
-          yield R.at(j, 'resources')
-        }
-      }
-    })(),
-  )
-  slots = R.subtract(R.at(p, 'maxExecutors'), R.len(running))
-  busy = R.plus(
-    R.plus(running, fences(data)),
-    Array.from(
-      (function* (): Generator<any> {
-        for (const t of R.items(data)) {
-          if (!R.nonempty(R.get(t, 'opsRunning'))) continue
-          yield R.at(R.at(t, 'opsRunning'), 'resources')
-        }
-      })(),
-    ),
-  )
-  blocked = account_pool.holds(db)
-  candidates = []
-  for (t of R.items(data)) {
-    if (
-      R.has(R.union(rd.HOLD, rd.CLOSED), R.at(t, 'stage')) ||
-      R.nonempty(R.get(t, 'checkStop')) ||
-      R.nonempty(R.get(t, 'recoveryLimit')) ||
-      R.nonempty(prerequisites(t, data))
-    ) {
-      continue
-    }
-    waits = rd.waits(t)
-    if (R.nonempty(extra) && R.equal(R.at(extra, 0), R.at(t, 'item')) && !R.has(waits, R.at(extra, 1))) {
-      waits[R.at(extra, 1)] = R.at(extra, 2)
-    }
-    if (!R.nonempty(waits) || !R.nonempty(allowed(db, t))) {
-      continue
-    }
-    for ([job, w] of R.items(R.entries(waits))) {
-      candidates.push([rank(t, w, p, ts), job, t, w])
+function snapshot(db: R.Connection, tickets: readonly QueueTicket[], request?: Request) {
+  const { native, needsPool } = queueSnapshot(new Store(db.db), tickets, request)
+  let inventory = new Map<string, string[]>()
+  if (needsPool) {
+    try {
+      inventory = new Map(Object.entries<string[]>(account_pool.inventory(db)))
+    } catch (error) {
+      // A broken pool must not lock the user out of unrelated non-account work.
+      if (!(error instanceof R.ValueError)) throw error
     }
   }
-  selected = []
-  for ([, job, t, w] of R.items(
-    R.sorted([candidates], {
-      key: (a: any) => [R.bool(R.get(R.at(a, 3), 'deferred')), R.at(a, 0), R.at(a, 1)],
-    }),
-  )) {
-    const cost = slotCost(w, t.jobs)
-    if (cost && slots <= 0) continue
-    r = R.list(R.at(w, 'resources'))
-    account = null
-    if (R.nonempty(R.get(w, 'pool'))) {
-      try {
-        free = R.get(account_pool.inventory(db), R.at(w, 'pool'), [])
-      } catch (_caught: any) {
-        if (_caught instanceof R.Exit) throw _caught
-        continue
-      }
-      const count = w.accountCount ?? 1
-      const selectedAccounts = selectAccounts(free, blocked, busy, count)
-      if (!selectedAccounts) continue
-      account = count === 1 ? selectedAccounts[0] : selectedAccounts
-      r.push(...selectedAccounts)
-    }
-    if (
-      R.any(
-        (function* (): Generator<any> {
-          for (const a of R.items(r)) {
-            for (const bag of R.items(busy)) {
-              for (const b of R.items(bag)) {
-                yield rd.overlap(a, b)
-              }
-            }
-          }
-        })(),
-      )
-    ) {
-      continue
-    }
-    selected.push([
-      {
-        item: R.at(t, 'item'),
-        job: job,
-        version: R.at(t, 'version'),
-        coordinatorChat: R.get(t, 'coordinatorChat'),
-      },
-      account,
-    ])
-    busy.push(r)
-    slots -= cost
-  }
-  return selected
+  return planQueue({
+    tickets,
+    native,
+    request,
+    inventory,
+    projects: projects.config(db),
+    held: account_pool.holds(db),
+    now: R.time.time(),
+  })
 }
-
+export const plan = (db: R.Connection, tickets: readonly QueueTicket[], request?: Request) =>
+  snapshot(db, tickets, request).grants
+export const available = (db: R.Connection, tickets: readonly QueueTicket[]) => snapshot(db, tickets).ready
 export function request(db: any, data: any, t: any, x: any, job: any, role: any, resources: any): any {
   let a: any,
     choice: any,

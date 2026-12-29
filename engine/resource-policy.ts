@@ -1,12 +1,6 @@
 // Shared by the panel worker and the CLI. These decisions are pure; only the
 // scheduler may actually reserve an identity or transfer a slot.
-type Lease = {
-  role?: string
-  restartFor?: string
-  restartReady?: boolean
-  restartResult?: unknown
-  after?: unknown
-}
+import type { Lease } from './model'
 export function slotCost(request: Lease, jobs?: Readonly<Record<string, Lease>>): 0 | 1 {
   const owner = request.restartFor && jobs?.[request.restartFor]
   return owner && owner.restartReady && !owner.restartResult && !owner.after ? 0 : 1

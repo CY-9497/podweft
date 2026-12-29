@@ -1,3 +1,5 @@
+import { workspaceOwners } from '../engine/queue-policy'
+import type { QueueTicket } from '../engine/model'
 import * as R from './runtime'
 import * as restart from './restart'
 import * as retry from './followup'
@@ -124,28 +126,8 @@ export function private_path(db: any, t: any, v: any): any {
   return path
 }
 
-export function holders(t: any, data: any, root: any): any {
-  return Array.from(
-    (function* (): Generator<any> {
-      for (const o of R.items(data)) {
-        if (
-          !(
-            !R.equal(R.at(o, 'item'), R.at(t, 'item')) &&
-            R.get(R.get(o, 'workspace', {}), 'mode') !== 'runtime' &&
-            (R.nonempty(R.get(o, 'integrationOwner')) ||
-              (R.equal(R.get(R.get(o, 'workspace', {}), 'path'), R.str(root.resolve())) &&
-                !R.nonempty(R.get(R.at(o, 'workspace'), 'removed')))) &&
-            (!R.has(new Set<any>(['done', 'canceled']), R.at(o, 'stage')) ||
-              R.nonempty(R.get(o, 'jobs')) ||
-              R.nonempty(R.get(o, 'checkStop'))) &&
-            R.equal(R.get(o, 'projectId'), R.at(t, 'projectId'))
-          )
-        )
-          continue
-        yield R.at(o, 'item')
-      }
-    })(),
-  )
+export function holders(t: QueueTicket, data: readonly QueueTicket[], root: R.FilePath) {
+  return workspaceOwners(t,data,String(root)).map(o=>o.item)
 }
 
 export function assign(db: any, t: any, x: any, data: any): any {
