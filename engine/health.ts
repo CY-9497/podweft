@@ -26,6 +26,12 @@ export interface TrackedJob {
   taskId?: string
   target?: string
 }
+export interface PendingNotice {
+  action: 'resume-notice'
+  job: string
+  ref: string
+  role: string
+}
 interface Work {
   stage: string
   mode?: string
@@ -85,4 +91,17 @@ export function health(t: Work) {
   if (!jobs.length && t.lastStep?.completed) rows.push({ role: t.lastStep.role, code: 'reviewed' })
   if (t.stage === 'blocked') rows.push({ role: '研发总负责人', code: 'blocked' })
   return rows
+}
+export function pendingNotice(t: Work): PendingNotice | undefined {
+  if (t.stage !== 'test') return
+  for (const [job, entry] of Object.entries(t.jobs ?? {})) {
+    const notice = entry.notice
+    if (notice?.state === 'pending')
+      return {
+        action: 'resume-notice',
+        job,
+        ref: notice.ref,
+        role: notice.kind === 'restart' ? '研发总负责人' : '测试工程师',
+      }
+  }
 }

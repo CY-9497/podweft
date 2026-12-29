@@ -1011,6 +1011,19 @@ function health(t) {
   if (t.stage === "blocked") rows.push({ role: "研发总负责人", code: "blocked" });
   return rows;
 }
+function pendingNotice(t) {
+  if (t.stage !== "test") return;
+  for (const [job, entry] of Object.entries(t.jobs ?? {})) {
+    const notice = entry.notice;
+    if (notice?.state === "pending")
+      return {
+        action: "resume-notice",
+        job,
+        ref: notice.ref,
+        role: notice.kind === "restart" ? "研发总负责人" : "测试工程师"
+      };
+  }
+}
 
 // engine/ledger.ts
 import { existsSync as existsSync3 } from "node:fs";
@@ -1812,6 +1825,8 @@ function readCards(p, op, item) {
   const t = tickets.get(card.item);
   const status = card.closed ? [] : health(t);
   if (status.length) Object.assign(card, { health: status });
+  const pending2 = pendingNotice(t);
+  if (pending2) Object.assign(card, { pendingNotice: pending2 });
   const flow = workflowNext(t.workflow);
   if (flow)
     Object.assign(card, {

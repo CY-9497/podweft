@@ -151,6 +151,7 @@ export type HandoffCode =
 export interface RunStatus {
   health?: { code: HandoffCode; role: string }[]
   workflow?: { team: string; name: string; revision: string; step?: string }
+  pendingNotice?: { action: 'resume-notice'; job: string; ref: string; role: string }
 }
 export type UsageCount = 'inputs' | 'outputs' | 'cached' | 'reasoning' | 'total'
 export type ActivityCount = 'tools' | 'turns' | 'failed' | 'repeat'

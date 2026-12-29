@@ -65,6 +65,16 @@ it('routes a staged receipt to the original question once, even after a duplicat
     decision: { action: 'review', job: 'qa', summary: { passed: 1, blocked: 1, failed: 0 } },
   })
 })
+it('exposes a pending original-chat recovery action without exposing message text', () => {
+  const { p } = fake()
+  const card = readCards(p, 'run', 8)
+  expect(card).toMatchObject({
+    pendingNotice: { action: 'resume-notice', job: 'qa', role: '测试工程师' },
+  })
+  expect(JSON.stringify(card)).not.toContain('not for forwarding')
+  expect(card).not.toHaveProperty('notice')
+  expect(card).not.toHaveProperty('body')
+})
 it('never replays an uncertain delivery or an old result after a change of chat', () => {
   const { deliver, p } = fake()
   const send = vi.fn(() => {

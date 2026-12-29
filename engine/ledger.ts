@@ -1,4 +1,4 @@
-import { health } from './health'
+import { health, pendingNotice } from './health'
 import { workflowNext } from './workflow'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -297,6 +297,8 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
   const t = tickets.get(card.item)!
   const status = card.closed ? [] : health(t)
   if (status.length) Object.assign(card, { health: status })
+  const pending = pendingNotice(t)
+  if (pending) Object.assign(card, { pendingNotice: pending })
   const flow = workflowNext(t.workflow)
   if (flow)
     Object.assign(card, {

@@ -282,8 +282,8 @@ const handoffLabels: Record<HandoffCode, [string, string]> = {
   reviewed: ['负责人已处理回执', 'Reply reviewed by lead'],
 }
 function runStatus(s: ReplayState) {
-  const { workflow, health } = s
-  if (!workflow && !health?.length) return null
+  const { workflow, health, pendingNotice } = s
+  if (!workflow && !health?.length && !pendingNotice) return null
   const en = s.language === 'en'
   return h(
     'section',
@@ -296,6 +296,13 @@ function runStatus(s: ReplayState) {
               .filter(Boolean)
               .join(' / '),
           ])
+        : null,
+      pendingNotice
+        ? h(
+            'span',
+            { class: 'warn' },
+            en ? 'Pending notice · resume from the original chat only' : '通知未发出 · 仅从原会话续发',
+          )
         : null,
       health?.length ? h('b', en ? 'Latest handoffs' : '最新交接') : null,
       ...(health ?? []).map(({ code, role }) => {
