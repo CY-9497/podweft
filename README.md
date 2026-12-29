@@ -1,5 +1,7 @@
 # Podweft
 
+**简体中文** · [English](README.en.md)
+
 **在 Orca 里调度多名研发 Bot，跟踪派工、修复与验收。**
 
 **仅支持 Windows** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT 许可证](LICENSE)
@@ -64,6 +66,8 @@
 ```powershell
 orca plugin install CY-9497/podweft --json
 ```
+
+未指定版本时，Orca 优先安装最新的 `vX.Y.Z` 标签。仓库还没有版本标签时，Orca 使用默认分支。两种方式都会固定到具体提交。
 
 已下载源码时，也可以在仓库根目录执行本地安装命令。
 
