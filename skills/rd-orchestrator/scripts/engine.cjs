@@ -268,7 +268,6 @@ var plus = (a, b) => Array.isArray(a) ? a.concat(b) : a + b;
 var subtract = (a, b) => a instanceof Set ? new Set([...a].filter((k) => !has(b, k))) : a - b;
 var total_seconds = (n) => n / 1e3;
 var clone = structuredClone;
-var copy = (v) => Array.isArray(v) ? [...v] : { ...v };
 var defaults = /* @__PURE__ */ new WeakMap();
 function at(v, k) {
   if (Object.hasOwn(v, k)) return v[k];
@@ -474,8 +473,6 @@ var issSpace = (c) => /^\s+$/u.test(c);
 var isspace = issSpace;
 var lower = (v) => v.toLowerCase();
 var casefold = (v) => [...v].map((c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
-var isascii = (v) => /^[\x00-\x7F]*$/.test(v);
-var isalnum = (v) => /^[\p{L}\p{N}]+$/u.test(v);
 var startswith = (v, p) => Array.isArray(p) ? p.some((x) => v.startsWith(x)) : v.startsWith(p);
 var endswith = (v, p) => v.endsWith(p);
 var removeprefix = (v, k) => v.startsWith(k) ? v.slice(k.length) : v;
@@ -632,14 +629,14 @@ var hashlib = {
   file_digest: (file, _) => hashlib.sha256(fs.readFileSync(file.name))
 };
 function fileDigest(paths) {
-  const hash = (0, import_node_crypto.createHash)("sha256"), block2 = Buffer.alloc(524288);
+  const hash = (0, import_node_crypto.createHash)("sha256"), block3 = Buffer.alloc(524288);
   for (const file of paths) {
     const name = String(file);
     hash.update(name);
     const fd = fs.openSync(name, "r");
     try {
       let n;
-      while (n = fs.readSync(fd, block2, 0, block2.length, null)) hash.update(block2.subarray(0, n));
+      while (n = fs.readSync(fd, block3, 0, block3.length, null)) hash.update(block3.subarray(0, n));
     } finally {
       fs.closeSync(fd);
     }
@@ -954,7 +951,7 @@ function currentTarget(t, j) {
     q?.restartReady && q.before?.artifact && q.ref === j.restartRef && !q.after && !q.restartResult,
     "原测试任务已变化，请先核对"
   );
-  if (!q?.before) throw new Error("缺少重启前观测");
+  if (!q?.before?.artifact) throw new Error("缺少重启前观测");
   return { ...q, before: q.before, source: q };
 }
 function pinned(t, j) {
@@ -1068,10 +1065,10 @@ function applicable(t) {
   return !t.testRef && t.assessment?.result === "BLOCKED" && t.assessment.testRef === r.ref && t.assessment.version === t.version && t.assessment.candidate === t.candidate && t.runtimeProof?.ref === r.ref && t.runtimeProof.candidate === t.candidate && equal(t.runtimeProof.observed, r.observed) && !!r.observed;
 }
 function followup(t) {
-  if (!applicable(t) || !t.caseReport) return;
-  const r = t.caseReport;
-  const pending4 = Object.keys(t.cases).filter(
-    (id) => r.results?.[id]?.status !== "PASS" || r.results[id].via !== t.cases[id].via || !r.refs?.[id]
+  if (!applicable(t) || !t.caseReport || !t.cases) return;
+  const r = t.caseReport, cases = t.cases;
+  const pending4 = Object.keys(cases).filter(
+    (id) => r.results?.[id]?.status !== "PASS" || r.results[id].via !== cases[id].via || !r.refs?.[id]
   );
   if (!pending4.length) return;
   const observed = r.observed;
@@ -1126,7 +1123,7 @@ function validateFailure(t, x) {
     "缺少当前候选的测试回执"
   );
   const confirmed = new Set(
-    Object.keys(t.cases).filter((k) => report2.results?.[k]?.status === "FAIL" && report2.results[k].via === t.cases[k].via).map((k) => t.cases[k].ac)
+    Object.entries(t.cases || {}).filter(([k, c]) => report2.results?.[k]?.status === "FAIL" && report2.results[k].via === c.via).map(([, c]) => c.ac)
   );
   ensure(confirmed.size > 0, "本轮没有实测失败，缺证请补验或裁定 BLOCKED，不计开发返工");
   ensure(
@@ -1144,16 +1141,16 @@ function reconcileRounds(t, db) {
   const tests = events.filter((e) => e.op === "verdict" && e.result === "FAIL");
   if (tests.length !== t.rounds) return;
   const excluded = [];
-  for (const verdict of tests) {
+  for (const verdict2 of tests) {
     const receipt2 = events.find(
-      (e) => e.op === "release" && e.rev + 1 === verdict.rev && e.completed === true && e.confirmed === true && e.results
+      (e) => e.op === "release" && e.rev + 1 === verdict2.rev && e.completed === true && e.confirmed === true && e.results
     );
-    if (!receipt2 || !receipt2.results || !receipt2.ref || !verdict.event || !verdict.reviewed || !equal(Object.keys(receipt2.results).sort(), Object.keys(t.cases).sort()))
+    if (!receipt2 || !receipt2.results || !receipt2.ref || !verdict2.event || !verdict2.reviewed || !equal(Object.keys(receipt2.results).sort(), Object.keys(t.cases || {}).sort()))
       return;
     const statuses = Object.values(receipt2.results).map((v) => v.status);
     if (!statuses.every((s) => ["PASS", "BLOCKED", "FAIL", "UNTESTED"].includes(s))) return;
     if (!statuses.includes("FAIL") && statuses.some((s) => s === "BLOCKED" || s === "UNTESTED"))
-      excluded.push(verdict.event);
+      excluded.push(verdict2.event);
   }
   if (!excluded.length) return;
   t.repairAccounting = {
@@ -2412,7 +2409,7 @@ function route(x) {
   return { workType: kind2, exposure: risk, materials: docs, entry, label: at(ENTRIES, entry) };
 }
 function preview2(x) {
-  let design, gates, independent, r, result2, size;
+  let design, gates, independent2, r, result2, size;
   r = route(x);
   gates = policy(x);
   size = at(gates, "size");
@@ -2424,7 +2421,7 @@ function preview2(x) {
     () => !nonempty(get(x, "smallBatch")),
     () => get(x, "risk") !== "high"
   );
-  independent = chain(
+  independent2 = chain(
     () => !nonempty(design),
     () => first(
       () => at(r, "exposure") === "high",
@@ -2436,7 +2433,7 @@ function preview2(x) {
     ...r,
     size,
     steps: at(gates, "steps"),
-    independent,
+    independent: independent2,
     reuse: list(at(r, "materials"))
   };
   if (nonempty(design)) {
@@ -3139,7 +3136,7 @@ function key3(n, v) {
   return "delivery:" + str(n) + ":" + str(v);
 }
 function record4(db, t, x, ts, legacy = false) {
-  let build, checks, current2, data, docs, files, k, lines, n, row, state, summary2, v;
+  let build2, checks, current2, data, docs, files, k, lines, n, row, state, summary2, v;
   n = at(t, "item");
   v = first(
     () => get(x, "version"),
@@ -3149,7 +3146,7 @@ function record4(db, t, x, ts, legacy = false) {
     return null;
   }
   current2 = equal(get(t, "version"), v);
-  build = nonempty(current2) ? get(t, "build", {}) : {};
+  build2 = nonempty(current2) ? get(t, "build", {}) : {};
   data = !nonempty(legacy) ? extra(x) : {};
   state = first(
     () => get(x, "result"),
@@ -3204,9 +3201,9 @@ function record4(db, t, x, ts, legacy = false) {
     ),
     mode: nonempty(current2) ? get(t, "mode") : null,
     verification: nonempty(current2) ? get(get(t, "verification", {}), "kind") : null,
-    head: get(build, "head"),
-    environment: get(build, "environment"),
-    validation: get(build, "validation"),
+    head: get(build2, "head"),
+    environment: get(build2, "environment"),
+    validation: get(build2, "validation"),
     candidate: clean(get(x, "candidate"), 96),
     module: clean(get(t, "topic"), 96),
     legacy
@@ -3218,7 +3215,7 @@ function record4(db, t, x, ts, legacy = false) {
   }
   files = first(
     () => get(data, "files", []),
-    () => has(build, "document") ? [at(at(build, "document"), "file")] : docs
+    () => has(build2, "document") ? [at(at(build2, "document"), "file")] : docs
   );
   row["files"] = Array.from(
     (function* () {
@@ -3227,11 +3224,11 @@ function record4(db, t, x, ts, legacy = false) {
       }
     })()
   );
-  if (nonempty(get(build, "document"))) {
-    row["documentHash"] = at(at(build, "document"), "digest");
+  if (nonempty(get(build2, "document"))) {
+    row["documentHash"] = at(at(build2, "document"), "digest");
   }
-  if (nonempty(get(build, "runtimeDigest"))) {
-    row["runtimeDigest"] = at(build, "runtimeDigest");
+  if (nonempty(get(build2, "runtimeDigest"))) {
+    row["runtimeDigest"] = at(build2, "runtimeDigest");
   }
   put(db, key3(n, v), row);
   return null;
@@ -8189,7 +8186,7 @@ function merged(t, p) {
   const keep = Object.fromEntries(
     Object.entries(t.cases || {}).filter(([, c]) => p.criteria.includes(c.ac) && !affected.has(c.ac))
   );
-  const candidate3 = { ...t, checks: { ...t.checks, ...p.checks }, criteria: p.criteria, cases: keep };
+  const candidate4 = { ...t, checks: { ...t.checks, ...p.checks }, criteria: p.criteria, cases: keep };
   if (p.cases !== void 0) {
     ensure(
       p.cases && typeof p.cases === "object" && !Array.isArray(p.cases) && nonempty(p.cases),
@@ -8201,9 +8198,9 @@ function merged(t, p) {
       if (prior && !equal(prior, c))
         ensure(affected.has(prior.ac) && affected.has(c?.ac), k + " 不在本次变更范围");
     }
-    define(candidate3, { cases: p.cases });
+    define(candidate4, { cases: p.cases });
   }
-  return candidate3;
+  return candidate4;
 }
 function validate(t, p) {
   const next2 = merged(t, p);
@@ -8803,10 +8800,10 @@ function retry(t) {
   return null;
 }
 function ask(cli2, exe, n, a, version) {
-  let cancel, label2, msg, title;
+  let cancel2, label2, msg, title;
   label2 = at(LABELS, at(a, "step"));
   title = "#" + str(n) + " · v" + str(at(a, "version")) + " · " + str(label2);
-  cancel = get({ change: "放弃本次变更", operations: "本次不更新" }, at(a, "step"), "取消需求");
+  cancel2 = get({ change: "放弃本次变更", operations: "本次不更新" }, at(a, "step"), "取消需求");
   msg = str(title) + "\n" + str(at(a, "summary")) + "\n材料 · " + str(at(a, "artifact")) + "\n审批编号 · " + str(at(a, "id"));
   cli2(
     exe,
@@ -8829,7 +8826,7 @@ function ask(cli2, exe, n, a, version) {
     "--option",
     "暂缓",
     "--option",
-    cancel
+    cancel2
   );
   return null;
 }
@@ -10529,6 +10526,957 @@ function due(db, rows2, now2, claim2 = false) {
   return out;
 }
 
+// scheduler/transition-reserve.ts
+function inherit(request2, key5, fallback) {
+  if (!Object.hasOwn(request2, key5)) request2[key5] = fallback;
+  return request2[key5];
+}
+function inheritRequest(request2, prior) {
+  if (!prior) return;
+  const options5 = ["accountCount", "restartCase", "restartFor", "fullRetest"];
+  for (const field of options5) {
+    if (Object.hasOwn(prior, field)) {
+      ensure(equal(inherit(request2, field, prior[field]), prior[field]), "不能改动原排队任务的验收范围");
+    }
+  }
+}
+function requireTestOptions(t, request2, role, db) {
+  if (request2.accountCount !== void 0) {
+    ensure(
+      request2.accountPool && t.coordinatorChat && role === QA && t.stage === "test" && [1, 2].includes(request2.accountCount),
+      "跨身份实测需按同一已登记账号池申请两份测试身份"
+    );
+  }
+  if (request2.restartCase !== void 0) {
+    ensure(
+      role === QA && t.stage === "test" && t.build?.validation === "runtime" && t.workspace?.mode === "write" && t.mode === "delivery" && t.coordinatorChat && typeof request2.restartCase === "string" && Object.hasOwn(t.cases ?? {}, request2.restartCase) && request2.environmentMode === "exclusive" && nonempty(bound(db, t).runtime?.localAI),
+      "仅已登记本机独占环境的测试岗可指定原用例验证同产物重启"
+    );
+  }
+  if (request2.fullRetest !== void 0) {
+    ensure(request2.fullRetest === true && role === QA && t.stage === "test", "仅测试岗可明确全量重测");
+  }
+}
+function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2) {
+  const prior = queued2 ?? handoff;
+  inheritRequest(request2, prior);
+  requireTestOptions(t, request2, role, db);
+  if (prior && nonempty(prior)) {
+    for (const field of ["jointCheck", "sharedLogic"]) {
+      if (Object.hasOwn(prior, field) || Object.hasOwn(request2, field)) {
+        const required2 = Object.hasOwn(prior, field) ? prior[field] : false;
+        ensure(inherit(request2, field, required2) === required2, "排队或接管不可改变派工类型");
+      }
+    }
+  }
+  prepare(t, request2, prior ?? {});
+  const creating = request2.dataMode === "create";
+  if (creating) {
+    ensure(
+      t.projectId && (request2.jointCheck || role === QA && t.stage === "test" && t.tester === role && t.build?.validation === "runtime") && !request2.parentRef && !request2.system && (!Object.hasOwn(request2, "environmentMode") || request2.environmentMode === "exclusive"),
+      "dataMode=create 仅用于原岗联调或测试工程师独立运行验收，须独占环境。已有对象用 write 加实际 data 资源"
+    );
+    request2 = { ...request2, dataMode: "write", environmentMode: "exclusive" };
+  }
+  const resolved = { ...resume_fields(t, request2, role, job) };
+  if (queued2) {
+    for (const field of ["scope", "include"]) {
+      if (Object.hasOwn(queued2, field)) {
+        ensure(equal(inherit(resolved, field, queued2[field]), queued2[field]), "请沿用排队时的派工范围");
+      }
+    }
+  }
+  scope2(t, resolved, role);
+  if (Object.hasOwn(resolved, "include")) {
+    const allowed2 = new Set(DOCUMENTS);
+    ensure(Array.isArray(resolved.include) && resolved.include.every((id) => allowed2.has(id)), "材料类型无效");
+  }
+  if (queued2) {
+    for (const field of [
+      "environmentMode",
+      "dataMode",
+      "buildTool",
+      "chat",
+      "replacementReason",
+      "parentRef"
+    ]) {
+      if (Object.hasOwn(queued2, field)) inherit(resolved, field, queued2[field]);
+    }
+  }
+  return { resolved, creating };
+}
+function routeRequest({ t, role, queued: queued2 }, request2) {
+  if (t.coordinatorChat) {
+    if (role === "Worker") {
+      const parent = val(request2, "parentRef");
+      const owner2 = Object.values(t.jobs).find((j) => j.chat && j.ref === parent);
+      ensure(
+        !Object.hasOwn(request2, "chat") && role !== assignment(t) && owner2,
+        "辅助 Worker 需关联本单在途岗位聊天，不能代替主责岗位"
+      );
+      ensure(!nonempty(queued2) || queued2?.parentRef === parent, "排队期间不能更换主派工");
+      limit_worker(request2, owner2);
+    } else {
+      ensure(!Object.hasOwn(request2, "parentRef"), "主责岗位须使用独立 Bot 聊天");
+      inherit(request2, "chat", t.chats?.[role] ?? "new");
+    }
+  }
+  if (request2.restartFor !== void 0) {
+    const restartFor = request2.restartFor;
+    ensure(
+      typeof restartFor === "string" && restartFor.trim() === restartFor && !!restartFor,
+      "须传原测试 job"
+    );
+    assign(t, { ...request2, restartFor });
+  }
+  if (role === OPS) {
+    ensure(
+      t.projectId && (["build", "fix", "diagnose"].includes(t.stage) || request2.restartFor) && !nonempty(t.verification) && (request2.environmentMode === "read" || request2.environmentMode === "exclusive") && !request2.accountPool && !request2.dataMode && !nonempty(request2.resources) && !request2.system && (!request2.buildTool || request2.environmentMode === "exclusive"),
+      "实施岗仅本机环境，使用 environmentMode=exclusive 或 read，不分配代码、账户、远程或数据写入"
+    );
+  }
+}
+function resourceKeys({ t, job, role, db, queued: queued2, handoff }, request2, creating) {
+  let resources;
+  if (Object.hasOwn(request2, "resources")) {
+    const requested = names(request2, "resources");
+    resources = requested.map((id) => key2(id));
+  } else {
+    resources = queued2 ? [...queued2.resources] : ["slot:" + t.item + "/" + job];
+  }
+  const prior = queued2 ?? handoff;
+  if (nonempty(prior)) {
+    ensure(!creating || nonempty(prior?.testData), "接管或排队不能更换数据目标");
+    if (nonempty(prior?.testData)) request2.testData = prior?.testData;
+  }
+  if (t.caseSource?.copyFrom && role === QA && t.stage === "test") {
+    ensure(creating || nonempty(request2.testData), "复制只在 dataMode=create 的隔离测试中使用");
+  }
+  if (creating || nonempty(request2.testData)) isolate_test_data(t, request2, resources);
+  if (request2.restartFor) {
+    verify(db, t, true);
+    ensure(
+      resources.every((resource) => resource.startsWith("slot:")),
+      "重启协作沿用原测试环境占用，不能添加写入范围"
+    );
+  } else {
+    resources = resource_keys(db, t, request2, resources);
+  }
+  if (handoff && nonempty(handoff)) {
+    ensure(equal(new Set(handoff.resources), new Set(resources)), "接管必须保留原资源边界");
+  }
+  return resources;
+}
+function requireAvailable({ t, job, role }, pending4, active2) {
+  ensure(
+    !Object.entries(t.checkStop ?? {}).some(([id, stop]) => id === job || stop.role === role),
+    "先核实上次派工结果，用 checked 记录恢复依据"
+  );
+  ensure(
+    !active2.some((lease) => lease.item === t.item && lease.job.role === role),
+    "本需求该角色已有派工，请核对或等待释放"
+  );
+  ensure(
+    !Object.entries(pending4).some(([id, wait2]) => id !== job && wait2.role === role),
+    "该角色正在排队，先核实原任务"
+  );
+}
+function allocate2({ t, rows: rows2, db, job, role }, request2, resources, active2) {
+  direct(db, resources);
+  let selected2 = null;
+  if (t.coordinatorChat) {
+    const [granted, account] = request(
+      db,
+      rows2,
+      t,
+      request2,
+      job,
+      role,
+      resources
+    );
+    if (!granted) return null;
+    selected2 = account;
+  } else if (Object.hasOwn(request2, "accountPool")) {
+    val(request2, "note");
+    ensure(!resources.some((id) => id.startsWith("account:")), "不能同时指定账号和账号池");
+    const pool = val(request2, "accountPool", 350);
+    const account = allocate(db, rows2, pool);
+    if (!account || active2.length >= policy2(db).maxExecutors) {
+      wait(t, job, pool, role, resources);
+      const wait2 = at(t.accountWait, job);
+      if (Object.hasOwn(request2, "scope")) wait2.scope = request2.scope;
+      if (Object.hasOwn(request2, "include")) wait2.include = request2.include;
+      return null;
+    }
+    selected2 = account;
+  }
+  const identities = Array.isArray(selected2) ? selected2 : selected2 ? [selected2] : [];
+  resources.push(...identities);
+  for (const lease of active2) {
+    for (const resource of resources) {
+      for (const other of lease.job.resources) {
+        ensure(
+          !overlap(resource, other),
+          "资源 " + resource + " 与事项 #" + lease.item + " 的 " + other + " 冲突"
+        );
+      }
+    }
+  }
+  ensure(
+    slotCost(request2, t.jobs) === 0 || active2.length < policy2(db).maxExecutors,
+    "执行名额已满，请排队"
+  );
+  if (!Object.hasOwn(request2, "accountPool")) return {};
+  return {
+    accountPool: request2.accountPool,
+    account: identities[0],
+    ...identities.length > 1 ? { accounts: identities } : {}
+  };
+}
+function register({ t, rows: rows2, db, job, role }, request2, resources, allocation) {
+  clear_wait2(t, job);
+  const plan3 = preview(t);
+  const entry = {
+    role,
+    resources,
+    ref: "",
+    since: now(),
+    instruction: val(request2, "note"),
+    engine: engine(t, role, role === "Worker" ? config(db, "models") : {})
+  };
+  t.jobs[job] = entry;
+  if (request2.restartFor) {
+    entry.restartRef = t.jobs[request2.restartFor].ref;
+    entry.restartFor = request2.restartFor;
+  }
+  if (role === "Worker" && t.coordinatorChat) entry.parentRef = val(request2, "parentRef");
+  if (request2.jointCheck) {
+    entry.smokeBaseline = current(t);
+  } else if (ENGINEERS.has(role) && (t.stage === "build" || t.stage === "fix") && t.workspace?.mode === "write" && !nonempty(active(t))) {
+    entry.development = true;
+  }
+  if (plan3.graph?.ready.includes(job)) entry.graphReady = true;
+  const fields = PLACEMENT_FIELDS;
+  for (const field of fields) {
+    if (Object.hasOwn(request2, field)) Object.assign(entry, { [field]: request2[field] });
+  }
+  entry.checkpoint = {
+    at: now(),
+    done: "已登记，未确认执行",
+    next: val(request2, "note"),
+    sideEffects: "未核实"
+  };
+  Object.assign(entry, allocation);
+  if (Object.hasOwn(request2, "chat")) {
+    let route2 = val(request2, "chat");
+    if (route2 !== "new") {
+      route2 = check_chat(t, role, route2, rows2, entry);
+      ensure(t.chats?.[role] === route2, "未找到本需求的原聊天，请先核对路由");
+    } else if (Object.hasOwn(t.chats ?? {}, role)) {
+      entry.replacementReason = val(request2, "replacementReason");
+    }
+    entry.target = route2;
+  }
+  t.next = val(request2, "note");
+}
+function reserve(t, event, rows2, db) {
+  if (t.stage === "test" && event.role === QA && required(t)) requireCoverage(t);
+  ensure(
+    ["plan", "build", "test", "fix", "diagnose"].includes(t.stage),
+    "当前阶段不可派工，裁决由本单负责人处理"
+  );
+  if (Object.hasOwn(event, "accountPool")) {
+    event = { ...event, accountPool: canonical(val(event, "accountPool", 350)) };
+  }
+  ensure(t.run, "请先绑定实际 Run");
+  const job = val(event, "job");
+  ensure(!Object.hasOwn(t.jobs, job), "已占用任务编号");
+  const role = val(event, "role");
+  if (t.coordinatorChat) {
+    ensure(SPECIALISTS.has(role) || role === "Worker", "仅向团队在用岗位派工，评审及裁决由本单负责人完成");
+  }
+  if (nonempty(t.verification) && ["build", "fix", "test"].includes(t.stage)) {
+    ensure(
+      role === assignment(t) && !nonempty(t.inlineProof) && t.stage !== "test",
+      "单岗位任务复用原验收证据。范围扩大或需单独复验请先切回独立验收"
+    );
+  }
+  ensure(!Object.hasOwn(event, "testData"), "testData 由调度器分配，独立新建测试数据用 dataMode=create");
+  const pending4 = waits(t);
+  const queued2 = Object.hasOwn(pending4, job) ? pending4[job] : void 0;
+  const handoff = t.handoffs && Object.hasOwn(t.handoffs, role) ? t.handoffs[role] : void 0;
+  const reservation = { t, rows: rows2, db, job, role, queued: queued2, handoff };
+  const { resolved, creating } = prepareRequest(reservation, event);
+  routeRequest(reservation, resolved);
+  let resources = resourceKeys(reservation, resolved, creating);
+  const active2 = rows2.flatMap((row) => Object.values(row.jobs).map((job2) => ({ item: row.item, job: job2 })));
+  requireAvailable(reservation, pending4, active2);
+  if (queued2) {
+    if (!Object.hasOwn(resolved, "resources")) resources = [...queued2.resources];
+    ensure(
+      queued2.pool === resolved.accountPool && queued2.role === role && equal(new Set(queued2.resources), new Set(resources)),
+      "原排队条件已变，先核实并撤销旧排队"
+    );
+  }
+  const allocation = allocate2(reservation, resolved, resources, active2);
+  if (allocation) register(reservation, resolved, resources, allocation);
+  return null;
+}
+
+// scheduler/transition-receipt.ts
+function checked(t, event) {
+  const key5 = val(event, "job");
+  const stops = t.checkStop;
+  ensure(stops && Object.hasOwn(stops, key5), "缺少对应中断记录");
+  const job = at(stops, key5);
+  ensure(job.ref === val(event, "ref"), "原派工引用不符");
+  t.next = val(event, "note");
+  if (Object.hasOwn(event, "recover")) recover(t, event, key5, job);
+  if (event.completed === true) {
+    ensure(!HOLD.has(t.stage), "暂停或阻塞期间不得补记交付，恢复后重新核验");
+    if (nonempty(t.verification) && (t.stage === "build" || t.stage === "fix")) {
+      inline_release(t, job, event);
+    }
+    record5(t, job, event);
+    save_proof(t, job, true);
+  }
+  delete stops?.[key5];
+  if (!nonempty(stops)) delete t.checkStop;
+  return null;
+}
+var escalationFields = /* @__PURE__ */ new Set([
+  "op",
+  "event",
+  "item",
+  "version",
+  "rev",
+  "run",
+  "job",
+  "taskId",
+  "ref",
+  "stopReason"
+]);
+function escalation(t, event) {
+  ensure(
+    Object.keys(event).every((key6) => escalationFields.has(key6)),
+    "异常事件只登记关联标识和原因，不收原始输出"
+  );
+  const key5 = val(event, "job");
+  const job = t.jobs[key5];
+  ensure(
+    Object.hasOwn(t.jobs, key5) && nonempty(job) && !Object.hasOwn(job, "chat") && job.ref === val(event, "ref") && val(event, "run") === t.run && val(event, "taskId") === job.taskId,
+    "非本次在途 Worker 事件，先核实原 Run、任务和派工"
+  );
+  const stopReason = val(event, "stopReason", 64);
+  ensure(/^[a-zA-Z0-9_-]+$/.test(stopReason) && /[a-zA-Z0-9]/.test(stopReason), "无效的停止原因");
+  job.attention = { event: at(event, "event"), stopReason, at: now() };
+  return null;
+}
+function attachChat(t, event, rows2, job) {
+  const chat = check_chat(t, job.role, val(event, "chat"), rows2, job);
+  const routes2 = t.chats ??= {};
+  ensure(
+    !Object.hasOwn(job, "target") || job.target === "new" || job.target === chat,
+    "回执目标与预留聊天不符"
+  );
+  if (job.target === "new") {
+    ensure(!t.usedChats?.includes(chat), "新会话回执指向已用聊天，请核实真实收件人");
+  }
+  if (Object.hasOwn(routes2, job.role) && routes2[job.role] !== chat && !job.replacementReason) {
+    val(event, "replacementReason");
+  }
+  job.chat = chat;
+  routes2[job.role] = chat;
+  t.usedChats = [.../* @__PURE__ */ new Set([...t.usedChats ?? [], chat])].sort();
+}
+function attach2(t, event, rows2) {
+  const key5 = val(event, "job");
+  ensure(Object.hasOwn(t.jobs, key5), "找不到该任务，核对旧回执");
+  const job = t.jobs[key5];
+  const ref = val(event, "ref");
+  ensure(
+    !job.ref && !rows2.some((row) => Object.values(row.jobs).some((other) => other.ref === ref)),
+    "重复派工引用"
+  );
+  if (job.parentRef) {
+    ensure(
+      !Object.hasOwn(event, "chat") && Object.hasOwn(event, "taskId") && !ref.startsWith("msg_"),
+      "辅助任务请关联真实 Task 和 Dispatch"
+    );
+  } else if (t.coordinatorChat && Object.hasOwn(job, "target")) {
+    ensure(!ref.startsWith("ctx_") && !ref.startsWith("dispatch:"), "岗位派工必须关联原始 Bot 消息");
+  }
+  if (Object.hasOwn(event, "chat") || Object.hasOwn(job, "target")) attachChat(t, event, rows2, job);
+  if (Object.hasOwn(event, "taskId")) {
+    ensure(!Object.hasOwn(job, "chat"), "定向 Bot 关联原消息，Worker 关联 Task");
+    job.taskId = val(event, "taskId");
+  }
+  t.attemptCount = (t.attemptCount ?? 0) + 1;
+  job.ref = ref;
+  job.progressAt = now();
+  track_scope(t, job);
+  attach(t, job);
+  if (!job.previousRef) {
+    const checkpoint = at(job, "checkpoint");
+    checkpoint.at = now();
+    checkpoint.done = "已派工，等待执行证据";
+  }
+  return null;
+}
+function requireStopped(t, event, key5, job) {
+  ensure(job.ref === event.ref && event.confirmed === true, "核对派工引用及实际停止证据");
+  if (job.chat) {
+    const pending4 = waits(t);
+    const groups = [t.jobs, pending4, t.checkStop ?? {}, t.handoffs ?? {}];
+    ensure(
+      !groups.some(
+        (group) => Object.values(group).some((child) => child.parentRef === job.ref)
+      ),
+      "先核实并结束关联辅助任务，再释放岗位派工"
+    );
+  }
+  assertFree(t, key5);
+  if (job.restartFor) currentTarget(t, job);
+}
+function recordCompleted(t, event, job) {
+  const runtimeTest = t.build?.validation === "runtime" && t.stage === "test" && job.role === t.tester;
+  if (runtimeTest) ensure(validPair(job), "缺少本次运行验收的前后观测，未完成请如实停操");
+  if (nonempty(t.verification) && (t.stage === "build" || t.stage === "fix")) {
+    inline_release(t, job, event);
+  }
+  if (job.receipt) {
+    ensure(
+      Object.entries(job.receipt).every(([key5, value]) => equal(get(event, key5), value)),
+      "必须沿用原测试岗已登记的逐项回执"
+    );
+  }
+  if (t.stage === "test" && job.role === QA && required(t)) {
+    ensure(valid(t) && nonempty(event.results), "需已冻结用例和逐项 results，未执行用 UNTESTED");
+  }
+  record5(t, job, event);
+  if (job.restartFor) complete(t, job, { completed: true, services: event.services ?? {} });
+  if (runtimeTest && job.after) {
+    t.runtimeProof = { ref: job.ref, observed: job.after, candidate: t.candidate };
+  }
+}
+function release2(t, event, db) {
+  const key5 = val(event, "job");
+  ensure(Object.hasOwn(t.jobs, key5), "找不到该任务，核对旧回执");
+  const job = t.jobs[key5];
+  requireStopped(t, event, key5, job);
+  t.next = val(event, "note");
+  const completed = Object.hasOwn(event, "completed") ? event.completed : false;
+  ensure(typeof completed === "boolean" && (!completed || job.ref), "交付必须有实际派工引用和布尔完成标记");
+  if (completed) recordCompleted(t, event, job);
+  else record5(t, job, event);
+  release(db, t, job, event);
+  if (job.ref) {
+    if (!completed && !(job.accountPool && event.accountStatus === "online"))
+      record_stop(t, key5, job);
+    t.lastStep = {
+      job: key5,
+      role: job.role,
+      ref: job.ref,
+      stage: t.stage,
+      candidate: t.candidate,
+      checkpoint: job.checkpoint ?? null,
+      completed: completed === true,
+      note: t.next
+    };
+  }
+  save_proof(t, job, completed);
+  if (completed && t.stage === "test" && job.role === QA && required(t)) {
+    const report2 = at(t, "caseReport");
+    report2.file = publish(db, t, true);
+  }
+  delete t.jobs[key5];
+  return null;
+}
+
+// scheduler/transition-verdict.ts
+function candidate3(t, event) {
+  ensure(t.stage === "build" || t.stage === "fix", "当前不能提交候选版本");
+  if (t.stage === "fix" && nonempty(t.repair)) {
+    ensure(t.repair?.fixRef, "缺少对应工程师的修复派工回执");
+  }
+  prepare3(t, event);
+  if (t.projectId && !nonempty(t.verification) && (event.validation === void 0 || event.validation === "runtime") && (nonempty(t.cases) || t.intakeId)) {
+    requireCoverage(t);
+  }
+  candidate(t, event);
+  const id = val(event, "candidate");
+  ensure(!t.history?.includes(id), "使用新的唯一构建标识");
+  const history = t.history ??= [];
+  history.push(id);
+  delete t.assessment;
+  reasons(t, event);
+  const inline = nonempty(t.verification);
+  const tester = inline ? at(t.verification, "role") : QA;
+  ensure(!Object.hasOwn(event, "tester") || event.tester === tester, "验收人不符，核实本轮验收方式");
+  delete t.testRef;
+  t.stage = "test";
+  t.candidate = id;
+  t.next = inline ? t.verification?.kind === "design" ? "负责人复核设计文档" : "负责人核验实测" : "独立验收";
+  t.owner = inline ? "研发总负责人" : tester;
+  t.tester = tester;
+  t.evidence = "";
+  return null;
+}
+function requirePassEvidence(t) {
+  if (!nonempty(t.verification) && required(t)) {
+    ensure(valid(t) && t.caseReport?.file, "缺少测试设计或结果文档");
+  }
+  if (nonempty(t.cases)) {
+    const covered = new Set(Object.values(t.cases ?? {}).map((c) => c.ac));
+    ensure(equal(covered, new Set(t.criteria)), "有验收项缺用例");
+  }
+  const gaps2 = gaps(t);
+  ensure(!nonempty(gaps2), "必验场景缺证或验证方式不符 " + dump(gaps2));
+}
+function pass(t, event) {
+  const passed = names(event, "passed");
+  ensure(equal(new Set(passed), new Set(t.criteria)), "用例不全或未匹配");
+  ensure(!nonempty(event.failed) && !nonempty(event.blocked), "仍有失败或阻塞");
+  if (nonempty(t.verification)) {
+    ensure(event.independent === false && event.reviewed === true, "原岗实测需负责人核验，不能标作独立测试");
+  } else {
+    ensure(event.independent === true, "需要独立实测证据");
+  }
+  for (const defect of Object.values(t.defects ?? {})) {
+    if (t.criteria.includes(defect.criterion)) defect.state = "passed";
+  }
+  delete t.repair;
+  t.stage = "done";
+  t.owner = "研发总负责人";
+  t.next = "已验收";
+  return null;
+}
+function block2(t, event) {
+  if (t.mode === "report" && required(t) && t.testRef && equal(new Set(Object.keys(t.caseReport?.results ?? {})), new Set(Object.keys(at(t, "cases")))) && Object.values(gaps(t)).includes("BLOCKED")) {
+    return blocked_report(t);
+  }
+  if (nonempty(t.verification)) {
+    reset_check(t);
+    t.owner = QA;
+    t.tester = QA;
+  }
+  delete t.testRef;
+  t.next = val(event, "note");
+  t.stage = "blocked";
+  t.previous = "test";
+  return null;
+}
+function fail(t, event) {
+  const failed = names(event, "failed");
+  ensure(
+    failed.every((ac) => t.criteria.includes(ac)),
+    "未定义的失败项"
+  );
+  if (t.verification?.kind === "design") {
+    event = { owner: "架构师", ...event };
+  } else if (t.mode === "report") {
+    t.stage = "done";
+    t.owner = "研发总负责人";
+    t.next = "仅报告完成，产品未通过";
+    t.reportedFailures = failed;
+    return null;
+  }
+  t.repair = {
+    tester: assignment(t),
+    failed,
+    baseline: t.candidate,
+    defects: track(t, event, failed)
+  };
+  if (t.verification?.kind === "runtime-edit" && event.cause) event = { owner: QA, ...event };
+  if (t.rounds >= 3) {
+    t.stage = "decision";
+    t.previous = "escalate";
+    t.owner = "研发总负责人";
+    t.next = "三轮返工已用完，待用户决策";
+  } else if (!event.owner || !event.cause) {
+    t.stage = "diagnose";
+    t.owner = "架构师";
+    t.next = "只读定位，确定根因和主修角色";
+  } else {
+    route_failure(t, event);
+  }
+  return null;
+}
+function verdict(t, event) {
+  ensure(t.stage === "test" && val(event, "candidate") === t.candidate, "非当前待验收版本");
+  const result2 = val(event, "result");
+  validateFailure(t, event);
+  ensure(["PASS", "FAIL", "BLOCKED"].includes(result2), "无效结论");
+  t.evidence = val(event, "evidence", 500);
+  if (result2 !== "BLOCKED") ensure(t.testRef, "需要当前候选版本的交付或实测回执");
+  if (Object.hasOwn(event, "tester")) {
+    ensure(val(event, "tester") === assignment(t), "验收人与本轮派工不符");
+  }
+  if (result2 === "PASS") requirePassEvidence(t);
+  assess(t, event);
+  if (result2 === "PASS") return pass(t, event);
+  if (result2 === "BLOCKED") return block2(t, event);
+  return fail(t, event);
+}
+
+// scheduler/transition-stage.ts
+function reopen2(t, event) {
+  ensure(event.workType !== "maintenance", "Git 维护用独立关联单，无需重开研发任务");
+  ensure(!nonempty(t.jobs) && !nonempty(t.checkStop) && !nonempty(waits(t)), "有在途或未核实的结果，先核对");
+  ensure(t.stage === "done", "只允许重新打开已验收的需求，取消后另建关联需求");
+  const previousMode = t.mode ?? "delivery";
+  const mode = Object.hasOwn(event, "mode") ? event.mode : previousMode;
+  ensure(mode === "delivery" || mode === "report", "核实本次授权范围");
+  if (mode && mode !== previousMode) {
+    if (t.projectId && mode === "delivery" && event.workType !== "research") {
+      ensure(
+        Object.hasOwn(event, "size") && Object.hasOwn(event, "hasUI"),
+        "由报告进入实施先按本次授权重新判定规模和审批"
+      );
+    }
+    const scopeReason = val(event, "scopeReason");
+    t.mode = mode;
+    t.scopeReason = scopeReason;
+  }
+  if (t.review?.steps?.length) {
+    const prior = t.priorReviews ??= [];
+    prior.push(at(t.review, "accepted"));
+    t.review.accepted = {};
+  }
+  if (t.maintenance && nonempty(t.maintenance)) {
+    const prior = t.priorMaintenance ??= [];
+    prior.push(t.maintenance);
+    delete t.maintenance;
+    ensure(
+      Object.hasOwn(event, "criteria") && Object.hasOwn(event, "size") && Object.hasOwn(event, "hasUI"),
+      "维护后恢复研发，请按实际研发范围重新标明本次需求及规模"
+    );
+  }
+  reopen(t, event);
+  reset2(t, event);
+  delete t.reportedFailures;
+  delete t.reportGaps;
+  delete t.externalClosure;
+  delete t.repair;
+  reset_check(t);
+  const next2 = val(event, "note");
+  t.stage = "plan";
+  t.version++;
+  t.candidate = "";
+  t.evidence = "";
+  t.rounds = 0;
+  t.causes = {};
+  t.owner = "研发总负责人";
+  t.next = next2;
+  return null;
+}
+function cancel(t, event) {
+  ensure(!nonempty(t.checkStop), "先核实副作用，不能通过取消提前释放资源");
+  delete t.slotWait;
+  delete t.handoffs;
+  delete t.recoveryLimit;
+  delete t.accountWait;
+  delete t.checkStop;
+  delete t.workspaceWait;
+  delete t.approval;
+  t.next = val(event, "note");
+  t.stage = "canceled";
+  return null;
+}
+function resume(t, event, db) {
+  ensure(HOLD.has(t.stage), "当前状态无需恢复");
+  if (nonempty(t.recoveryLimit)) {
+    val(event, "userDecision");
+    delete t.recoveryLimit;
+  }
+  ensure(
+    !(nonempty(t.repair) && t.rounds >= 3 && !t.extraRepair && t.previous === "escalate"),
+    "返工已用完，请提交新方案由用户决定是否再试一次或取消"
+  );
+  ensure(!nonempty(t.checkStop), "请先逐项 checked 核实停止现场");
+  if (db) reconcileRounds(t, db);
+  const previous = pop(t, "previous");
+  t.next = val(event, "note");
+  t.stage = previous;
+  if (nonempty(t.pausedWorkspace)) {
+    delete t.build;
+    delete t.testRef;
+    delete t.verification;
+    t.candidate = "";
+    t.next = "重新申请主工作区，按最新基线核实验收范围";
+  }
+  return null;
+}
+function reassign(t, event) {
+  ensure(t.stage === "fix" || t.stage === "test", "仅在主修或验收人员不可用时换岗");
+  const old = assignment(t);
+  let dest;
+  if (t.stage === "test") {
+    dest = val(event, "tester");
+    ensure(dest === QA, "独立验收由测试工程师完成");
+    reset_check(t);
+    t.tester = dest;
+  } else {
+    dest = engineer(event, t);
+    reset_check(t);
+    ensure(dest !== old, "同岗位换聊天请用 replacementReason");
+    const repair = at(t, "repair");
+    delete repair.fixRef;
+    repair.owner = dest;
+  }
+  t.next = val(event, "note");
+  t.owner = dest;
+  return null;
+}
+function revise(t, event) {
+  ensure(
+    !nonempty(t.repair) && !nonempty(t.recoveryLimit) && !nonempty(t.checkStop) && !nonempty(t.handoffs) && t.stage !== "decision",
+    "变更不能清空未结缺陷、待决策或中断记录"
+  );
+  delete t.slotWait;
+  if (nonempty(t.accountWait)) {
+    t.scopeChange = val(event, "scopeChange");
+    ensure(!equal(new Set(names(event, "criteria")), new Set(t.criteria)), "验收未变，不重置返工");
+  }
+  delete t.repair;
+  delete t.testRef;
+  delete t.previous;
+  delete t.accountWait;
+  delete t.recoveryLimit;
+  delete t.handoffs;
+  delete t.lastStep;
+  reset_check(t);
+  const criteria = names(event, "criteria");
+  const next2 = val(event, "note");
+  t.stage = "plan";
+  t.version++;
+  t.criteria = criteria;
+  t.candidate = "";
+  t.evidence = "";
+  t.owner = "研发总负责人";
+  t.next = next2;
+  return null;
+}
+function build(t, event, db) {
+  ensure(t.stage === "plan", "请先定义方案及验收条件");
+  ensure(!Object.hasOwn(event, "copyFrom") || Object.hasOwn(event, "fromItem"), "复制来源须关联原测试事项");
+  if (Object.hasOwn(event, "fromItem")) {
+    const prior = selected(db, t, event);
+    ensure(
+      Object.entries(prior.cases).every(([id, value]) => equal(event.cases?.[id], value)),
+      "原定义已变化，重新确认本次范围"
+    );
+    t.caseSource = prior.source;
+  }
+  plan(t, event);
+  if (t.projectId && (event.verification ?? "independent") === "independent" && event.integration !== "source" && nonempty(t.cases)) {
+    requireCoverage(t);
+  }
+  if (event.risk === "high" || event.exposure === "high") {
+    const strategy = t.strategy ??= {};
+    strategy.exposure = "high";
+  }
+  const independent2 = !Object.hasOwn(event, "verification") || event.verification === "independent";
+  if (t.independentRequired) ensure(independent2, "本单已明确独立核验");
+  if (t.strategy?.exposure === "high") ensure(independent2, "高风险保留独立验收");
+  plan_check(t, event);
+  configure(t, event);
+  t.next = val(event, "note");
+  t.stage = "build";
+  return null;
+}
+function independent(t, event) {
+  ensure(nonempty(t.verification) && ["build", "fix", "test"].includes(t.stage), "原岗实测才需切换");
+  if (t.stage === "fix") {
+    const repair = at(t, "repair");
+    if (t.verification?.kind === "design") repair.tester = QA;
+    if (repair.owner === QA) {
+      const owner2 = engineer(event, {});
+      repair.owner = owner2;
+      delete repair.fixRef;
+      t.owner = owner2;
+    }
+  }
+  transfer_self(t);
+  reset_check(t);
+  delete t.caseReport;
+  if (t.stage === "test") {
+    t.owner = QA;
+    t.tester = QA;
+    if (nonempty(t.cases) && t.build?.validation === "runtime") t.build.caseDesign = true;
+  } else if (t.stage === "build") {
+    t.owner = "研发总负责人";
+  }
+  t.next = val(event, "note");
+  return null;
+}
+function ruling(t, event) {
+  ensure(t.stage === "escalate" && (t.rounds < 3 || t.extraRepair), "裁决不能绕过返工上限");
+  ensure(event.reviewed === true && t.testRef && t.evidence, "负责人须核对本轮失败回执与证据，再记录裁决依据");
+  const repair = at(t, "repair");
+  const owner2 = engineer(event, t);
+  repair.owner = owner2;
+  if (nonempty(t.verification) && t.verification?.role !== owner2) delete t.verification;
+  const plan3 = val(event, "note");
+  const failed = repair.failed;
+  ensure(
+    !t.rulings?.some((r) => r.plan === plan3 && equal(new Set(r.failed), new Set(failed))),
+    "同一失败项需调整处理方案"
+  );
+  const rulings = t.rulings ??= [];
+  rulings.push({ plan: plan3, failed });
+  retry(t);
+  delete t.extraRepair;
+  repair.ruling = { note: plan3, testRef: at(t, "testRef") };
+  t.stage = "fix";
+  t.rounds++;
+  t.owner = owner2;
+  t.next = plan3;
+  return null;
+}
+function unsupported(_event) {
+  throw new ValueError("不支持的操作");
+}
+function advance(t, event, db) {
+  switch (event.op) {
+    case "cancel":
+      return cancel(t, event);
+    case "resume":
+      return resume(t, event, db);
+    case "blocked":
+    case "paused":
+    case "decision":
+      if (t.stage === "test" && event.op === "blocked") delete t.testRef;
+      if (!HOLD.has(t.stage)) t.previous = t.stage;
+      t.next = val(event, "note");
+      t.stage = event.op;
+      return null;
+  }
+  ensure(!HOLD.has(t.stage) || t.stage === "decision" && event.op === "revise", "请先核实恢复条件");
+  ensure(!nonempty(t.handoffs) || event.op === "revise", "有未接手的任务，先核实原派工");
+  ensure(!nonempty(t.recoveryLimit) || event.op === "revise", "接管次数已达上限，请转 decision");
+  ensure(
+    !nonempty(t.checkStop) || event.op === "verdict" && event.result === "BLOCKED",
+    "先核实中断现场并逐项 checked"
+  );
+  ensure(!nonempty(waits(t)) || event.op === "revise", "仍有资源排队项，先核实处理");
+  switch (event.op) {
+    case "reassign":
+      return reassign(t, event);
+    case "revise":
+      return revise(t, event);
+    case "plan":
+      ensure(t.stage === "queued", "已受理");
+      plan(t, event);
+      t.next = val(event, "note");
+      t.stage = "plan";
+      return null;
+    case "build":
+      return build(t, event, db);
+    case "independent":
+      return independent(t, event);
+    case "candidate":
+      return candidate3(t, event);
+    case "verdict":
+      return verdict(t, event);
+    case "route":
+      ensure(t.stage === "diagnose" && nonempty(t.repair?.diagnoseRef), "先核实定位回执");
+      route_failure(t, event);
+      return null;
+    case "ruling":
+      return ruling(t, event);
+    default:
+      return unsupported(event);
+  }
+}
+
+// scheduler/transition.ts
+function apply(task, event, rows2, db) {
+  at(event, "op");
+  at(task, "stage");
+  at(task, "jobs");
+  switch (event.op) {
+    case "sync":
+      task.synced = at(task, "rev");
+      return null;
+    case "new":
+      return null;
+    case "answer":
+      ensure(event.verified === true, "核实用户本人明确回复和材料版本");
+      return answer(task, event);
+    case "graph":
+      return reset(task, event.nodes ?? null);
+    case "ops-review":
+    case "ops-take":
+    case "ops-result":
+    case "ops-drop":
+      return apply2(db, task, event, rows2);
+    case "review":
+      return review(task, event);
+    case "change":
+      return delta(task, event);
+    case "repair-review":
+      ensure(
+        task.stage === "decision" && nonempty(task.repair) && task.rounds >= 3 && task.previous === "escalate",
+        "只有返工超限才提交新方案"
+      );
+      return start2(task, event, "repair");
+    case "reopen":
+      return reopen2(task, event);
+  }
+  ensure(!CLOSED.has(task.stage), "已关闭");
+  switch (event.op) {
+    case "append":
+      return append_small(task, event);
+    case "priority":
+      task.priority = val(event, "priority");
+      return null;
+    case "bind": {
+      const run2 = val(event, "run");
+      ensure(!task.run || task.run === run2, "已有 Run");
+      ensure(!rows2.some((row) => row.item !== task.item && row.run === run2), "Run 已绑定其他事项");
+      task.run = run2;
+      return null;
+    }
+    case "unqueue": {
+      const job = val(event, "job");
+      ensure(
+        Object.hasOwn(task.slotWait ?? {}, job) || Object.hasOwn(task.accountWait ?? {}, job),
+        "没有对应排队项"
+      );
+      clear_wait2(task, job);
+      task.next = val(event, "note");
+      return null;
+    }
+    case "checked":
+      return checked(task, event);
+    case "depend":
+      ensure(["queued", "plan", "build", "blocked"].includes(task.stage), "候选验收后先分析变更再调整依赖");
+      depend(task, event, rows2);
+      return null;
+    case "reserve":
+      return reserve(task, event, rows2, db);
+    case "escalation":
+      return escalation(task, event);
+    case "attach":
+      return attach2(task, event, rows2);
+    case "release":
+      return release2(task, event, db);
+    case "note":
+      task.next = val(event, "note");
+      if (Object.hasOwn(event, "owner")) task.owner = val(event, "owner");
+      return null;
+    case "revise":
+      if (task.nextBatch?.length) {
+        const pending4 = new Set(task.nextBatch);
+        const criteria = names(event, "criteria");
+        ensure(!criteria.some((id) => pending4.has(id)), "不得把已排入下一批的项重复计入本批");
+      }
+  }
+  ensure(!nonempty(task.jobs), "仍有在途执行，请核实停止并释放后再切换阶段");
+  return advance(task, event, db);
+}
+
 // scheduler/rd.ts
 var ROOT = at(Path(entryFile).resolve().parents, 1);
 var PHASES = {
@@ -11069,992 +12017,6 @@ function advance_batch(t) {
     evidence: "",
     next: "上一批已通过，在本卡继续下一批计划"
   });
-  return null;
-}
-function apply(t, x, allrows, db) {
-  let a, account, active2, b, c, chat, completed, creating, defect, dest, expected, failed, field, handoff, j, job, jobs, k, mode, num, ok, old, oldWait, op, parent, pool, prior, q, r, reason, ref, result2, role, route2, routes2, run2, s, tester, v, w;
-  op = at(x, "op");
-  s = at(t, "stage");
-  jobs = at(t, "jobs");
-  if (op === "sync") {
-    t["synced"] = at(t, "rev");
-    return null;
-  }
-  if (op === "new") {
-    return null;
-  }
-  if (op === "answer") {
-    need(get(x, "verified") === true, "核实用户本人明确回复和材料版本");
-    return answer(t, x);
-  }
-  if (op === "graph") {
-    return reset(t, get(x, "nodes"));
-  }
-  if (has(OPS2, op)) {
-    return apply2(db, t, x, allrows);
-  }
-  if (op === "review") {
-    return review(t, x);
-  }
-  if (op === "change") {
-    return delta(t, x);
-  }
-  if (op === "repair-review") {
-    need(
-      s === "decision" && nonempty(get(t, "repair")) && at(t, "rounds") >= 3 && get(t, "previous") === "escalate",
-      "只有返工超限才提交新方案"
-    );
-    return start2(t, x, "repair");
-  }
-  if (op === "reopen") {
-    need(get(x, "workType") !== "maintenance", "Git 维护用独立关联单，无需重开研发任务");
-    need(
-      !nonempty(jobs) && !nonempty(get(t, "checkStop")) && !nonempty(waits(t)),
-      "有在途或未核实的结果，先核对"
-    );
-    need(s === "done", "只允许重新打开已验收的需求，取消后另建关联需求");
-    mode = get(x, "mode", get(t, "mode", "delivery"));
-    need(has(/* @__PURE__ */ new Set(["delivery", "report"]), mode), "核实本次授权范围");
-    if (!equal(mode, get(t, "mode", "delivery"))) {
-      if (nonempty(get(t, "projectId")) && mode === "delivery" && get(x, "workType") !== "research") {
-        need(has(x, "size") && has(x, "hasUI"), "由报告进入实施先按本次授权重新判定规模和审批");
-      }
-      update(t, { mode, scopeReason: val(x, "scopeReason") });
-    }
-    if (nonempty(get(get(t, "review", {}), "steps"))) {
-      setdefault(t, "priorReviews", []).push(at(at(t, "review"), "accepted"));
-      at(t, "review")["accepted"] = {};
-    }
-    if (nonempty(get(t, "maintenance"))) {
-      setdefault(t, "priorMaintenance", []).push(pop(t, "maintenance"));
-      need(
-        has(x, "criteria") && has(x, "size") && has(x, "hasUI"),
-        "维护后恢复研发，请按实际研发范围重新标明本次需求及规模"
-      );
-    }
-    reopen(t, x);
-    reset2(t, x);
-    pop(t, "reportedFailures", null);
-    pop(t, "reportGaps", null);
-    pop(t, "externalClosure", null);
-    pop(t, "repair", null);
-    reset_check(t);
-    update(t, {
-      stage: "plan",
-      version: at(t, "version") + 1,
-      candidate: "",
-      evidence: "",
-      rounds: 0,
-      causes: {},
-      owner: "研发总负责人",
-      next: val(x, "note")
-    });
-    return null;
-  }
-  need(!has(CLOSED, s), "已关闭");
-  if (op === "append") {
-    return append_small(t, x);
-  }
-  if (op === "revise" && nonempty(get(t, "nextBatch"))) {
-    need(
-      !nonempty(intersect(set(names(x, "criteria")), set(at(t, "nextBatch")))),
-      "不得把已排入下一批的项重复计入本批"
-    );
-  }
-  if (op === "priority") {
-    t["priority"] = val(x, "priority");
-    return null;
-  }
-  if (op === "bind") {
-    run2 = val(x, "run");
-    need(!nonempty(at(t, "run")) || equal(at(t, "run"), run2), "已有 Run");
-    need(
-      !any(
-        (function* () {
-          for (const o of items(allrows)) {
-            yield chain(
-              () => !equal(at(o, "item"), at(t, "item")),
-              () => equal(at(o, "run"), run2)
-            );
-          }
-        })()
-      ),
-      "Run 已绑定其他事项"
-    );
-    t["run"] = run2;
-    return null;
-  }
-  if (op === "unqueue") {
-    job = val(x, "job");
-    need(has(waits(t), job), "没有对应排队项");
-    clear_wait2(t, job);
-    t["next"] = val(x, "note");
-    return null;
-  }
-  if (op === "checked") {
-    job = val(x, "job");
-    need(has(get(t, "checkStop", {}), job), "缺少对应中断记录");
-    need(equal(at(at(at(t, "checkStop"), job), "ref"), val(x, "ref")), "原派工引用不符");
-    t["next"] = val(x, "note");
-    if (has(x, "recover")) {
-      recover(t, x, job, at(at(t, "checkStop"), job));
-    }
-    if (get(x, "completed") === true) {
-      need(!has(HOLD, s), "暂停或阻塞期间不得补记交付，恢复后重新核验");
-      if (nonempty(get(t, "verification")) && has(/* @__PURE__ */ new Set(["build", "fix"]), s)) {
-        inline_release(t, at(at(t, "checkStop"), job), x);
-      }
-      record5(t, at(at(t, "checkStop"), job), x);
-      save_proof(t, at(at(t, "checkStop"), job), true);
-    }
-    delete at(t, "checkStop")[job];
-    if (!nonempty(at(t, "checkStop"))) {
-      pop(t, "checkStop");
-    }
-    return null;
-  }
-  if (op === "depend") {
-    need(has(["queued", "plan", "build", "blocked"], s), "候选验收后先分析变更再调整依赖");
-    depend(t, x, allrows);
-    return null;
-  }
-  if (op === "reserve" && get(t, "stage") === "test" && equal(get(x, "role"), QA) && nonempty(required(t))) {
-    requireCoverage(t);
-  }
-  if (op === "reserve") {
-    need(
-      has(/* @__PURE__ */ new Set(["plan", "build", "test", "fix", "diagnose"]), s),
-      "当前阶段不可派工，裁决由本单负责人处理"
-    );
-    if (has(x, "accountPool")) {
-      x = { ...x, accountPool: canonical(val(x, "accountPool", 350)) };
-    }
-    need(nonempty(at(t, "run")), "请先绑定实际 Run");
-    job = val(x, "job");
-    need(!has(jobs, job), "已占用任务编号");
-    role = val(x, "role");
-    if (nonempty(get(t, "coordinatorChat"))) {
-      need(has(SPECIALISTS, role) || role === "Worker", "仅向团队在用岗位派工，评审及裁决由本单负责人完成");
-    }
-    if (nonempty(get(t, "verification")) && has(/* @__PURE__ */ new Set(["build", "fix", "test"]), s)) {
-      need(
-        equal(role, assignment(t)) && !nonempty(get(t, "inlineProof")) && s !== "test",
-        "单岗位任务复用原验收证据。范围扩大或需单独复验请先切回独立验收"
-      );
-    }
-    need(!has(x, "testData"), "testData 由调度器分配，独立新建测试数据用 dataMode=create");
-    prior = first(
-      () => get(waits(t), job),
-      () => get(get(t, "handoffs", {}), role, {})
-    );
-    for (const option of ["accountCount", "restartCase", "restartFor", "fullRetest"]) {
-      if (prior && has(prior, option))
-        need(equal(setdefault(x, option, prior[option]), prior[option]), "不能改动原排队任务的验收范围");
-    }
-    if (x.accountCount !== void 0)
-      need(
-        x.accountPool && t.coordinatorChat && role === QA && s === "test" && [1, 2].includes(x.accountCount),
-        "跨身份实测需按同一已登记账号池申请两份测试身份"
-      );
-    if (x.restartCase !== void 0) {
-      need(
-        role === QA && s === "test" && t.build?.validation === "runtime" && t.workspace?.mode === "write" && t.mode === "delivery" && t.coordinatorChat && typeof x.restartCase === "string" && Object.hasOwn(t.cases || {}, x.restartCase) && x.environmentMode === "exclusive" && nonempty(bound(db, t).runtime?.localAI),
-        "仅已登记本机独占环境的测试岗可指定原用例验证同产物重启"
-      );
-    }
-    if (x.fullRetest !== void 0)
-      need(x.fullRetest === true && role === QA && s === "test", "仅测试岗可明确全量重测");
-    for (field of ["jointCheck", "sharedLogic"]) {
-      if (nonempty(prior) && (has(prior, field) || has(x, field))) {
-        need(
-          equal(setdefault(x, field, get(prior, field, false)), get(prior, field, false)),
-          "排队或接管不可改变派工类型"
-        );
-      }
-    }
-    prepare(t, x, prior);
-    creating = get(x, "dataMode") === "create";
-    if (nonempty(creating)) {
-      need(
-        nonempty(get(t, "projectId")) && (nonempty(get(x, "jointCheck")) || equal(role, QA) && s === "test" && equal(get(t, "tester"), role) && get(get(t, "build", {}), "validation") === "runtime") && !nonempty(get(x, "parentRef")) && !nonempty(get(x, "system")) && get(x, "environmentMode", "exclusive") === "exclusive",
-        "dataMode=create 仅用于原岗联调或测试工程师独立运行验收，须独占环境。已有对象用 write 加实际 data 资源"
-      );
-      x = { ...x, dataMode: "write", environmentMode: "exclusive" };
-    }
-    x = { ...resume_fields(t, x, role, job) };
-    oldWait = get(waits(t), job, {});
-    for (field of ["scope", "include"]) {
-      if (has(oldWait, field)) {
-        need(
-          equal(setdefault(x, field, at(oldWait, field)), at(oldWait, field)),
-          "请沿用排队时的派工范围"
-        );
-      }
-    }
-    scope2(t, x, role);
-    if (has(x, "include")) {
-      need(
-        isKind(at(x, "include"), "list") && within(set(at(x, "include")), set(DOCUMENTS)),
-        "材料类型无效"
-      );
-    }
-    for (k of ["environmentMode", "dataMode", "buildTool", "chat", "replacementReason", "parentRef"]) {
-      if (has(oldWait, k)) {
-        setdefault(x, k, at(oldWait, k));
-      }
-    }
-    if (nonempty(get(t, "coordinatorChat"))) {
-      if (role === "Worker") {
-        parent = val(x, "parentRef");
-        need(
-          !has(x, "chat") && !equal(role, assignment(t)) && any(
-            (function* () {
-              for (const j2 of items(values(jobs))) {
-                yield chain(
-                  () => get(j2, "chat"),
-                  () => equal(at(j2, "ref"), parent)
-                );
-              }
-            })()
-          ),
-          "辅助 Worker 需关联本单在途岗位聊天，不能代替主责岗位"
-        );
-        need(!nonempty(oldWait) || equal(get(oldWait, "parentRef"), parent), "排队期间不能更换主派工");
-        limit_worker(
-          x,
-          next(
-            (function* () {
-              for (const j2 of items(values(jobs))) {
-                if (!(nonempty(get(j2, "chat")) && equal(at(j2, "ref"), parent))) continue;
-                yield j2;
-              }
-            })()
-          )
-        );
-      } else {
-        need(!has(x, "parentRef"), "主责岗位须使用独立 Bot 聊天");
-        setdefault(x, "chat", get(get(t, "chats", {}), role, "new"));
-      }
-    }
-    if (x.restartFor !== void 0) {
-      need(
-        typeof x.restartFor === "string" && x.restartFor.trim() === x.restartFor && !!x.restartFor,
-        "须传原测试 job"
-      );
-      assign(t, x);
-    }
-    if (equal(role, OPS)) {
-      need(
-        nonempty(get(t, "projectId")) && (has(["build", "fix", "diagnose"], s) || !!x.restartFor) && !nonempty(get(t, "verification")) && has(["read", "exclusive"], get(x, "environmentMode")) && !nonempty(get(x, "accountPool")) && !nonempty(get(x, "dataMode")) && !nonempty(get(x, "resources")) && !nonempty(get(x, "system")) && (!nonempty(get(x, "buildTool")) || at(x, "environmentMode") === "exclusive"),
-        "实施岗仅本机环境，使用 environmentMode=exclusive 或 read，不分配代码、账户、远程或数据写入"
-      );
-    }
-    r = has(x, "resources") ? Array.from(
-      (function* () {
-        for (const a2 of items(names(x, "resources"))) {
-          yield key2(a2);
-        }
-      })()
-    ) : ["slot:" + str(at(t, "item")) + "/" + str(job)];
-    if (nonempty(oldWait) && !has(x, "resources")) {
-      r = copy(at(oldWait, "resources"));
-    }
-    prior = first(
-      () => oldWait,
-      () => get(get(t, "handoffs", {}), role, {})
-    );
-    if (nonempty(prior)) {
-      need(!nonempty(creating) || nonempty(get(prior, "testData")), "接管或排队不能更换数据目标");
-      if (nonempty(get(prior, "testData"))) {
-        x["testData"] = at(prior, "testData");
-      }
-    }
-    if (nonempty(get(get(t, "caseSource", {}), "copyFrom")) && equal(role, QA) && s === "test") {
-      need(
-        nonempty(creating) || nonempty(get(x, "testData")),
-        "复制只在 dataMode=create 的隔离测试中使用"
-      );
-    }
-    if (nonempty(creating) || nonempty(get(x, "testData"))) {
-      isolate_test_data(t, x, r);
-    }
-    if (x.restartFor) {
-      verify(db, t, true);
-      need(
-        r.every((v2) => v2.startsWith("slot:")),
-        "重启协作沿用原测试环境占用，不能添加写入范围"
-      );
-    } else r = resource_keys(db, t, x, r);
-    handoff = get(get(t, "handoffs", {}), role);
-    if (nonempty(handoff)) {
-      need(equal(set(at(handoff, "resources")), set(r)), "接管必须保留原资源边界");
-    }
-    active2 = Array.from(
-      (function* () {
-        for (const o of items(allrows)) {
-          for (const a2 of items(values(at(o, "jobs")))) {
-            yield [at(o, "item"), a2];
-          }
-        }
-      })()
-    );
-    need(
-      !any(
-        (function* () {
-          for (const [k2, stop] of items(entries(get(t, "checkStop", {})))) {
-            yield first(
-              () => equal(k2, job),
-              () => equal(at(stop, "role"), role)
-            );
-          }
-        })()
-      ),
-      "先核实上次派工结果，用 checked 记录恢复依据"
-    );
-    need(
-      !any(
-        (function* () {
-          for (const [num2, j2] of items(active2)) {
-            yield chain(
-              () => equal(num2, at(t, "item")),
-              () => equal(at(j2, "role"), role)
-            );
-          }
-        })()
-      ),
-      "本需求该角色已有派工，请核对或等待释放"
-    );
-    q = waits(t);
-    need(
-      !any(
-        (function* () {
-          for (const [k2, w2] of items(entries(q))) {
-            yield chain(
-              () => !equal(k2, job),
-              () => equal(at(w2, "role"), role)
-            );
-          }
-        })()
-      ),
-      "该角色正在排队，先核实原任务"
-    );
-    if (has(q, job)) {
-      w = at(q, job);
-      if (!has(x, "resources")) {
-        r = copy(at(w, "resources"));
-      }
-      need(
-        equal(get(w, "pool"), get(x, "accountPool")) && equal(at(w, "role"), role) && equal(set(at(w, "resources")), set(r)),
-        "原排队条件已变，先核实并撤销旧排队"
-      );
-    }
-    direct(db, r);
-    if (nonempty(get(t, "coordinatorChat"))) {
-      ;
-      [ok, account] = request(db, allrows, t, x, job, role, r);
-      if (!nonempty(ok)) {
-        return null;
-      }
-      if (nonempty(account)) {
-        pool = at(x, "accountPool");
-        r.push(...Array.isArray(account) ? account : [account]);
-      }
-    } else if (has(x, "accountPool")) {
-      val(x, "note");
-      need(
-        !any(
-          (function* () {
-            for (const a2 of items(r)) {
-              yield startswith(a2, "account:");
-            }
-          })()
-        ),
-        "不能同时指定账号和账号池"
-      );
-      pool = val(x, "accountPool", 350);
-      account = allocate(db, allrows, pool);
-      if (!nonempty(account) || len(active2) >= at(policy2(db), "maxExecutors")) {
-        wait(t, job, pool, role, r);
-        update(
-          at(at(t, "accountWait"), job),
-          record(
-            (function* () {
-              for (const k2 of ["scope", "include"]) {
-                if (!has(x, k2)) continue;
-                yield [k2, at(x, k2)];
-              }
-            })()
-          )
-        );
-        return null;
-      }
-      r.push(account);
-    }
-    for ([num, j] of items(active2)) {
-      for (a of items(r)) {
-        for (b of items(at(j, "resources"))) {
-          need(
-            !nonempty(overlap(a, b)),
-            "资源 " + str(a) + " 与事项 #" + str(num) + " 的 " + str(b) + " 冲突"
-          );
-        }
-      }
-    }
-    need(
-      slotCost(x, t.jobs) === 0 || len(active2) < at(policy2(db), "maxExecutors"),
-      "执行名额已满，请排队"
-    );
-    clear_wait2(t, job);
-    expected = get(get(preview(t), "graph", {}), "ready", []);
-    jobs[job] = {
-      role,
-      resources: r,
-      ref: "",
-      since: now(),
-      instruction: val(x, "note"),
-      engine: engine(t, role, role === "Worker" ? config(db, "models") : {})
-    };
-    if (x.restartFor) {
-      jobs[job].restartRef = jobs[x.restartFor].ref;
-      jobs[job].restartFor = x.restartFor;
-    }
-    if (role === "Worker" && nonempty(get(t, "coordinatorChat"))) {
-      at(jobs, job)["parentRef"] = strip(at(x, "parentRef"));
-    }
-    if (nonempty(get(x, "jointCheck"))) {
-      at(jobs, job)["smokeBaseline"] = current(t);
-    } else if (has(ENGINEERS, role) && has(["build", "fix"], s) && get(get(t, "workspace", {}), "mode") === "write" && !nonempty(active(t))) {
-      at(jobs, job)["development"] = true;
-    }
-    if (has(expected, job)) {
-      at(jobs, job)["graphReady"] = true;
-    }
-    for (field of items(PLACEMENT_FIELDS)) {
-      if (has(x, field)) {
-        at(jobs, job)[field] = at(x, field);
-      }
-    }
-    at(jobs, job)["checkpoint"] = {
-      at: now(),
-      done: "已登记，未确认执行",
-      next: val(x, "note"),
-      sideEffects: "未核实"
-    };
-    if (has(x, "accountPool")) {
-      const accounts = Array.isArray(account) ? account : [account];
-      update(jobs[job], {
-        accountPool: pool,
-        account: accounts[0],
-        ...accounts.length > 1 ? { accounts } : {}
-      });
-    }
-    if (has(x, "chat")) {
-      route2 = val(x, "chat");
-      if (route2 !== "new") {
-        route2 = check_chat(t, role, route2, allrows, at(jobs, job));
-        need(equal(get(get(t, "chats", {}), role), route2), "未找到本需求的原聊天，请先核对路由");
-      } else if (has(get(t, "chats", {}), role)) {
-        at(jobs, job)["replacementReason"] = val(x, "replacementReason");
-      }
-      at(jobs, job)["target"] = route2;
-    }
-    t["next"] = val(x, "note");
-    return null;
-  }
-  if (op === "escalation") {
-    need(
-      !nonempty(
-        subtract(
-          set(x),
-          /* @__PURE__ */ new Set([
-            "op",
-            "event",
-            "item",
-            "version",
-            "rev",
-            "run",
-            "job",
-            "taskId",
-            "ref",
-            "stopReason"
-          ])
-        )
-      ),
-      "异常事件只登记关联标识和原因，不收原始输出"
-    );
-    a = get(jobs, val(x, "job"));
-    need(
-      nonempty(a) && !has(a, "chat") && equal(at(a, "ref"), val(x, "ref")) && equal(val(x, "run"), at(t, "run")) && equal(val(x, "taskId"), get(a, "taskId")),
-      "非本次在途 Worker 事件，先核实原 Run、任务和派工"
-    );
-    reason = val(x, "stopReason", 64);
-    need(
-      nonempty(isascii(reason)) && nonempty(isalnum(replace(replace(reason, "_", ""), "-", ""))),
-      "无效的停止原因"
-    );
-    a["attention"] = { event: at(x, "event"), stopReason: reason, at: now() };
-    return null;
-  }
-  if (has(["attach", "release"], op)) {
-    job = val(x, "job");
-    need(has(jobs, job), "找不到该任务，核对旧回执");
-    a = at(jobs, job);
-    if (op === "attach") {
-      ref = val(x, "ref");
-      need(
-        !nonempty(at(a, "ref")) && !any(
-          (function* () {
-            for (const o of items(allrows)) {
-              for (const j2 of items(values(at(o, "jobs")))) {
-                yield equal(at(j2, "ref"), ref);
-              }
-            }
-          })()
-        ),
-        "重复派工引用"
-      );
-      if (nonempty(get(a, "parentRef"))) {
-        need(
-          !has(x, "chat") && has(x, "taskId") && !nonempty(startswith(ref, "msg_")),
-          "辅助任务请关联真实 Task 和 Dispatch"
-        );
-      } else if (nonempty(get(t, "coordinatorChat")) && has(a, "target")) {
-        need(!nonempty(startswith(ref, ["ctx_", "dispatch:"])), "岗位派工必须关联原始 Bot 消息");
-      }
-      if (has(x, "chat") || has(a, "target")) {
-        role = at(a, "role");
-        chat = check_chat(t, role, val(x, "chat"), allrows, a);
-        routes2 = setdefault(t, "chats", {});
-        need(has(["new", chat], get(a, "target", "new")), "回执目标与预留聊天不符");
-        if (get(a, "target") === "new") {
-          need(!has(get(t, "usedChats", []), chat), "新会话回执指向已用聊天，请核实真实收件人");
-        }
-        if (has(routes2, role) && !equal(at(routes2, role), chat) && !nonempty(get(a, "replacementReason"))) {
-          val(x, "replacementReason");
-        }
-        routes2[role] = a["chat"] = chat;
-        t["usedChats"] = sorted([union(set(get(t, "usedChats", [])), /* @__PURE__ */ new Set([chat]))], {});
-      }
-      if (has(x, "taskId")) {
-        need(!has(a, "chat"), "定向 Bot 关联原消息，Worker 关联 Task");
-        a["taskId"] = val(x, "taskId");
-      }
-      t["attemptCount"] = get(t, "attemptCount", 0) + 1;
-      a["ref"] = ref;
-      a["progressAt"] = now();
-      track_scope(t, a);
-      attach(t, a);
-      if (!nonempty(get(a, "previousRef"))) {
-        update(at(a, "checkpoint"), { at: now(), done: "已派工，等待执行证据" });
-      }
-    } else {
-      need(
-        equal(at(a, "ref"), get(x, "ref")) && get(x, "confirmed") === true,
-        "核对派工引用及实际停止证据"
-      );
-      if (nonempty(get(a, "chat"))) {
-        need(
-          !any(
-            (function* () {
-              for (const group of [jobs, waits(t), get(t, "checkStop", {}), get(t, "handoffs", {})]) {
-                for (const child of items(values(group))) {
-                  yield equal(get(child, "parentRef"), at(a, "ref"));
-                }
-              }
-            })()
-          ),
-          "先核实并结束关联辅助任务，再释放岗位派工"
-        );
-      }
-      assertFree(t, job);
-      if (a.restartFor) currentTarget(t, a);
-      t["next"] = val(x, "note");
-      completed = get(x, "completed", false);
-      need(
-        isKind(completed, "bool") && (!nonempty(completed) || nonempty(at(a, "ref"))),
-        "交付必须有实际派工引用和布尔完成标记"
-      );
-      if (nonempty(completed) && get(get(t, "build", {}), "validation") === "runtime" && s === "test" && equal(at(a, "role"), at(t, "tester"))) {
-        need(validPair(a), "缺少本次运行验收的前后观测，未完成请如实停操");
-      }
-      if (nonempty(completed) && nonempty(get(t, "verification")) && has(/* @__PURE__ */ new Set(["build", "fix"]), s)) {
-        inline_release(t, a, x);
-      }
-      if (nonempty(completed) && nonempty(get(a, "receipt"))) {
-        need(
-          all(
-            (function* () {
-              for (const [k2, v2] of items(entries(at(a, "receipt")))) {
-                yield equal(get(x, k2), v2);
-              }
-            })()
-          ),
-          "必须沿用原测试岗已登记的逐项回执"
-        );
-      }
-      if (nonempty(completed) && s === "test" && equal(at(a, "role"), QA) && nonempty(required(t))) {
-        need(
-          nonempty(valid(t)) && nonempty(get(x, "results")),
-          "需已冻结用例和逐项 results，未执行用 UNTESTED"
-        );
-      }
-      record5(t, a, x);
-      if (a.restartFor && completed) complete(t, a, x);
-      if (completed && t.build?.validation === "runtime" && s === "test" && a.role === t.tester) {
-        t.runtimeProof = { ref: a.ref, observed: a.after, candidate: t.candidate };
-      }
-      release(db, t, a, x);
-      if (nonempty(at(a, "ref")) && !nonempty(completed) && !(nonempty(get(a, "accountPool")) && get(x, "accountStatus") === "online")) {
-        record_stop(t, job, a);
-      }
-      if (nonempty(at(a, "ref"))) {
-        t["lastStep"] = {
-          job,
-          role: at(a, "role"),
-          ref: at(a, "ref"),
-          stage: s,
-          candidate: at(t, "candidate"),
-          checkpoint: get(a, "checkpoint"),
-          completed,
-          note: at(t, "next")
-        };
-      }
-      save_proof(t, a, completed);
-      if (nonempty(completed) && s === "test" && equal(at(a, "role"), QA) && nonempty(required(t))) {
-        at(t, "caseReport")["file"] = publish(db, t, true);
-      }
-      delete jobs[job];
-    }
-    return null;
-  }
-  if (op === "note") {
-    t["next"] = val(x, "note");
-    if (has(x, "owner")) {
-      t["owner"] = val(x, "owner");
-    }
-    return null;
-  }
-  need(!nonempty(jobs), "仍有在途执行，请核实停止并释放后再切换阶段");
-  if (op === "cancel") {
-    need(!nonempty(get(t, "checkStop")), "先核实副作用，不能通过取消提前释放资源");
-    pop(t, "slotWait", null);
-    pop(t, "handoffs", null);
-    pop(t, "recoveryLimit", null);
-    pop(t, "accountWait", null);
-    pop(t, "checkStop", null);
-    pop(t, "workspaceWait", null);
-    pop(t, "approval", null);
-    update(t, { stage: "canceled", next: val(x, "note") });
-    return null;
-  }
-  if (op === "resume") {
-    need(has(HOLD, s), "当前状态无需恢复");
-    if (nonempty(get(t, "recoveryLimit"))) {
-      val(x, "userDecision");
-      pop(t, "recoveryLimit");
-    }
-    need(
-      !(nonempty(get(t, "repair")) && at(t, "rounds") >= 3 && !nonempty(get(t, "extraRepair")) && at(t, "previous") === "escalate"),
-      "返工已用完，请提交新方案由用户决定是否再试一次或取消"
-    );
-    need(!nonempty(get(t, "checkStop")), "请先逐项 checked 核实停止现场");
-    reconcileRounds(t, db);
-    update(t, { stage: pop(t, "previous"), next: val(x, "note") });
-    if (nonempty(get(t, "pausedWorkspace"))) {
-      pop(t, "build", null);
-      pop(t, "testRef", null);
-      pop(t, "verification", null);
-      t["candidate"] = "";
-      t["next"] = "重新申请主工作区，按最新基线核实验收范围";
-    }
-    return null;
-  }
-  if (has(HOLD, op)) {
-    if (s === "test" && op === "blocked") {
-      pop(t, "testRef", null);
-    }
-    if (!has(HOLD, s)) {
-      t["previous"] = s;
-    }
-    update(t, { stage: op, next: val(x, "note") });
-    return null;
-  }
-  need(!has(HOLD, s) || s === "decision" && op === "revise", "请先核实恢复条件");
-  need(!nonempty(get(t, "handoffs")) || op === "revise", "有未接手的任务，先核实原派工");
-  need(!nonempty(get(t, "recoveryLimit")) || op === "revise", "接管次数已达上限，请转 decision");
-  need(
-    !nonempty(get(t, "checkStop")) || op === "verdict" && get(x, "result") === "BLOCKED",
-    "先核实中断现场并逐项 checked"
-  );
-  need(!nonempty(waits(t)) || op === "revise", "仍有资源排队项，先核实处理");
-  if (op === "reassign") {
-    need(has(/* @__PURE__ */ new Set(["fix", "test"]), s), "仅在主修或验收人员不可用时换岗");
-    old = assignment(t);
-    if (s === "test") {
-      dest = val(x, "tester");
-      need(equal(dest, QA), "独立验收由测试工程师完成");
-      reset_check(t);
-      t["tester"] = dest;
-    } else {
-      dest = engineer(x, t);
-      reset_check(t);
-      need(!equal(dest, old), "同岗位换聊天请用 replacementReason");
-      pop(at(t, "repair"), "fixRef", null);
-      at(t, "repair")["owner"] = dest;
-    }
-    update(t, { owner: dest, next: val(x, "note") });
-  } else if (op === "revise") {
-    need(
-      !nonempty(get(t, "repair")) && !nonempty(get(t, "recoveryLimit")) && !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")) && s !== "decision",
-      "变更不能清空未结缺陷、待决策或中断记录"
-    );
-    pop(t, "slotWait", null);
-    if (nonempty(get(t, "accountWait"))) {
-      t["scopeChange"] = val(x, "scopeChange");
-      need(!equal(set(names(x, "criteria")), set(at(t, "criteria"))), "验收未变，不重置返工");
-    }
-    for (k of ["repair", "testRef", "previous", "accountWait", "recoveryLimit", "handoffs", "lastStep"]) {
-      pop(t, k, null);
-    }
-    reset_check(t);
-    update(t, {
-      stage: "plan",
-      version: at(t, "version") + 1,
-      criteria: names(x, "criteria"),
-      candidate: "",
-      evidence: "",
-      owner: "研发总负责人",
-      next: val(x, "note")
-    });
-  } else if (op === "plan") {
-    need(s === "queued", "已受理");
-    plan(t, x);
-    update(t, { stage: "plan", next: val(x, "note") });
-  } else if (op === "build") {
-    need(s === "plan", "请先定义方案及验收条件");
-    need(!has(x, "copyFrom") || has(x, "fromItem"), "复制来源须关联原测试事项");
-    if (has(x, "fromItem")) {
-      prior = selected(db, t, x);
-      need(
-        all(
-          (function* () {
-            for (const [k2, v2] of items(entries(at(prior, "cases")))) {
-              yield equal(get(get(x, "cases", {}), k2), v2);
-            }
-          })()
-        ),
-        "原定义已变化，重新确认本次范围"
-      );
-      t["caseSource"] = at(prior, "source");
-    }
-    plan(t, x);
-    if (t.projectId && (x.verification ?? "independent") === "independent" && x.integration !== "source" && nonempty(t.cases)) {
-      requireCoverage(t);
-    }
-    if (has([get(x, "risk"), get(x, "exposure")], "high")) {
-      setdefault(t, "strategy", {})["exposure"] = "high";
-    }
-    if (nonempty(get(t, "independentRequired"))) {
-      need(get(x, "verification", "independent") === "independent", "本单已明确独立核验");
-    }
-    if (get(get(t, "strategy", {}), "exposure") === "high") {
-      need(get(x, "verification", "independent") === "independent", "高风险保留独立验收");
-    }
-    plan_check(t, x);
-    configure(t, x);
-    update(t, { stage: "build", next: val(x, "note") });
-  } else if (op === "independent") {
-    need(nonempty(get(t, "verification")) && has(["build", "fix", "test"], s), "原岗实测才需切换");
-    if (s === "fix" && get(get(t, "verification", {}), "kind") === "design") {
-      at(t, "repair")["tester"] = QA;
-    }
-    if (s === "fix" && equal(at(at(t, "repair"), "owner"), QA)) {
-      at(t, "repair")["owner"] = engineer(x, {});
-      pop(at(t, "repair"), "fixRef", null);
-      t["owner"] = at(at(t, "repair"), "owner");
-    }
-    transfer_self(t);
-    reset_check(t);
-    pop(t, "caseReport", null);
-    if (s === "test") {
-      update(t, { owner: QA, tester: QA });
-      if (nonempty(get(t, "cases")) && get(get(t, "build", {}), "validation") === "runtime") {
-        at(t, "build")["caseDesign"] = true;
-      }
-    } else if (s === "build") {
-      t["owner"] = "研发总负责人";
-    }
-    t["next"] = val(x, "note");
-  } else if (op === "candidate") {
-    need(has(["build", "fix"], s), "当前不能提交候选版本");
-    if (s === "fix" && nonempty(get(t, "repair"))) {
-      need(nonempty(get(at(t, "repair"), "fixRef")), "缺少对应工程师的修复派工回执");
-    }
-    prepare3(t, x);
-    if (nonempty(get(t, "projectId")) && !nonempty(get(t, "verification")) && get(x, "validation", "runtime") === "runtime" && (nonempty(get(t, "cases")) || nonempty(get(t, "intakeId")))) {
-      requireCoverage(t);
-    }
-    candidate(t, x);
-    c = val(x, "candidate");
-    need(!has(get(t, "history", []), c), "使用新的唯一构建标识");
-    setdefault(t, "history", []).push(c);
-    pop(t, "assessment", null);
-    reasons(t, x);
-    v = get(t, "verification");
-    tester = nonempty(v) ? at(v, "role") : QA;
-    need(equal(get(x, "tester", tester), tester), "验收人不符，核实本轮验收方式");
-    pop(t, "testRef", null);
-    update(t, {
-      stage: "test",
-      candidate: c,
-      next: nonempty(v) ? at(v, "kind") === "design" ? "负责人复核设计文档" : "负责人核验实测" : "独立验收",
-      owner: nonempty(v) ? "研发总负责人" : tester,
-      tester,
-      evidence: ""
-    });
-  } else if (op === "verdict") {
-    need(s === "test" && equal(val(x, "candidate"), at(t, "candidate")), "非当前待验收版本");
-    result2 = val(x, "result");
-    validateFailure(t, x);
-    need(has(["PASS", "FAIL", "BLOCKED"], result2), "无效结论");
-    t["evidence"] = val(x, "evidence", 500);
-    if (result2 !== "BLOCKED") {
-      need(nonempty(get(t, "testRef")), "需要当前候选版本的交付或实测回执");
-    }
-    if (has(x, "tester")) {
-      need(equal(val(x, "tester"), assignment(t)), "验收人与本轮派工不符");
-    }
-    if (result2 === "PASS") {
-      if (!nonempty(get(t, "verification")) && nonempty(required(t))) {
-        need(
-          nonempty(valid(t)) && nonempty(get(get(t, "caseReport", {}), "file")),
-          "缺少测试设计或结果文档"
-        );
-      }
-      need(
-        !nonempty(get(t, "cases")) || equal(
-          new Set(
-            (function* () {
-              for (const c2 of items(values(at(t, "cases")))) {
-                yield at(c2, "ac");
-              }
-            })()
-          ),
-          set(at(t, "criteria"))
-        ),
-        "有验收项缺用例"
-      );
-      need(!nonempty(gaps(t)), "必验场景缺证或验证方式不符 " + dump(gaps(t)));
-    }
-    assess(t, x);
-    if (result2 === "PASS") {
-      need(equal(set(names(x, "passed")), set(at(t, "criteria"))), "用例不全或未匹配");
-      need(!nonempty(get(x, "failed")) && !nonempty(get(x, "blocked")), "仍有失败或阻塞");
-      if (nonempty(get(t, "verification"))) {
-        need(
-          get(x, "independent") === false && get(x, "reviewed") === true,
-          "原岗实测需负责人核验，不能标作独立测试"
-        );
-      } else {
-        need(get(x, "independent") === true, "需要独立实测证据");
-      }
-      for (defect of items(values(get(t, "defects", {})))) {
-        if (has(at(t, "criteria"), at(defect, "criterion"))) {
-          defect["state"] = "passed";
-        }
-      }
-      pop(t, "repair", null);
-      update(t, { stage: "done", owner: "研发总负责人", next: "已验收" });
-    } else if (result2 === "BLOCKED") {
-      if (get(t, "mode") === "report" && nonempty(required(t)) && nonempty(get(t, "testRef")) && equal(set(get(get(t, "caseReport", {}), "results", {})), set(at(t, "cases"))) && has(values(gaps(t)), "BLOCKED")) {
-        return blocked_report(t);
-      }
-      if (nonempty(get(t, "verification"))) {
-        reset_check(t);
-        update(t, { owner: QA, tester: QA });
-      }
-      pop(t, "testRef", null);
-      update(t, { stage: "blocked", previous: "test", next: val(x, "note") });
-    } else {
-      need(within(set(names(x, "failed")), set(at(t, "criteria"))), "未定义的失败项");
-      if (get(get(t, "verification", {}), "kind") === "design") {
-        x = { ...x };
-        setdefault(x, "owner", "架构师");
-      } else if (get(t, "mode") === "report") {
-        update(t, {
-          stage: "done",
-          owner: "研发总负责人",
-          next: "仅报告完成，产品未通过",
-          reportedFailures: names(x, "failed")
-        });
-        return null;
-      }
-      failed = names(x, "failed");
-      t["repair"] = {
-        tester: assignment(t),
-        failed,
-        baseline: at(t, "candidate"),
-        defects: track(t, x, failed)
-      };
-      if (get(get(t, "verification", {}), "kind") === "runtime-edit" && nonempty(get(x, "cause"))) {
-        x = { ...x };
-        setdefault(x, "owner", QA);
-      }
-      if (at(t, "rounds") >= 3) {
-        update(t, {
-          stage: "decision",
-          previous: "escalate",
-          owner: "研发总负责人",
-          next: "三轮返工已用完，待用户决策"
-        });
-      } else if (!nonempty(get(x, "owner")) || !nonempty(get(x, "cause"))) {
-        update(t, { stage: "diagnose", owner: "架构师", next: "只读定位，确定根因和主修角色" });
-      } else {
-        route_failure(t, x);
-      }
-    }
-  } else if (op === "route") {
-    need(s === "diagnose" && nonempty(get(at(t, "repair"), "diagnoseRef")), "先核实定位回执");
-    route_failure(t, x);
-  } else if (op === "ruling") {
-    need(
-      s === "escalate" && (at(t, "rounds") < 3 || nonempty(get(t, "extraRepair"))),
-      "裁决不能绕过返工上限"
-    );
-    need(
-      get(x, "reviewed") === true && nonempty(get(t, "testRef")) && nonempty(get(t, "evidence")),
-      "负责人须核对本轮失败回执与证据，再记录裁决依据"
-    );
-    at(t, "repair")["owner"] = engineer(x, t);
-    if (nonempty(get(t, "verification")) && !equal(at(at(t, "verification"), "role"), at(at(t, "repair"), "owner"))) {
-      pop(t, "verification");
-    }
-    need(
-      !any(
-        (function* () {
-          for (const a2 of items(get(t, "rulings", []))) {
-            yield chain(
-              () => equal(at(a2, "plan"), val(x, "note")),
-              () => equal(set(at(a2, "failed")), set(at(at(t, "repair"), "failed")))
-            );
-          }
-        })()
-      ),
-      "同一失败项需调整处理方案"
-    );
-    setdefault(t, "rulings", []).push({ plan: val(x, "note"), failed: at(at(t, "repair"), "failed") });
-    retry(t);
-    pop(t, "extraRepair", null);
-    at(t, "repair")["ruling"] = { note: val(x, "note"), testRef: at(t, "testRef") };
-    update(t, {
-      stage: "fix",
-      rounds: at(t, "rounds") + 1,
-      owner: at(at(t, "repair"), "owner"),
-      next: val(x, "note")
-    });
-  } else {
-    throw new ValueError("不支持的操作");
-  }
   return null;
 }
 function rows(db) {
@@ -14005,7 +13967,7 @@ function retest(opt, t, x, execute2) {
   });
 }
 function close_report(opt, t, x, execute2) {
-  let d, extra2, j, job, note, ref, rows2, summaryText, verdict;
+  let d, extra2, j, job, note, ref, rows2, summaryText, verdict2;
   require2(
     at(t, "mode") === "report" && nonempty(valid(t)) && get(get(t, "strategy", {}), "workType") === "verify" && !nonempty(get(t, "verification")) && !nonempty(get(t, "smallBatch")) && !nonempty(joint(t)) && has(["test", "done"], at(t, "stage")) && !nonempty(get(t, "checkStop")) && !nonempty(get(t, "approval")) && !nonempty(get(t, "handoffs")) && !nonempty(waits(t)),
     "仅独立专项报告使用 report，研发任务按原流程核验"
@@ -14041,10 +14003,10 @@ function close_report(opt, t, x, execute2) {
     !nonempty(get(t, "assessment")) || equal(at(at(t, "assessment"), "result"), at(d, "result")),
     "上轮裁决不一致"
   );
-  verdict = at(d, "result");
+  verdict2 = at(d, "result");
   summaryText = plus(
     plus(
-      verdict + " · ",
+      verdict2 + " · ",
       join2(
         ", ",
         (function* () {
@@ -14068,7 +14030,7 @@ function close_report(opt, t, x, execute2) {
   }
   if (at(t, "stage") === "test") {
     extra2 = {};
-    if (verdict === "FAIL") {
+    if (verdict2 === "FAIL") {
       extra2["failed"] = sorted(
         [
           new Set(
@@ -14086,7 +14048,7 @@ function close_report(opt, t, x, execute2) {
     step({
       action: "decide",
       candidate: at(t, "candidate"),
-      result: verdict,
+      result: verdict2,
       reviewed: true,
       note,
       evidence: summaryText,

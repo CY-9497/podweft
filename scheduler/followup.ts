@@ -39,14 +39,14 @@ interface Ticket extends Versioned {
   stage: string
   previous?: string
   rounds: number
-  environment: string
+  environment?: string
   tester?: string
   testRef?: string
   workspace?: { head: string }
   criteria: string[]
   checks?: Record<string, string[]>
   verification?: unknown
-  cases: Record<string, { via: string; ac: string }>
+  cases?: Record<string, { via: string; ac: string }>
   build?: Versioned & { head: string; environment: string; caseDesign: boolean; validation: string }
   casePlan?: Versioned & { steps: Record<string, unknown> }
   caseReport?: Receipt
@@ -54,6 +54,7 @@ interface Ticket extends Versioned {
   assessment?: Versioned & { result: string; testRef: string }
   repairAccounting?: { version: number; previous: number; excluded: string[]; reason: string }
 }
+export type { Ticket as FollowupTicket, Observation as RuntimeObservation }
 interface PastEvent {
   event: string
   rev: number
@@ -123,10 +124,11 @@ function applicable(t: Ticket) {
   )
 }
 export function followup(t: Ticket) {
-  if (!applicable(t) || !t.caseReport) return
-  const r = t.caseReport
-  const pending = Object.keys(t.cases).filter(
-    (id) => r.results?.[id]?.status !== 'PASS' || r.results[id].via !== t.cases[id].via || !r.refs?.[id],
+  if (!applicable(t) || !t.caseReport || !t.cases) return
+  const r = t.caseReport,
+    cases = t.cases
+  const pending = Object.keys(cases).filter(
+    (id) => r.results?.[id]?.status !== 'PASS' || r.results[id].via !== cases[id].via || !r.refs?.[id],
   )
   if (!pending.length) return
   const observed = r.observed
@@ -224,9 +226,9 @@ export function validateFailure(t: Ticket, x: { result: string; failed?: string[
     '缺少当前候选的测试回执',
   )
   const confirmed = new Set(
-    Object.keys(t.cases)
-      .filter((k) => report.results?.[k]?.status === 'FAIL' && report.results[k].via === t.cases[k].via)
-      .map((k) => t.cases[k].ac),
+    Object.entries(t.cases || {})
+      .filter(([k, c]) => report.results?.[k]?.status === 'FAIL' && report.results[k].via === c.via)
+      .map(([, c]) => c.ac),
   )
   ensure(confirmed.size > 0, '本轮没有实测失败，缺证请补验或裁定 BLOCKED，不计开发返工')
   ensure(
@@ -270,7 +272,7 @@ export function reconcileRounds(t: Ticket, db: Connection) {
       !receipt.ref ||
       !verdict.event ||
       !verdict.reviewed ||
-      !equal(Object.keys(receipt.results).sort(), Object.keys(t.cases).sort())
+      !equal(Object.keys(receipt.results).sort(), Object.keys(t.cases || {}).sort())
     )
       return
     const statuses = Object.values(receipt.results).map((v) => v.status)

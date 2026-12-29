@@ -1,6 +1,7 @@
 import { ensure, processStamp, fileDigest, Path } from './runtime'
+import type { RuntimeObservation } from './followup'
 
-interface Artifact {
+interface Artifact extends RuntimeObservation {
   pid: number
   stamp: bigint
   artifact: string
@@ -23,26 +24,28 @@ interface Job {
   restartRef?: string
   restartReady?: boolean
   restartResult?: RestartResult
-  before?: Artifact
+  before?: Artifact | (RuntimeObservation & { artifact?: never })
   after?: unknown
   receipt?: unknown
 }
+type LinkedJob = Pick<Job, 'role' | 'restartFor'>
+export type { Job as RestartJob }
 interface Request {
   stage: string
   mode: string
   item: number
-  coordinatorChat: string
+  coordinatorChat?: string
   run: string
   version: number
   candidate: string
-  environment: string
+  environment?: string
   build?: { candidate: string; version: number; head: string; environment: string }
   workspace?: { head: string }
   jobs: Record<string, Job>
-  slotWait?: Record<string, Job>
-  checkStop?: Record<string, Job>
-  handoffs?: Record<string, Job>
-  chats: Record<string, string>
+  slotWait?: Record<string, LinkedJob>
+  checkStop?: Record<string, LinkedJob>
+  handoffs?: Record<string, LinkedJob>
+  chats?: Record<string, string>
   services?: Record<string, { stamp: bigint }>
 }
 interface Dispatch {
@@ -90,10 +93,10 @@ export function markReady(t: Request, j: Job) {
 
 function linked(t: Request, job: string) {
   return [
-    ...Object.values<Job>(t.jobs),
-    ...Object.values<Job>(t.slotWait ?? {}),
-    ...Object.values<Job>(t.checkStop ?? {}),
-    ...Object.values<Job>(t.handoffs ?? {}),
+    ...Object.values(t.jobs),
+    ...Object.values(t.slotWait ?? {}),
+    ...Object.values(t.checkStop ?? {}),
+    ...Object.values(t.handoffs ?? {}),
   ].some((child) => child.restartFor === job)
 }
 
@@ -144,7 +147,7 @@ export function assign(t: Request, x: Dispatch) {
     '仅可交原开发岗或实施运维岗',
   )
   for (const bag of [t.jobs, t.slotWait, t.checkStop, t.handoffs]) {
-    for (const [k, v] of Object.entries<Job>(bag || {})) {
+    for (const [k, v] of Object.entries<LinkedJob>(bag || {})) {
       if (v.restartFor === x.restartFor)
         ensure(k === x.job && v.role === x.role && !t.jobs[k], '已有重启派工，先核实原回执')
     }
@@ -162,7 +165,7 @@ export function currentTarget(t: Request, j: Job) {
     q?.restartReady && q.before?.artifact && q.ref === j.restartRef && !q.after && !q.restartResult,
     '原测试任务已变化，请先核对',
   )
-  if (!q?.before) throw new Error('缺少重启前观测')
+  if (!q?.before?.artifact) throw new Error('缺少重启前观测')
   return { ...q, before: q.before, source: q }
 }
 
