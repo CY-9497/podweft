@@ -15,6 +15,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Host, Panels, Role, Bot } from './host/types'
 import { locations, withDb, initialize, any, type Row, type Cli } from './engine/store'
+import { checkDatabase } from './engine/schema'
 import { readCards, snapshot, openChat } from './engine/ledger'
 import { recoverHandoff } from './host/recovery'
 import { resourceView, saveResources } from './engine/resources'
@@ -157,7 +158,16 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   )
   handle('list', (input) =>
     cached('list', input?.force, async () => {
-      const list = readCards(paths, 'list')
+      let list
+      try {
+        list = readCards(paths, 'list')
+      } catch {
+        // Diagnose only a failed read. Never forward raw SQLite/JSON errors
+        // or treat an unreadable ledger as an empty new installation.
+        const schema = checkDatabase(paths.db, 'state')
+        if (schema.status === 'incompatible' || schema.status === 'limited') return { cards: [], schema }
+        throw Error('本机台账读取失败，请保留原文件，在安装检查中核对权限、格式和记录。')
+      }
       const first = firstProgress(paths)
       return first ? { ...list, first } : list
     }),

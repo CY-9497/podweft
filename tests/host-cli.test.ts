@@ -24,7 +24,7 @@ function host() {
   vi.stubEnv('LOCALAPPDATA', home)
   fake.spawnSync.mockReturnValue({
     status: 0,
-    stdout: '\uFEFF{"ok":true,"result":{"id":137555555555555555}}',
+    stdout: '\uFEFF{"ok":true,"result":{"bots":[],"plugins":[],"id":137555555555555555}}',
   })
   return { home, resources, cli: executable(join(resources, 'bin', bin)) }
 }
@@ -36,7 +36,7 @@ afterEach(() => {
 
 it('uses the active resources directory, local environment and exact JSON integers', () => {
   const { cli } = host()
-  expect(orca(null, 'bot', 'list')).toEqual({ id: 137555555555555555n })
+  expect(orca(null, 'bot', 'list')).toEqual({ bots: [], plugins: [], id: 137555555555555555n })
   const [exe, args, options] = fake.spawnSync.mock.calls[0]
   expect(exe).toBe(cli)
   expect(args).toEqual(['bot', 'list', '--environment', 'local', '--json'])
@@ -108,6 +108,38 @@ it('retains the original reported agent code but no private error output', () =>
     }),
   )
 })
+
+it.each([
+  { args: ['status'], result: { app: {} }, issue: 'app.running' },
+  { args: ['bot', 'list'], result: { bots: 'private' }, issue: 'bots' },
+  { args: ['bot', 'list'], result: { bots: [null] }, issue: 'bots[].id' },
+  { args: ['bot', 'list'], result: { bots: [{ id: 'a', name: 'n', paused: 0 }] }, issue: 'bots[].paused' },
+  {
+    args: ['plugin', 'list'],
+    result: { plugins: [{ pluginKey: 'p', panels: [null] }] },
+    issue: 'plugins[].panels',
+  },
+  { args: ['bot', 'chats'], result: { chats: [{}] }, issue: 'chats[].id' },
+  { args: ['bot', 'item', 'show'], result: { item: { number: 1 } }, issue: 'item.version' },
+  { args: ['orchestration', 'inbox'], result: { messages: {} }, issue: 'messages' },
+])(
+  'rejects malformed $issue on both CLI paths without returning CLI text',
+  async ({ args, result, issue }) => {
+    host()
+    const stdout = JSON.stringify({ ok: true, result: { ...result, extra: 'private' } })
+    fake.spawnSync.mockReturnValueOnce({ status: 0, stdout })
+    fake.execFile.mockImplementationOnce((_exe, _args, _options, done) => done(null, stdout))
+    const error = expect.objectContaining({
+      issue,
+      code: 'incompatible_output',
+      message: expect.not.stringContaining('private'),
+    })
+    expect(() => orca(null, ...args)).toThrow(error)
+    await expect(adapter.createOrcaCli()(...args)).rejects.toThrow(error)
+    expect(fake.spawnSync).toHaveBeenCalledOnce()
+    expect(fake.execFile).toHaveBeenCalledOnce()
+  },
+)
 
 it('pins a worker to one profile, without duplicating local flags or exposing stderr', async () => {
   const { cli } = host()

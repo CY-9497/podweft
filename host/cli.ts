@@ -4,6 +4,8 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, normalize, resolve } from 'node:path'
 import { CliError } from '../scheduler/collections'
 import type { Cli, Row } from '../engine/store'
+import { CliShapeError, cliIssue } from './cli-contract'
+export { CliShapeError, runtimeVersion } from './cli-contract'
 
 const windows = process.platform === 'win32'
 const key = (file: string) => (windows ? normalize(file).toLowerCase() : normalize(file))
@@ -52,13 +54,17 @@ function argsFor(args: string[]) {
 }
 
 type Parser = (raw: string) => Row
-function result(status: number | null, stdout: string, parse: Parser): Row {
+function result(status: number | null, stdout: string, parse: Parser, args: string[]): Row {
   if (status === null) throw uncertain()
+  const invalid = () =>
+    status === 0 && (args[0] === 'status' || args[1] === 'list')
+      ? new CliShapeError('ok/result')
+      : uncertain()
   let doc: Row
   try {
     doc = parse(stdout.replace(/^\uFEFF/, ''))
   } catch {
-    throw uncertain()
+    throw invalid()
   }
   if (doc?.ok === false) {
     const code = doc.error?.code
@@ -73,7 +79,9 @@ function result(status: number | null, stdout: string, parse: Parser): Row {
     typeof doc.result !== 'object' ||
     Array.isArray(doc.result)
   )
-    throw uncertain()
+    throw invalid()
+  const issue = cliIssue(args, doc.result)
+  if (issue) throw new CliShapeError(issue)
   return doc.result
 }
 
@@ -89,7 +97,7 @@ export function runOrcaSync(option: string | null, args: string[], parse: Parser
     throw uncertain()
   }
   if (response.error) throw uncertain()
-  return result(response.status, response.stdout, parse)
+  return result(response.status, response.stdout, parse, args)
 }
 
 // Capture the worker's original profile. Missing CLI must not block offline
@@ -107,6 +115,6 @@ export function createOrcaCli(): Cli {
     }).catch(() => {
       throw uncertain()
     })
-    return result(response.status, response.stdout, JSON.parse)
+    return result(response.status, response.stdout, JSON.parse, args)
   }
 }

@@ -42,7 +42,11 @@ async function fixture() {
     delete: vi.fn(),
   }
   const send = vi.fn(async (..._args: string[]) => ({ messageId: 'msg_test' }))
-  const run = async (...args: string[]) => (args[0] === 'bot' ? { bots } : send(...args))
+  const run = async (...args: string[]) => {
+    if (args[0] === 'bot') return { bots }
+    if (args[0] === 'status') return { app: { running: true }, runtime: { appVersion: '1.4.324' } }
+    return send(...args)
+  }
   const preview = () => onboarding(p, storage, run, root)
   const start = (change: Partial<FirstInput> = {}) =>
     firstTask(p, storage, run, { ...input, ...change }, root)
@@ -165,6 +169,20 @@ it('does not automatically or manually retry an uncertain delivery', async () =>
   expect(send).toHaveBeenCalledTimes(1)
 })
 
+it('preserves the uncertain first delivery when an older ledger is read-only', async () => {
+  const { p, start, send, publish, preview } = await fixture()
+  publish()
+  send.mockRejectedValueOnce(Error('timeout'))
+  await start()
+  withDb(p.db, (db) => db.db.exec('ALTER TABLE native DROP COLUMN version'), 'write')
+  expect((await preview()).readiness).toMatchObject({
+    ledger: 'unknown',
+    first: { delivery: 'uncertain', team: 'Podweft' },
+    canStart: false,
+  })
+  expect(await start()).toEqual({ sent: false })
+  expect(send).toHaveBeenCalledTimes(1)
+})
 it('takes the panel request through real coord init, one assignment, verified reply and native finish', async () => {
   const { p, bots, start, send, publish, preview } = await fixture()
   publish()

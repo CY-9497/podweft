@@ -69,27 +69,34 @@ describe.each(['CLI', 'Worker'])('%s handles owner events', (entry) => {
     expect(sends).toHaveLength(1)
     expect(withDb(p.db, pending)).toMatchObject([{ status: 'verify' }])
   })
-  it('holds an outstanding stop, then rechecks protected files before releasing', async () => {
-    const { p, run, root, sends } = setup('done')
-    withDb(
-      p.db,
-      (db) => db.run("UPDATE tickets SET data=json_set(data,'$.checkStop',json('{\"dev\":{}}')) WHERE id=1"),
-      'write',
-    )
-    expect(await run()).toMatchObject({ held: [1], released: [] })
-    withDb(
-      p.db,
-      (db) => db.run("UPDATE tickets SET data=json_remove(data,'$.checkStop') WHERE id=1"),
-      'write',
-    )
-    const path = join(root, 'preserved.txt')
-    writeFileSync(path, 'changed')
-    expect(await run()).toMatchObject({ held: [1], released: [] })
-    expect(readFileSync(path, 'utf8')).toBe('changed')
-    expect(sends).toHaveLength(0)
-    writeFileSync(path, 'existing work')
-    expect(await run()).toMatchObject({ released: [1], notified: ['sent'] })
-  })
+  // Three separate reconciliation passes run real Git commands in this
+  // temporary workspace. Under the Orca runner on Windows this exceeds 5s.
+  it(
+    'holds an outstanding stop, then rechecks protected files before releasing',
+    { timeout: 15000 },
+    async () => {
+      const { p, run, root, sends } = setup('done')
+      withDb(
+        p.db,
+        (db) =>
+          db.run("UPDATE tickets SET data=json_set(data,'$.checkStop',json('{\"dev\":{}}')) WHERE id=1"),
+        'write',
+      )
+      expect(await run()).toMatchObject({ held: [1], released: [] })
+      withDb(
+        p.db,
+        (db) => db.run("UPDATE tickets SET data=json_remove(data,'$.checkStop') WHERE id=1"),
+        'write',
+      )
+      const path = join(root, 'preserved.txt')
+      writeFileSync(path, 'changed')
+      expect(await run()).toMatchObject({ held: [1], released: [] })
+      expect(readFileSync(path, 'utf8')).toBe('changed')
+      expect(sends).toHaveLength(0)
+      writeFileSync(path, 'existing work')
+      expect(await run()).toMatchObject({ released: [1], notified: ['sent'] })
+    },
+  )
 })
 
 it('CLI suppresses a wake to the local workspace applicant and honors project scope', () => {

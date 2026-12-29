@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process'
 import type { Host } from '../host/types'
 // An extensionless import would resolve to the previously built worker.mjs.
 import { deactivate, start } from '../worker.js'
-import { sandbox } from './fixture'
+import { withDb } from '../engine/store'
+import { sandbox, sample, insert } from './fixture'
 
 function worker(extra: Partial<Host> = {}) {
   const paths = sandbox(false)
@@ -24,7 +25,7 @@ function worker(extra: Partial<Host> = {}) {
     paths,
     cli,
   )
-  const request = async (name: string) => handlers.get('pw.' + name)?.({})
+  const request = async (name: string, payload: unknown = {}) => handlers.get('pw.' + name)?.(payload)
   return { paths, post, cli, request, storage }
 }
 
@@ -34,6 +35,23 @@ afterEach(() => {
 })
 
 const skill = join('skills', 'rd-orchestrator')
+
+it('reports failed board reads without exposing private values or treating old files as missing', async () => {
+  const { paths, request, cli } = worker()
+  await request('initialize')
+  withDb(paths.db, (db) => db.db.exec("INSERT INTO tickets VALUES(1, 'private record')"), 'write')
+  await expect(request('list')).rejects.toThrow(/安装检查/)
+  withDb(
+    paths.db,
+    (db) => db.db.exec('PRAGMA user_version=812; ALTER TABLE tickets RENAME TO private_table'),
+    'write',
+  )
+  expect(await request('list')).toEqual({
+    cards: [],
+    schema: { status: 'incompatible', issues: ['tickets'], userVersion: 812 },
+  })
+  expect(cli).not.toHaveBeenCalled()
+})
 
 it('compares only the bundled scheduler and scripts without overwriting custom content or reading settings', async () => {
   const { paths, request, storage, cli } = worker()
@@ -138,3 +156,56 @@ it.each([undefined, ['storage:own']])(
     expect(await request('list')).toMatchObject({ missing: true })
   },
 )
+
+it('can diagnose and browse the initial panel without writing to the user profile or sending any commands', async () => {
+  const { paths, cli, request, storage } = worker()
+  cli.mockImplementation(async (...args: string[]) => {
+    if (args.join(' ') === 'bot list') return { bots: [{ id: 'one', name: 'Example' }] }
+    if (args[0] === 'status') return { app: { running: true }, runtime: { appVersion: '1.4.324' } }
+    throw new Error('Unexpected command')
+  })
+  expect(await request('setupPreview')).toMatchObject({
+    readiness: { ledger: 'missing', cli: true, canStart: false },
+  })
+  const roster = await Promise.all([request('bots'), request('bots')])
+  expect(roster[0]).toEqual(roster[1])
+  expect(await request('bots')).toEqual([
+    { id: 'one', name: 'Example', known: false, skills: [], shared: [] },
+  ])
+  expect(await request('shared')).toEqual([])
+  await expect(request('directory')).rejects.toThrow('岗位目录')
+  expect(await request('catalog')).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: 'rd-orchestrator', local: '缺失' })]),
+  )
+  expect(await request('settings')).toMatchObject({ version: 0, selected: 0 })
+  expect(await request('teamSettings', { name: 'test' })).toMatchObject({ error: 'missing' })
+  expect(await request('teamAuthority', { selected: 'test' })).toMatchObject({ error: 'missing' })
+  expect(await request('roleDuty', { action: 'apply', botId: 'one', version: 0 })).toEqual({ conflict: true })
+  expect(await request('mount', { team: 0 })).toEqual({ conflict: true })
+  await expect(request('setupSkills', { confirmed: false })).rejects.toThrow('refresh')
+  await expect(request('firstTask', { confirmed: false })).rejects.toThrow('confirmation')
+  expect(cli.mock.calls).toEqual([['bot', 'list'], ['status'], ['bot', 'list']])
+  expect(storage.set).not.toHaveBeenCalled()
+  expect(readdirSync(paths.home)).not.toContain('.agents')
+})
+it('exposes matching board, run and metrics and invalidates a cached run on force refresh', async () => {
+  const { paths, cli, post, request } = worker()
+  await request('initialize')
+  insert(paths, sample(7))
+  expect(await request('list')).toMatchObject({ cards: [{ item: 7, title: 'Sample' }] })
+  const item = { item: 7 }
+  const first = await request('run', item)
+  expect(first).toMatchObject({ ...item, title: 'Sample' })
+  expect(await request('run', item)).toBe(first)
+  withDb(
+    paths.db,
+    (db) => db.run('UPDATE tickets SET data=? WHERE id=7', JSON.stringify(sample(7, { title: 'Updated' }))),
+    'write',
+  )
+  expect(await request('run', { ...item, force: true })).toMatchObject({ title: 'Updated' })
+  expect(await request('detail', item)).toMatchObject({ title: 'Updated' })
+  expect(await request('resources')).toMatchObject({ pools: [] })
+  expect(await request('teamView', { section: 'metrics' })).toEqual({ section: 'metrics' })
+  expect(post).toHaveBeenCalledWith('pw.showTeam', { section: 'metrics' })
+  expect(cli).not.toHaveBeenCalled()
+})

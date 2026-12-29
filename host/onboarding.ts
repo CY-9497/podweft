@@ -1,14 +1,17 @@
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { bytes, config } from '../engine/config'
 import { firstTaskKey as key, firstJob, type FirstRequest } from '../engine/first-task'
 import { LEAD } from '../engine/labels'
 import { roleKey } from '../engine/role-binding'
+import { checkDatabase } from '../engine/schema'
 import { resolveTeam, teamSettings } from '../engine/team-scope'
 import { iso, uid, withDb, type Cli, type Paths, type Store, type Row } from '../engine/store'
 import { trace } from '../engine/trace'
 import { mounts } from '../library'
 import { OPS } from '../scheduler/roles'
 import { diagnostics, nodeVersion, supportedNode } from './diagnostics'
+import { cliIssue, CliShapeError, runtimeVersion } from './cli-contract'
 import { inventory } from './provision'
 import type { Bot, Settings, Storage } from './types'
 
@@ -69,36 +72,42 @@ export function firstProgress(paths: Paths) {
   }
 }
 
-function checkLedger(file: string): {
-  ledger: 'ready' | 'missing' | 'unknown'
-  owner?: string
-  first?: FirstTask | null
-} {
-  if (!existsSync(file)) return { ledger: 'missing' as const }
+type CliProbe = {
+  status: 'ready' | 'incompatible' | 'unavailable'
+  version?: string
+  issue?: string
+}
+
+async function checkCli(run: Cli): Promise<{ cli: CliProbe; bots: Bot[] }> {
   try {
-    return withDb(file, (db) => {
-      db.all('SELECT id,data FROM tickets LIMIT 0')
-      db.all('SELECT ts,item,data FROM events LIMIT 0')
-      const owner = db.one("SELECT data FROM config WHERE name='bot'")?.data
-      return { ledger: 'ready' as const, owner, first: progress(db) }
-    })
-  } catch {
-    return { ledger: 'unknown' as const }
+    const result = await run('bot', 'list')
+    const issue = cliIssue(['bot', 'list'], result)
+    if (issue) throw new CliShapeError(issue)
+    // App version metadata is optional. A lost connection after bot list
+    // must still prevent first-task delivery.
+    const status = await run('status')
+    const statusIssue = cliIssue(['status'], status)
+    if (statusIssue) throw new CliShapeError(statusIssue)
+    if (!status.app.running || status.runtime?.reachable === false)
+      return { cli: { status: 'unavailable' }, bots: [] }
+    const version = runtimeVersion(status)
+    return { cli: { status: 'ready', ...(version && { version }) }, bots: result.bots }
+  } catch (err) {
+    const cli: CliProbe =
+      err instanceof CliShapeError ? { status: 'incompatible', issue: err.issue } : { status: 'unavailable' }
+    return { cli, bots: [] }
   }
 }
 
 export async function onboarding(paths: Paths, storage: Storage, run: Cli, skillRoot: string) {
-  const [roster, dirs, saved, previous, node, parity] = await Promise.all([
-    run('bot', 'list')
-      .then((r) => (Array.isArray(r.bots) ? (r.bots as Bot[]) : null))
-      .catch(() => null),
+  const [{ cli, bots }, dirs, saved, previous, node, parity] = await Promise.all([
+    checkCli(run),
     mounts(paths.home),
     storage.get('configuration'),
     storage.get('setup-pending'),
     nodeVersion().catch(() => ''),
     diagnostics(paths.home, skillRoot),
   ])
-  const bots = roster ?? []
   const settings: Settings | undefined = saved?.settings
   const index = settings?.templates.findIndex((t) => t.starter) ?? -1
   const team = settings?.templates[index]
@@ -108,7 +117,15 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
     .filter((b) => !b.paused)
     .map(({ name, id }) => ({ name, id, unique: bots.filter((b) => b.name === name).length === 1 }))
   const pending = rows.some((r) => r.state === 'missing' && previous?.key?.includes(r.id))
-  const { ledger, owner, first } = checkLedger(paths.db)
+  const details: { owner?: string; first?: FirstTask | null } = {}
+  const state = checkDatabase(paths.db, 'state', (db) => {
+    if (!db.has('config')) return
+    details.owner = db.one("SELECT data FROM config WHERE name='bot'")?.data
+    details.first = progress(db)
+  })
+  const { owner, first } = details
+  const ledger = state.status === 'ready' || state.status === 'missing' ? state.status : 'unknown'
+  const items = checkDatabase(join(paths.cache, 'bot-items.sqlite'), 'items')
   let projects: number | null = null
   try {
     projects = Object.keys(config(bytes(paths)).projects.projects ?? {}).length
@@ -157,7 +174,8 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
     readiness: {
       node,
       nodeReady,
-      cli: !!roster,
+      cli: cli.status === 'ready',
+      compatibility: { cli, state, items },
       ledger,
       projects,
       parity,

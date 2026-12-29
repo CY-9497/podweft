@@ -2146,6 +2146,66 @@ var import_node_child_process2 = require("node:child_process");
 var import_node_fs3 = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path3 = require("node:path");
+
+// host/cli-contract.ts
+var CliShapeError = class extends CliError {
+  constructor(issue2) {
+    super({
+      code: "incompatible_output",
+      message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
+    });
+    this.issue = issue2;
+  }
+  issue;
+};
+var text2 = (value) => typeof value === "string" && !!value.trim();
+var flag = (value) => value === void 0 || typeof value === "boolean";
+function cliIssue(args, result3) {
+  const [command2, sub, action2] = args;
+  if (command2 === "status") {
+    if (typeof result3?.app?.running !== "boolean") return "app.running";
+    if (result3.target && result3.target.kind !== "local") return "target.kind";
+    if (!flag(result3.runtime?.reachable)) return "runtime.reachable";
+  }
+  if (command2 === "bot" && sub === "list") {
+    if (!Array.isArray(result3?.bots)) return "bots";
+    for (const bot of result3.bots) {
+      if (!text2(bot?.id)) return "bots[].id";
+      if (!text2(bot.name)) return "bots[].name";
+      if (!flag(bot.paused)) return "bots[].paused";
+    }
+  }
+  if (command2 === "plugin" && sub === "list") {
+    if (!Array.isArray(result3?.plugins)) return "plugins";
+    for (const plugin of result3.plugins) {
+      if (!text2(plugin?.pluginKey)) return "plugins[].pluginKey";
+      for (const key8 of ["commands", "panels"]) {
+        const entries2 = plugin[key8];
+        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text2(e?.id))))
+          return "plugins[]." + key8;
+      }
+    }
+  }
+  if (command2 === "bot" && sub === "chats" && action2 !== "open") {
+    if (!Array.isArray(result3?.chats)) return "chats";
+    for (const chat of result3.chats) {
+      if (!text2(chat?.id)) return "chats[].id";
+      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
+    }
+  }
+  if (command2 === "bot" && sub === "item" && (action2 === "show" || action2 === "list")) {
+    const cards = action2 === "list" ? result3?.items : [result3?.item];
+    if (!Array.isArray(cards)) return "items";
+    for (const card2 of cards) {
+      if (!Number.isSafeInteger(card2?.number)) return "item.number";
+      if (!Number.isSafeInteger(card2.version)) return "item.version";
+      if (!text2(card2.status)) return "item.status";
+    }
+  }
+  if (command2 === "orchestration" && sub === "inbox" && !Array.isArray(result3?.messages)) return "messages";
+}
+
+// host/cli.ts
 var windows = process.platform === "win32";
 var key2 = (file) => windows ? (0, import_node_path3.normalize)(file).toLowerCase() : (0, import_node_path3.normalize)(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
@@ -2179,13 +2239,14 @@ function argsFor(args) {
     throw new CliError({ message: "只能使用当前实例的本机环境。" });
   return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
 }
-function result2(status4, stdout, parse4) {
+function result2(status4, stdout, parse4, args) {
   if (status4 === null) throw uncertain();
+  const invalid = () => status4 === 0 && (args[0] === "status" || args[1] === "list") ? new CliShapeError("ok/result") : uncertain();
   let doc;
   try {
     doc = parse4(stdout.replace(/^\uFEFF/, ""));
   } catch {
-    throw uncertain();
+    throw invalid();
   }
   if (doc?.ok === false) {
     const code = doc.error?.code;
@@ -2194,7 +2255,9 @@ function result2(status4, stdout, parse4) {
     });
   }
   if (status4 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
-    throw uncertain();
+    throw invalid();
+  const issue2 = cliIssue(args, doc.result);
+  if (issue2) throw new CliShapeError(issue2);
   return doc.result;
 }
 var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
@@ -2208,7 +2271,7 @@ function runOrcaSync(option, args, parse4) {
     throw uncertain();
   }
   if (response.error) throw uncertain();
-  return result2(response.status, response.stdout, parse4);
+  return result2(response.status, response.stdout, parse4, args);
 }
 
 // scheduler/runtime.ts
@@ -2257,7 +2320,7 @@ var sys = {
     throw new Exit(code);
   }
 };
-var print = (text3) => process.stdout.write(text3 + "\n");
+var print = (text4) => process.stdout.write(text4 + "\n");
 var time2 = { time: () => Date.now() / 1e3 };
 var Instant = class {
   constructor(ms) {
@@ -3911,9 +3974,9 @@ var DOC = /[\p{L}\p{N}_.-]{4,}\.(?:md|docx|pdf|html|xlsx)\b/giu;
 var SENSITIVE = /bearer\s+|(?:密码|密钥|口令|password|passwd|cookie|token|authorization|secret|api[_-]?key)\s*[:=：]|sk-[\p{L}\p{N}_-]{12}|:\/\/[^/\s]*@|https?:\/\/\S+\?/iu;
 var IDENTITY = /\b(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:msg|run|ctx)_[\p{L}\p{N}_-]+)\b/iu;
 function clean2(value, size = 400) {
-  const text3 = String(value || "").trim().replace(/\s+/g, " ");
-  if (SENSITIVE.test(text3)) return "敏感字段已省略";
-  return text3.replace(new RegExp(IDENTITY, "giu"), "").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
+  const text4 = String(value || "").trim().replace(/\s+/g, " ");
+  if (SENSITIVE.test(text4)) return "敏感字段已省略";
+  return text4.replace(new RegExp(IDENTITY, "giu"), "").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
 }
 function isRecord(input) {
   return !!input && typeof input === "object" && !Array.isArray(input) && !(input instanceof Set) && !Buffer.isBuffer(input);
@@ -3934,19 +3997,19 @@ function extra(x) {
         );
       }
     } else {
-      const text3 = safeText(value, 480);
-      ensure(!SENSITIVE.test(text3) && !IDENTITY.test(text3), "摘要不写登录信息或会话标识");
+      const text4 = safeText(value, 480);
+      ensure(!SENSITIVE.test(text4) && !IDENTITY.test(text4), "摘要不写登录信息或会话标识");
     }
   }
   return data;
 }
-function cited(text3) {
-  return [...text3.matchAll(REF)].map((match2) => Number(match2[1]));
+function cited(text4) {
+  return [...text4.matchAll(REF)].map((match2) => Number(match2[1]));
 }
 function references(t) {
   const parents = new Set(t.relatedItem ? [t.relatedItem] : []);
-  for (const text3 of [t.title ?? "", ...Object.values(t.strategy?.materials ?? {})]) {
-    for (const n of cited(text3)) parents.add(n);
+  for (const text4 of [t.title ?? "", ...Object.values(t.strategy?.materials ?? {})]) {
+    for (const n of cited(text4)) parents.add(n);
   }
   return [...parents].filter((n) => Number.isSafeInteger(n) && n > 0 && n < t.item).sort((a, b) => a - b);
 }
@@ -4020,8 +4083,8 @@ function brief(db, item) {
   return Object.fromEntries(fields2.filter((k) => nonempty(latest[k])).map((k) => [k, latest[k]]));
 }
 function terms(value) {
-  const text3 = casefold(value), words = new Set(text3.match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
-  for (const phrase of text3.match(/[一-鿿]{2,}/g) ?? []) {
+  const text4 = casefold(value), words = new Set(text4.match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
+  for (const phrase of text4.match(/[一-鿿]{2,}/g) ?? []) {
     for (let i = 0; i < phrase.length - 1; i++) words.add(phrase.slice(i, i + 2));
   }
   return words;
@@ -5375,23 +5438,23 @@ function transfer(db, me, live, x, card2) {
 }
 
 // scheduler/code-review.ts
-var text2 = string2().check(_minLength(1));
+var text3 = string2().check(_minLength(1));
 var finding = strictObject({
-  id: text2,
+  id: text3,
   level: literal(["P0", "P1", "P2", "P3"]),
-  file: text2,
+  file: text3,
   line: int().check(_positive()),
-  problem: text2,
-  suggestion: text2,
-  evidence: text2
+  problem: text3,
+  suggestion: text3,
+  evidence: text3
 });
 var report2 = strictObject({
-  candidate: text2,
-  head: text2,
-  base: text2,
-  evidence: text2,
+  candidate: text3,
+  head: text3,
+  base: text3,
+  evidence: text3,
   findings: array(finding),
-  resolved: optional(array(strictObject({ id: text2, evidence: text2 })))
+  resolved: optional(array(strictObject({ id: text3, evidence: text3 })))
 });
 function firstCheck(t) {
   const flow = t.workflow;
@@ -6375,7 +6438,7 @@ function recordRegression(t, role2, rows) {
       isKind(row, "dict") && equal(new Set(Object.keys(row)), fields2) && ["PASS", "FAIL", "BLOCKED"].includes(row.status),
       "逐项填 scenario、expect、actual、status"
     );
-    for (const text3 of [row.scenario, row.expect, row.actual]) safeText(text3, 400);
+    for (const text4 of [row.scenario, row.expect, row.actual]) safeText(text4, 400);
   }
   ensure(new Set(rows.map((row) => row.scenario.trim())).size === rows.length, "各行要代表不同业务意图");
   const regressions = t.regressions ??= {};
@@ -7075,9 +7138,9 @@ function assess(t, x) {
       dictionary2(entries2) && Object.keys(entries2).length > 0 && Object.keys(entries2).every((k) => dimensions.has(k)),
       "验收维度不正确"
     );
-    for (const text3 of Object.values(entries2)) safeText(text3, 500);
+    for (const text4 of Object.values(entries2)) safeText(text4, 500);
   }
-  for (const text3 of Object.values(jointEvidence)) safeText(text3, 500);
+  for (const text4 of Object.values(jointEvidence)) safeText(text4, 500);
   if (result3 === "PASS") {
     const checks = Object.entries(t.checks ?? {});
     for (const [key8, required3] of checks) {
@@ -7748,16 +7811,16 @@ var import_node_crypto7 = require("node:crypto");
 // scheduler/casebook-catalog.ts
 var import_node_crypto6 = require("node:crypto");
 var import_node_fs5 = require("node:fs");
-function cell(text3) {
-  return html.escape(str(text3)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
+function cell(text4) {
+  return html.escape(str(text4)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
 }
 function table(row) {
   return "| " + row.map(cell).join(" | ") + " |";
 }
 function slug(value) {
-  const text3 = str(value);
-  const label = text3.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 42) || "case";
-  return label + "-" + (0, import_node_crypto6.createHash)("sha256").update(text3).digest("hex").slice(0, 10);
+  const text4 = str(value);
+  const label = text4.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 42) || "case";
+  return label + "-" + (0, import_node_crypto6.createHash)("sha256").update(text4).digest("hex").slice(0, 10);
 }
 function directoryName(name) {
   if (typeof name !== "string" || !/^[\p{L}\p{N}_-]{1,64}$/u.test(name) || Path(name).is_reserved()) {
@@ -7822,29 +7885,29 @@ function block(id, c, row) {
 function catalog(path2, t, p) {
   ensure(equal(path2.resolve(), path2), "用例文件路径异常");
   const old = path2.exists() ? path2.read_bytes() : null;
-  let text3 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode2(old);
+  let text4 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode2(old);
   const cases = at(t, "cases");
   for (const [id, c] of Object.entries(cases)) {
     const [start3, end] = markers(id);
     const section = block(id, c, at(p.steps, id));
-    const left = text3.indexOf(start3), right = text3.indexOf(end);
+    const left = text4.indexOf(start3), right = text4.indexOf(end);
     ensure(
-      left === -1 && right === -1 || left >= 0 && right > left && text3.lastIndexOf(start3) === left && text3.lastIndexOf(end) === right,
+      left === -1 && right === -1 || left >= 0 && right > left && text4.lastIndexOf(start3) === left && text4.lastIndexOf(end) === right,
       "保留已有内容，核实用例标记"
     );
     if (left < 0) {
-      text3 += "\n" + section + "\n";
+      text4 += "\n" + section + "\n";
       continue;
     }
     const stop = right + end.length;
-    if (text3.slice(left, stop).replaceAll("\r\n", "\n") === section) continue;
+    if (text4.slice(left, stop).replaceAll("\r\n", "\n") === section) continue;
     ensure(
       p.changed.includes(id),
       "已有同号用例内容不同，复用原定义、换稳定编号或在 changed 明确列出需更新编号：" + id
     );
-    text3 = text3.slice(0, left) + section + text3.slice(stop);
+    text4 = text4.slice(0, left) + section + text4.slice(stop);
   }
-  return save(path2, old, Buffer.from(text3));
+  return save(path2, old, Buffer.from(text4));
 }
 function reuse_info(t, original, request2) {
   const sameEnv = original.environment === t.environment;
@@ -7896,14 +7959,14 @@ function selected(db, t, request2) {
   const p = at(original, "casePlan");
   const path2 = joinPath(location(db, t, at(p, "module"), at(p, "feature")), "cases.md");
   ensure(equal(path2.resolve(), path2) && path2.is_file(), "原功能用例文档不存在");
-  const text3 = path2.read_text();
+  const text4 = path2.read_text();
   const cases = {};
   const steps = {};
   for (const [id, ac] of Object.entries(select2)) {
     ensure(Object.hasOwn(p.steps, id) && t.criteria.includes(ac), "核对用例编号及本次验收项 " + id);
     const c = at(original.cases, id);
     const step2 = p.steps[id];
-    ensure(text3.includes(block(id, c, step2)), "功能库中的 " + id + " 已变化，按新定义重新设计");
+    ensure(text4.includes(block(id, c, step2)), "功能库中的 " + id + " 已变化，按新定义重新设计");
     cases[id] = { ...c, ac };
     steps[id] = step2;
   }
@@ -11473,8 +11536,8 @@ function receipt(t, j, mail2) {
   );
   if (sent.length !== 1) return null;
   const replies = mail2.filter((m) => m.thread_id === j.ref && m.id !== j.ref);
-  const text3 = botName(t, j.role) + " ended its turn without answering your question, so do it yourself or tell your owner that " + botName(t, j.role) + " couldn't take it.";
-  const markers2 = replies.filter((m) => m.body === text3);
+  const text4 = botName(t, j.role) + " ended its turn without answering your question, so do it yourself or tell your owner that " + botName(t, j.role) + " couldn't take it.";
+  const markers2 = replies.filter((m) => m.body === text4);
   if (markers2.length !== 1 || !markers2[0].delivered_at || replies.some(
     (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || nonempty(m.payload) || !(m.sequence > sent[0].sequence && m.sequence <= markers2[0].sequence)
   ))
@@ -12928,8 +12991,8 @@ function observations(t) {
     const row = report3.results[key8];
     const dim = row.via === "ui" ? "flow" : row.via === "api" || row.via === "data" ? "logic" : "result";
     const parts = records[c.ac] ??= {};
-    const text3 = [parts[dim] ?? "", key8, row.actual, row.evidence].join(" ").trim();
-    parts[dim] = [...text3].length > 500 ? "详见本次逐项实测回执 " + report3.ref : text3;
+    const text4 = [parts[dim] ?? "", key8, row.actual, row.evidence].join(" ").trim();
+    parts[dim] = [...text4].length > 500 ? "详见本次逐项实测回执 " + report3.ref : text4;
   }
   return records;
 }
@@ -13363,9 +13426,9 @@ function discover(owner2, cards, live) {
 var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
 function send(exe, n, record7) {
   const token = record7.notice;
-  const text3 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
+  const text4 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
   const path2 = (0, import_node_path10.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
-  (0, import_node_fs7.writeFileSync)(path2, text3, { flag: "wx", mode: 384 });
+  (0, import_node_fs7.writeFileSync)(path2, text4, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
     "orchestration",
