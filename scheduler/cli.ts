@@ -1,3 +1,6 @@
+import { join } from 'node:path'
+import { executePush, publicationActor } from '../engine/publication'
+import { matchesBinding } from '../engine/role-binding'
 import * as rd from './rd'
 import * as actions from './actions'
 import * as coord from './coord'
@@ -50,10 +53,27 @@ function options(args: string[]): Options {
 function team(opt: Options) {
   ensure(!opt.apply || opt.action === 'restore-cases', '--apply 仅用于恢复定义')
   const valid =
-    'act next resolve-decision decision-result commit test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases'.split(
+    'publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases'.split(
       ' ',
     )
   ensure(valid.includes(opt.action), '未知命令，可用 ' + valid.join(', '))
+  if (opt.action === 'publish') {
+    ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ''), '仅限原审查会话按指定事项执行')
+    const item = Number(opt.arg),
+      file = join(String(coord.HOME), 'state.sqlite')
+    const { reviewer, chat } = publicationActor(file, item)
+    const roster = coord.cli(opt.orca, 'bot', 'list')
+    ensure(matchesBinding(roster.bots, reviewer.name, reviewer.id), '核实独立审查岗位身份')
+    const listing = coord.cli(opt.orca, 'bot', 'chats', '--bot', reviewer.name)
+    const active = listing.chats.filter(
+      (c: { self?: boolean; home?: boolean; closed?: boolean }) => c.self && !c.home && !c.closed,
+    )
+    ensure(
+      listing.bot === reviewer.name && active.length === 1 && active[0].id === chat,
+      '请回到本次审查原会话',
+    )
+    return executePush(file, item, active[0].id)
+  }
   if (opt.action === 'restore-cases') {
     const id = Number(opt.arg),
       rev = Number(opt.rev)

@@ -1,3 +1,4 @@
+import { roleKey } from '../../engine/role-binding'
 import { h, render, type VNodeChild } from 'vue'
 import { ask, modal, toast, dialog, teams } from '../shared'
 import { tr, language } from './i18n'
@@ -66,11 +67,11 @@ export async function publishAuthority() {
     return toast(text('请先保存岗位并核实最新配置', 'Save the role and check its revision first.'))
   const team = state.team,
     version = state.version
-  const status = await ask('teamAuthority')
+  const status = await ask('teamAuthority', { selected: teams[team] })
   if (status.error) return toast(text(...messages[status.error]))
   if (team !== state.team || version !== state.version) return
   const name = teams[team]
-  const rows = currentTeam().roles.filter((r) => r.on && ROLES.has(r.name))
+  const rows = currentTeam().roles.filter((r) => r.on && ROLES.has(roleKey(r)))
   show(text('发布团队授权', 'Publish team authority'), (_update, save) => {
     const publish = (enabled: boolean) =>
       save(
@@ -98,8 +99,8 @@ export async function publishAuthority() {
       h(
         'p',
         text(
-          '本机同时生效一套团队授权。发布或停用只影响后续新需求，已有事项和待审请求保持原样。',
-          'One team policy is active per device. Publishing or disabling affects new requests only.',
+          '仅影响该团队后续受理的需求。已有事项和待审请求保持原样。',
+          'Only new requests for this team are affected. Existing approvals are unchanged.',
         ),
       ),
       h('div', { class: 'policyActions' }, [

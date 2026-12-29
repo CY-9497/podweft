@@ -27,7 +27,8 @@ export function card(t: LedgerTask) {
   if (t.externalClosure) phase = '原生结束 · 未判通过'
   if (t.smallBatch)
     phase += ' · 本批 ' + t.criteria.length + ' 项 · 后续 ' + (t.nextBatch?.length ?? 0) + ' 项'
-  if (['build', 'fix', 'test', 'done'].includes(t.stage) && !t.externalClosure)
+  if (t.firstHandoff?.receipt) phase += ' · 首次协作已核实'
+  else if (['build', 'fix', 'test', 'done'].includes(t.stage) && !t.externalClosure)
     phase += ' · ' + (t.verification?.label ?? '独立测试')
   if ((nonempty(waits(t)) || nonempty(t.workspaceWait)) && !nonempty(t.jobs) && !HOLD.has(t.stage))
     status = 'waiting'

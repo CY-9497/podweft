@@ -1,5 +1,7 @@
 import type { TransitionTask } from './transition-types'
 import { CLOSED, HOLD } from '../engine/queue-policy'
+import { firstCheck } from './code-review'
+import { REVIEWER } from './roles'
 import { decision } from '../engine/health'
 import { nonempty, at } from './collections'
 import { delegatedStep } from './delegation'
@@ -46,6 +48,24 @@ export function next_step(t: Task): Step {
   }
   const receipt = decision(t)
   if (receipt) return { decision: receipt }
+  const reviewState = t.codeReview
+  if (step === 'test' && reviewState?.required && reviewState.candidate === t.candidate) {
+    const held = [...Object.values(t.jobs), ...Object.values(queue)]
+    const first = firstCheck(t)
+    const needsReview = reviewState.status === 'pending' && (!first || first === REVIEWER)
+    if (needsReview && !held.some((j) => j.role === REVIEWER))
+      return { dispatch: { role: REVIEWER, chat: t.chats?.[REVIEWER] ?? 'new', step: 'code-review' } }
+    if (!held.length && ['blocked', 'decision'].includes(reviewState.status))
+      return { awaiting: 'review-decision' }
+    if (
+      !first &&
+      !t.testRef &&
+      t.tester &&
+      !held.some((j) => j.role === t.tester) &&
+      held.some((j) => j.role === REVIEWER)
+    )
+      return { dispatch: { role: t.tester, chat: t.chats?.[t.tester] ?? 'new', step } }
+  }
   if (nonempty(t.jobs) || nonempty(queue)) return {}
   const check = suggest(t)
   if (check) return { devCheck: check }

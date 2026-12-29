@@ -37,6 +37,7 @@ interface Origin {
   strategy?: Planning
 }
 interface Task extends Origin {
+  teamScope?: import('../engine/role-binding').TeamScope
   version: number
   projectId?: string
   criteria?: string[]
@@ -71,6 +72,7 @@ interface Delivery extends Details {
   files: string[]
 }
 interface Request extends Planning {
+  team?: string
   op?: string
   title?: string
   topic?: string
@@ -253,7 +255,7 @@ export function candidates(db: Connection, pid: string, x: Request) {
   const needles = terms(topic || title),
     results: Candidate[] = []
   for (const t of Object.values(tickets(db))) {
-    if (t.projectId !== pid) continue
+    if (t.projectId !== pid || (x.team && t.teamScope?.team !== x.team)) continue
     const prior = brief(db, t.item)
     const linked = prior.files?.some((file) => files.has(casefold(win32.basename(file)))) ?? false
     const common = [...terms([t.title, t.topic, prior.module].join(' '))].filter((word) => needles.has(word))
@@ -359,7 +361,10 @@ export function decide(
     }
   }
   const t = tickets(db)[item]
-  ensure(t && t.projectId === pid && pid, '核实关联单及项目')
+  ensure(
+    t && t.projectId === pid && pid && (!x.team || !t.teamScope || x.team === t.teamScope.team),
+    '核实关联单及项目和团队',
+  )
   const { stage, version, coordinatorChat } = t
   if (
     relation === 'linked' ||

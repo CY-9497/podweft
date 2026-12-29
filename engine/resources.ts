@@ -113,6 +113,7 @@ export function resourceView(p: Paths) {
         repo: r.root,
         branch: r.integrationBranch,
         mine: r.personalBranch,
+        codeReview: r.codeReview ?? 'risk',
         remote: r.remote || 'origin',
         aliases: (r.aliases || []).join(', '),
         env,
@@ -183,6 +184,8 @@ function editProject(cfg: Config, { meta }: State, d: Row, create: boolean) {
         '仓库、项目名或别名已在其他项目使用',
       )
   check(!pool || Object.hasOwn(cfg['account-pools'].pools || {}, pool), '资源池不存在')
+  const review = prop(d, 'codeReview') || rows[key]?.codeReview || 'risk'
+  check(['off', 'risk', 'all'].includes(review), '无效的代码审查策略')
   rows[key] = {
     ...(create
       ? {
@@ -197,6 +200,7 @@ function editProject(cfg: Config, { meta }: State, d: Row, create: boolean) {
       : rows[key]),
     name,
     root: repo,
+    ...(review !== 'risk' || rows[key]?.codeReview ? { codeReview: review } : {}),
     personalBranch: mine,
     integrationBranch: branch,
     environment: env,

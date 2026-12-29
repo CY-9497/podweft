@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs'
 import { withDb, digest, canonicalJson, type Store, type Ticket } from './store'
 import { LEAD, ROLES } from './labels'
 
+import { roleKey } from './role-binding'
+import { policyRow, putPolicy } from './team-scope'
 export const activeKey = 'podweft:workflow'
 interface Node {
   label: string
@@ -20,6 +22,7 @@ interface Template {
 export interface Workflow extends Template {
   current: number
   completed: number[]
+  failure?: { action: 'return' | 'decide' | 'hold'; role: string; label: string; index: number }
 }
 interface Config {
   revision: string
@@ -45,7 +48,7 @@ interface Configuration {
   settings: {
     teams: string[]
     templates: {
-      roles: { id: string; name: string; on: boolean }[]
+      roles: { id: string; name: string; roleKey?: string; on: boolean }[]
       defs: { name: string; steps: Definition[][] }[]
     }[]
   }
@@ -67,15 +70,15 @@ function snapshot(input: Activation, saved: Configuration): Template {
         ![0, 1, 2].includes(fail) ||
         !valid(label) ||
         typeof work !== 'string' ||
-        (kind !== 1 && (!role?.on || !valid(role.name) || !ROLES.has(role.name))) ||
-        (kind === 2 && role?.name !== '测试工程师')
+        (kind !== 1 && (!role?.on || !valid(role.name) || !ROLES.has(roleKey(role)))) ||
+        (kind === 2 && (!role || roleKey(role) !== '测试工程师'))
       )
         throw Error()
       // A template describes the expected work. Only the existing role and
       // host checks may turn it into a real assignment or an approval.
       return {
         roleId: kind === 1 ? 'user' : owner,
-        role: kind === 1 ? '用户' : role!.name,
+        role: kind === 1 ? '用户' : roleKey(role!),
         label,
         kind,
         work,
@@ -86,9 +89,8 @@ function snapshot(input: Activation, saved: Configuration): Template {
   const data = { name: flow.name, team, stages }
   return { ...data, revision: digest(canonicalJson(data)).slice(0, 12) }
 }
-function settings(db: Store): Config {
-  const row = db.one('SELECT data FROM config WHERE name=?', activeKey)
-  return row ? JSON.parse(row.data) : { revision: '0', active: null }
+function settings(db: Store, team?: string): Config {
+  return policyRow<Config>(db, activeKey, team) ?? { revision: '0', active: null }
 }
 function display({ active, revision }: Config, error?: string) {
   return {
@@ -99,16 +101,21 @@ function display({ active, revision }: Config, error?: string) {
 }
 // No writes on view. The compare-and-swap revision survives disabling the
 // template, so an old window cannot silently reactivate it.
-export function workflowSettings(file: string, saved?: Configuration, input?: Activation) {
+export function workflowSettings(file: string, saved?: Configuration, input?: Activation, selected?: string) {
   const empty = { revision: '0', active: null }
   const writing = !!input && Object.hasOwn(input, 'enabled')
   if (!existsSync(file)) return display(empty, writing ? '请先初始化本机调度台账' : undefined)
   return withDb(
     file,
     (db) => {
-      const current = settings(db)
+      const name = input
+        ? (saved?.settings.teams[input.team] ??
+          (!saved && !input.enabled ? settings(db).active?.team : undefined))
+        : selected
+      const current = settings(db, name)
       if (!writing) return display(current)
       if (
+        !name ||
         input.confirmed !== true ||
         typeof input.enabled !== 'boolean' ||
         input.revision !== current.revision
@@ -124,7 +131,7 @@ export function workflowSettings(file: string, saved?: Configuration, input?: Ac
         }
       }
       const next = { revision: String(Number(current.revision) + 1), active }
-      db.put(activeKey, next)
+      putPolicy(db, activeKey, name, next)
       return display(next)
     },
     writing ? 'write' : 'read',
@@ -134,7 +141,7 @@ export function bindWorkflow(db: Store, t: Ticket) {
   if (t.mode !== 'delivery' || !['delivery', 'amend'].includes(t.strategy?.workType ?? 'delivery')) return
   // Only read the active copy at intake. No subsequent refresh, replacement
   // or restart can silently rebind an in-flight ticket.
-  const { active } = settings(db)
+  const { active } = settings(db, t.teamScope?.team)
   if (active) t.workflow = { ...active, current: 0, completed: [] }
 }
 export function workflowNext(flow?: Workflow) {
@@ -150,6 +157,7 @@ export function workflowNext(flow?: Workflow) {
     total: flow.stages.length,
     step: tasks.map((t) => t.label).join(' / '),
     tasks,
+    ...(flow.failure ? { failure: flow.failure } : {}),
     ...(human ? { reviewStep: 'workflow' } : {}),
   }
 }
@@ -160,6 +168,7 @@ type StepResult = {
   result?: string
   results?: Record<string, { status: string }>
   smokeStatus?: string
+  reviewStatus?: string
 }
 type Assignment = {
   role: string
@@ -196,6 +205,28 @@ export function recordStep(flow: Workflow | undefined, event: StepResult, role?:
   if (!flow) return
   const group = flow.stages[flow.current]
   if (!group) return
+  const review = role === '代码审查工程师' && ['release', 'checked', 'review-decision'].includes(event.op)
+  if (review && event.reviewStatus !== 'passed' && event.reviewStatus !== 'blocked') return
+  const failed = group.findIndex(
+    (n, i) =>
+      !flow.completed.includes(i) &&
+      ((n.kind === 1 && event.op === 'answer' && event.choice === 'revise') ||
+        (n.role === role &&
+          (review || event.op === 'release' || event.op === 'checked') &&
+          ((review && event.reviewStatus === 'blocked') ||
+            event.smokeStatus === 'FAIL' ||
+            Object.values(event.results ?? {}).some((r) => r.status === 'FAIL')))),
+  )
+  if (failed >= 0) {
+    const node = group[failed]
+    flow.failure = {
+      action: (['return', 'decide', 'hold'] as const)[node.fail],
+      role: node.role,
+      label: node.label,
+      index: failed,
+    }
+    return
+  }
   const idx = group.findIndex((n, i) => {
     if (flow.completed.includes(i)) return false
     if (n.kind === 1) return event.op === 'answer' && event.choice === 'approve'
@@ -203,9 +234,11 @@ export function recordStep(flow: Workflow | undefined, event: StepResult, role?:
     if (event.smokeStatus && event.smokeStatus !== 'PASS') return false
     const outcomes = Object.values(event.results ?? {})
     if ((n.kind === 2 && !outcomes.length) || outcomes.some((r) => r.status !== 'PASS')) return false
+    if (review) return n.role === role && event.reviewStatus === 'passed'
     return (event.op === 'release' || event.op === 'checked') && event.completed === true && n.role === role
   })
   if (idx === -1) return
+  if (flow.failure?.index === idx) delete flow.failure
   flow.completed.push(idx)
   if (flow.completed.length === group.length) {
     flow.current++

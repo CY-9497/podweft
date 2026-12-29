@@ -1,5 +1,10 @@
+import { applyFailurePolicy } from './workflow-failure'
 import { Path, joinPath, casefold, parse, type Connection } from './runtime'
+import { requireReviewBinding, submitReview } from './code-review'
+import { bindFirst, checkFirstAction, completeFirst } from './first-task'
 import * as approval from './approval'
+import { resolveTeam } from '../engine/team-scope'
+import { botName } from '../engine/role-binding'
 import { snapshotAuthority } from '../engine/authority-store'
 import { grantRequest, recordDecision, requestChoice } from './delegation'
 import { checkMutation } from './mutation-checks'
@@ -15,7 +20,7 @@ import * as recovery from './recovery'
 import * as schedule from './schedule'
 import * as task_graph from './task_graph'
 import * as work_receipt from './handoff'
-import { QA } from './roles'
+import { QA, REVIEWER } from './roles'
 import { val, register_route } from './fields'
 import { now, dump } from './task-helpers'
 import { advance_batch } from './batches'
@@ -86,12 +91,19 @@ export function mutate(
     ensure(!nonempty(t), '已登记，禁止重复建单')
     t = fresh(x, ts)
     policy.begin(t, x)
+    const scope = resolveTeam(new Store(db.db), x.team)
+    if (scope) t.teamScope = scope
     bindWorkflow(new Store(db.db), t)
-    t.authority = snapshotAuthority(new Store(db.db))
+    t.authority = snapshotAuthority(new Store(db.db), scope?.team)
     if (['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data)
     }
     projects.assign(db, t, x, data)
+    if (t.projectId)
+      requireReviewBinding(t.teamScope, projects.registry(db, t.projectId).codeReview, {
+        mode: t.mode,
+        workType: t.strategy?.workType,
+      })
     if (nonempty(maintenance.active(t))) {
       ensure(nonempty(t.projectId) && nonempty(t.coordinatorChat), '维护需绑定项目和负责人')
     }
@@ -112,6 +124,8 @@ export function mutate(
   } else if (!t || at(t, 'rev') !== x.rev || at(t, 'version') !== x.version) {
     throw new ValueError('事项不存在或已变更，先重读 show，再判断回执归属')
   }
+  if (op === 'new') bindFirst(db, t)
+  checkFirstAction(t, x)
   checkMutation(db, t, x, data, actor, observedRef)
   let signal: ReturnType<typeof efficiency.observe> | ReturnType<typeof efficiency.progress_hint> = null
   const tracked =
@@ -133,7 +147,10 @@ export function mutate(
   if (op === 'request-decision') entry = requestChoice(t, x, actor)
   else if (op === 'authority') entry = grantRequest(new Store(db.db), t, x, actor)
   else if (recording) entry = recordDecision(new Store(db.db), t, x, actor)
-  else if (op === 'test-results') {
+  else if (op === 'code-review') {
+    delivery.verify(db, t, true)
+    submitReview(t, x, actor)
+  } else if (op === 'test-results') {
     ensure(nonempty(schedule.allowed(db, t)), '原卡已暂停，先核实')
     casebook.submit_results(t, x, actor)
     prepareNotice(t, val(x, 'job'), 'results', val(x, 'ref'))
@@ -195,6 +212,7 @@ export function mutate(
       })
     }
     apply(t, x, data, db)
+    if (op === 'release') completeFirst(t, x, observedRef)
     if ((op === 'release' || op === 'checked') && x.completed && tracked?.restartFor)
       prepareNotice(t, tracked.restartFor, 'restart', x.ref)
     if (op === 'release' && nonempty(x.completed) && nonempty(maintenance.active(t))) {
@@ -251,9 +269,18 @@ export function mutate(
   }
   if (t.workflow) {
     if (op === 'reserve' && t.jobs[x.job.trim()]) pinStep(t.workflow, t.jobs[x.job.trim()])
-    if (tracked && (op === 'release' || op === 'checked')) completePinned(t.workflow, x, tracked)
+    if (tracked && (op === 'release' || op === 'checked')) {
+      const result =
+        tracked.role === REVIEWER ? { op, reviewStatus: x.completed ? t.codeReview?.status : undefined } : x
+      completePinned(t.workflow, result, tracked)
+    }
+    if (op === 'review-decision' && t.codeReview) {
+      const { status, flowRevision, flowStage } = t.codeReview
+      completePinned(t.workflow, { op, reviewStatus: status }, { role: REVIEWER, flowStage, flowRevision })
+    }
     if (op === 'plan' || op === 'verdict') recordStep(t.workflow, x)
   }
+  if (t.workflow?.failure && ['verdict', 'answer', 'review-decision'].includes(op)) applyFailurePolicy(t, x)
   task_graph.record(t, x, tracked)
   ensure(['P0', 'P1', 'P2', 'P3'].includes(t.priority), '优先级要求 P0 至 P3')
   if (op === 'candidate' && !nonempty(t.verification)) {
@@ -309,7 +336,7 @@ export function mutate(
       if (Object.hasOwn(job, 'target')) {
         result.route = {
           kind: 'bot',
-          to: 'bot:' + job.role,
+          to: 'bot:' + botName(t, job.role),
           chat: at(job, 'target'),
           type: 'question',
         }

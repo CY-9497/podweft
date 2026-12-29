@@ -1,7 +1,8 @@
+import { reviewerTemplate } from './ui/reviewer-template'
 import { state, currentTeam, Page } from './ui/state'
 import type { Team, TeamRole, Group } from './ui/contracts'
 import type { Authority } from '../engine/authority'
-import { $ as required, icons, esc, toast, dialog, B, modal, ask, seed } from './shared'
+import { $ as required, names, icons, esc, toast, dialog, B, modal, ask, seed } from './shared'
 import { persist, handleError, upgradeTeam } from './app'
 import { ui } from './setup'
 import { Model } from './model'
@@ -83,7 +84,7 @@ const Org = (() => {
       team: currentTeam(),
       bots: state.botList,
       skills: state.allSkills,
-      profile: state.roleTemplates[language].some((p) => p.id === chosen),
+      profile: chosen === 'reviewer' || state.roleTemplates[language].some((p) => p.id === chosen),
       chosen,
       draft,
       onAuthorityChange(next: Authority) {
@@ -327,8 +328,26 @@ const Org = (() => {
     }
   }
   function act(a: string, b = '', c = '', target?: HTMLElement, discard = false) {
+    if (a === 'newreviewer') {
+      if (dirty()) return toast('请先保存或取消修改')
+      const p = reviewerTemplate(language)
+      const bots = state.botList.filter((b) => b.name === p.name && !b.paused)
+      chosen = 'reviewer'
+      draft = {
+        ...p,
+        group: role('r4')?.group || currentTeam().groups[0]?.id || '',
+        bot: bots.length === 1 ? bots[0].id : '',
+      }
+      sub = 0
+      drawer = true
+      paint()
+      return
+    }
     if (a === 'profile') {
-      const profile = state.roleTemplates[language].find((p) => p.id === chosen)
+      const profile =
+        chosen === 'reviewer'
+          ? reviewerTemplate(language)
+          : state.roleTemplates[language].find((p) => p.id === chosen)
       if (!profile) return
       const target = draft
       const peers = profile.peers.filter((id) => role(id))
@@ -471,7 +490,14 @@ const Org = (() => {
         a === 'newgroup'
           ? { id: chosen, name: '', parent: b || '', color: pal[currentTeam().groups.length % pal.length] }
           : a === 'copy' && 'bot' in old
-            ? { ...structuredClone(old), id: chosen, name: old.name + ' 副本', bot: '', authority: undefined }
+            ? {
+                ...structuredClone(old),
+                id: chosen,
+                name: old.name + ' 副本',
+                bot: '',
+                roleKey: undefined,
+                authority: undefined,
+              }
             : {
                 id: chosen,
                 name: '',
@@ -515,7 +541,10 @@ const Org = (() => {
     if (e instanceof InputEvent && e.isComposing && t.id === 'q') return
     if (!t.closest('#orgDesign')) return
     const key = t.dataset.bind
-    if (key === 'name') draft.name = t.value
+    if (key === 'name') {
+      if ('bot' in draft && !draft.roleKey && names.includes(draft.name)) draft.roleKey = draft.name
+      draft.name = t.value
+    }
     if ((key === 'duty' || key === 'delivery') && 'duty' in draft) draft[key] = t.value
     if (t.id === 'q') {
       let caret = t.selectionStart

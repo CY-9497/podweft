@@ -60,6 +60,10 @@ function submit(db: Connection, opt: Command, home: FilePath, p: Posted) {
     db.commit()
     return { item, rev, job, ...(op === 'resolve-decision' ? { decisionId: e.event } : { registered: true }) }
   }
+  if (op === 'code-review') {
+    db.commit()
+    return { item, rev, job, registered: true }
+  }
   if (op === 'test-plan') {
     const recorded = projects.tickets(db)[item]
     const out = { item, rev, file: at(recorded.casePlan, 'file'), cases: Object.keys(at(recorded, 'cases')) }
@@ -171,7 +175,7 @@ function applyRequest(db: Connection, opt: Command, home: FilePath) {
   const counter = actionErrors.check(db, current, ev, sender.actor)
   let out
   try {
-    out = mutate(db, ev, sender.actor)
+    out = mutate(db, ev, sender.actor, sender.firstReceipt)
   } catch (error) {
     if (error instanceof Exit) throw error
     db.rollback()

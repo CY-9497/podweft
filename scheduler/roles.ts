@@ -14,6 +14,15 @@ export const PHASES: Record<string, string> = {
   canceled: '取消',
 }
 export const ENGINEERS = new Set<string>(['前端工程师', '后端工程师'])
+export const REVIEWER = '代码审查工程师'
 export const QA = '测试工程师'
 export const OPS = '实施运维工程师'
-export const SPECIALISTS = new Set<string>([...ENGINEERS, QA, OPS, '需求分析师', '架构师', '文档工程师'])
+export const SPECIALISTS = new Set<string>([
+  ...ENGINEERS,
+  QA,
+  REVIEWER,
+  OPS,
+  '需求分析师',
+  '架构师',
+  '文档工程师',
+])

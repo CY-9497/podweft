@@ -100,6 +100,7 @@ const stopFields = [
   'flowRevision',
   'after',
   'smokeBaseline',
+  'reviewReport',
   'accountPool',
   'accounts',
   'checkpoint',

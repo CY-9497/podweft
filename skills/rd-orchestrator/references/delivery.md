@@ -28,6 +28,22 @@ $OutputEncoding=[Text.UTF8Encoding]::new($false)
 
 台账事务串行执行提交。每批返回 head 和 rev，下一批读取台账当前基线。结果未知先查 Git 和台账，不重放。禁止普通派工直接 git add、git commit、覆盖暂存区、改写历史或自动推送。一次回执列出各批短哈希、目的、实测与剩余项，负责人使用最新 rev 释放岗位，按最终组合版本联调验收。原岗遗漏文件时复用该会话补交。
 
+## 代码审查和业务验收共用同一候选
+
+项目 codeReview 可设 off、risk 或 all。off 关闭，默认 risk 在独立审查岗已绑定且命中风险时启用，all 对有代码提交的交付启用。新建交付单前先核实 all 对应的独立岗位绑定。未发布审查岗的旧团队不会因默认策略被拦截。运行配置、纯文档调研、只测报告不派代码审查。业务审批、原开发岗提交和 QA 验收各沿用原有边界。
+
+- 已发布流程中的代码审查节点会触发按风险审查。高风险、较大需求、跨岗开发、公共逻辑、契约和数据变更按登记信息判断。用户明确要求审查、权限、异步并发等风险需补充标记时，在 act build 中传 codeReviewRequired=true，note 写清依据。若策略关闭或缺独立绑定，先处理冲突，不能让开发岗代审。
+- act verify 后核对 next 的 codeReview。required=true 时可并行派业务验收与代码审查，两个 job 和聊天独立，QA 仍按原流程实测。工作流明确将两岗分为先后步骤时按 next 给出的顺序派工。审查岗只读差异，不分配写入、环境或账号。示例如下。
+  ```json
+  {"action":"dispatch","role":"代码审查工程师","job":"review-v1","note":"核实本轮提交的边界和兼容性，按 code-review 技能登记证据"}
+  ```
+- 审查岗用原派工消息 ID 执行 `node $rd code-review $ref`。负责人看到 jobs 中的 reviewReport，确认岗位已停止后用 act review 传 job、ref、confirmed=true、completed=true、note。不得改写、补造审查回执或拿 QA 结果抵扣。无问题或仅 P3 可继续。P2 由负责人用 act review-decision 传 candidate、reviewed=true、decision=accept 和 note 记录风险及接受理由，或选择修复。
+- P0、P1 必须修复。两岗都结束后用下例退给主修岗，其他已确认的实测缺陷也要记录。不要伪造测试失败。原岗提交后复验新候选，审查岗逐项核对修复，复用稳定问题编号。两轮修复仍有同一问题时升级至负责人，用 ruling 核实新方案，达到总上限后沿用返工审批。
+  ```json
+  {"action":"review-decision","candidate":"本轮候选","reviewed":true,"decision":"fix","owner":"后端工程师","note":"按审查问题编号修复并补回归"}
+  ```
+- 只有当前候选审查已放行且业务验收满足原门禁时才可 act decide PASS。换版及集成后重新核对 next，保留原候选历史，不复用旧结论。
+
 ## 一次派工完成改动和实测
 
 负责人在 plan 确认范围、用户授权、风险和验收用例。无需用户输入调度参数。单岗只在项目单选择，角色收到派工后用原消息 ref 读取 context 的 verification、criteria 和实际工作区。

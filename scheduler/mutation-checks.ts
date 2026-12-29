@@ -5,6 +5,7 @@ import { ensure, equal, nonempty } from './collections'
 import { val } from './fields'
 import type { Connection } from './runtime'
 import type { LedgerTask, LedgerEvent } from './commands'
+import { requireReviewBinding } from './code-review'
 import { ENGINEERS, QA } from './roles'
 import * as ops from './ops_guard'
 import * as schedule from './schedule'
@@ -25,6 +26,8 @@ const needsActiveCard = new Set<LedgerEvent['op']>([
   'review',
   'change',
   'repair-review',
+  'code-review',
+  'review-decision',
   'append',
   'reserve',
   'candidate',
@@ -63,6 +66,8 @@ function checkSource(t: LedgerTask, x: LedgerEvent, actor: string | null, observ
         t.chats?.[job.role] === actor,
       '仅限在途原开发岗按本次 ref 分批提交',
     )
+  } else if (op === 'code-review') {
+    ensure(t.coordinatorChat && actor && actor !== t.coordinatorChat, '代码审查须由原审查岗独立提交')
   } else if (op === 'test-plan' || op === 'test-results') {
     ensure(t.coordinatorChat && actor !== t.coordinatorChat, '请由原测试岗提交用例')
   } else if (
@@ -137,6 +142,8 @@ function checkWorkspace(db: Connection, t: LedgerTask, x: LedgerEvent, data: rea
     ensure(!nonempty(schedule.prerequisites(t, data)), '前置事项未完成或版本变化')
   if (t.projectId && ['reserve', 'candidate', 'build', 'commit', 'integrate'].includes(op)) {
     const p = projects.bound(db, t)
+    if (op === 'build' && x.codeReviewRequired)
+      requireReviewBinding(t.teamScope, p.codeReview, { codeReviewRequired: true })
     if (op !== 'build' || t.smallBatch) ensure(t.workspace, '请先执行 workspace 绑定本单工作区')
     ensure(
       equal(projects.guides(p.root), t.skillVersion),

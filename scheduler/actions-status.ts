@@ -21,7 +21,8 @@ import { next_step } from './next-step'
 import { inspectNotification } from './notices'
 import * as projects from './projects'
 import { readyTarget } from './restart'
-import { QA } from './roles'
+import { firstCheck } from './code-review'
+import { QA, REVIEWER } from './roles'
 import { joint } from './routing_policy'
 import { joinPath, type FilePath } from './runtime'
 import * as schedule from './schedule'
@@ -84,7 +85,15 @@ interface Hints {
 function jobStatus(t: ActionTask) {
   return Object.fromEntries(
     Object.entries(t.jobs).map(([key, j]) => {
-      const fields = ['role', 'ref', 'checkpoint', 'commits', 'attention', 'testData'] as const
+      const fields = [
+        'role',
+        'ref',
+        'checkpoint',
+        'commits',
+        'attention',
+        'testData',
+        'reviewReport',
+      ] as const
       const state: Partial<Pick<typeof j, (typeof fields)[number] | 'receipt'>> & {
         progressHint?: { minutes: number; advice: string }
       } = {}
@@ -112,6 +121,8 @@ function initialHint(t: ActionTask, n: Hints, current: boolean) {
   if (n.dispatch) return 'dispatch'
   if (devcheck.eligible(t) && current) return 'verify'
   if (step === 'queued') return 'plan'
+  if (step === 'plan' && t.firstHandoff)
+    return t.attemptCount ? '核对原消息，勿重发' : 'dispatch ' + t.firstHandoff.role + '，仅限首次只读任务'
   if (step === 'plan' && maintenance.active(t)) return nonempty(t.workspace) ? 'dispatch' : 'workspace'
   if (step === 'plan') return t.projectId && !nonempty(t.workspace) ? 'workspace' : 'build 或准备审批'
   return 'dispatch 或核实交付后 verify'
@@ -213,6 +224,19 @@ export function status(t: Ticket | ActionTask) {
   const current = addContext(t, n, t.stage === 'build' || t.stage === 'fix')
   const gaps: Record<string, string> = t.stage === 'test' && t.testRef ? handoff.gaps(t) : {}
   let hint = coverageHint(t, n, initialHint(t, n, current), gaps)
+  if (t.stage === 'test' && t.codeReview?.required) {
+    if (n.awaiting === 'review-decision')
+      hint =
+        t.codeReview.status === 'blocked'
+          ? '阻断项须修复，用 act review-decision，传 decision=fix、owner、candidate、reviewed=true 和 note'
+          : 'P2 待负责人用 act review-decision，传 decision=accept 或 fix、candidate、reviewed=true 和理由 note'
+    else if (n.dispatch && firstCheck(t)) hint = '按当前流程先 dispatch ' + n.dispatch.role
+    else if (n.dispatch?.role === REVIEWER) hint = 'dispatch 代码审查工程师，仅审查冻结差异，可与验收并行'
+    else if (n.dispatch && Object.values(t.jobs).some((j) => j.role === REVIEWER))
+      hint = 'dispatch 独立业务验收，与代码审查并行'
+    else if (Object.values(t.jobs).some((j) => j.role === REVIEWER))
+      hint = '核实审查岗已登记证据且停止后用 act review 释放'
+  }
   const workflow = workflowNext(t.workflow)
   if (workflow) {
     n.workflow = workflow
@@ -266,7 +290,30 @@ export function status(t: Ticket | ActionTask) {
         ? '核实新方案后 act repair-review，仅自主追加一次，不重置返工计数'
         : '授权内自主裁决。核对材料后 act approve，传 step、artifact、note；明确要求人工确认时加 human=true'
   }
+  if (
+    workflow?.failure &&
+    !nonempty(jobs) &&
+    !t.approval &&
+    !assist &&
+    !n.awaiting &&
+    !n.nextAction &&
+    !n.dispatch &&
+    !HOLD.has(t.stage) &&
+    !CLOSED.has(t.stage)
+  ) {
+    const f = workflow.failure
+    hint =
+      f.label +
+      ' · ' +
+      {
+        return: '按失败证据退回原责任岗修正，保留已通过项',
+        decide: '本单负责人评估失败影响并裁决，保留原证据',
+        hold: '暂缓并保留已完成工作，核实恢复条件后再继续',
+      }[f.action]
+    if (f.action !== 'return') delete n.suggestedRoles
+  }
   return {
+    ...(t.teamScope ? { team: t.teamScope.team, roles: Object.keys(t.teamScope.bots) } : {}),
     authority,
     item: t.item,
     version: t.version,
@@ -275,6 +322,7 @@ export function status(t: Ticket | ActionTask) {
     criteria: t.criteria,
     jobs,
     candidate: t.candidate ?? null,
+    ...(t.codeReview ? { codeReview: t.codeReview } : {}),
     head: t.workspace?.head ?? null,
     services: records,
     cases: t.cases ?? {},

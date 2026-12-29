@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { serviceState } from '../engine/health'
 import { ENGINEERS, OPS } from './roles'
 import { assignment } from './assignment'
 import { now } from './task-helpers'
@@ -281,7 +282,7 @@ export function services(t: Runtime) {
         if (error instanceof Exit) throw error
       }
     }
-    const state = /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? '') ? 'down' : (r.state ?? 'unknown')
+    const state = serviceState(r)
     const advice =
       live && state === 'ready'
         ? '核对当前就绪及实际产物一致后复用'

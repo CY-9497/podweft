@@ -11,9 +11,9 @@ var __export = (target2, all) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key6 of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key6) && key6 !== except)
-        __defProp(to, key6, { get: () => from[key6], enumerable: !(desc = __getOwnPropDesc(from, key6)) || desc.enumerable });
+    for (let key8 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key8) && key8 !== except)
+        __defProp(to, key8, { get: () => from[key8], enumerable: !(desc = __getOwnPropDesc(from, key8)) || desc.enumerable });
   }
   return to;
 };
@@ -33,6 +33,290 @@ __export(cli_exports, {
   main: () => main2
 });
 module.exports = __toCommonJS(cli_exports);
+var import_node_path11 = require("node:path");
+
+// engine/publication.ts
+var import_node_child_process = require("node:child_process");
+var import_node_fs2 = require("node:fs");
+var import_node_path2 = require("node:path");
+
+// engine/codec.ts
+function decodeLedger(raw) {
+  return JSON.parse(raw, (_key, value, ctx) => {
+    const literal2 = ctx?.source;
+    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal2 && /^-?\d+$/.test(literal2) ? BigInt(literal2) : value;
+  });
+}
+function encodeLedger(value, options5 = {}) {
+  const encode3 = (v) => {
+    if (v == null) return "null";
+    if (typeof v === "bigint") return v.toString();
+    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode3).join(", ") + "]";
+    if (typeof v === "object") {
+      if ("toJSON" in v && typeof v.toJSON === "function") return encode3(v.toJSON());
+      const record7 = v;
+      const keys = Object.keys(record7);
+      if (options5.sort_keys) keys.sort();
+      return "{" + keys.map((k) => encode3(k) + ": " + encode3(record7[k])).join(", ") + "}";
+    }
+    const encoded = JSON.stringify(v);
+    return options5.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  };
+  return encode3(value);
+}
+var canonicalJson = (value) => encodeLedger(value, { sort_keys: true });
+
+// engine/store.ts
+var import_node_sqlite = require("node:sqlite");
+var import_node_crypto = require("node:crypto");
+var import_node_fs = require("node:fs");
+var import_node_path = require("node:path");
+var entries = (v) => Object.entries(v || {});
+var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
+var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
+var iso = (stamp = Date.now()) => new Date(stamp).toISOString().replace(/\.000Z$/, "Z").replace(/(\.\d{3})Z$/, (_, d) => d + "000Z").replace("Z", "+00:00");
+function writeFileAtomic(path2, data) {
+  const tmp = (0, import_node_path.join)((0, import_node_path.dirname)(path2), ".pw-" + uid() + ".tmp");
+  const fd = (0, import_node_fs.openSync)(tmp, "wx", 384);
+  try {
+    try {
+      (0, import_node_fs.writeFileSync)(fd, data);
+      (0, import_node_fs.fsyncSync)(fd);
+    } finally {
+      (0, import_node_fs.closeSync)(fd);
+    }
+    (0, import_node_fs.renameSync)(tmp, path2);
+  } finally {
+    if ((0, import_node_fs.existsSync)(tmp)) (0, import_node_fs.unlinkSync)(tmp);
+  }
+}
+var Store = class {
+  constructor(db) {
+    this.db = db;
+  }
+  db;
+  all(sql, ...args) {
+    return this.db.prepare(sql).all(...args);
+  }
+  one(sql, ...args) {
+    return this.db.prepare(sql).get(...args);
+  }
+  run(sql, ...args) {
+    return this.db.prepare(sql).run(...args);
+  }
+  has(table2) {
+    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table2);
+  }
+  columns(table2) {
+    return new Set(this.all("PRAGMA table_info(" + table2 + ")").map((r) => r.name));
+  }
+  tickets() {
+    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
+  }
+  put(key8, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key8, JSON.stringify(value));
+  }
+};
+function withDb(path2, work, mode = "read") {
+  if (mode !== "create" && !(0, import_node_fs.existsSync)(path2)) throw Error("台账不存在");
+  const ro = mode === "read";
+  const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
+  try {
+    con.exec(
+      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
+    );
+    const result3 = work(new Store(con));
+    if (result3 instanceof Promise) throw Error("Database transactions must be synchronous");
+    con.exec("COMMIT");
+    return result3;
+  } finally {
+    con.close();
+  }
+}
+
+// engine/publication.ts
+var role = "代码审查工程师";
+function check(ok, message3) {
+  if (!ok) throw Error(message3);
+}
+function git(root, ...args) {
+  const env2 = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  for (const k of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]) delete env2[k];
+  const proc = (0, import_node_child_process.spawnSync)("git", ["-C", root, ...args], {
+    timeout: 3e4,
+    windowsHide: true,
+    encoding: "utf8",
+    env: env2
+  });
+  check(proc.status === 0, "Git 未确认完成。请先核实本地和远端状态，勿重复推送");
+  return proc.stdout.trim();
+}
+function ticket(db, item) {
+  const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+  check(row, "事项不存在");
+  return decodeLedger(row.data);
+}
+function destinationLabel(raw) {
+  const clean3 = raw.split(/[?#]/, 1)[0];
+  if (/^[a-z]+:\/\//i.test(clean3)) {
+    const url = new URL(clean3);
+    return url.host + url.pathname;
+  }
+  const scp = /^(?:[^@/]+@)?([^:/\\]+):([^/\\].*)$/.exec(clean3);
+  if (scp) return scp[1] + "/" + scp[2];
+  return clean3.replaceAll("\\", "/").split("/").slice(-2).join("/");
+}
+var key = (item) => "podweft:publication:" + item;
+function prepare(file, t) {
+  const w = t.workspace, r = t.codeReview;
+  const reviewer = t.teamScope?.bots[role], chat = t.chats?.[role];
+  check(
+    t.stage === "done" && !t.externalClosure && !t.reportedFailures?.length && t.mode === "delivery" && t.projectId && w?.mode === "write" && t.testRef && r?.required && r.status === "passed" && r.ref && r.ref !== t.testRef && r.evidence && reviewer && chat && chat !== t.coordinatorChat,
+    "仅限已验收且完成独立审查的交付"
+  );
+  check(
+    t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
+    "审批版本不匹配"
+  );
+  const projects = JSON.parse((0, import_node_fs2.readFileSync)((0, import_node_path2.join)((0, import_node_path2.dirname)(file), "projects.json"), "utf8")).projects;
+  const p = projects[t.projectId];
+  check(
+    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path2.resolve)(p.root) === (0, import_node_path2.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
+    "仅支持登记的个人开发分支"
+  );
+  const { root, personalBranch: branch2, remote } = p;
+  check(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(remote) && branch2 && !branch2.startsWith("-"), "推送目标无效");
+  git(root, "check-ref-format", "refs/heads/" + branch2);
+  check(
+    git(root, "branch", "--show-current") === branch2 && git(root, "rev-parse", "HEAD") === w.head,
+    "本地分支或提交已变化"
+  );
+  const urls = git(root, "remote", "get-url", "--push", "--all", remote).split(/\r?\n/);
+  check(
+    urls.length === 1 && urls[0] === git(root, "remote", "get-url", remote),
+    "请先核对本机远程仓库的读写地址"
+  );
+  const base = git(root, "rev-parse", "--verify", "refs/remotes/" + remote + "/" + branch2);
+  const head = w.head;
+  check(base !== head && git(root, "merge-base", base, head) === base, "没有可推送的快进提交");
+  const commits = git(root, "rev-list", "--reverse", base + ".." + head).split(/\r?\n/);
+  check(
+    w.commits?.length && commits.every((c) => w.commits.includes(c)) && !git(root, "rev-list", "--merges", base + ".." + head),
+    "存在其他事项或未核实的提交，请逐笔核对"
+  );
+  const plan5 = {
+    item: t.item,
+    revision: t.rev,
+    branch: branch2,
+    remote,
+    destination: destinationLabel(urls[0]),
+    base,
+    head,
+    commits,
+    project: String(t.projectId),
+    version: t.version
+  };
+  const stamp = digest(JSON.stringify([plan5, t.rev, r.ref, t.testRef, chat, reviewer.id, urls[0], root]));
+  return { plan: { ...plan5, digest: stamp }, root, chat, reviewer };
+}
+function previewPush(file, item) {
+  const plan5 = prepare(
+    file,
+    withDb(file, (db) => ticket(db, item))
+  ).plan;
+  const row = withDb(file, (db) => db.one("SELECT data FROM config WHERE name=?", key(item)));
+  const prior = row && JSON.parse(row.data);
+  return { ...plan5, approved: prior?.state === "approved" && prior.digest === plan5.digest };
+}
+function publicationActor(file, item) {
+  const { reviewer, chat } = prepare(
+    file,
+    withDb(file, (db) => ticket(db, item))
+  );
+  return { reviewer, chat };
+}
+function executePush(file, item, actor) {
+  const { plan: plan5, chat, root } = prepare(
+    file,
+    withDb(file, (db) => ticket(db, item))
+  );
+  check(chat === actor, "仅原审查会话可执行");
+  const ref = "refs/heads/" + plan5.branch;
+  function verify2(db) {
+    const data = db.one("SELECT data FROM config WHERE name=?", key(item))?.data;
+    const permission = data && JSON.parse(data);
+    check(
+      permission?.state === "approved" && permission.digest === plan5.digest,
+      "未取得该版本的一次性推送授权"
+    );
+  }
+  withDb(file, verify2);
+  const target2 = () => git(root, "ls-remote", "--refs", plan5.remote, ref).split(/\s+/)[0];
+  check(target2() === plan5.base, "远端基线已变化，重新核实提交清单");
+  const latest = previewPush(file, item);
+  check(latest.digest === plan5.digest, "本地版本已变化");
+  const record7 = (db, state) => db.put(key(item), { digest: plan5.digest, head: plan5.head, state, at: iso() });
+  withDb(
+    file,
+    (db) => {
+      verify2(db);
+      const current4 = ticket(db, item);
+      check(
+        current4.stage === "done" && current4.rev === plan5.revision && current4.version === plan5.version && current4.build?.head === plan5.head,
+        "验收状态已变化"
+      );
+      record7(db, "running");
+    },
+    "write"
+  );
+  try {
+    git(
+      root,
+      "-c",
+      "push.followTags=false",
+      "-c",
+      "remote." + plan5.remote + ".mirror=false",
+      "push",
+      "--no-force",
+      "--recurse-submodules=no",
+      plan5.remote,
+      plan5.head + ":" + ref
+    );
+    check(target2() === plan5.head, "推送结果未知，请先核实远端");
+  } catch {
+    withDb(file, (db) => record7(db, "unknown"), "write");
+    throw Error("推送未确认，请核实远端，禁止直接重试");
+  }
+  withDb(file, (db) => record7(db, "pushed"), "write");
+  return { state: "pushed", head: plan5.head };
+}
+
+// engine/labels.ts
+var LEAD = "研发总负责人";
+var ROLES = /* @__PURE__ */ new Set([
+  LEAD,
+  "需求分析师",
+  "架构师",
+  "前端工程师",
+  "后端工程师",
+  "测试工程师",
+  "文档工程师",
+  "实施运维工程师",
+  "代码审查工程师"
+]);
+
+// engine/role-binding.ts
+function botName(t, role2) {
+  const scope2 = t.teamScope;
+  if (!scope2 || role2 === LEAD || role2 === "Worker") return role2;
+  if (!ROLES.has(role2) || !Object.hasOwn(scope2.bots, role2))
+    throw Error("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
+  return scope2.bots[role2].name;
+}
+function matchesBinding(bots, name, id) {
+  const matches = bots.filter((b) => b.name === name);
+  return matches.length === 1 && !matches[0].paused && (!id || matches[0].id === id);
+}
 
 // node_modules/zod/v4/core/util.js
 function jsonStringifyReplacer(_, value) {
@@ -162,6 +446,18 @@ function prefixIssues(path2, issues) {
 function unwrapMessage(message3) {
   return typeof message3 === "string" ? message3 : message3?.message;
 }
+function sizeCaps(defChecks) {
+  const caps = [];
+  for (const ch of defChecks ?? []) {
+    const d = ch._zod.def;
+    if (!/_(length|size)$|_equals$/.test(d.check))
+      break;
+    const max = d.maximum ?? d.length ?? d.size;
+    if (max >= 0)
+      caps.push([max, ch]);
+  }
+  return caps;
+}
 function attachSchema(issues, start3, inst) {
   var _a2;
   for (let i = start3; i < issues.length; i++) {
@@ -214,29 +510,29 @@ function getLengthableOrigin(input) {
   return "unknown";
 }
 function members(proto, table2) {
-  for (const key6 in table2) {
-    const desc = Object.getOwnPropertyDescriptor(table2, key6);
+  for (const key8 in table2) {
+    const desc = Object.getOwnPropertyDescriptor(table2, key8);
     if (desc.get)
-      Object.defineProperty(proto, key6, { ...desc, enumerable: false });
+      Object.defineProperty(proto, key8, { ...desc, enumerable: false });
     else
-      defineBound(proto, key6, desc.value);
+      defineBound(proto, key8, desc.value);
   }
 }
-function own(inst, key6, value, enumerable = true) {
-  Object.defineProperty(inst, key6, { configurable: true, writable: true, enumerable, value });
+function own(inst, key8, value, enumerable = true) {
+  Object.defineProperty(inst, key8, { configurable: true, writable: true, enumerable, value });
   return value;
 }
-function hide(inst, key6, value) {
-  return own(inst, key6, value, false);
+function hide(inst, key8, value) {
+  return own(inst, key8, value, false);
 }
-function defineBound(proto, key6, fn) {
-  Object.defineProperty(proto, key6, {
+function defineBound(proto, key8, fn) {
+  Object.defineProperty(proto, key8, {
     configurable: true,
     get() {
-      return this == null ? fn : own(this, key6, fn.bind(this));
+      return this == null ? fn : own(this, key8, fn.bind(this));
     },
     set(value) {
-      own(this, key6, value);
+      own(this, key8, value);
     }
   });
 }
@@ -253,53 +549,53 @@ var breaker = {
     return void 0;
   }
 };
-function defineLazyInternal(inst, key6, compute) {
+function defineLazyInternal(inst, key8, compute) {
   const proto = Object.getPrototypeOf(inst._zod);
-  if (key6 in proto && installing !== inst._zod) {
+  if (key8 in proto && installing !== inst._zod) {
     installing = void 0;
     return;
   }
   installing = inst._zod;
-  Object.defineProperty(proto, key6, {
+  Object.defineProperty(proto, key8, {
     configurable: true,
     get() {
-      Object.defineProperty(this, key6, breaker);
+      Object.defineProperty(this, key8, breaker);
       const outer = broke;
       broke = false;
       try {
         const value = compute(this);
         if (broke)
-          delete this[key6];
+          delete this[key8];
         else
-          Object.defineProperty(this, key6, { configurable: true, writable: true, value });
+          Object.defineProperty(this, key8, { configurable: true, writable: true, value });
         broke = broke || outer;
         return value;
       } catch (err) {
-        delete this[key6];
+        delete this[key8];
         broke = broke || outer;
         throw err;
       }
     },
     set(value) {
-      Object.defineProperty(this, key6, { configurable: true, writable: true, value });
+      Object.defineProperty(this, key8, { configurable: true, writable: true, value });
     }
   });
 }
-function installLazyProp(inst, key6, make, enumerable) {
-  const proto = claim(inst, key6);
+function installLazyProp(inst, key8, make, enumerable) {
+  const proto = claim(inst, key8);
   if (!proto)
     return;
-  Object.defineProperty(proto, key6, {
+  Object.defineProperty(proto, key8, {
     configurable: true,
     get() {
       const desc = { configurable: true, writable: true, enumerable, value: void 0 };
-      Object.defineProperty(this, key6, desc);
+      Object.defineProperty(this, key8, desc);
       desc.value = make(this);
-      Object.defineProperty(this, key6, desc);
+      Object.defineProperty(this, key8, desc);
       return desc.value;
     },
     set(value) {
-      Object.defineProperty(this, key6, { configurable: true, writable: true, enumerable, value });
+      Object.defineProperty(this, key8, { configurable: true, writable: true, enumerable, value });
     }
   });
 }
@@ -888,8 +1184,76 @@ var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
     return payload;
   };
 });
-function handlePropertyResult(result3, final, key6, input, optin, optout) {
-  const isPresent = key6 in input;
+function capSize(inst, size) {
+  const caps = sizeCaps(inst._zod.def.checks);
+  if (!caps.length)
+    return;
+  const cap = Math.min(...caps.map((c) => c[0]));
+  const parse4 = inst._zod.parse;
+  inst._zod.parse = (payload, ctx) => {
+    const n = size(payload.value);
+    if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
+      for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
+        if (n > max && ch._zod.def.when(payload)) {
+          const start3 = payload.issues.length;
+          ch._zod.check(payload);
+          payload.issues[start3].continue = false;
+          attachSchema(payload.issues, start3, inst);
+          return payload;
+        }
+      }
+    }
+    return parse4(payload, ctx);
+  };
+}
+var arraySize = (input) => Array.isArray(input) ? input.length : -1;
+function handleArrayResult(result3, final, index) {
+  if (result3.issues.length) {
+    final.issues.push(...prefixIssues(index, result3.issues));
+  }
+  final.value[index] = result3.value;
+}
+var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
+  $ZodType.init(inst, def);
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!Array.isArray(input)) {
+      payload.issues.push({
+        expected: "array",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+    const proms = [];
+    const abortEarly = ctx?.abortEarly;
+    for (let i = 0; i < input.length; i++) {
+      const item = input[i];
+      const result3 = def.element._zod.run({
+        value: item,
+        issues: []
+      }, ctx);
+      if (result3 instanceof Promise) {
+        proms.push(result3.then((result4) => handleArrayResult(result4, payload, i)));
+      } else {
+        handleArrayResult(result3, payload, i);
+        if (abortEarly && result3.issues.length !== 0 && aborted(result3))
+          break;
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+  capSize(inst, arraySize);
+});
+function handlePropertyResult(result3, final, key8, input, optin, optout) {
+  const isPresent = key8 in input;
   const isOptionalOut = optout === "optional";
   if (!isPresent && isOptionalOut && optin === "optional") {
     return;
@@ -898,7 +1262,7 @@ function handlePropertyResult(result3, final, key6, input, optin, optout) {
     if (optin !== void 0 && isOptionalOut && !isPresent) {
       return;
     }
-    final.issues.push(...prefixIssues(key6, result3.issues));
+    final.issues.push(...prefixIssues(key8, result3.issues));
   }
   if (!isPresent && optin === void 0) {
     if (!result3.issues.length) {
@@ -906,17 +1270,17 @@ function handlePropertyResult(result3, final, key6, input, optin, optout) {
         code: "invalid_type",
         expected: "nonoptional",
         input: void 0,
-        path: [key6]
+        path: [key8]
       });
     }
     return;
   }
   if (result3.value === void 0) {
     if (isPresent || optin === "defaulted" && !isOptionalOut) {
-      final.value[key6] = void 0;
+      final.value[key8] = void 0;
     }
   } else {
-    final.value[key6] = result3.value;
+    final.value[key8] = result3.value;
   }
 }
 var NO_SYMBOL_KEYS = [];
@@ -949,28 +1313,28 @@ function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
   const optin = _catchall.optin;
   const optout = _catchall.optout;
   let seen = 0;
-  for (const key6 in input) {
+  for (const key8 in input) {
     if (abortEarly && payload.issues.length !== seen) {
       if (aborted(payload, seen))
         break;
       seen = payload.issues.length;
     }
-    if (keySet.has(key6))
+    if (keySet.has(key8))
       continue;
-    if (key6 === "__proto__") {
+    if (key8 === "__proto__") {
       if (t === "never")
-        unrecognized.push(key6);
+        unrecognized.push(key8);
       continue;
     }
     if (t === "never") {
-      unrecognized.push(key6);
+      unrecognized.push(key8);
       continue;
     }
-    const r = _catchall.run({ value: input[key6], issues: [] }, ctx);
+    const r = _catchall.run({ value: input[key8], issues: [] }, ctx);
     if (r instanceof Promise) {
-      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key8, input, optin, optout)));
     } else {
-      handlePropertyResult(r, payload, key6, input, optin, optout);
+      handlePropertyResult(r, payload, key8, input, optin, optout);
     }
   }
   if (unrecognized.length) {
@@ -994,29 +1358,29 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   const desc = Object.getOwnPropertyDescriptor(def, "shape");
   const sh = desc?.get ? desc.get.raw : def.shape ?? {};
   if (sh) {
-    const get3 = () => {
+    const get4 = () => {
       const newSh = { ...sh };
       Object.defineProperty(def, "shape", { value: newSh });
-      get3.raw = newSh;
+      get4.raw = newSh;
       return newSh;
     };
-    get3.raw = sh;
-    Object.defineProperty(def, "shape", { get: get3 });
+    get4.raw = sh;
+    Object.defineProperty(def, "shape", { get: get4 });
   }
   const _normalized = cached(() => normalizeDef(def));
   defineLazyInternal(inst, "propValues", (zod) => {
     const shape = zod.def.shape;
     const propValues = {};
-    for (const key6 in shape) {
-      const field2 = shape[key6]._zod;
+    for (const key8 in shape) {
+      const field2 = shape[key8]._zod;
       if (field2.values) {
-        if (!Object.prototype.hasOwnProperty.call(propValues, key6)) {
-          assignProp(propValues, key6, /* @__PURE__ */ new Set());
+        if (!Object.prototype.hasOwnProperty.call(propValues, key8)) {
+          assignProp(propValues, key8, /* @__PURE__ */ new Set());
         }
         for (const v of field2.values)
-          propValues[key6].add(v);
+          propValues[key8].add(v);
         if (field2.optin !== void 0)
-          propValues[key6].add(void 0);
+          propValues[key8].add(void 0);
       }
     }
     return propValues;
@@ -1043,22 +1407,22 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     const shape = value.shape;
     const abortEarly = ctx?.abortEarly;
     let seen = payload.issues.length;
-    for (const key6 of value.allKeys) {
+    for (const key8 of value.allKeys) {
       if (abortEarly && payload.issues.length !== seen) {
         if (aborted(payload, seen))
           break;
         seen = payload.issues.length;
       }
-      if (key6 === "__proto__")
+      if (key8 === "__proto__")
         continue;
-      const el = shape[key6];
+      const el = shape[key8];
       const optin = el._zod.optin;
       const optout = el._zod.optout;
-      const r = el._zod.run({ value: input[key6], issues: [] }, ctx);
+      const r = el._zod.run({ value: input[key8], issues: [] }, ctx);
       if (r instanceof Promise) {
-        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key8, input, optin, optout)));
       } else {
-        handlePropertyResult(r, payload, key6, input, optin, optout);
+        handlePropertyResult(r, payload, key8, input, optin, optout);
       }
     }
     if (!catchall) {
@@ -1087,12 +1451,12 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
     if (values2 && !def.partial) {
       payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
       const recordKeys = /* @__PURE__ */ new Set();
-      for (const key6 of values2) {
-        if (typeof key6 === "string" || typeof key6 === "number" || typeof key6 === "symbol") {
-          recordKeys.add(typeof key6 === "number" ? key6.toString() : key6);
-          if (key6 === "__proto__")
+      for (const key8 of values2) {
+        if (typeof key8 === "string" || typeof key8 === "number" || typeof key8 === "symbol") {
+          recordKeys.add(typeof key8 === "number" ? key8.toString() : key8);
+          if (key8 === "__proto__")
             continue;
-          const keyResult = def.keyType._zod.run({ value: key6, issues: [] }, ctx);
+          const keyResult = def.keyType._zod.run({ value: key8, issues: [] }, ctx);
           if (keyResult instanceof Promise) {
             throw new Error("Async schemas not supported in object keys currently");
           }
@@ -1101,8 +1465,8 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
               code: "invalid_key",
               origin: "record",
               issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-              input: key6,
-              path: [key6],
+              input: key8,
+              path: [key8],
               inst
             });
             continue;
@@ -1110,32 +1474,32 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           const outKey = keyResult.value;
           if (outKey === "__proto__")
             continue;
-          const result3 = def.valueType._zod.run({ value: input[key6], issues: [] }, ctx);
+          const result3 = def.valueType._zod.run({ value: input[key8], issues: [] }, ctx);
           if (result3 instanceof Promise) {
             proms.push(result3.then((result4) => {
               if (result4.issues.length) {
-                payload.issues.push(...prefixIssues(key6, result4.issues));
+                payload.issues.push(...prefixIssues(key8, result4.issues));
               }
               payload.value[outKey] = result4.value;
             }));
           } else {
             if (result3.issues.length) {
-              payload.issues.push(...prefixIssues(key6, result3.issues));
+              payload.issues.push(...prefixIssues(key8, result3.issues));
             }
             payload.value[outKey] = result3.value;
           }
         }
       }
       let unrecognized;
-      for (const key6 in input) {
-        if (!recordKeys.has(key6)) {
+      for (const key8 in input) {
+        if (!recordKeys.has(key8)) {
           if (def.mode === "loose") {
-            if (key6 === "__proto__")
+            if (key8 === "__proto__")
               continue;
-            payload.value[key6] = input[key6];
+            payload.value[key8] = input[key8];
           } else {
             unrecognized = unrecognized ?? [];
-            unrecognized.push(key6);
+            unrecognized.push(key8);
           }
         }
       }
@@ -1151,18 +1515,18 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
     } else {
       payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
       let unrecognized;
-      for (const key6 of Reflect.ownKeys(input)) {
-        if (key6 === "__proto__")
+      for (const key8 of Reflect.ownKeys(input)) {
+        if (key8 === "__proto__")
           continue;
-        if (!Object.prototype.propertyIsEnumerable.call(input, key6))
+        if (!Object.prototype.propertyIsEnumerable.call(input, key8))
           continue;
-        let keyResult = def.keyType._zod.run({ value: key6, issues: [] }, ctx);
+        let keyResult = def.keyType._zod.run({ value: key8, issues: [] }, ctx);
         if (keyResult instanceof Promise) {
           throw new Error("Async schemas not supported in object keys currently");
         }
-        const checkNumericKey = typeof key6 === "string" && number.test(key6) && keyResult.issues.length;
+        const checkNumericKey = typeof key8 === "string" && number.test(key8) && keyResult.issues.length;
         if (checkNumericKey) {
-          const retryResult = def.keyType._zod.run({ value: Number(key6), issues: [] }, ctx);
+          const retryResult = def.keyType._zod.run({ value: Number(key8), issues: [] }, ctx);
           if (retryResult instanceof Promise) {
             throw new Error("Async schemas not supported in object keys currently");
           }
@@ -1172,17 +1536,17 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         }
         if (keyResult.issues.length) {
           if (def.mode === "loose") {
-            payload.value[key6] = input[key6];
+            payload.value[key8] = input[key8];
           } else if (values2) {
             unrecognized = unrecognized ?? [];
-            unrecognized.push(key6);
+            unrecognized.push(key8);
           } else {
             payload.issues.push({
               code: "invalid_key",
               origin: "record",
               issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
-              input: key6,
-              path: [key6],
+              input: key8,
+              path: [key8],
               inst
             });
           }
@@ -1191,17 +1555,17 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         const outKey = keyResult.value;
         if (outKey === "__proto__")
           continue;
-        const result3 = def.valueType._zod.run({ value: input[key6], issues: [] }, ctx);
+        const result3 = def.valueType._zod.run({ value: input[key8], issues: [] }, ctx);
         if (result3 instanceof Promise) {
           proms.push(result3.then((result4) => {
             if (result4.issues.length) {
-              payload.issues.push(...prefixIssues(key6, result4.issues));
+              payload.issues.push(...prefixIssues(key8, result4.issues));
             }
             payload.value[outKey] = result4.value;
           }));
         } else {
           if (result3.issues.length) {
-            payload.issues.push(...prefixIssues(key6, result3.issues));
+            payload.issues.push(...prefixIssues(key8, result3.issues));
           }
           payload.value[outKey] = result3.value;
         }
@@ -1429,6 +1793,18 @@ var ZodMiniNever = /* @__PURE__ */ $constructor("ZodMiniNever", (inst, def) => {
 function never(params) {
   return _never(ZodMiniNever, params);
 }
+var ZodMiniArray = /* @__PURE__ */ $constructor("ZodMiniArray", (inst, def) => {
+  $ZodArray.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function array(element, params) {
+  return new ZodMiniArray({
+    type: "array",
+    element,
+    ...normalizeParams(params)
+  });
+}
 var ZodMiniObject = /* @__PURE__ */ $constructor("ZodMiniObject", (inst, def) => {
   $ZodObject.init(inst, def);
   ZodMiniType.init(inst, def);
@@ -1497,19 +1873,6 @@ function optional(innerType) {
   });
 }
 
-// engine/labels.ts
-var LEAD = "研发总负责人";
-var ROLES = /* @__PURE__ */ new Set([
-  LEAD,
-  "需求分析师",
-  "架构师",
-  "前端工程师",
-  "后端工程师",
-  "测试工程师",
-  "文档工程师",
-  "实施运维工程师"
-]);
-
 // engine/authority.ts
 var LABELS = {
   requirements: "需求范围",
@@ -1558,35 +1921,36 @@ var byRole = /* @__PURE__ */ new Map([
   ["后端工程师", developer],
   ["需求分析师", ["planning", "recovery"]],
   ["架构师", ["technical", "planning", "fix", "recovery"]],
+  ["代码审查工程师", ["technical", "recovery"]],
   ["测试工程师", ["testing", "recovery"]],
   ["实施运维工程师", ["local", "recovery", "technical"]],
   ["文档工程师", ["planning", "technical", "recovery"]]
 ]);
-function permitted(role, level) {
+function permitted(role2, level) {
   if (level === 0) return [];
-  if (role === LEAD && level === 2) return [...scopes];
-  return [...byRole.get(role) ?? ["planning", "recovery"]];
+  if (role2 === LEAD && level === 2) return [...scopes];
+  return [...byRole.get(role2) ?? ["planning", "recovery"]];
 }
-function preset(level, role = LEAD) {
-  return { level, scopes: permitted(role, level) };
+function preset(level, role2 = LEAD) {
+  return { level, scopes: permitted(role2, level) };
 }
-function validAuthority(x, role = LEAD) {
+function validAuthority(x, role2 = LEAD) {
   if (!x || typeof x !== "object" || !("level" in x) || !("scopes" in x) || !Array.isArray(x.scopes))
     return false;
   if (x.level !== 0 && x.level !== 1 && x.level !== 2) return false;
-  const valid2 = permitted(role, x.level);
+  const valid2 = permitted(role2, x.level);
   return new Set(x.scopes).size === x.scopes.length && x.scopes.every((s) => valid2.includes(s));
 }
-function canDecide(a, category2, risk, reversible) {
-  return reversible === true && a.scopes.includes(category2) && (a.level === 1 ? risk === "low" : a.level === 2 && typeof risk === "string" && ["low", "normal", "high"].includes(risk));
+function canDecide(a, category2, risk2, reversible) {
+  return reversible === true && a.scopes.includes(category2) && (a.level === 1 ? risk2 === "low" : a.level === 2 && typeof risk2 === "string" && ["low", "normal", "high"].includes(risk2));
 }
-function effective(policy3, role = LEAD) {
-  const stored = policy3?.roles?.[role];
-  const base = validAuthority(stored, role) ? stored : preset(0);
+function effective(policy3, role2 = LEAD) {
+  const stored = policy3?.roles?.[role2];
+  const base = validAuthority(stored, role2) ? stored : preset(0);
   const override = policy3?.override;
   if (!override) return base;
   if (!validAuthority(override)) return preset(0);
-  if (role === LEAD) return { level: override.level, scopes: override.scopes };
+  if (role2 === LEAD) return { level: override.level, scopes: override.scopes };
   return {
     level: Math.min(override.level, base.level),
     scopes: base.scopes.filter((s) => override.scopes.includes(s))
@@ -1602,9 +1966,9 @@ var ValueError = class extends Error {
   }
 };
 var Exit = class extends Error {
-  constructor(status3) {
+  constructor(status4) {
     super("exit");
-    this.status = status3;
+    this.status = status4;
   }
   status;
 };
@@ -1655,9 +2019,9 @@ function TopologicalSorter(graph) {
       while (pending5.size) {
         const ready3 = [...pending5].filter(([, deps]) => deps.every((d) => !pending5.has(d)));
         if (!ready3.length) throw new ValueError("任务之间存在循环依赖");
-        for (const [key6] of ready3) {
-          pending5.delete(key6);
-          result3.push(key6);
+        for (const [key8] of ready3) {
+          pending5.delete(key8);
+          result3.push(key8);
         }
       }
       return result3;
@@ -1777,128 +2141,34 @@ function specialistDecision(op, value) {
   return op === "resolve-decision" ? { ...checked(strictObject(choice), value), op } : { ...checked(strictObject(verification), value), op };
 }
 
-// engine/codec.ts
-function decodeLedger(raw) {
-  return JSON.parse(raw, (_key, value, ctx) => {
-    const literal2 = ctx?.source;
-    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal2 && /^-?\d+$/.test(literal2) ? BigInt(literal2) : value;
-  });
-}
-function encodeLedger(value, options5 = {}) {
-  const encode3 = (v) => {
-    if (v == null) return "null";
-    if (typeof v === "bigint") return v.toString();
-    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode3).join(", ") + "]";
-    if (typeof v === "object") {
-      if ("toJSON" in v && typeof v.toJSON === "function") return encode3(v.toJSON());
-      const record7 = v;
-      const keys = Object.keys(record7);
-      if (options5.sort_keys) keys.sort();
-      return "{" + keys.map((k) => encode3(k) + ": " + encode3(record7[k])).join(", ") + "}";
-    }
-    const encoded = JSON.stringify(v);
-    return options5.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-  };
-  return encode3(value);
-}
-var canonicalJson = (value) => encodeLedger(value, { sort_keys: true });
-
-// engine/store.ts
-var import_node_sqlite = require("node:sqlite");
-var import_node_crypto = require("node:crypto");
-var import_node_fs = require("node:fs");
-var import_node_path = require("node:path");
-var entries = (v) => Object.entries(v || {});
-var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
-var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
-var iso = (stamp = Date.now()) => new Date(stamp).toISOString().replace(/\.000Z$/, "Z").replace(/(\.\d{3})Z$/, (_, d) => d + "000Z").replace("Z", "+00:00");
-function writeFileAtomic(path2, data) {
-  const tmp = (0, import_node_path.join)((0, import_node_path.dirname)(path2), ".pw-" + uid() + ".tmp");
-  const fd = (0, import_node_fs.openSync)(tmp, "wx", 384);
-  try {
-    try {
-      (0, import_node_fs.writeFileSync)(fd, data);
-      (0, import_node_fs.fsyncSync)(fd);
-    } finally {
-      (0, import_node_fs.closeSync)(fd);
-    }
-    (0, import_node_fs.renameSync)(tmp, path2);
-  } finally {
-    if ((0, import_node_fs.existsSync)(tmp)) (0, import_node_fs.unlinkSync)(tmp);
-  }
-}
-var Store = class {
-  constructor(db) {
-    this.db = db;
-  }
-  db;
-  all(sql, ...args) {
-    return this.db.prepare(sql).all(...args);
-  }
-  one(sql, ...args) {
-    return this.db.prepare(sql).get(...args);
-  }
-  run(sql, ...args) {
-    return this.db.prepare(sql).run(...args);
-  }
-  has(table2) {
-    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table2);
-  }
-  columns(table2) {
-    return new Set(this.all("PRAGMA table_info(" + table2 + ")").map((r) => r.name));
-  }
-  tickets() {
-    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
-  }
-  put(key6, value) {
-    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key6, JSON.stringify(value));
-  }
-};
-function withDb(path2, work, mode = "read") {
-  if (mode !== "create" && !(0, import_node_fs.existsSync)(path2)) throw Error("台账不存在");
-  const ro = mode === "read";
-  const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
-  try {
-    con.exec(
-      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
-    );
-    const result3 = work(new Store(con));
-    if (result3 instanceof Promise) throw Error("Database transactions must be synchronous");
-    con.exec("COMMIT");
-    return result3;
-  } finally {
-    con.close();
-  }
-}
-
 // host/cli.ts
-var import_node_child_process = require("node:child_process");
-var import_node_fs2 = require("node:fs");
+var import_node_child_process2 = require("node:child_process");
+var import_node_fs3 = require("node:fs");
 var import_node_os = require("node:os");
-var import_node_path2 = require("node:path");
+var import_node_path3 = require("node:path");
 var windows = process.platform === "win32";
-var key = (file) => windows ? (0, import_node_path2.normalize)(file).toLowerCase() : (0, import_node_path2.normalize)(file);
+var key2 = (file) => windows ? (0, import_node_path3.normalize)(file).toLowerCase() : (0, import_node_path3.normalize)(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
 var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
 function orcaProfile(env2 = process.env) {
-  return env2.ORCA_USER_DATA_PATH ? (0, import_node_path2.resolve)(env2.ORCA_USER_DATA_PATH) : (0, import_node_path2.join)(env2.APPDATA || (0, import_node_path2.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
+  return env2.ORCA_USER_DATA_PATH ? (0, import_node_path3.resolve)(env2.ORCA_USER_DATA_PATH) : (0, import_node_path3.join)(env2.APPDATA || (0, import_node_path3.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
 }
 function executable(option, env2) {
   const pinned2 = env2.ORCA_CLI_COMMAND;
-  if (option && pinned2 && key(option) !== key(pinned2))
+  if (option && pinned2 && key2(option) !== key2(pinned2))
     throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
   let file = option || pinned2;
   if (!file) {
     const resources = env2.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
-    if (resources) file = (0, import_node_path2.join)(resources, "bin", windows ? "orca.exe" : "orca");
+    if (resources) file = (0, import_node_path3.join)(resources, "bin", windows ? "orca.exe" : "orca");
     else if (windows && !env2.ORCA_DEV_REPO_ROOT) {
-      const local = env2.LOCALAPPDATA || (0, import_node_path2.join)((0, import_node_os.homedir)(), "AppData", "Local");
-      file = (0, import_node_path2.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
+      const local = env2.LOCALAPPDATA || (0, import_node_path3.join)((0, import_node_os.homedir)(), "AppData", "Local");
+      file = (0, import_node_path3.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
     }
   }
-  if (!file || !(0, import_node_path2.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
+  if (!file || !(0, import_node_path3.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
   try {
-    if ((0, import_node_fs2.statSync)(file).isFile()) return file;
+    if ((0, import_node_fs3.statSync)(file).isFile()) return file;
   } catch {
   }
   throw unavailable();
@@ -1909,8 +2179,8 @@ function argsFor(args) {
     throw new CliError({ message: "只能使用当前实例的本机环境。" });
   return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
 }
-function result2(status3, stdout, parse4) {
-  if (status3 === null) throw uncertain();
+function result2(status4, stdout, parse4) {
+  if (status4 === null) throw uncertain();
   let doc;
   try {
     doc = parse4(stdout.replace(/^\uFEFF/, ""));
@@ -1923,7 +2193,7 @@ function result2(status3, stdout, parse4) {
       code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0
     });
   }
-  if (status3 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
+  if (status4 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
     throw uncertain();
   return doc.result;
 }
@@ -1933,7 +2203,7 @@ function runOrcaSync(option, args, parse4) {
   const argv = argsFor(args);
   let response;
   try {
-    response = (0, import_node_child_process.spawnSync)(file, argv, { ...options, env: process.env, timeout: 45e3 });
+    response = (0, import_node_child_process2.spawnSync)(file, argv, { ...options, env: process.env, timeout: 45e3 });
   } catch {
     throw uncertain();
   }
@@ -1948,7 +2218,7 @@ var path = __toESM(require("node:path"), 1);
 var env = __toESM(require("node:os"), 1);
 var import_node_crypto2 = require("node:crypto");
 var import_node_url = require("node:url");
-var import_node_child_process2 = require("node:child_process");
+var import_node_child_process3 = require("node:child_process");
 
 // scheduler/strings.ts
 var casefold = (v) => [...v].map((c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
@@ -1987,7 +2257,7 @@ var sys = {
     throw new Exit(code);
   }
 };
-var print = (text2) => process.stdout.write(text2 + "\n");
+var print = (text3) => process.stdout.write(text3 + "\n");
 var time2 = { time: () => Date.now() / 1e3 };
 var Instant = class {
   constructor(ms) {
@@ -2212,7 +2482,7 @@ function ledger(home2, write = false) {
 }
 var transaction = (home2) => ledger(home2, true);
 function command(exe, args, timeout, environment = process.env) {
-  const r = (0, import_node_child_process2.spawnSync)(exe, args, {
+  const r = (0, import_node_child_process3.spawnSync)(exe, args, {
     encoding: "utf8",
     timeout,
     env: environment,
@@ -2237,7 +2507,7 @@ function gitWithStatus(root, args, ok) {
   );
   return r.stdout.replace(/\n+$/, "");
 }
-function git(root, ...args) {
+function git2(root, ...args) {
   return gitWithStatus(root, args, [0]);
 }
 function orca(exe, ...args) {
@@ -2290,12 +2560,21 @@ var PHASES = {
   canceled: "取消"
 };
 var ENGINEERS = /* @__PURE__ */ new Set(["前端工程师", "后端工程师"]);
+var REVIEWER = "代码审查工程师";
 var QA = "测试工程师";
 var OPS = "实施运维工程师";
-var SPECIALISTS = /* @__PURE__ */ new Set([...ENGINEERS, QA, OPS, "需求分析师", "架构师", "文档工程师"]);
+var SPECIALISTS = /* @__PURE__ */ new Set([
+  ...ENGINEERS,
+  QA,
+  REVIEWER,
+  OPS,
+  "需求分析师",
+  "架构师",
+  "文档工程师"
+]);
 
 // engine/queue-policy.ts
-var import_node_path3 = require("node:path");
+var import_node_path4 = require("node:path");
 
 // engine/resource-policy.ts
 function slotCost(request2, jobs) {
@@ -2305,9 +2584,9 @@ function slotCost(request2, jobs) {
 function selectAccounts(pool, held, busy3, count2 = 1) {
   if (!Number.isInteger(count2) || count2 < 1) return;
   const selected2 = [];
-  for (const key6 of new Set(pool)) {
-    if (held[key6] || busy3.some((group) => group.includes(key6))) continue;
-    selected2.push(key6);
+  for (const key8 of new Set(pool)) {
+    if (held[key8] || busy3.some((group) => group.includes(key8))) continue;
+    selected2.push(key8);
     if (selected2.length === count2) return selected2;
   }
 }
@@ -2321,7 +2600,7 @@ function overlap(a, b) {
 var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
 var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
 var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
-var pathKey = (s) => process.platform === "win32" ? (0, import_node_path3.resolve)(s).toLowerCase() : (0, import_node_path3.resolve)(s);
+var pathKey = (s) => process.platform === "win32" ? (0, import_node_path4.resolve)(s).toLowerCase() : (0, import_node_path4.resolve)(s);
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card2) {
   if (!card2 || !occupied(card2)) return true;
@@ -2346,9 +2625,9 @@ function fences(data) {
   );
 }
 function workspaceOwners(t, data, root) {
-  const key6 = pathKey(root);
+  const key8 = pathKey(root);
   return data.filter(
-    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key6) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key8) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
   );
 }
 var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
@@ -2413,12 +2692,12 @@ function planQueue({ tickets: tickets3, projects, native: native2, now: now2, he
 }
 
 // scheduler/coord-host.ts
-var import_node_fs3 = require("node:fs");
-var import_node_path4 = require("node:path");
+var import_node_fs4 = require("node:fs");
+var import_node_path5 = require("node:path");
 
 // scheduler/fields.ts
-function field(input, key6) {
-  return Object.hasOwn(input, key6) ? Reflect.get(input, key6) : void 0;
+function field(input, key8) {
+  return Object.hasOwn(input, key8) ? Reflect.get(input, key8) : void 0;
 }
 function val(input, k, n = 200) {
   const limit = k === "note" && n === 200 ? 1e3 : n;
@@ -2435,7 +2714,7 @@ function names2(input, k) {
   ensure(new Set(values2).size === values2.length, k + " 存在重复项");
   return values2;
 }
-function key2(k) {
+function key3(k) {
   const s = casefold(k.trim().replaceAll("\\", "/").replace(/\/+$/, ""));
   const sep2 = s.indexOf(":"), kind2 = s.slice(0, sep2), part2 = s.slice(sep2 + 1);
   ensure(sep2 !== -1 && !s.split("/").includes("..") && part2.trim(), "资源须含类型和稳定标识");
@@ -2455,7 +2734,7 @@ function key2(k) {
   }
   return s;
 }
-function check_chat(t, role, input, all, current3) {
+function check_chat(t, role2, input, all, current4) {
   const chat = UUID(input.replace(/^orca_session_id:/, ""));
   ensure(
     !all.some((o) => [o.coordinatorChat, o.parentChat, o.entryChat].includes(chat)),
@@ -2467,11 +2746,11 @@ function check_chat(t, role, input, all, current3) {
   );
   ensure(
     !all.some(
-      (o) => Object.values(o.jobs).some((j) => j !== current3 && (j.chat === chat || j.target === chat))
+      (o) => Object.values(o.jobs).some((j) => j !== current4 && (j.chat === chat || j.target === chat))
     ),
     "此聊天仍有在途派工"
   );
-  ensure(!Object.entries(t.chats ?? {}).some(([k, id]) => k !== role && id === chat), "不同角色不能共用聊天");
+  ensure(!Object.entries(t.chats ?? {}).some(([k, id]) => k !== role2 && id === chat), "不同角色不能共用聊天");
   return chat;
 }
 function register_route(t, x, all) {
@@ -2499,8 +2778,8 @@ function register_route(t, x, all) {
 var HOME = joinPath(Path.home(), ".orca-rd");
 var MANAGER = "研发总负责人";
 var cli = orca;
-function chats(exe, role) {
-  const listing = cli(exe, "bot", "chats", "--bot", role);
+function chats(exe, role2) {
+  const listing = cli(exe, "bot", "chats", "--bot", role2);
   if (!Array.isArray(listing.chats)) throw new ValueError("未能核实岗位聊天");
   return { bot: listing.bot, chats: listing.chats };
 }
@@ -2510,10 +2789,10 @@ function identity(exe) {
   ensure(me.length === 1, "需从本机研发总负责人自己的聊天使用，不能代入其他会话");
   return [me[0], new Set(active2.map((c) => c.id))];
 }
-function verify_chat(exe, role, chat, item = null) {
-  const listing = chats(exe, role);
+function verify_chat(exe, role2, chat, item = null) {
+  const listing = chats(exe, role2);
   const matches = listing.chats.filter((c) => c.id === chat && !c.home && !c.closed);
-  ensure(listing.bot === role && matches.length === 1, "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送");
+  ensure(listing.bot === role2 && matches.length === 1, "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送");
   if (item !== null) {
     const label = (matches[0].title || "").replace(new RegExp("^" + MANAGER + "\\s*[:：]\\s*"), "");
     const tag = /^(?:执行\s*)?#(\d+)\b/.exec(label);
@@ -2523,35 +2802,38 @@ function verify_chat(exe, role, chat, item = null) {
 }
 function preflight(exe, t, ev) {
   if (ev.op === "reserve") {
-    const role = val(ev, "role");
-    if (role === "Worker") return null;
-    ensure(SPECIALISTS.has(role), "仅向团队在用岗位派工，评审和裁决由本单负责人负责");
+    const role2 = val(ev, "role");
+    if (role2 === "Worker") return null;
+    ensure(SPECIALISTS.has(role2), "仅向团队在用岗位派工，评审和裁决由本单负责人负责");
     const { bots } = cli(exe, "bot", "list");
-    const matches = bots?.filter((b) => b.name === role) ?? [];
-    ensure(role !== MANAGER && matches.length === 1 && !matches[0].paused, "请先核实本机唯一可用的岗位 Bot");
-    const target2 = ev.chat || t.handoffs?.[role]?.chat || t.chats?.[role];
-    if (target2 && target2 !== "new") verify_chat(exe, role, UUID(target2.replace(/^orca_session_id:/, "")));
+    const name = botName(t, role2);
+    ensure(
+      name !== MANAGER && matchesBinding(bots ?? [], name, t.teamScope?.bots[role2]?.id),
+      "请先核实本机唯一可用的岗位 Bot 及已发布绑定"
+    );
+    const target2 = ev.chat || t.handoffs?.[role2]?.chat || t.chats?.[role2];
+    if (target2 && target2 !== "new") verify_chat(exe, name, UUID(target2.replace(/^orca_session_id:/, "")));
   } else if (ev.op === "attach") {
-    const key6 = val(ev, "job");
-    const job = t.jobs[key6];
-    ensure(Object.hasOwn(t.jobs, key6) && job && !job.ref, "请先核实派工预留和已登记的回执");
+    const key8 = val(ev, "job");
+    const job = t.jobs[key8];
+    ensure(Object.hasOwn(t.jobs, key8) && job && !job.ref, "请先核实派工预留和已登记的回执");
     if (Object.hasOwn(job, "target")) {
       ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, "ref")), "需要原始 Bot 派工消息 ID");
       const chat = UUID(val(ev, "chat").replace(/^orca_session_id:/, ""));
-      verify_chat(exe, job.role, chat, job.target === "new" ? t.item : null);
-      return [job.role, chat];
+      verify_chat(exe, botName(t, job.role), chat, job.target === "new" ? t.item : null);
+      return [botName(t, job.role), chat];
     }
   }
   return null;
 }
-function open_tab(exe, role, chat) {
+function open_tab(exe, role2, chat) {
   try {
-    cli(exe, "bot", "chats", "open", chat, "--bot", role);
-    return { role, chat, opened: true };
+    cli(exe, "bot", "chats", "open", chat, "--bot", role2);
+    return { role: role2, chat, opened: true };
   } catch (error) {
     if (error instanceof Exit) throw error;
     return {
-      role,
+      role: role2,
       chat,
       opened: false,
       notice: "派工已登记，标签显示待核实。仅用 bot chats open 恢复显示，禁止重发任务"
@@ -2590,8 +2872,8 @@ function manager_item(exe, t, include_closed = false) {
 function mail(exe, chat, title, body, kind2 = "handoff") {
   const folder = tempfile.TemporaryDirectory({ prefix: "rd-message-" });
   try {
-    const file = (0, import_node_path4.join)(folder.value, "body.txt");
-    (0, import_node_fs3.writeFileSync)(file, body, { mode: 384 });
+    const file = (0, import_node_path5.join)(folder.value, "body.txt");
+    (0, import_node_fs4.writeFileSync)(file, body, { mode: 384 });
     return cli(
       exe,
       "orchestration",
@@ -2630,7 +2912,7 @@ function update_batch(exe, card2, out, ev) {
 }
 
 // scheduler/coord-intake.ts
-var import_node_util8 = require("node:util");
+var import_node_util9 = require("node:util");
 
 // scheduler/review-policy.ts
 var FIELDS = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
@@ -2716,14 +2998,14 @@ var dump = (x) => encodeLedger(x, { ensure_ascii: false, sort_keys: true });
 function save_proof(t, job, completed) {
   if (job.jointCheck || job.parentRef || job.role !== assignment(t) || t.stage === "build") return null;
   const target2 = t.stage === "test" ? t : at(t, "repair");
-  const key6 = t.stage + "Ref";
-  Reflect.deleteProperty(target2, key6);
-  if (nonempty(completed)) Reflect.set(target2, key6, at(job, "ref"));
+  const key8 = t.stage + "Ref";
+  Reflect.deleteProperty(target2, key8);
+  if (nonempty(completed)) Reflect.set(target2, key8, at(job, "ref"));
   return null;
 }
 function reset_check(t) {
-  for (const key6 of ["verification", "inlineProof", "testRef", "runtimeProof", "tester"])
-    Reflect.deleteProperty(t, key6);
+  for (const key8 of ["verification", "inlineProof", "testRef", "runtimeProof", "tester"])
+    Reflect.deleteProperty(t, key8);
   return null;
 }
 
@@ -2774,7 +3056,7 @@ function delegatedStep(t, step2) {
     if (t.stage !== "plan" || !review4 || pending(t) !== step2 || review4.mode !== "smart" || !review4.manual)
       return;
     if ([...review4.manual, ...review4.required ?? []].some(
-      (key6) => key6 === step2 || gates.get(key6)?.some((s) => categories.includes(s))
+      (key8) => key8 === step2 || gates.get(key8)?.some((s) => categories.includes(s))
     ))
       return;
   }
@@ -2806,10 +3088,10 @@ function actorRole(t, x, actor) {
 }
 var shared = ["item", "event", "op", "rev", "version", "job", "ref", "role", "evidence"];
 function recordDecision(db, t, x, actor) {
-  const role = actorRole(t, x, actor);
+  const role2 = actorRole(t, x, actor);
   const keys = x.op === "decision-result" ? ["decision", "outcome"] : ["category", "step", "reason", "impact", "plan", "risk", "reversible", "artifact"];
   ensure(
-    Object.keys(x).every((k) => shared.includes(k) || keys.includes(k)) && (!Object.hasOwn(x, "role") || x.role === role),
+    Object.keys(x).every((k) => shared.includes(k) || keys.includes(k)) && (!Object.hasOwn(x, "role") || x.role === role2),
     "仅记录本次决策字段，不能代替审批、运维或交付"
   );
   if (x.op === "decision-result") {
@@ -2821,7 +3103,7 @@ function recordDecision(db, t, x, actor) {
       t.version
     );
     ensure(
-      original && (role === LEAD || original.role === role && original.ref === x.ref),
+      original && (role2 === LEAD || original.role === role2 && original.ref === x.ref),
       "核实原决策、版本和岗位"
     );
     ensure(
@@ -2833,19 +3115,19 @@ function recordDecision(db, t, x, actor) {
       "本决策已有验证结果"
     );
     ensure(["pass", "fail", "rework"].includes(x.outcome), "请核实决策验证结果");
-    return { ...x, role, decision: decision3, evidence: safeText(x.evidence, 500) };
+    return { ...x, role: role2, decision: decision3, evidence: safeText(x.evidence, 500) };
   }
-  const authority = effective(t.authority, role);
+  const authority = effective(t.authority, role2);
   ensure(
     scopes.includes(x.category) && canDecide(authority, x.category, x.risk, x.reversible),
-    role === LEAD ? "超出本单自主决策范围，需用户确认" : "超出岗位授权，交原需求负责人裁决"
+    role2 === LEAD ? "超出本单自主决策范围，需用户确认" : "超出岗位授权，交原需求负责人裁决"
   );
   const reason = safeText(x.reason, 500), impact = safeText(x.impact, 500), plan5 = safeText(x.plan, 600);
   if (x.evidence !== void 0) safeText(x.evidence, 500);
-  const kind2 = role === LEAD ? "lead" : "auto";
+  const kind2 = role2 === LEAD ? "lead" : "auto";
   if (x.step !== void 0) {
     const step2 = val(x, "step");
-    ensure(role === LEAD && delegatedStep(t, step2) === x.category, "该节点需人工确认或并非当前待审项");
+    ensure(role2 === LEAD && delegatedStep(t, step2) === x.category, "该节点需人工确认或并非当前待审项");
     ensure(
       ![t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait, t.changeDraft].some(nonempty),
       "先核实在途工作及待处理的增量"
@@ -2874,7 +3156,7 @@ function recordDecision(db, t, x, actor) {
       "审批类决策须绑定当前步骤与材料"
     );
   }
-  return { ...x, role, kind: kind2, reason, impact, plan: plan5 };
+  return { ...x, role: role2, kind: kind2, reason, impact, plan: plan5 };
 }
 function validateGrant(x) {
   if (!x || x.verified !== true || ![0, 1, 2].includes(x.level))
@@ -2919,20 +3201,20 @@ function ensureGrantRef(db, ref, t) {
   );
 }
 function consult(t, x) {
-  const { step: step2, risk, reversible } = x;
+  const { step: step2, risk: risk2, reversible } = x;
   const category2 = scopes.find((s) => s === x.category);
   const user = { route: "user", reason: "未授权、缺少必要信息或必须人工确认" };
   if (CLOSED.has(t.stage) || t.approval || t.recoveryLimit || t.checkStop || HOLD.has(t.stage) && step2 !== "repair")
     return { route: "hold", reason: "保留当前暂停、审批或停止状态" };
-  if (!category2 || reversible !== true || typeof risk !== "string" || !["low", "normal", "high"].includes(risk))
+  if (!category2 || reversible !== true || typeof risk2 !== "string" || !["low", "normal", "high"].includes(risk2))
     return user;
   if (step2 !== void 0 || gates.has(category2) && category2 !== "architecture") {
     if (typeof step2 !== "string" || delegatedStep(t, step2) !== category2) return user;
     return { route: "lead", action: step2 === "repair" ? "repair-review" : "approve", step: step2 };
   }
-  if (typeof x.role === "string" && x.role !== LEAD && ROLES.has(x.role) && Object.values(t.jobs).some((j) => j.role === x.role && j.ref && j.chat && !j.parentRef) && canDecide(effective(t.authority, x.role), category2, risk, reversible))
+  if (typeof x.role === "string" && x.role !== LEAD && ROLES.has(x.role) && Object.values(t.jobs).some((j) => j.role === x.role && j.ref && j.chat && !j.parentRef) && canDecide(effective(t.authority, x.role), category2, risk2, reversible))
     return { route: "role", role: x.role, action: "resolve-decision" };
-  if (canDecide(effective(t.authority), category2, risk, reversible))
+  if (canDecide(effective(t.authority), category2, risk2, reversible))
     return { route: "lead", action: "resolve-decision" };
   return user;
 }
@@ -2993,29 +3275,29 @@ function branch(p, name) {
   return name;
 }
 function fingerprint(path2) {
-  return (0, import_node_crypto3.createHash)("sha256").update(git(path2, "ls-files", "--stage", "-z")).digest("hex");
+  return (0, import_node_crypto3.createHash)("sha256").update(git2(path2, "ls-files", "--stage", "-z")).digest("hex");
 }
 function oid(path2, value) {
   if (typeof value !== "string" || !/^[0-9a-f]{7,64}$/.test(value)) throw new ValueError("提供实际提交哈希");
-  return git(path2, "rev-parse", "--verify", value + "^{commit}");
+  return git2(path2, "rev-parse", "--verify", value + "^{commit}");
 }
 function verify_root(root, branch2, common2) {
   const path2 = Path(root).resolve({ strict: true });
   ensure(
-    equal(Path(git(path2, "rev-parse", "--show-toplevel")).resolve(), path2) && equal(Path(git(path2, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(), common2),
+    equal(Path(git2(path2, "rev-parse", "--show-toplevel")).resolve(), path2) && equal(Path(git2(path2, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(), common2),
     "Git 工作树或项目归属不符"
   );
-  const actual = git(path2, "branch", "--show-current");
+  const actual = git2(path2, "branch", "--show-current");
   ensure(
     actual === branch2,
     "当前分支 " + actual + " 与登记 " + branch2 + " 不符。用户已指定当前开发分支时，首次 workspace 传 branch 和 reviewed=true。不要修改项目登记或自动切换。"
   );
-  git(path2, "check-ref-format", "--branch", branch2);
+  git2(path2, "check-ref-format", "--branch", branch2);
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
-    const file = git(path2, "rev-parse", "--path-format=absolute", "--git-path", marker);
+    const file = git2(path2, "rev-parse", "--path-format=absolute", "--git-path", marker);
     ensure(!Path(file).exists(), "先处理现有 Git 操作");
   }
-  return git(path2, "rev-parse", "HEAD");
+  return git2(path2, "rev-parse", "HEAD");
 }
 function setup(t, p, x) {
   if (!active(t)) return null;
@@ -3034,18 +3316,18 @@ function setup(t, p, x) {
   if (operation === "history") {
     const base = oid(path2, x.base);
     ensure(
-      base !== before && git(path2, "merge-base", base, before) === base,
+      base !== before && git2(path2, "merge-base", base, before) === base,
       "基线必须是调整范围之前的祖先提交"
     );
     const range = base + ".." + before;
-    ensure(!git(path2, "rev-list", "--merges", range), "含合并提交，单独核实范围");
-    const [first] = git(path2, "rev-list", "--reverse", range).split(/\r?\n/);
-    ensure(!git(path2, "branch", "-r", "--contains", first), "范围包含已推送记录，停止重排");
+    ensure(!git2(path2, "rev-list", "--merges", range), "含合并提交，单独核实范围");
+    const [first] = git2(path2, "rev-list", "--reverse", range).split(/\r?\n/);
+    ensure(!git2(path2, "branch", "-r", "--contains", first), "范围包含已推送记录，停止重排");
     baseline2.base = base;
   } else if (operation === "createBranch") {
     const dest = branch(p, at(t.strategy, "newBranch"));
-    git(path2, "check-ref-format", "--branch", dest);
-    ensure(!git(path2, "branch", "--list", dest), "目标分支已存在");
+    git2(path2, "check-ref-format", "--branch", dest);
+    ensure(!git2(path2, "branch", "--list", dest), "目标分支已存在");
     baseline2.newBranch = dest;
   }
   t.maintenance = baseline2;
@@ -3091,9 +3373,9 @@ function registry(db, pid) {
   return { ...p, id: pid, runtime };
 }
 function select(db, pid, name) {
-  const main3 = project(db, pid).environment, key6 = name || main3;
-  const runtime = config2(db, "environments").environments?.[key6];
-  if (!runtime || (runtime.projects?.length || key6 !== main3) && !runtime.projects?.includes(pid))
+  const main3 = project(db, pid).environment, key8 = name || main3;
+  const runtime = config2(db, "environments").environments?.[key8];
+  if (!runtime || (runtime.projects?.length || key8 !== main3) && !runtime.projects?.includes(pid))
     throw new ValueError("环境未登记或与项目不符");
   ensure(runtime.mode === "single" && runtime.services?.length, "环境必须有可协调的服务");
   return runtime;
@@ -3101,12 +3383,12 @@ function select(db, pid, name) {
 
 // scheduler/projects.ts
 var require2 = ensure;
-function get2(db, key6, fallback = null) {
-  const row = new Store(db.db).one("SELECT data FROM config WHERE name=?", key6);
+function get2(db, key8, fallback = null) {
+  const row = new Store(db.db).one("SELECT data FROM config WHERE name=?", key8);
   return row ? parse3(row.data) : fallback;
 }
-function put(db, key6, value) {
-  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key6, json.dumps(value, { ensure_ascii: false })]);
+function put(db, key8, value) {
+  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key8, json.dumps(value, { ensure_ascii: false })]);
   return null;
 }
 function tickets(db) {
@@ -3114,13 +3396,13 @@ function tickets(db) {
     new Store(db.db).all("SELECT id,data FROM tickets").map(({ id, data }) => [id, parse3(data)])
   );
 }
-function bind(db, chat, key6) {
+function bind(db, chat, key8) {
   require2(!Object.values(tickets(db)).some((t) => t.coordinatorChat === chat), "需求协调会话不能改为项目入口");
   const records = new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'");
   require2(!records.some(
     (r) => parse3(r.data).coordinatorChat === chat
   ), "此会话正在受理需求");
-  const projectId = nonempty(key6) ? match(db, key6) : null;
+  const projectId = nonempty(key8) ? match(db, key8) : null;
   put(db, "entry:" + chat, projectId);
   put(db, "focus:" + chat, null);
   return { projectId };
@@ -3134,7 +3416,7 @@ function focus(db, chat, n, source2) {
   put(db, "focus:" + chat, { item: t.item, version: t.version, projectId: t.projectId });
   return { focus: n };
 }
-function resolve4(db, chat, x) {
+function resolve5(db, chat, x) {
   const byId = tickets(db), all = Object.values(byId), own2 = all.find((t2) => t2.coordinatorChat === chat);
   const fixed = get2(db, "entry:" + chat), f = get2(db, "focus:" + chat) ?? {};
   const choices = all.flatMap(
@@ -3202,6 +3484,7 @@ function guides(root) {
     "rd-orchestrator",
     "requirement-manager",
     "quality-gate",
+    "code-review",
     "progress-report",
     "task-recovery",
     "context-manager",
@@ -3258,7 +3541,7 @@ function bound(db, t) {
 
 // scheduler/delivery-workspace.ts
 function clean(path2) {
-  return !git(path2, "status", "--porcelain=v1", "--untracked-files=normal");
+  return !git2(path2, "status", "--porcelain=v1", "--untracked-files=normal");
 }
 function primary(p) {
   const root = Path(p.root).resolve({ strict: true });
@@ -3268,7 +3551,7 @@ function primary(p) {
 }
 function inspect(p) {
   const root = Path(p.root).resolve({ strict: true });
-  const branch2 = git(root, "branch", "--show-current");
+  const branch2 = git2(root, "branch", "--show-current");
   const commit2 = verify_root(root, branch2, joinPath(root, ".git").resolve());
   return {
     projectId: at(p, "id"),
@@ -3279,7 +3562,7 @@ function inspect(p) {
     integration: p.integrationBranch,
     clean: clean(root),
     environment: p.environment,
-    localTracking: git(
+    localTracking: git2(
       root,
       "rev-parse",
       "--verify",
@@ -3301,8 +3584,8 @@ function file_states(path2, files) {
   return states;
 }
 function changed_files(path2, base) {
-  const tracked = git(path2, "diff", "--no-renames", "--name-only", "-z", base, "--");
-  const untracked = git(path2, "ls-files", "--others", "--exclude-standard", "-z");
+  const tracked = git2(path2, "diff", "--no-renames", "--name-only", "-z", base, "--");
+  const untracked = git2(path2, "ls-files", "--others", "--exclude-standard", "-z");
   return new Set([...tracked.split("\0"), ...untracked.split("\0")].filter(Boolean));
 }
 function taskChanges(path2, base, w) {
@@ -3371,7 +3654,7 @@ function checkedProject(db, t, x) {
 }
 function runtimeRoot(p) {
   const root = Path(p.root).resolve({ strict: true });
-  const branch2 = git(root, "branch", "--show-current");
+  const branch2 = git2(root, "branch", "--show-current");
   const common2 = joinPath(root, ".git").resolve({ strict: true });
   ensure(branch2 && common2.is_dir(), "核对本机项目入口和当前分支");
   return [root, common2, verify_root(root, branch2, common2), branch2];
@@ -3405,7 +3688,7 @@ function assign2(db, t, x, data) {
       }
     }
   }
-  const [root, common2, head, current3 = p.personalBranch] = mode === "runtime" ? runtimeRoot(p) : primary(p);
+  const [root, common2, head, current4 = p.personalBranch] = mode === "runtime" ? runtimeRoot(p) : primary(p);
   const owners = holders(t, data, root);
   const writers = data.filter((o) => owners.includes(o.item) && o.workspace?.mode === "write");
   const conflict = mode !== "runtime" && (writers.length > 0 || mode === "write" && owners.length > 0);
@@ -3423,7 +3706,7 @@ function assign2(db, t, x, data) {
       delete t.workspace;
     }
     t.workspaceWait = { mode, owners };
-    if (x.branch && x.reviewed === true) t.workspaceWait.branch = current3;
+    if (x.branch && x.reviewed === true) t.workspaceWait.branch = current4;
     t.next = "等待主工作区释放，再按最新基线绑定";
     return null;
   }
@@ -3431,14 +3714,14 @@ function assign2(db, t, x, data) {
   if (nonempty(t.workspaceWait)) t.waitingGrant = true;
   delete t.workspaceWait;
   let path2 = root;
-  let branch2 = current3;
+  let branch2 = current4;
   if (fork) {
     path2 = private_path(db, t, at(t, "version"));
     branch2 = temporaryBranch(p, t.item, t.version);
-    git(root, "check-ref-format", "--branch", branch2);
+    git2(root, "check-ref-format", "--branch", branch2);
     ensure(!path2.exists() && !path2.is_symlink(), "目标工作树已存在，先核实原操作");
     path2.parent.mkdir({ parents: true, exist_ok: true });
-    git(root, "worktree", "add", "-b", branch2, path2, head);
+    git2(root, "worktree", "add", "-b", branch2, path2, head);
     verify_root(path2, branch2, common2);
   }
   const workspace = {
@@ -3454,7 +3737,7 @@ function assign2(db, t, x, data) {
   delete t.pausedWorkspace;
   if (!fork && mode !== "runtime" && !clean(path2)) {
     ensure(
-      active(t) || !git(path2, "diff", "--cached", "--name-only"),
+      active(t) || !git2(path2, "diff", "--cached", "--name-only"),
       "已有暂存内容不能混入，需核实归属或显式隔离"
     );
     workspace.preserved = file_states(path2, changed_files(path2, head));
@@ -3468,7 +3751,7 @@ function capture_code(t, j, path2) {
   const files = taskChanges(path2, base, workspace);
   const leases = j.resources.filter((k) => k.startsWith("file:"));
   ensure(
-    files.size && [...files].every((file) => leases.some((k) => overlap(k, key2("file:" + joinPath(path2, file))))),
+    files.size && [...files].every((file) => leases.some((k) => overlap(k, key3("file:" + joinPath(path2, file))))),
     "需核实实际变更仅落在已声明文件内，范围扩大改为独立测试"
   );
   return { base, files: file_states(path2, files) };
@@ -3494,7 +3777,7 @@ function commit(db, t, x) {
   const files = names2(x, "files");
   const message3 = val(x, "message", 500);
   ensure(p.autoCommit && /[一-鿿]/.test(message3), "请核对本项目提交策略及中文说明");
-  ensure(!git(path2, "diff", "--cached", "--name-only"), "已有暂存，请先核实归属");
+  ensure(!git2(path2, "diff", "--cached", "--name-only"), "已有暂存，请先核实归属");
   const w = at(t, "workspace");
   const protectedNames = new Set([...p.protected ?? [], ...Object.keys(w.preserved ?? {})].map(casefold));
   const targets = files.map((file) => {
@@ -3509,7 +3792,7 @@ function commit(db, t, x) {
       !protectedNames.has(casefold(rel)) && !rel.startsWith(".git/") && !rel.startsWith(".env"),
       "受保护文件不允许自动提交"
     );
-    const resource = key2("file:" + item);
+    const resource = key3("file:" + item);
     ensure(
       leases.some((k) => resource === k || resource.startsWith(k + "/")),
       "文件不在本次开发岗位的写入范围"
@@ -3517,17 +3800,17 @@ function commit(db, t, x) {
     ensure(!measured || Object.hasOwn(measured.files, rel), "文件不在本轮自测范围");
     return ":(literal)" + rel;
   });
-  git(path2, "add", "--", ...targets);
-  ensure(git(path2, "diff", "--cached", "--name-only"), "没有可提交变更");
-  git(path2, "commit", "--only", "-m", message3, "--", ...targets);
-  w.head = git(path2, "rev-parse", "HEAD");
+  git2(path2, "add", "--", ...targets);
+  ensure(git2(path2, "diff", "--cached", "--name-only"), "没有可提交变更");
+  git2(path2, "commit", "--only", "-m", message3, "--", ...targets);
+  w.head = git2(path2, "rev-parse", "HEAD");
   (w.commits ??= []).push(w.head);
   (j.commits ??= []).push(w.head);
   return null;
 }
 
 // scheduler/evolution.ts
-var import_node_path5 = require("node:path");
+var import_node_path6 = require("node:path");
 
 // scheduler/routing-strategy.ts
 var FIELDS2 = ["materials", "workType", "exposure"];
@@ -3559,7 +3842,7 @@ function isWorkType(work) {
 }
 function options3(x) {
   const fields2 = x.workType === "maintenance" ? [...FIELDS2, "operation", "branch", "newBranch"] : FIELDS2;
-  return Object.fromEntries(Object.entries(x).filter(([key6]) => fields2.includes(key6)));
+  return Object.fromEntries(Object.entries(x).filter(([key8]) => fields2.includes(key8)));
 }
 function route(x) {
   const { materials: docs = {}, workType = "delivery", exposure = "normal" } = x;
@@ -3593,23 +3876,23 @@ function preview(x) {
   const r = route(x);
   const { size, steps } = policy(x);
   const design = r.workType === "research" && x.documentOnly === true && r.exposure !== "high" && !x.independentRequired && !x.smallBatch && x.risk !== "high";
-  const independent2 = !design && (r.exposure === "high" || ["L", "XL"].includes(size) || !!x.independentRequired);
+  const independent3 = !design && (r.exposure === "high" || ["L", "XL"].includes(size) || !!x.independentRequired);
   return {
     ...r,
     size,
     steps,
-    independent: independent2,
+    independent: independent3,
     reuse: Object.keys(r.materials),
     ...design && { verification: "design", role: "架构师", validation: "source" }
   };
 }
-function engine(t, role, config3) {
+function engine(t, role2, config3) {
   const size = t.review?.size;
-  const deep = ["diagnose", "escalate"].includes(t.stage) || (t.rounds ?? 0) >= 2 || role === "架构师" || t.strategy?.workType === "diagnose" || t.strategy?.exposure === "high" || (size === "L" || size === "XL") && t.stage === "plan";
-  const tier = deep ? "deep" : size === "S" || role === "文档工程师" ? "light" : "standard";
+  const deep = ["diagnose", "escalate"].includes(t.stage) || (t.rounds ?? 0) >= 2 || role2 === "架构师" || t.strategy?.workType === "diagnose" || t.strategy?.exposure === "high" || (size === "L" || size === "XL") && t.stage === "plan";
+  const tier = deep ? "deep" : size === "S" || role2 === "文档工程师" ? "light" : "standard";
   const args = [];
   const profile = config3.profiles?.[tier];
-  if (role === "Worker" && nonempty(profile?.model)) {
+  if (role2 === "Worker" && nonempty(profile?.model)) {
     if (typeof profile?.model !== "string" || !/^[a-zA-Z0-9][\w.:/-]{0,120}$/.test(profile.model))
       throw new ValueError("核对模型配置");
     args.push("--model", profile.model);
@@ -3628,9 +3911,9 @@ var DOC = /[\p{L}\p{N}_.-]{4,}\.(?:md|docx|pdf|html|xlsx)\b/giu;
 var SENSITIVE = /bearer\s+|(?:密码|密钥|口令|password|passwd|cookie|token|authorization|secret|api[_-]?key)\s*[:=：]|sk-[\p{L}\p{N}_-]{12}|:\/\/[^/\s]*@|https?:\/\/\S+\?/iu;
 var IDENTITY = /\b(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:msg|run|ctx)_[\p{L}\p{N}_-]+)\b/iu;
 function clean2(value, size = 400) {
-  const text2 = String(value || "").trim().replace(/\s+/g, " ");
-  if (SENSITIVE.test(text2)) return "敏感字段已省略";
-  return text2.replace(new RegExp(IDENTITY, "giu"), "").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
+  const text3 = String(value || "").trim().replace(/\s+/g, " ");
+  if (SENSITIVE.test(text3)) return "敏感字段已省略";
+  return text3.replace(new RegExp(IDENTITY, "giu"), "").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
 }
 function isRecord(input) {
   return !!input && typeof input === "object" && !Array.isArray(input) && !(input instanceof Set) && !Buffer.isBuffer(input);
@@ -3640,46 +3923,46 @@ function extra(x) {
   const { deliverySummary: data = {} } = x;
   if (!isRecord(data) || !Object.keys(data).every((k) => columns.has(k)))
     throw new ValueError("交付摘要字段无效");
-  for (const [key6, value] of Object.entries(data)) {
-    if (key6 === "files") {
+  for (const [key8, value] of Object.entries(data)) {
+    if (key8 === "files") {
       if (!Array.isArray(value) || value.length > 16) throw new ValueError("只交关键文件");
       for (const name of value) {
         const file = safeText(name, 240);
         ensure(
-          !import_node_path5.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
+          !import_node_path6.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
           "交付文件请写仓库相对路径"
         );
       }
     } else {
-      const text2 = safeText(value, 480);
-      ensure(!SENSITIVE.test(text2) && !IDENTITY.test(text2), "摘要不写登录信息或会话标识");
+      const text3 = safeText(value, 480);
+      ensure(!SENSITIVE.test(text3) && !IDENTITY.test(text3), "摘要不写登录信息或会话标识");
     }
   }
   return data;
 }
-function cited(text2) {
-  return [...text2.matchAll(REF)].map((match2) => Number(match2[1]));
+function cited(text3) {
+  return [...text3.matchAll(REF)].map((match2) => Number(match2[1]));
 }
 function references(t) {
   const parents = new Set(t.relatedItem ? [t.relatedItem] : []);
-  for (const text2 of [t.title ?? "", ...Object.values(t.strategy?.materials ?? {})]) {
-    for (const n of cited(text2)) parents.add(n);
+  for (const text3 of [t.title ?? "", ...Object.values(t.strategy?.materials ?? {})]) {
+    for (const n of cited(text3)) parents.add(n);
   }
   return [...parents].filter((n) => Number.isSafeInteger(n) && n > 0 && n < t.item).sort((a, b) => a - b);
 }
-var key3 = (item, version2) => "delivery:" + item + ":" + version2;
+var key4 = (item, version2) => "delivery:" + item + ":" + version2;
 function record2(db, t, x, ts, legacy = false) {
   const version2 = x.version || t.version;
-  const id = key3(t.item, version2);
+  const id = key4(t.item, version2);
   if (!t.projectId || get2(db, id)) return null;
-  const current3 = t.version === version2;
-  const build3 = current3 ? t.build : void 0;
+  const current4 = t.version === version2;
+  const build3 = current4 ? t.build : void 0;
   const details = legacy ? {} : extra(x);
   const summary3 = clean2(details.summary || x.evidence || x.note, 480);
   const conditions = Object.entries(x.observations ?? {}).flatMap(
     ([k, rec]) => isRecord(rec) ? [clean2(k + " · " + Object.values(rec).join(", "), 230)] : []
   );
-  const scope2 = current3 ? t.criteria : x.passed;
+  const scope2 = current4 ? t.criteria : x.passed;
   const files = details.files?.length ? details.files : build3?.document ? [build3.document.file] : [...new Set(summary3.match(DOC) ?? [])];
   const row = {
     item: t.item,
@@ -3692,8 +3975,8 @@ function record2(db, t, x, ts, legacy = false) {
     summary: summary3,
     conditions,
     scope: (scope2 ?? []).map((a) => clean2(a, 130)),
-    mode: current3 ? t.mode ?? null : null,
-    verification: current3 ? t.verification?.kind ?? null : null,
+    mode: current4 ? t.mode ?? null : null,
+    verification: current4 ? t.verification?.kind ?? null : null,
     head: build3?.head ?? null,
     environment: build3?.environment ?? null,
     validation: build3?.validation ?? null,
@@ -3737,8 +4020,8 @@ function brief(db, item) {
   return Object.fromEntries(fields2.filter((k) => nonempty(latest[k])).map((k) => [k, latest[k]]));
 }
 function terms(value) {
-  const text2 = casefold(value), words = new Set(text2.match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
-  for (const phrase of text2.match(/[一-鿿]{2,}/g) ?? []) {
+  const text3 = casefold(value), words = new Set(text3.match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
+  for (const phrase of text3.match(/[一-鿿]{2,}/g) ?? []) {
     for (let i = 0; i < phrase.length - 1; i++) words.add(phrase.slice(i, i + 2));
   }
   return words;
@@ -3750,9 +4033,9 @@ function candidates(db, pid, x) {
   const ids = new Set(cited(query));
   const needles = terms(topic || title), results = [];
   for (const t of Object.values(tickets2(db))) {
-    if (t.projectId !== pid) continue;
+    if (t.projectId !== pid || x.team && t.teamScope?.team !== x.team) continue;
     const prior = brief(db, t.item);
-    const linked2 = prior.files?.some((file) => files.has(casefold(import_node_path5.win32.basename(file)))) ?? false;
+    const linked2 = prior.files?.some((file) => files.has(casefold(import_node_path6.win32.basename(file)))) ?? false;
     const common2 = [...terms([t.title, t.topic, prior.module].join(" "))].filter((word) => needles.has(word));
     const same = !!topic && topic === t.topic;
     const named = ids.has(t.item);
@@ -3821,7 +4104,10 @@ function decide(db, pid, x, live, caller) {
     }
   }
   const t = tickets2(db)[item];
-  ensure(t && t.projectId === pid && pid, "核实关联单及项目");
+  ensure(
+    t && t.projectId === pid && pid && (!x.team || !t.teamScope || x.team === t.teamScope.team),
+    "核实关联单及项目和团队"
+  );
   const { stage, version: version2, coordinatorChat } = t;
   if (relation === "linked" || stage === "canceled" || live && (!coordinatorChat || !live.has(coordinatorChat))) {
     return !CLOSED.has(stage) && relation !== "linked" ? { recover: item, stage } : { link: item };
@@ -3945,14 +4231,14 @@ function notifications(db, before, after, local) {
   const records = pending2(db), wake2 = [];
   const keys = new Set(before.map(canonicalJson)), active2 = new Set(after.map(canonicalJson));
   for (const r of records) {
-    const key6 = canonicalJson(r.target);
-    if (!active2.has(key6)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
-    keys.add(key6);
+    const key8 = canonicalJson(r.target);
+    if (!active2.has(key8)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
+    keys.add(key8);
   }
   for (const target2 of after) {
-    const key6 = canonicalJson(target2);
-    if (!target2.coordinatorChat || target2.item === local || keys.has(key6)) continue;
-    keys.add(key6);
+    const key8 = canonicalJson(target2);
+    if (!target2.coordinatorChat || target2.item === local || keys.has(key8)) continue;
+    keys.add(key8);
     const id = uid();
     db.put("wake:" + id, { id, target: target2, status: "pending", since: Date.now() / 1e3 });
     wake2.push(target2);
@@ -4022,8 +4308,8 @@ function load(db, requested) {
       const [site, alias] = requested;
       const index = sites.get(site)?.indexOf(alias) ?? -1;
       if (index !== -1 && site.includes("://")) {
-        const key6 = Object.keys(doc.pools).find((k) => canonical(k) === site);
-        const pair = doc.pools[key6][index];
+        const key8 = Object.keys(doc.pools).find((k) => canonical(k) === site);
+        const pair = doc.pools[key8][index];
         const split = pair.indexOf("/");
         selected2 = { origin: site, user: pair.slice(0, split), password: pair.slice(split + 1) };
       }
@@ -4107,20 +4393,20 @@ function allocate(db, data, name) {
 function release(db, t, job, x) {
   const keys = job.resources.filter((a) => a.startsWith("account:"));
   if (!keys.length) return null;
-  const status3 = x.accountStatus === void 0 ? job.ref ? "unknown" : "unused" : x.accountStatus;
-  if (!["unused", "logged-out", "online", "unknown"].includes(status3))
+  const status4 = x.accountStatus === void 0 ? job.ref ? "unknown" : "unused" : x.accountStatus;
+  if (!["unused", "logged-out", "online", "unknown"].includes(status4))
     throw new ValueError("需说明本次账号退出情况");
-  if (status3 === "online" && (x.completed || !job.ref)) throw new ValueError("登录冲突不能当成交付");
-  if (status3 === "unknown" || status3 === "online") {
+  if (status4 === "online" && (x.completed || !job.ref)) throw new ValueError("登录冲突不能当成交付");
+  if (status4 === "unknown" || status4 === "online") {
     const store = new Store(requireConnection(db).db);
     for (const a of keys)
       store.run(
         "INSERT OR REPLACE INTO config VALUES(?,?)",
         "hold:" + a,
-        encodeLedger({ event: at(x, "event"), item: t.item, reason: status3 })
+        encodeLedger({ event: at(x, "event"), item: t.item, reason: status4 })
       );
   }
-  if (status3 === "online" && job.accountPool)
+  if (status4 === "online" && job.accountPool)
     wait(
       t,
       x.job.trim(),
@@ -4130,9 +4416,9 @@ function release(db, t, job, x) {
     );
   return null;
 }
-function wait(t, job, pool, role, resources) {
+function wait(t, job, pool, role2, resources) {
   ;
-  (t.accountWait ??= {})[job] = { pool, role, resources };
+  (t.accountWait ??= {})[job] = { pool, role: role2, resources };
   t.next = "等待匹配的测试账号，释放或核实后重查";
   return null;
 }
@@ -4154,9 +4440,9 @@ function status(db, data) {
   const pools = inventory2(db), pending5 = holds(db), taken = busy(data);
   const keys = /* @__PURE__ */ new Set([...Object.keys(pending5), ...Object.keys(taken), ...Object.values(pools).flat()]);
   const accounts = Object.fromEntries(
-    [...keys].sort().map((key6) => [
-      key6,
-      taken[key6] ? { state: "busy", ...taken[key6] } : pending5[key6] ? { state: "verify", hold: pending5[key6] } : { state: "free" }
+    [...keys].sort().map((key8) => [
+      key8,
+      taken[key8] ? { state: "busy", ...taken[key8] } : pending5[key8] ? { state: "verify", hold: pending5[key8] } : { state: "free" }
     ])
   );
   return {
@@ -4202,11 +4488,11 @@ function depend(t, x, data) {
   const byId = new Map(data.map((o) => [o.item, o]));
   const pending5 = [...targets], seen = /* @__PURE__ */ new Set();
   while (pending5.length) {
-    const id = pending5.pop(), ticket = byId.get(id);
-    if (!ticket || id === t.item) throw new ValueError("依赖不存在或形成循环");
+    const id = pending5.pop(), ticket2 = byId.get(id);
+    if (!ticket2 || id === t.item) throw new ValueError("依赖不存在或形成循环");
     if (!seen.has(id)) {
       seen.add(id);
-      pending5.push(...ticket.dependsOn ?? []);
+      pending5.push(...ticket2.dependsOn ?? []);
     }
   }
   t.dependsOn = [...new Set(targets)].sort((a, b) => a - b);
@@ -4216,14 +4502,14 @@ function depend(t, x, data) {
 function policy2(db) {
   return { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30, ...config2(db).policy };
 }
-function request(db, data, t, x, job, role, resources) {
+function request(db, data, t, x, job, role2, resources) {
   const conn = requireConnection(db), old = waits(t)[job], local = policy2(conn).localHosts ?? [];
   for (const [i, a] of resources.entries()) {
     const match2 = /^(service(?:-read)?):([^/]+)\/(.*)$/.exec(a);
     if (match2 && local.includes(match2[2])) resources[i] = match2[1] + ":localhost/" + match2[3];
   }
   const w = {
-    role,
+    role: role2,
     resources: [...resources],
     note: val(x, "note"),
     since: old?.since ?? time2.time()
@@ -4283,8 +4569,8 @@ function deliver(home2, exe, dest) {
   if (!record7) return "已由其他事件处理";
   const answer2 = signal(exe, dest, (db) => available(db, readTasks(db)));
   withLedger(home2, true, (db) => {
-    const key6 = "wake:" + record7.id;
-    if (get2(db, key6)) put(db, key6, { ...record7, status: "sent" });
+    const key8 = "wake:" + record7.id;
+    if (get2(db, key8)) put(db, key8, { ...record7, status: "sent" });
   });
   return answer2;
 }
@@ -4359,12 +4645,12 @@ function guard(t, x) {
 function verify_history(path2, before, after, base) {
   const range = base + ".." + after;
   ensure(
-    before !== after && git(path2, "merge-base", after, base) === base && !git(path2, "rev-list", "--merges", range),
+    before !== after && git2(path2, "merge-base", after, base) === base && !git2(path2, "rev-list", "--merges", range),
     "需同一基线的新线性提交链"
   );
-  const tree = git(path2, "rev-parse", after + "^{tree}");
-  ensure(tree === git(path2, "rev-parse", before + "^{tree}"), "最终 Git tree 不一致，停止结单");
-  const commits = git(path2, "rev-list", "--reverse", range).split(/\r?\n/).filter(Boolean);
+  const tree = git2(path2, "rev-parse", after + "^{tree}");
+  ensure(tree === git2(path2, "rev-parse", before + "^{tree}"), "最终 Git tree 不一致，停止结单");
+  const commits = git2(path2, "rev-list", "--reverse", range).split(/\r?\n/).filter(Boolean);
   ensure(commits.length, "缺少新提交");
   return { tree, commits };
 }
@@ -4387,7 +4673,7 @@ function complete(db, t, x, ts) {
     ensure(after === at(m, "before"), "原分支发生变化");
     if (m.newBranch) {
       ensure(
-        git(path2, "rev-parse", "--verify", "refs/heads/" + m.newBranch) === after,
+        git2(path2, "rev-parse", "--verify", "refs/heads/" + m.newBranch) === after,
         "目标本地分支指向不符"
       );
     }
@@ -4456,7 +4742,7 @@ function reconcile2(db, t, x, data, ts) {
   const base = oid(path2, x.base);
   const prior = versions(db, t.item);
   ensure(
-    head === oid(path2, x.head) && base !== before && git(path2, "merge-base", base, before) === base && prior.some((v) => at(v, "result") === "PASS" && v.head === before && at(v, "version") < t.version),
+    head === oid(path2, x.head) && base !== before && git2(path2, "merge-base", base, before) === base && prior.some((v) => at(v, "result") === "PASS" && v.head === before && at(v, "version") < t.version),
     "需核实原验收记录及同一分支的前后提交"
   );
   const proof2 = verify_history(path2, before, head, base);
@@ -4498,20 +4784,21 @@ var cardStates = {
 };
 function card(t) {
   const autoRepair = delegatedStep(t, "repair");
-  let status3 = autoRepair ? "in-progress" : cardStates[t.stage] ?? "in-progress";
+  let status4 = autoRepair ? "in-progress" : cardStates[t.stage] ?? "in-progress";
   const people = Object.values(t.jobs).map((j) => j.role).join("、") || t.owner;
   let phase = t.stage === "done" && nonempty(t.reportedFailures) ? "报告完成，产品未通过" : PHASES[t.stage];
   if (nonempty(active(t)) && t.stage === "plan") phase = "本地 Git 维护";
   if (t.externalClosure) phase = "原生结束 · 未判通过";
   if (t.smallBatch)
     phase += " · 本批 " + t.criteria.length + " 项 · 后续 " + (t.nextBatch?.length ?? 0) + " 项";
-  if (["build", "fix", "test", "done"].includes(t.stage) && !t.externalClosure)
+  if (t.firstHandoff?.receipt) phase += " · 首次协作已核实";
+  else if (["build", "fix", "test", "done"].includes(t.stage) && !t.externalClosure)
     phase += " · " + (t.verification?.label ?? "独立测试");
   if ((nonempty(waits(t)) || nonempty(t.workspaceWait)) && !nonempty(t.jobs) && !HOLD.has(t.stage))
-    status3 = "waiting";
+    status4 = "waiting";
   const summary3 = [t.priority, phase, people, "需求 v" + t.version, "返工 " + t.rounds].join(" · ");
   return {
-    status: status3,
+    status: status4,
     summary: summary3,
     title: t.title,
     next: autoRepair ? "负责人核实一次替代修复方案" : t.next,
@@ -4568,14 +4855,14 @@ function native_view(db, data) {
     mirrored.delete(t.item);
     if (record7.status !== card(t).status || record7.title !== t.title) t.synced = 0;
   }
-  return [...mirrored.values()].map(({ item, title, status: status3, updated }) => ({
+  return [...mirrored.values()].map(({ item, title, status: status4, updated }) => ({
     item,
     title,
     project: "原生事项",
-    stage: stages[status3] ?? "decision",
+    stage: stages[status4] ?? "decision",
     priority: "",
-    status: status3,
-    summary: "仅原生记录 · " + status3,
+    status: status4,
+    summary: "仅原生记录 · " + status4,
     next: "未关联研发验收记录",
     candidate: "",
     resources: [],
@@ -4666,17 +4953,17 @@ function lookup(db, x) {
   };
   if (cfg.upstreams && Object.hasOwn(cfg.upstreams, name)) result3.upstream = cfg.upstreams[name];
   copyFields(result3, runtime, ["localAI", "nginx", "fallback", "note"]);
-  for (const [key6, source2] of Object.entries(runtime.systems ?? {})) {
-    if (x.system && key6 !== x.system) continue;
+  for (const [key8, source2] of Object.entries(runtime.systems ?? {})) {
+    if (x.system && key8 !== x.system) continue;
     const sys2 = cfg.systems?.[source2.site];
     if (!sys2) throw new Error("此环境未登记该系统，核实后再查");
     const item = { entry: origin(sys2.url) };
-    if (key6 === "jenkins" || key6 === "k8s") {
+    if (key8 === "jenkins" || key8 === "k8s") {
       item.policy = POLICY;
       item.access = sys2.access === void 0 ? "read-only" : sys2.access;
       item.mutation = sys2.mutation === void 0 ? "ask-each-time" : sys2.mutation;
       copyFields(item, sys2, ["cluster", "workspace"]);
-      if (key6 === "jenkins") copyFields(item, source2, ["branchParameter", "release"]);
+      if (key8 === "jenkins") copyFields(item, source2, ["branchParameter", "release"]);
     }
     if (sys2.poolRef) item.accountPool = origin(sys2.poolRef);
     copyFields(item, source2, [
@@ -4691,14 +4978,14 @@ function lookup(db, x) {
       "routes",
       "project"
     ]);
-    (result3.systems ??= {})[key6] = item;
+    (result3.systems ??= {})[key8] = item;
   }
   if (x.system) ensure(result3.systems, "此环境未登记该系统，核实后再查");
   return result3;
 }
 
 // scheduler/efficiency.ts
-var import_node_path6 = require("node:path");
+var import_node_path7 = require("node:path");
 var CMD = /^\s*"?(?:[a-z]:[\\/][^"]*?[\\/])?cmd(?:\.exe)?"?\s+(?:\/[dsq]\s+)*\/c\s+(.+)/is;
 var PS = /\$(?:[a-z_][\p{L}\p{N}_]*|\{[^}]+\})|\b(?:Get-Content|Select-Object|ForEach-Object|Get-ChildItem|Select-String|Where-Object|Set-Location|Get-Item|Test-Path|ConvertFrom-Json)\b/iu;
 var BRIDGE = /\b(?:powershell|pwsh)(?:\.exe)?\b/i;
@@ -4768,9 +5055,9 @@ function aggregate(rows) {
     calls++;
     if (state === "running" || state === "cancelled" || state === "canceled") continue;
     if (typeof ms === "number" && ms >= 2e4) {
-      const key6 = build_key(cmd);
-      if (key6) {
-        const id = JSON.stringify(key6);
+      const key8 = build_key(cmd);
+      if (key8) {
+        const id = JSON.stringify(key8);
         const cost = costly.get(id) ?? { count: 0, ms: 0 };
         cost.count++;
         cost.ms += ms;
@@ -4826,7 +5113,7 @@ function probe(chat, since, until, path2) {
   if (!chat || !since) return null;
   try {
     const lo = milliseconds(since), hi = until ? milliseconds(until) + 999 : 2 ** 62;
-    const filename = path2?.resolve() ?? (0, import_node_path6.join)(orcaProfile(), "agent-session-domain.db");
+    const filename = path2?.resolve() ?? (0, import_node_path7.join)(orcaProfile(), "agent-session-domain.db");
     const con = new Connection(filename, { readOnly: true, timeout: 0.12 });
     try {
       con.execute("PRAGMA query_only=ON");
@@ -4875,18 +5162,18 @@ function report(db, t) {
     t.item
   );
   for (const { ts, data } of events2) {
-    const { op, job, role, chat, ref } = decodeLedger(data);
-    const current3 = pending5.get(job);
-    if (op === "reserve") pending5.set(job, { role: role ?? null, since: ts });
-    else if (current3 && op === "attach") Object.assign(current3, { chat, ref });
-    else if (current3 && op === "release") {
+    const { op, job, role: role2, chat, ref } = decodeLedger(data);
+    const current4 = pending5.get(job);
+    if (op === "reserve") pending5.set(job, { role: role2 ?? null, since: ts });
+    else if (current4 && op === "attach") Object.assign(current4, { chat, ref });
+    else if (current4 && op === "release") {
       pending5.delete(job);
-      if (current3.ref && current3.ref === ref) runs.push({ ...current3, until: ts });
+      if (current4.ref && current4.ref === ref) runs.push({ ...current4, until: ts });
     }
   }
   runs.push(...[...pending5.values()].filter((r) => r.ref));
-  const attempts = runs.map(({ role, since, until, chat }) => ({
-    role,
+  const attempts = runs.map(({ role: role2, since, until, chat }) => ({
+    role: role2,
     since,
     ...until ? { until } : {},
     signal: probe(chat, since, until)
@@ -4999,7 +5286,12 @@ function routes(db, entry = null) {
     routes: data.filter((t) => t.coordinatorChat && visible(t)).map((t) => {
       const route2 = { item: t.item, title: t.title, stage: t.stage };
       for (const field2 of fields2) if (Object.hasOwn(t, field2)) Object.assign(route2, { [field2]: t[field2] });
-      return { ...route2, active: Object.keys(t.jobs).length, waiting: Object.keys(waits(t)) };
+      return {
+        ...route2,
+        ...t.teamScope ? { team: t.teamScope.team } : {},
+        active: Object.keys(t.jobs).length,
+        waiting: Object.keys(waits(t))
+      };
     }),
     starting: intakes(db).filter((r) => !bound2.has(r.intakeId) && visible(r)),
     ready: available(db, data).filter(visible),
@@ -5009,7 +5301,7 @@ function routes(db, entry = null) {
 function hasProjects(db) {
   return Object.keys(config2(db).projects ?? {}).length > 0;
 }
-function prepare(db, me, x) {
+function prepare2(db, me, x) {
   const chat = me.id;
   ensure(!me.home, "Home 只受理和汇总，请用 open 分流");
   const id = val(x, "intakeId", 120), title = val(x, "title", 120), ref = x.requestRef;
@@ -5051,26 +5343,26 @@ function prepare(db, me, x) {
 }
 function transfer(db, me, live, x, card2) {
   const item = int2(x.item), chat = me.id, data = readTasks(db);
-  const ticket = data.find((t) => t.item === item);
-  const old = ticket?.coordinatorChat;
-  if (!ticket || !old || old !== x.previous || live.has(old) || x.stopped !== true || me.home)
+  const ticket2 = data.find((t) => t.item === item);
+  const old = ticket2?.coordinatorChat;
+  if (!ticket2 || !old || old !== x.previous || live.has(old) || x.stopped !== true || me.home)
     throw new ValueError("原协调者仍可用或未确认停止，请恢复原聊天");
   ensure(
-    card2.number === item && card2.chat?.id === chat && card2.title === ticket.title && ["in_progress", "in-progress", "waiting", "planned"].includes(card2.status) && card2.version === x.nativeVersion,
+    card2.number === item && card2.chat?.id === chat && card2.title === ticket2.title && ["in_progress", "in-progress", "waiting", "planned"].includes(card2.status) && card2.version === x.nativeVersion,
     "原生卡归属未转移或版本不符，禁止新建替代卡或冒领"
   );
   ensure(
-    ticket.rev === x.rev && ticket.run === x.run && x.runVerified === true && !CLOSED.has(ticket.stage) && !get2(db, "entry:" + chat),
+    ticket2.rev === x.rev && ticket2.run === x.run && x.runVerified === true && !CLOSED.has(ticket2.stage) && !get2(db, "entry:" + chat),
     "Run、协调权或版本不符"
   );
   ensure(!data.some((t) => chat === t.coordinatorChat || t.usedChats?.includes(chat)), "需空闲独立会话");
-  ticket.coordinatorHistory = [...ticket.coordinatorHistory ?? [], old];
-  if (ticket.entryChat === old) ticket.entryChat = chat;
-  ticket.coordinatorChat = chat;
-  ticket.rev++;
-  ticket.updated = now();
+  ticket2.coordinatorHistory = [...ticket2.coordinatorHistory ?? [], old];
+  if (ticket2.entryChat === old) ticket2.entryChat = chat;
+  ticket2.coordinatorChat = chat;
+  ticket2.rev++;
+  ticket2.updated = now();
   const store = new Store(db.db);
-  store.run("UPDATE tickets SET data=? WHERE id=?", dump(ticket), item);
+  store.run("UPDATE tickets SET data=? WHERE id=?", dump(ticket2), item);
   store.run(
     "INSERT INTO events VALUES(?,?,?,?)",
     val(x, "event"),
@@ -5079,21 +5371,387 @@ function transfer(db, me, live, x, card2) {
     dump({ op: "transfer", previous: old, chat })
   );
   import_native(db, { botId: card2.owner?.botId, items: [card2] });
-  return { item, rev: ticket.rev, review: "核对原 Run、在途和检查点后继续" };
+  return { item, rev: ticket2.rev, review: "核对原 Run、在途和检查点后继续" };
+}
+
+// scheduler/code-review.ts
+var text2 = string2().check(_minLength(1));
+var finding = strictObject({
+  id: text2,
+  level: literal(["P0", "P1", "P2", "P3"]),
+  file: text2,
+  line: int().check(_positive()),
+  problem: text2,
+  suggestion: text2,
+  evidence: text2
+});
+var report2 = strictObject({
+  candidate: text2,
+  head: text2,
+  base: text2,
+  evidence: text2,
+  findings: array(finding),
+  resolved: optional(array(strictObject({ id: text2, evidence: text2 })))
+});
+function firstCheck(t) {
+  const flow = t.workflow;
+  if (!flow || t.stage !== "test" || t.codeReview?.status !== "pending" || t.testRef || t.tester !== QA)
+    return;
+  const next2 = (role2) => flow.stages.findIndex(
+    (group, i) => i >= flow.current && group.some((node, k) => node.role === role2 && (i !== flow.current || !flow.completed.includes(k)))
+  );
+  const review4 = next2(REVIEWER), qa3 = next2(QA);
+  if (review4 < 0 || qa3 < 0 || review4 === qa3) return;
+  return review4 < qa3 ? REVIEWER : QA;
+}
+function risk(t) {
+  if (t.codeReviewRequired) return "负责人明确要求";
+  if (t.codeReview?.required) return "候选变化后复审";
+  if (t.workflow?.stages.some((group) => group.some((node) => node.kind !== 1 && node.role === REVIEWER)))
+    return "已发布流程指定代码审查";
+  if (t.strategy?.exposure === "high" || ["L", "XL"].includes(t.review?.size ?? "")) return "高风险或较大需求";
+  if (Object.keys(t.developers ?? {}).filter((k) => ENGINEERS.has(k)).length > 1) return "跨岗开发";
+  if (t.reviewRisk || nonempty(t.regressions) || nonempty(t.jointReasons)) return "公共逻辑或关联变更";
+  if (t.strategy?.materials?.contract || t.strategy?.materials?.sql || Object.values(t.cases ?? {}).some((c) => c.via === "data"))
+    return "契约或数据变更";
+  return "";
+}
+function distinctBot(team2) {
+  const bots = team2?.bots;
+  const bot = bots?.[REVIEWER];
+  if (!bot?.id || !bot.name) return false;
+  return !Object.entries(bots ?? {}).some(
+    ([role2, b]) => role2 !== REVIEWER && (b.id === bot.id || b.name === bot.name)
+  );
+}
+function requireReviewBinding(team2, policy3 = "risk", task) {
+  if (task.mode === "report" || !["delivery", "amend"].includes(task.workType ?? "delivery")) return;
+  if (task.codeReviewRequired)
+    ensure(policy3 !== "off" && distinctBot(team2), "已要求代码审查，请先启用并绑定独立代码审查工程师");
+  ensure(
+    policy3 !== "all" || distinctBot(team2),
+    "项目要求全部代码审查，请先为团队发布独立代码审查工程师绑定，再受理交付"
+  );
+}
+function independent(t) {
+  return !!t.coordinatorChat && distinctBot(t.teamScope);
+}
+function freezeReview(t, policy3 = "risk") {
+  const prior = t.codeReview;
+  const w = t.workspace;
+  const start3 = t.batchBase ?? w?.base;
+  if (t.mode !== "delivery" || w?.mode !== "write" || !start3 || t.verification?.kind === "design" || start3 === w.head && !prior?.required) {
+    delete t.codeReview;
+    return;
+  }
+  ensure(["risk", "off", "all"].includes(policy3), "代码审查设置须为 off、risk 或 all");
+  const bound2 = independent(t);
+  const requiredByLead = t.codeReviewRequired || policy3 === "all";
+  ensure(!requiredByLead || policy3 !== "off" && bound2, "已要求代码审查，请先启用并绑定独立代码审查工程师");
+  const trigger = policy3 === "all" ? "项目要求全部审查" : risk(t);
+  const required3 = policy3 !== "off" && !!trigger && bound2;
+  if (required3 && !prior?.required && w.path && !git2(w.path, "diff", "--name-only", "--no-renames", "-z", start3, w.head, "--")) {
+    delete t.codeReview;
+    return;
+  }
+  const reason = policy3 === "off" ? "项目已关闭代码审查" : !bound2 ? "未绑定独立代码审查工程师" : trigger || "未命中审查条件";
+  const previous = prior?.required ? prior : void 0;
+  const recheck = previous?.status === "passed" ? [] : previous?.findings?.filter((f) => f.level !== "P3") ?? previous?.recheck;
+  if (previous?.ref && previous.head === w.head && recheck?.length)
+    throw new ValueError("上轮审查问题尚无新提交，请修复后再冻结候选");
+  const base = previous?.ref && previous.head !== w.head ? previous.head : previous?.base ?? start3;
+  t.codeReview = {
+    version: t.version,
+    candidate: t.candidate,
+    head: w.head,
+    base,
+    policy: policy3,
+    required: required3,
+    reason,
+    status: required3 ? "pending" : "skipped",
+    ...recheck?.length ? { recheck } : {}
+  };
+  if (required3) {
+    const first = firstCheck(t);
+    t.next = first ? "按流程先派" + first : t.testRef ? "派独立代码审查，保留当前实测证据" : "同一候选并行派独立验收和代码审查";
+  }
+}
+function current(t) {
+  const r = t.codeReview;
+  if (!r?.required || !independent(t) || r.version !== t.version || r.candidate !== t.candidate || r.head !== t.workspace?.head || r.head !== t.build?.head || r.candidate !== t.build?.candidate || r.version !== t.build?.version)
+    throw new ValueError("缺少本轮已冻结候选及独立代码审查绑定");
+  return r;
+}
+function requireReview(t) {
+  if (!t.codeReview?.required) return;
+  const r = current(t);
+  ensure(
+    r.status === "passed" && r.ref && r.evidence && r.ref !== t.testRef,
+    "代码审查未通过，先核实当前候选的独立审查回执及阻断项"
+  );
+}
+function reserveReview(t, x, resources) {
+  const r = current(t);
+  ensure(t.stage === "test" && r.status === "pending", "仅待审候选可派代码审查工程师");
+  ensure(
+    !x.parentRef && !x.jointCheck && !x.restartFor && !x.accountPool && !x.environmentMode && !x.dataMode && !x.buildTool && !x.system && !x.sharedLogic && resources.every((k) => k.startsWith("slot:")) && (!x.scope || x.scope.length === t.criteria.length),
+    "代码审查只读完整候选差异，仅使用执行名额"
+  );
+}
+function submitReview(t, x, actor) {
+  const r = current(t);
+  const j = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
+  if (!actor || actor === t.coordinatorChat || !j?.ref || j.ref !== x.ref || j.chat !== actor || t.chats?.[REVIEWER] !== actor || j.role !== REVIEWER || j.parentRef || Object.entries(t.chats).some(([role2, chat]) => role2 !== REVIEWER && chat === actor))
+    throw new ValueError("仅本次在途独立审查岗原会话可提交");
+  ensure(t.stage === "test" && r.status === "pending" && !j.reviewReport, "仅可提交一次当前候选审查回执");
+  const parsed = safeParse(report2, x.report);
+  if (!parsed.success)
+    throw new ValueError(
+      "审查传 candidate、head、base、evidence 和 findings，逐项填写 id、level、file、line、problem、suggestion、evidence"
+    );
+  const data = parsed.data;
+  ensure(
+    data.candidate === r.candidate && data.head === r.head && data.base === r.base,
+    "审查差异与冻结候选不符"
+  );
+  safeText(data.evidence, 1e3);
+  const path2 = t.workspace?.path;
+  if (!path2) throw new ValueError("缺少审查工作区");
+  const files = new Set(
+    git2(path2, "diff", "--name-only", "--no-renames", "-z", r.base, r.head, "--").split("\0").filter(Boolean)
+  );
+  const prior = new Map(r.recheck?.map((f) => [f.id, f]));
+  const seen = /* @__PURE__ */ new Set();
+  for (const f of data.findings) {
+    const id = safeText(f.id, 80);
+    ensure(id === f.id && !seen.has(id), "审查问题编号须稳定且唯一");
+    seen.add(id);
+    const old = prior.get(id);
+    ensure(
+      !old || !["P0", "P1"].includes(old.level) || ["P0", "P1"].includes(f.level),
+      "未解决的阻断项须沿用 P0 或 P1，修复后用 resolved 给出证据"
+    );
+    ensure(files.has(f.file) || prior.get(id)?.file === f.file, "问题文件不属于本轮差异或复审范围");
+    for (const value of [f.file, f.problem, f.suggestion, f.evidence]) safeText(value, 500);
+  }
+  for (const f of data.resolved ?? []) {
+    ensure(prior.has(f.id) && !seen.has(f.id), "只可核销上轮未解决的问题，编号不得重复");
+    ensure(files.size > 0 && r.head !== r.base, "没有代码差异，不能核销上轮问题");
+    safeText(f.evidence, 500);
+    seen.add(f.id);
+  }
+  ensure(
+    [...prior.keys()].every((id) => seen.has(id)),
+    "复审须逐项保留原编号或在 resolved 给出修复证据"
+  );
+  j.reviewReport = data;
+}
+function finishReview(t, j) {
+  const r = current(t);
+  const data = j.reviewReport;
+  if (!data || j.role !== REVIEWER || t.stage !== "test" || r.status !== "pending" || data.head !== r.head || data.candidate !== r.candidate || data.base !== r.base || !j.ref || !j.chat || j.chat !== t.chats?.[REVIEWER])
+    throw new ValueError("代码审查尚无本轮原岗登记的有效回执");
+  r.ref = j.ref;
+  if (j.flowRevision && j.flowStage !== void 0) {
+    r.flowRevision = j.flowRevision;
+    r.flowStage = j.flowStage;
+  }
+  r.evidence = data.evidence;
+  if (data.resolved?.length) r.resolved = data.resolved;
+  r.findings = data.findings.map((f) => {
+    const old = r.recheck?.find((o) => o.id === f.id);
+    return { ...f, rechecks: old ? old.rechecks + 1 : 0 };
+  });
+  delete r.recheck;
+  r.status = r.findings.some((f) => f.level === "P0" || f.level === "P1") ? "blocked" : r.findings.some((f) => f.level === "P2") ? "decision" : "passed";
+}
+function decideReview(t, x) {
+  const r = current(t);
+  ensure(
+    t.stage === "test" && x.candidate === r.candidate && x.reviewed === true && r.ref && !r.decision && (r.status === "blocked" || r.status === "decision"),
+    "请核实当前候选待处理的审查意见"
+  );
+  const note = safeText(x.note, 500);
+  if (x.decision === "accept") {
+    ensure(r.status === "decision", "P0、P1 必须修复并重新审查");
+    r.status = "passed";
+    r.decision = { choice: "accept", note };
+    return null;
+  }
+  const owner2 = x.owner;
+  if (x.decision !== "fix" || !owner2 || !ENGINEERS.has(owner2))
+    throw new ValueError("返工须传 decision=fix 并指定前端或后端主修岗位");
+  const blockers = (r.findings ?? []).filter((f) => f.level !== "P3");
+  r.decision = { choice: "fix", note };
+  r.status = "blocked";
+  const cause = "代码审查 · " + blockers.map((f) => f.id).join("、");
+  t.repair = {
+    tester: t.tester ?? QA,
+    owner: owner2,
+    failed: [...t.criteria],
+    defects: [],
+    baseline: t.candidate,
+    cause,
+    reviewRef: r.ref
+  };
+  t.evidence = note;
+  if (t.verification && t.verification.role !== owner2) delete t.verification;
+  if (t.rounds >= 3) {
+    t.stage = "decision";
+    t.previous = "escalate";
+    t.owner = "研发总负责人";
+    t.next = "已达返工上限，按原流程审批新方案";
+  } else if (blockers.some((f) => f.rechecks >= 2)) {
+    t.stage = "escalate";
+    t.owner = "研发总负责人";
+    t.next = "同一审查问题两轮修复未消除，负责人核实证据后裁决新方案";
+  } else {
+    t.rounds++;
+    t.stage = "fix";
+    t.owner = owner2;
+    t.next = note;
+  }
+  return null;
+}
+
+// scheduler/first-task.ts
+var import_node_util3 = require("node:util");
+
+// engine/first-task.ts
+var firstTaskKey = "podweft:first-task";
+var firstJob = "first-handoff";
+
+// scheduler/first-task.ts
+function reservation(db, id, scope2) {
+  if (!id) return;
+  const request2 = get2(db, firstTaskKey);
+  if (request2?.intakeId !== id || !request2.spec) return;
+  ensure(
+    scope2?.team === request2.team && scope2.revision === request2.revision && scope2.bots[request2.role]?.id,
+    "首次协作的团队绑定已变更，请核对原请求，勿重发"
+  );
+  return request2;
+}
+function checkFirstInput(db, input, scope2) {
+  const first = reservation(db, input.intakeId, scope2);
+  if (!first) return;
+  const { existing: _existing, ...spec } = input;
+  ensure((0, import_node_util3.isDeepStrictEqual)(first.spec, spec), "首次协作只使用原始只读请求，勿另建任务");
+}
+function bindFirst(db, t) {
+  const first = reservation(db, t.intakeId, t.teamScope);
+  if (!first) return;
+  const intake2 = get2(db, "intake:" + t.intakeId);
+  ensure(
+    t.coordinatorChat && intake2?.coordinatorChat === t.coordinatorChat && !t.requestRef && t.mode === "report" && t.strategy?.workType === "research" && !t.projectId && t.title === first.spec.title && t.project === first.spec.project && (0, import_node_util3.isDeepStrictEqual)(t.criteria, first.spec.criteria) && !t.independentRequired && !t.workflow && !t.review?.steps.length,
+    "首次协作仅允许已确认的非项目只读任务"
+  );
+  t.firstHandoff = { role: first.role };
+}
+function checkFirstAction(t, x) {
+  if (!t.firstHandoff) return;
+  if (x.op === "release")
+    ensure(x.ref && x.job === firstJob, "首次协作派工未确认，请先核实原消息并补 attach，勿重发");
+  if (x.op === "reserve") {
+    ensure(
+      t.stage === "plan" && t.version === 1 && !t.attemptCount && x.job === firstJob && x.role === t.firstHandoff.role && !x.parentRef && !x.accountPool && !x.dataMode && !x.environmentMode && !x.buildTool && !x.system && !x.resources,
+      "首次协作仅派给指定岗位一次，不使用项目或账号资源"
+    );
+  }
+  ensure(!["build", "revise", "reopen"].includes(x.op), "首次协作不进入研发、变更或续办");
+}
+function firstReceipt(t, event2, messages) {
+  const job = t.jobs[firstJob];
+  const id = val(event2, "receipt");
+  const matches = Array.isArray(messages) && messages.filter(
+    (m) => job?.chat && job.ref && m.id === id && id !== job.ref && m.thread_id === job.ref && m.run_id === t.run && ["answer", "reply"].includes(m.type) && m.from_handle === "orca_session_id:" + job.chat && m.to_handle === "orca_session_id:" + t.coordinatorChat && (m.delivered_at || m.read === 1) && typeof m.body === "string" && m.body.trim()
+  );
+  ensure(matches && matches.length === 1, "未核实原岗位本次派工的回复回执，请核对原消息，勿重发");
+  return id;
+}
+function completeFirst(t, x, receipt2) {
+  if (!t.firstHandoff || !x.completed) return;
+  ensure(
+    t.stage === "plan" && t.version === 1 && t.attemptCount === 1 && x.job === firstJob && t.lastStep?.role === t.firstHandoff.role && t.lastStep.ref === x.ref && !nonempty(t.jobs) && !nonempty(t.checkStop) && !t.approval && x.reviewed === true && receipt2 && receipt2 === x.receipt,
+    "首次协作须由原负责人核实本轮真实回执后再结单"
+  );
+  t.firstHandoff.receipt = x.receipt;
+  t.evidence = val(x, "note", 500);
+  t.stage = "done";
+  t.next = "已核实首次协作回执";
+}
+
+// engine/team-scope.ts
+var implicitKey = "podweft:implicit-team";
+var defaultKey = "podweft:default-team";
+var key5 = (team2) => "podweft:bindings:" + team2;
+function get3(db, k) {
+  return db.one("SELECT data FROM config WHERE name=?", k)?.data;
+}
+function defaultTeam(db) {
+  const data = get3(db, defaultKey);
+  return data ? JSON.parse(data) : void 0;
+}
+function status2(db, name) {
+  const data = get3(db, key5(name)), scope2 = data ? JSON.parse(data) : void 0;
+  const current4 = defaultTeam(db);
+  return {
+    revision: scope2?.revision ?? 0,
+    ...scope2 ? { scope: scope2 } : {},
+    ...current4 ? { defaultTeam: current4 } : {}
+  };
+}
+function resolveTeam(db, requested) {
+  const name = requested ?? defaultTeam(db);
+  if (name === void 0) return;
+  if (typeof name !== "string" || !name.trim()) throw Error("团队名称无效");
+  const scope2 = status2(db, name).scope;
+  if (!scope2) throw Error("请先在 Podweft 发布目标团队的岗位绑定");
+  return scope2;
+}
+function policyRow(db, base, team2) {
+  const implicit = get3(db, implicitKey);
+  const name = team2 ?? defaultTeam(db) ?? (implicit ? JSON.parse(implicit) : void 0);
+  if (name) {
+    const row = get3(db, base + ":" + name);
+    if (row) return JSON.parse(row);
+  }
+  const old = get3(db, base);
+  if (!old) return;
+  const value = JSON.parse(old);
+  if (!name || name === (value.team ?? value.active?.team)) return value;
+}
+
+// scheduler/workflow-failure.ts
+function applyFailurePolicy(t, event2) {
+  const f = t.workflow?.failure;
+  if (!f || Object.keys(t.jobs).length || CLOSED.has(t.stage) || HOLD.has(t.stage) || t.stage === "escalate")
+    return;
+  const confirmed = event2.op === "verdict" && event2.result === "FAIL" && f.role === QA || event2.op === "answer" && event2.choice === "revise" && f.role === "用户" || event2.op === "review-decision" && event2.decision === "fix" && f.role === REVIEWER;
+  if (!confirmed) return;
+  const action2 = {
+    return: "按证据退回原责任岗",
+    decide: "负责人核定修复范围",
+    hold: "按流程暂缓，核实恢复条件后续办"
+  }[f.action];
+  t.next = (f.label + " · " + action2 + " · " + t.next).slice(0, 500);
+  if (f.action === "hold") {
+    t.previous = t.stage;
+    t.stage = "paused";
+  }
 }
 
 // scheduler/approval.ts
-var import_node_util6 = require("node:util");
+var import_node_util7 = require("node:util");
 
 // engine/workflow.ts
 var activeKey = "podweft:workflow";
-function settings(db) {
-  const row = db.one("SELECT data FROM config WHERE name=?", activeKey);
-  return row ? JSON.parse(row.data) : { revision: "0", active: null };
+function settings(db, team2) {
+  return policyRow(db, activeKey, team2) ?? { revision: "0", active: null };
 }
 function bindWorkflow(db, t) {
   if (t.mode !== "delivery" || !["delivery", "amend"].includes(t.strategy?.workType ?? "delivery")) return;
-  const { active: active2 } = settings(db);
+  const { active: active2 } = settings(db, t.teamScope?.team);
   if (active2) t.workflow = { ...active2, current: 0, completed: [] };
 }
 function workflowNext(flow) {
@@ -5109,6 +5767,7 @@ function workflowNext(flow) {
     total: flow.stages.length,
     step: tasks.map((t) => t.label).join(" / "),
     tasks,
+    ...flow.failure ? { failure: flow.failure } : {},
     ...human ? { reviewStep: "workflow" } : {}
   };
 }
@@ -5123,10 +5782,25 @@ function completePinned(flow, event2, job) {
     return;
   recordStep(flow, event2, job.role);
 }
-function recordStep(flow, event2, role) {
+function recordStep(flow, event2, role2) {
   if (!flow) return;
   const group = flow.stages[flow.current];
   if (!group) return;
+  const review4 = role2 === "代码审查工程师" && ["release", "checked", "review-decision"].includes(event2.op);
+  if (review4 && event2.reviewStatus !== "passed" && event2.reviewStatus !== "blocked") return;
+  const failed2 = group.findIndex(
+    (n, i) => !flow.completed.includes(i) && (n.kind === 1 && event2.op === "answer" && event2.choice === "revise" || n.role === role2 && (review4 || event2.op === "release" || event2.op === "checked") && (review4 && event2.reviewStatus === "blocked" || event2.smokeStatus === "FAIL" || Object.values(event2.results ?? {}).some((r) => r.status === "FAIL")))
+  );
+  if (failed2 >= 0) {
+    const node = group[failed2];
+    flow.failure = {
+      action: ["return", "decide", "hold"][node.fail],
+      role: node.role,
+      label: node.label,
+      index: failed2
+    };
+    return;
+  }
   const idx = group.findIndex((n, i) => {
     if (flow.completed.includes(i)) return false;
     if (n.kind === 1) return event2.op === "answer" && event2.choice === "approve";
@@ -5134,9 +5808,11 @@ function recordStep(flow, event2, role) {
     if (event2.smokeStatus && event2.smokeStatus !== "PASS") return false;
     const outcomes = Object.values(event2.results ?? {});
     if (n.kind === 2 && !outcomes.length || outcomes.some((r) => r.status !== "PASS")) return false;
-    return (event2.op === "release" || event2.op === "checked") && event2.completed === true && n.role === role;
+    if (review4) return n.role === role2 && event2.reviewStatus === "passed";
+    return (event2.op === "release" || event2.op === "checked") && event2.completed === true && n.role === role2;
   });
   if (idx === -1) return;
+  if (flow.failure?.index === idx) delete flow.failure;
   flow.completed.push(idx);
   if (flow.completed.length === group.length) {
     flow.current++;
@@ -5145,7 +5821,100 @@ function recordStep(flow, event2, role) {
 }
 
 // scheduler/handoff.ts
-var import_node_util4 = require("node:util");
+var import_node_util5 = require("node:util");
+
+// engine/health.ts
+function linked(t, job) {
+  return [t.jobs, t.slotWait, t.checkStop, t.handoffs].some(
+    (bag) => Object.values(bag ?? {}).some((child) => child.restartFor === job)
+  );
+}
+function summarize2(j) {
+  const values2 = Object.values(j.receipt?.results ?? {});
+  const count2 = (s) => values2.filter((row) => row?.status === s).length;
+  return {
+    passed: count2("PASS"),
+    failed: count2("FAIL"),
+    blocked: count2("BLOCKED"),
+    untested: count2("UNTESTED")
+  };
+}
+function decision(t) {
+  if (t.stage !== "test") return;
+  const pair = Object.entries(t.jobs ?? {}).find(([, job2]) => job2.receipt?.results);
+  if (!pair) return;
+  const [job, j] = pair;
+  return {
+    action: t.mode === "report" && Object.keys(t.jobs ?? {}).length === 1 && !summarize2(j).untested ? "report" : "review",
+    job,
+    role: j.role,
+    reason: "实测已登记，先核实原岗位已停止操作，再复核原回执",
+    summary: summarize2(j)
+  };
+}
+function serviceState(r) {
+  return /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? "") ? "down" : r.state ?? "unknown";
+}
+function jobHealth(t, id, j) {
+  if (!j.role) return;
+  if (j.attention) return "attention";
+  if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after)) return j.notice.state;
+  if (j.receipt) return "registered";
+  if (!j.ref && j.target) return "unbound";
+  if (j.restartReady && !j.after && !linked(t, id)) return j.restartResult ? "unknown" : "restart";
+}
+function health(t) {
+  const jobs = Object.entries(t.jobs ?? {});
+  const rows = jobs.map(([id, j]) => {
+    const code = jobHealth(t, id, j);
+    if (code) return { role: j.role, code };
+  }).filter((r) => !!r);
+  if (!jobs.length && t.lastStep?.completed) rows.push({ role: t.lastStep.role, code: "reviewed" });
+  if (t.stage === "blocked") rows.push({ role: "研发总负责人", code: "blocked" });
+  return rows;
+}
+function noticeTarget(t, job, kind2, ref) {
+  const j = t.jobs?.[job];
+  const lead = t.coordinatorChat;
+  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
+    return;
+  const qa3 = kind2 === "results";
+  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
+    return;
+  return {
+    kind: kind2,
+    ref,
+    question: j.ref,
+    from: qa3 ? j.chat : lead,
+    to: qa3 ? lead : j.chat,
+    version: t.version,
+    run: t.run,
+    candidate: t.candidate,
+    state: "pending"
+  };
+}
+function matchesNotice(a, b) {
+  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
+}
+function currentNotice(t, job) {
+  const notice = t.jobs?.[job]?.notice;
+  if (!notice || !["results", "restart"].includes(notice.kind)) return;
+  const current4 = noticeTarget(t, job, notice.kind, notice.ref);
+  if (current4 && matchesNotice(notice, current4)) return notice;
+}
+function pendingNotice(t) {
+  if (t.stage !== "test") return;
+  for (const job of Object.keys(t.jobs ?? {})) {
+    const notice = currentNotice(t, job);
+    if (notice?.state === "pending")
+      return {
+        action: "resume-notice",
+        job,
+        ref: notice.ref,
+        role: notice.kind === "restart" ? "研发总负责人" : "测试工程师"
+      };
+  }
+}
 
 // scheduler/followup.ts
 var import_node_crypto4 = require("node:crypto");
@@ -5224,14 +5993,14 @@ function validateResults(t, j, results) {
 }
 function validateFailure(t, x) {
   if (!t.build?.caseDesign || t.verification || x.result !== "FAIL") return;
-  const report2 = t.caseReport;
-  if (!report2) throw new Error("缺少当前候选的测试回执");
+  const report3 = t.caseReport;
+  if (!report3) throw new Error("缺少当前候选的测试回执");
   ensure(
-    report2?.ref && t.testRef === report2.ref && report2.candidate === t.candidate && report2.version === t.version,
+    report3?.ref && t.testRef === report3.ref && report3.candidate === t.candidate && report3.version === t.version,
     "缺少当前候选的测试回执"
   );
   const confirmed = new Set(
-    Object.entries(t.cases || {}).filter(([k, c]) => report2.results?.[k]?.status === "FAIL" && report2.results[k].via === c.via).map(([, c]) => c.ac)
+    Object.entries(t.cases || {}).filter(([k, c]) => report3.results?.[k]?.status === "FAIL" && report3.results[k].via === c.via).map(([, c]) => c.ac)
   );
   ensure(confirmed.size > 0, "本轮没有实测失败，缺证请补验或裁定 BLOCKED，不计开发返工");
   ensure(
@@ -5285,7 +6054,7 @@ function kind(t) {
 function owner(t) {
   return kind(t) === "ui" ? FRONT : BACK;
 }
-function current(t) {
+function current2(t) {
   const w = at(t, "workspace");
   return {
     head: at(w, "head"),
@@ -5300,7 +6069,7 @@ function current(t) {
 function matchesSmoke(t) {
   const proof2 = t.smoke;
   if (!proof2) return false;
-  const expected = current(t);
+  const expected = current2(t);
   if (equal(proof2.baseline, expected)) return true;
   const a = t.caseRestoration;
   if (proof2.via !== "ui" || !a?.smokeRef || !a.restored.every((id) => t.cases?.[id]?.via === "api") || proof2.ref !== a.smokeRef || kind(t) !== proof2.via || a.version !== t.version || !equal(a.cases, t.cases)) {
@@ -5313,7 +6082,7 @@ function matchesSmoke(t) {
 }
 
 // scheduler/task_graph.ts
-var import_node_util3 = require("node:util");
+var import_node_util4 = require("node:util");
 function reset(t, nodes) {
   ensure(
     t.stage === "build" && ![t.verification, t.smallBatch, t.jobs, waits(t), t.checkStop, t.handoffs, t.changeDraft].some(
@@ -5351,20 +6120,20 @@ function reset(t, nodes) {
     Object.values(graph).every((n) => n.after.every((k) => Object.hasOwn(graph, k))),
     "找不到前置任务"
   );
-  const edges = Object.fromEntries(Object.entries(graph).map(([key6, node]) => [key6, node.after]));
+  const edges = Object.fromEntries(Object.entries(graph).map(([key8, node]) => [key8, node.after]));
   const order = TopologicalSorter(edges).static_order();
   const old = t.graph;
   if (old?.version === t.version) {
     const changed2 = /* @__PURE__ */ new Set();
-    for (const key6 of order) {
-      const node = graph[key6], prev = old.nodes[key6];
-      if (!prev || prev.role !== node.role || prev.artifact !== node.artifact || !(0, import_node_util3.isDeepStrictEqual)(prev.after, node.after) || node.after.some((dep) => changed2.has(dep)))
-        changed2.add(key6);
+    for (const key8 of order) {
+      const node = graph[key8], prev = old.nodes[key8];
+      if (!prev || prev.role !== node.role || prev.artifact !== node.artifact || !(0, import_node_util4.isDeepStrictEqual)(prev.after, node.after) || node.after.some((dep) => changed2.has(dep)))
+        changed2.add(key8);
       else if (prev.proof) node.proof = prev.proof;
     }
   }
-  for (const key6 of [...order].reverse()) {
-    const node = graph[key6];
+  for (const key8 of [...order].reverse()) {
+    const node = graph[key8];
     for (const id of node.after) {
       const parent = graph[id];
       parent.remaining = Math.max(parent.remaining, parent.minutes + node.remaining);
@@ -5409,21 +6178,21 @@ function preview2(t) {
   ].some(nonempty);
   const roles = new Set(Object.values(held).map((j) => j.role));
   const ready3 = [], done = [], needsProof = [], waiting = {};
-  for (const key6 of g.order) {
-    const node = g.nodes[key6];
-    if (node.proof) done.push(key6);
-    else if (node.needsProof) needsProof.push(key6);
-    else if (!Object.hasOwn(held, key6)) {
+  for (const key8 of g.order) {
+    const node = g.nodes[key8];
+    if (node.proof) done.push(key8);
+    else if (node.needsProof) needsProof.push(key8);
+    else if (!Object.hasOwn(held, key8)) {
       const need = node.after.filter((k) => !g.nodes[k].proof);
-      if (need.length) waiting[key6] = need;
-      else if (!blocked && !roles.has(node.role)) ready3.push(key6);
+      if (need.length) waiting[key8] = need;
+      else if (!blocked && !roles.has(node.role)) ready3.push(key8);
     }
   }
   ready3.sort((a, b) => g.nodes[b].remaining - g.nodes[a].remaining);
-  const selected2 = ready3.filter((key6) => {
-    const role = g.nodes[key6].role;
-    if (roles.has(role)) return false;
-    roles.add(role);
+  const selected2 = ready3.filter((key8) => {
+    const role2 = g.nodes[key8].role;
+    if (roles.has(role2)) return false;
+    roles.add(role2);
     return true;
   });
   const active2 = Object.keys(held).filter((k) => Object.hasOwn(g.nodes, k));
@@ -5482,11 +6251,11 @@ function changed(t) {
 function transfer_self(t) {
   const v = t.verification, proof2 = t.inlineProof;
   if (v?.kind !== "self" || !proof2 || !nonempty(proof2)) return null;
-  const role = at(v, "role");
+  const role2 = at(v, "role");
   const developers = t.developers ??= {};
-  developers[role] = { ref: at(proof2, "ref"), scope: at(t, "criteria"), summary: at(proof2, "evidence") };
+  developers[role2] = { ref: at(proof2, "ref"), scope: at(t, "criteria"), summary: at(proof2, "evidence") };
   const observed = at(proof2, "observed");
-  if (at(v, "validation") !== "runtime" || role !== owner(t) || at(proof2, "rounds") !== at(t, "rounds") || at(proof2, "version") !== at(t, "version") || unfinished(t).length)
+  if (at(v, "validation") !== "runtime" || role2 !== owner(t) || at(proof2, "rounds") !== at(t, "rounds") || at(proof2, "version") !== at(t, "version") || unfinished(t).length)
     return null;
   const results = t.caseReport?.results ?? {};
   if (Object.values(results).some((r) => at(r, "status") !== "PASS") || Object.entries(t.cases ?? {}).some(
@@ -5500,8 +6269,8 @@ function transfer_self(t) {
     return null;
   const { code: _code, ...runtime } = observed;
   const { ref, evidence } = proof2;
-  t.smoke = { baseline: current(t), ref, role, via: kind(t), observed: runtime, evidence };
-  t.lastSmoke = { status: "同版自测", role, evidence, ref };
+  t.smoke = { baseline: current2(t), ref, role: role2, via: kind(t), observed: runtime, evidence };
+  t.lastSmoke = { status: "同版自测", role: role2, evidence, ref };
   return null;
 }
 function pending4(t) {
@@ -5516,25 +6285,25 @@ function awaitingRepair(t) {
 function suggest(t) {
   if (nonempty(at(t, "jobs")) || !pending4(t) || nonempty(t.checkStop) || nonempty(t.handoffs) || nonempty(waits(t)) || nonempty(t.workspaceWait) || awaitingRepair(t))
     return null;
-  const role = owner(t);
+  const role2 = owner(t);
   const gaps2 = unfinished(t);
   if (gaps2.length) return { action: "dispatch", gaps: gaps2, note: "交原岗修复或补证，同名场景回传更正结果" };
   if (failed(t))
-    return { action: "先修复或恢复环境", role, note: "按失败层退原岗。条件变化后再 joint，附 correction。" };
+    return { action: "先修复或恢复环境", role: role2, note: "按失败层退原岗。条件变化后再 joint，附 correction。" };
   if (nonempty(t.graph)) {
     const ready3 = preview2(t).graph?.ready ?? [];
-    if (ready3.length) return { action: "核对就绪产物，开发齐备后 joint", ready: ready3, role };
+    if (ready3.length) return { action: "核对就绪产物，开发齐备后 joint", ready: ready3, role: role2 };
   }
   return {
-    role,
-    chat: t.chats?.[role] ?? "new",
+    role: role2,
+    chat: t.chats?.[role2] ?? "new",
     via: kind(t),
     head: at(at(t, "workspace"), "head"),
     action: "joint",
     note: "确认本轮开发交付齐备、服务就绪，再由原岗联调。缺陷先退原岗，不能冒充独立验收。"
   };
 }
-function prepare2(t, x, prior) {
+function prepare3(t, x, prior) {
   if (Object.hasOwn(x, "sharedLogic")) {
     ensure(
       ROLES2.has(at(x, "role")) && typeof x.sharedLogic === "boolean" && ["build", "fix"].includes(at(t, "stage")),
@@ -5561,7 +6330,7 @@ function prepare2(t, x, prior) {
       "联调复用原岗聊天，技术中断走接管"
     );
     ensure(
-      (x.resources ?? []).every((resource) => /^(data|slot|account):/.test(key2(resource))),
+      (x.resources ?? []).every((resource) => /^(data|slot|account):/.test(key3(resource))),
       "联调不分配文件、构建或契约写入"
     );
   }
@@ -5576,28 +6345,28 @@ function jointResult(t, j, x, services2) {
     !["usage", "regression", "results", "sharedLogic"].some((k) => Object.hasOwn(x, k)),
     "联调回执仅传 smokeStatus 和 evidence，不计独立结果"
   );
-  const status3 = x.smokeStatus;
-  if (!status3 || !["PASS", "FAIL", "BLOCKED"].includes(status3))
+  const status4 = x.smokeStatus;
+  if (!status4 || !["PASS", "FAIL", "BLOCKED"].includes(status4))
     throw new ValueError("联调填 smokeStatus 和 evidence，未证实用 BLOCKED");
   const evidence = safeText(x.evidence, 500);
-  const { role, ref } = j;
-  if (status3 === "PASS") {
+  const { role: role2, ref } = j;
+  if (status4 === "PASS") {
     ensure(
       !services2.some((r) => !isKind(r, "dict") || unavailable2(r)),
       "本轮所需服务不可用时请按实际情况填 BLOCKED 或 FAIL"
     );
-    const baseline2 = current(t);
+    const baseline2 = current2(t);
     ensure(
-      nonempty(j.after) && equal(j.after, j.before) && equal(j.smokeBaseline, baseline2) && role === owner(t),
+      nonempty(j.after) && equal(j.after, j.before) && equal(j.smokeBaseline, baseline2) && role2 === owner(t),
       "缺少同一提交、环境及进程的联调前后观测"
     );
-    t.smoke = { baseline: baseline2, ref, role, via: kind(t), observed: j.after, evidence };
+    t.smoke = { baseline: baseline2, ref, role: role2, via: kind(t), observed: j.after, evidence };
   } else {
     delete t.smoke;
   }
-  t.lastSmoke = { status: status3, role, evidence, ref };
+  t.lastSmoke = { status: status4, role: role2, evidence, ref };
 }
-function recordRegression(t, role, rows) {
+function recordRegression(t, role2, rows) {
   if (!Array.isArray(rows) || rows.length < 2)
     throw new ValueError("公共逻辑需列本次行为和至少一种相邻调用或原有行为");
   const fields2 = /* @__PURE__ */ new Set(["scenario", "expect", "actual", "status"]);
@@ -5606,17 +6375,17 @@ function recordRegression(t, role, rows) {
       isKind(row, "dict") && equal(new Set(Object.keys(row)), fields2) && ["PASS", "FAIL", "BLOCKED"].includes(row.status),
       "逐项填 scenario、expect、actual、status"
     );
-    for (const text2 of [row.scenario, row.expect, row.actual]) safeText(text2, 400);
+    for (const text3 of [row.scenario, row.expect, row.actual]) safeText(text3, 400);
   }
   ensure(new Set(rows.map((row) => row.scenario.trim())).size === rows.length, "各行要代表不同业务意图");
   const regressions = t.regressions ??= {};
-  const merged2 = [...regressions[role] ?? [], ...rows];
-  regressions[role] = Object.values(Object.fromEntries(merged2.map((row) => [row.scenario.trim(), row])));
+  const merged2 = [...regressions[role2] ?? [], ...rows];
+  regressions[role2] = Object.values(Object.fromEntries(merged2.map((row) => [row.scenario.trim(), row])));
 }
 function record4(t, j, x) {
-  const role = at(j, "role");
+  const role2 = at(j, "role");
   if (x.navigation != null) {
-    ensure(role === "架构师" && j.ref && x.completed, "改动导航只接收架构师的交付");
+    ensure(role2 === "架构师" && j.ref && x.completed, "改动导航只接收架构师的交付");
     t.navigation = safeText(x.navigation, 3e3);
   }
   const services2 = Object.values(x.services ?? {});
@@ -5630,15 +6399,15 @@ function record4(t, j, x) {
     jointResult(t, j, x, services2);
     return null;
   }
-  if (!ROLES2.has(role) || !["build", "fix"].includes(t.stage) || t.workspace?.mode !== "write") return null;
+  if (!ROLES2.has(role2) || !["build", "fix"].includes(t.stage) || t.workspace?.mode !== "write") return null;
   if (j.sharedLogic || x.sharedLogic || Object.hasOwn(x, "regression"))
-    recordRegression(t, role, x.regression);
+    recordRegression(t, role2, x.regression);
   if (unfinished(t).length) delete t.inlineProof;
   if (eligible2(t)) {
     delete t.smoke;
     delete t.lastSmoke;
     const developers = t.developers ??= {};
-    developers[role] = {
+    developers[role2] = {
       ref: j.ref,
       summary: safeText(x.evidence || at(x, "note"), 1e3),
       commits: j.commits ?? [],
@@ -5674,11 +6443,11 @@ function candidate(t, x) {
   return null;
 }
 function brief2(t, j, result3) {
-  const role = at(j, "role");
-  if (role === "架构师") {
+  const role2 = at(j, "role");
+  if (role2 === "架构师") {
     result3.navigationHint = "跨端设计按需在原稿列入口、调用链、既有能力、责任边界、相邻回归、未决点，回执附 navigation。";
   }
-  if (!ROLES2.has(role)) return null;
+  if (!ROLES2.has(role2)) return null;
   if (t.navigation) result3.navigation = t.navigation;
   if (j.jointCheck) {
     delete result3.commit;
@@ -5692,7 +6461,7 @@ function brief2(t, j, result3) {
     result3.goal = "先核服务与提交一致，再实测最短主路径。使用本次 ref 登记 observe before/after，回传 smokeStatus 与 evidence。不得改代码、重启或替代 QA。";
   } else if (["build", "fix"].includes(at(t, "stage"))) {
     result3.validationHint = "先定向验证，交付按项目门禁补齐。公共逻辑变更按业务意图列 regression，单个缺陷不能代替相邻回归。";
-    const failed2 = failedScenarios(t.regressions?.[role] ?? []);
+    const failed2 = failedScenarios(t.regressions?.[role2] ?? []);
     if (failed2.length) result3.regressionGaps = failed2;
     if (j.sharedLogic || failed2.length) result3.regressionRequired = true;
   }
@@ -5707,18 +6476,18 @@ function exact(value, keys) {
 }
 function validateCases(t, cases) {
   if (!dictionary(cases) || !cases || !nonempty(cases)) throw new ValueError("用例按稳定编号提供");
-  for (const [key6, c] of Object.entries(cases)) {
-    safeText(key6, 64);
+  for (const [key8, c] of Object.entries(cases)) {
+    safeText(key8, 64);
     if (!exact(c, ["ac", "via", "action", "expect"]) || typeof c.ac !== "string" || !t.criteria.includes(c.ac))
       throw new ValueError("用例需要 ac、via、action、expect 并关联本批验收项");
     ensure(
       typeof c.via === "string" && CHANNELS.has(c.via),
-      key6 + " 的 via 可选 " + [...CHANNELS].sort().join(", ")
+      key8 + " 的 via 可选 " + [...CHANNELS].sort().join(", ")
     );
     safeText(c.action);
     safeText(c.expect);
-    if (t.cases && Object.hasOwn(t.cases, key6))
-      ensure((0, import_node_util4.isDeepStrictEqual)(t.cases[key6], c), "已冻结的用例变更走需求变更");
+    if (t.cases && Object.hasOwn(t.cases, key8))
+      ensure((0, import_node_util5.isDeepStrictEqual)(t.cases[key8], c), "已冻结的用例变更走需求变更");
   }
 }
 function define(t, x) {
@@ -5734,7 +6503,7 @@ function define(t, x) {
     }
   return null;
 }
-function prepare3(t, x) {
+function prepare4(t, x) {
   define(t, x);
   if (!Object.hasOwn(x, "channels")) return null;
   ensure(
@@ -5743,9 +6512,9 @@ function prepare3(t, x) {
   );
   safeText(x.channelReason);
   if (!x.channels) throw new ValueError("请核实更正渠道");
-  for (const [key6, via] of Object.entries(x.channels)) {
-    const c = t.cases?.[key6];
-    if (!c || !(0, import_node_util4.isDeepStrictEqual)(t.checks?.[c.ac], ["result"]) || !["ops", "manual"].includes(via))
+  for (const [key8, via] of Object.entries(x.channels)) {
+    const c = t.cases?.[key8];
+    if (!c || !(0, import_node_util5.isDeepStrictEqual)(t.checks?.[c.ac], ["result"]) || !["ops", "manual"].includes(via))
       throw new ValueError("仅更正运维或人工核查的结果项，不能替代页面、逻辑或布局实测");
     c.via = via;
   }
@@ -5758,9 +6527,9 @@ function usage_text(value) {
 function validateRows(t, results) {
   if (!results || !dictionary(results) || !nonempty(results) || !Object.keys(results).every((k) => Object.hasOwn(t.cases ?? {}, k)))
     throw new ValueError("用例编号不属于本轮");
-  for (const [key6, row] of Object.entries(results)) {
+  for (const [key8, row] of Object.entries(results)) {
     if (!exact(row, ["via", "status", "actual", "evidence"]) || typeof row.via !== "string" || !CHANNELS.has(row.via) || typeof row.status !== "string" || !["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(row.status))
-      throw new ValueError(key6 + " 需带 via、status、actual、evidence");
+      throw new ValueError(key8 + " 需带 via、status、actual、evidence");
     safeText(row.actual, 500);
     safeText(row.evidence, 500);
   }
@@ -5776,20 +6545,20 @@ function recordCases(t, j, x) {
   const old = t.caseReport;
   const previous = old && inherits(t, j) ? Object.fromEntries(
     Object.entries(old.results).filter(
-      ([key6, row]) => row.status === "PASS" && old.refs?.[key6] && t.cases?.[key6]?.via === row.via
+      ([key8, row]) => row.status === "PASS" && old.refs?.[key8] && t.cases?.[key8]?.via === row.via
     )
   ) : {};
   const retested = {};
   if (old && old.candidate === t.candidate && old.version === t.version) {
     Object.assign(retested, old.retested);
-    for (const key6 of Object.keys(results))
-      if (Object.hasOwn(old.results ?? {}, key6)) retested[key6] = old.results[key6].status;
+    for (const key8 of Object.keys(results))
+      if (Object.hasOwn(old.results ?? {}, key8)) retested[key8] = old.results[key8].status;
   }
   const merged2 = { ...previous, ...results };
   const refs = Object.fromEntries(
     Object.keys(merged2).map((k) => [k, Object.hasOwn(results, k) ? j.ref : old?.refs[k]])
   );
-  const report2 = {
+  const report3 = {
     retested,
     scopeHash: signature(t),
     ...j.restartObserved && { restart: { case: j.restartCase, from: j.before, to: j.after } },
@@ -5801,7 +6570,7 @@ function recordCases(t, j, x) {
     results: merged2,
     refs
   };
-  Object.assign(t, { caseReport: report2 });
+  Object.assign(t, { caseReport: report3 });
 }
 function fixture(t, j, x) {
   const data = x.fixture;
@@ -5871,7 +6640,7 @@ function record5(t, job, x) {
 }
 function services(t) {
   const out = {};
-  for (const [key6, r] of Object.entries(t.services ?? {})) {
+  for (const [key8, r] of Object.entries(t.services ?? {})) {
     let live = false;
     if (r.stamp && r.environment === t.environment && (!r.head || r.head === t.workspace?.head)) {
       try {
@@ -5880,21 +6649,21 @@ function services(t) {
         if (error instanceof Exit) throw error;
       }
     }
-    const state = /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? "") ? "down" : r.state ?? "unknown";
+    const state = serviceState(r);
     const advice2 = live && state === "ready" ? "核对当前就绪及实际产物一致后复用" : "先核对版本、健康和影响范围，禁止直接重启";
-    out[key6] = { ...r, state, advice: advice2 };
+    out[key8] = { ...r, state, advice: advice2 };
   }
   return out;
 }
 function gaps(t) {
-  const report2 = t.caseReport;
+  const report3 = t.caseReport;
   const ref = t.stage === "test" ? t.testRef : t.inlineProof?.ref;
-  const results = ref && report2?.ref === ref && report2.version === t.version ? report2.results : {};
+  const results = ref && report3?.ref === ref && report3.version === t.version ? report3.results : {};
   const missing = {};
-  for (const [key6, c] of Object.entries(t.cases ?? {})) {
-    const row = results[key6];
-    if (row?.status !== "PASS") missing[key6] = row?.status ?? "缺结果";
-    else if (row.via !== c.via) missing[key6] = "需 " + c.via + "，实测 " + row.via;
+  for (const [key8, c] of Object.entries(t.cases ?? {})) {
+    const row = results[key8];
+    if (row?.status !== "PASS") missing[key8] = row?.status ?? "缺结果";
+    else if (row.via !== c.via) missing[key8] = "需 " + c.via + "，实测 " + row.via;
   }
   return missing;
 }
@@ -6016,7 +6785,7 @@ function recoverCases(db, item, rev, apply3 = false) {
   const { updated, restored, origin: origin2 } = repairDefinition(t, events2);
   ensure(restored.length, "没有需要修复的定义");
   const saved = t.smoke;
-  const preserve = saved?.via === "ui" && restored.every((id) => updated.cases[id].via === "api") && saved.ref === t.lastSmoke?.ref && t.lastSmoke?.status === "PASS" && equal(saved.baseline, current(t)) && saved.via === kind(updated) && saved.via === kind(t);
+  const preserve = saved?.via === "ui" && restored.every((id) => updated.cases[id].via === "api") && saved.ref === t.lastSmoke?.ref && t.lastSmoke?.status === "PASS" && equal(saved.baseline, current2(t)) && saved.via === kind(updated) && saved.via === kind(t);
   const result3 = {
     item,
     version: t.version,
@@ -6053,7 +6822,7 @@ function recoverCases(db, item, rev, apply3 = false) {
 }
 
 // scheduler/ops_guard.ts
-var import_node_util5 = require("node:util");
+var import_node_util6 = require("node:util");
 var OPS2 = ["ops-review", "ops-take", "ops-result", "ops-drop"];
 var ACTS = {
   jenkins: { deploy: "构建并部署", rebuild: "重新构建并部署", configure: "修改流水线" },
@@ -6202,7 +6971,7 @@ function busy2(t) {
 }
 function locks(db, p) {
   const cfg = select(db, p.projectId, p.targetEnv);
-  return ["env/" + p.targetEnv, ...cfg.services].map((v) => key2("service:" + v));
+  return ["env/" + p.targetEnv, ...cfg.services].map((v) => key3("service:" + v));
 }
 function apply(db, t, x, data) {
   if (x.op === "ops-review") {
@@ -6232,7 +7001,7 @@ function apply(db, t, x, data) {
   if (!db) throw new ValueError("请先核实环境登记");
   const p = target(db, t, x);
   ensure(
-    (0, import_node_util5.isDeepStrictEqual)(grant.target, p) && grant.version === t.version && grant.run === t.run && grant.stage === t.stage && grant.candidate === t.candidate && grant.coordinator === t.coordinatorChat && ![t.jobs, waits(t), t.checkStop].some(nonempty) && ready2(t, data),
+    (0, import_node_util6.isDeepStrictEqual)(grant.target, p) && grant.version === t.version && grant.run === t.run && grant.stage === t.stage && grant.candidate === t.candidate && grant.coordinator === t.coordinatorChat && ![t.jobs, waits(t), t.checkStop].some(nonempty) && ready2(t, data),
     "目标、版本或执行现场变化，禁止沿用批准"
   );
   const age = Date.now() / 1e3 - grant.approvedAt;
@@ -6278,17 +7047,17 @@ function track_scope(t, j) {
 }
 function joint(t) {
   const groups = /* @__PURE__ */ new Map();
-  const add = (key6, ids) => {
-    const entries2 = groups.get(key6) ?? /* @__PURE__ */ new Set();
+  const add = (key8, ids) => {
+    const entries2 = groups.get(key8) ?? /* @__PURE__ */ new Set();
     for (const id of ids) entries2.add(id);
-    groups.set(key6, entries2);
+    groups.set(key8, entries2);
   };
   if (t.smallBatch) {
     for (const [ac, areas] of Object.entries(t.touches ?? {})) for (const area of areas) add(area, [ac]);
     for (const [path2, ids] of Object.entries(t.sourceImpact ?? {}))
       if (ids.length > 1) add("共同文件 · " + path2.split("/").at(-1), ids);
   }
-  const shared2 = [...groups].filter(([, ids]) => ids.size > 1).map(([key6, ids]) => [key6, [...ids]]);
+  const shared2 = [...groups].filter(([, ids]) => ids.size > 1).map(([key8, ids]) => [key8, [...ids]]);
   return Object.fromEntries([...shared2, ...(t.jointReasons ?? []).map((k) => [k, [...t.criteria]])]);
 }
 var dimensions = /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"]);
@@ -6306,17 +7075,17 @@ function assess(t, x) {
       dictionary2(entries2) && Object.keys(entries2).length > 0 && Object.keys(entries2).every((k) => dimensions.has(k)),
       "验收维度不正确"
     );
-    for (const text2 of Object.values(entries2)) safeText(text2, 500);
+    for (const text3 of Object.values(entries2)) safeText(text3, 500);
   }
-  for (const text2 of Object.values(jointEvidence)) safeText(text2, 500);
+  for (const text3 of Object.values(jointEvidence)) safeText(text3, 500);
   if (result3 === "PASS") {
     const checks = Object.entries(t.checks ?? {});
-    for (const [key6, required3] of checks) {
+    for (const [key8, required3] of checks) {
       const dimensions2 = [...new Set(required3)].filter((k) => k !== "result");
-      const missing2 = dimensions2.filter((k) => !Object.hasOwn(observations2[key6] ?? {}, k));
-      ensure(!missing2.length, key6 + " 尚缺 " + missing2.sort().join(","));
+      const missing2 = dimensions2.filter((k) => !Object.hasOwn(observations2[key8] ?? {}, k));
+      ensure(!missing2.length, key8 + " 尚缺 " + missing2.sort().join(","));
       if (checks.length > 1 && !dimensions2.length)
-        ensure(Object.hasOwn(observations2, key6), key6 + " 缺可核实结果");
+        ensure(Object.hasOwn(observations2, key8), key8 + " 缺可核实结果");
     }
     const missing = Object.keys(groups).filter((k) => !Object.hasOwn(jointEvidence, k));
     ensure(!missing.length, "待补本轮关联验证 · " + missing.join("、"));
@@ -6372,6 +7141,7 @@ var VIEWS = {
   需求分析师: ["requirements", "prototype", "baseline"],
   前端工程师: ["requirements", "prototype", "contract", "plan", "baseline"],
   后端工程师: ["requirements", "sql", "contract", "plan", "baseline"],
+  代码审查工程师: ["requirements", "contract", "sql", "architecture", "plan", "baseline"],
   测试工程师: ["requirements", "prototype", "sql", "contract", "baseline"],
   文档工程师: ["requirements", "prototype", "contract", "baseline"]
 };
@@ -6381,15 +7151,16 @@ var OUTPUT = {
   需求分析师: "范围、可观察验收项和剩余问题",
   架构师: "依据、取舍、落点、验证与回退",
   文档工程师: "与已验版本一致的交付位置",
+  代码审查工程师: "只读核实本轮代码差异、风险和修复证据，按稳定问题编号登记",
   测试工程师: "同版逐项预期与实际，合并所有已知阻塞点"
 };
-function scope(t, x, role) {
+function scope(t, x, role2) {
   const { scope: ids = t.criteria } = x;
   ensure(
     Array.isArray(ids) && ids.length && ids.every((k) => t.criteria.includes(k)) && ids.length === new Set(ids).size,
     "派工范围超出本批验收项"
   );
-  if (t.stage === "test" && role === t.tester || role === t.verification?.role)
+  if (t.stage === "test" && role2 === t.tester || role2 === t.verification?.role)
     ensure(
       t.criteria.every((k) => ids.includes(k)),
       "实测和自测须覆盖当前完整验收范围"
@@ -6416,15 +7187,15 @@ function limit_worker(x, parent) {
 function brief3(t, j) {
   const ids = j.scope?.length ? j.scope : t.criteria;
   const strategy = t.strategy ?? {};
-  const { role } = j;
-  const selected2 = j.include ?? (role === "Worker" ? [] : VIEWS[role] ?? DOCUMENTS);
+  const { role: role2 } = j;
+  const selected2 = j.include ?? (role2 === "Worker" ? [] : VIEWS[role2] ?? DOCUMENTS);
   const docs = Object.fromEntries(
     Object.entries(strategy.materials ?? {}).filter(([k]) => selected2.includes(k))
   );
   const result3 = {
     criteria: ids,
     materials: docs,
-    goal: OUTPUT[role] ?? "本次子步骤的事实与证据",
+    goal: OUTPUT[role2] ?? "本次子步骤的事实与证据",
     engine: j.engine ?? {},
     stage: t.stage,
     operations: "Jenkins/K8s 只读。需更新先交本单负责人逐次询问用户。"
@@ -6435,20 +7206,20 @@ function brief3(t, j) {
     result3.maintenance = Object.fromEntries(Object.entries(t.maintenance).filter(([k]) => k !== "index"));
     return result3;
   }
-  if (["前端工程师", "后端工程师"].includes(role) && ["build", "fix"].includes(t.stage) && t.workspace?.mode === "write") {
+  if (["前端工程师", "后端工程师"].includes(role2) && ["build", "fix"].includes(t.stage) && t.workspace?.mode === "write") {
     result3.commit = "有提交授权时由本岗在 release 前用 rd.cjs commit <ref> 按功能分批本地提交，限定本岗文件。单岗自测先完成前后观测。";
     result3.local = "本机项目更新无需另问。按派工独占环境后按需启停，回传版本、主路径实测和未验项。联调复用本单原岗。";
   }
-  if (role === OPS) {
+  if (role2 === OPS) {
     result3.goal = j.restartFor ? "仅执行本机重启验证，按 localRestart 核实后重启同一产物，保留原始参数并反馈 services。" : "本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。";
     result3.materials = {};
   }
   if (nonempty(t.services)) result3.services = services(t);
-  if (nonempty(t.cases) && role !== OPS)
+  if (nonempty(t.cases) && role2 !== OPS)
     result3.cases = Object.fromEntries(Object.entries(t.cases ?? {}).filter(([, v]) => ids.includes(v.ac)));
   if (j.accountPool)
     result3.loginRule = "仅在内存使用本次已分配身份，禁止输出账号池、登录参数和表单值。无法安全填充则报告阻塞。";
-  if (role === "测试工程师" && t.stage === "test") {
+  if (role2 === "测试工程师" && t.stage === "test") {
     const usage = Object.fromEntries(
       Object.entries(t.usage ?? {}).filter(([, v]) => v.ac.some((k) => ids.includes(k))).map(([k, v]) => [k, v.text])
     );
@@ -6456,12 +7227,12 @@ function brief3(t, j) {
     else if (nonempty(t.caseSource?.usage)) result3.usage = t.caseSource?.usage;
     result3.goal = "按用例先走真实主路径，回传操作、预期、实际和证据。默认黑盒，阻塞先反馈，源码定位交开发岗。页面必验动作缺证不得报通过。";
   }
-  if (["前端工程师", "测试工程师"].includes(role))
+  if (["前端工程师", "测试工程师"].includes(role2))
     result3.browser = "涉及网页才用。遵守项目指定工具和账号池。普通页面优先 Orca 内置浏览器，固定 --page，按需独立 Profile，用完回收。不重建浏览器框架。";
   const review4 = t.review ?? {};
   const awaiting = review4.steps?.find((step2) => !Object.hasOwn(review4.accepted ?? {}, step2));
   const implicit = !review4.steps?.length && ["delivery", "amend"].includes(strategy.workType ?? "delivery") && (Object.hasOwn(docs, "prototype") || review4.hasUI);
-  if (t.stage === "plan" && role === "前端工程师" && (awaiting === "prototype" || awaiting === "experience" || implicit)) {
+  if (t.stage === "plan" && role2 === "前端工程师" && (awaiting === "prototype" || awaiting === "experience" || implicit)) {
     result3.prototype = {
       runner: "原型自检优先 Orca 原生命令，项目指定工具优先。",
       steps: "如需制作原型，实际点击主路径，核对关键结果、明显错位和控制台后直接交用户确认。按明确要求补查，不写测试套件、不派测试。",
@@ -6521,23 +7292,23 @@ function defaults(t, criteria) {
 }
 function configure2(t, x, criteria) {
   const ids = criteria?.length ? criteria : t.criteria ?? [];
-  for (const key6 of ["checks", "touches"]) {
-    const values2 = Object.hasOwn(x, key6) ? x[key6] : {};
+  for (const key8 of ["checks", "touches"]) {
+    const values2 = Object.hasOwn(x, key8) ? x[key8] : {};
     if (!dictionary2(values2) || !Object.keys(values2).every((ac) => ids.includes(ac)))
-      throw new ValueError("按本次验收编号登记 " + key6);
+      throw new ValueError("按本次验收编号登记 " + key8);
     for (const [ac, list] of Object.entries(values2)) {
       ensure(
         Array.isArray(list) && list.length && list.every((i) => typeof i === "string"),
         "验收维度或影响点需要非空数组"
       );
-      if (key6 === "checks")
+      if (key8 === "checks")
         ensure(
           list.every((i) => dimensions.has(i)),
           "可用 logic、layout、flow 或 result"
         );
-      const target2 = t[key6] ??= {};
-      const current3 = Object.hasOwn(target2, ac) ? target2[ac] : [];
-      const prior = key6 === "checks" && current3.length === 1 && current3[0] === "result" ? [] : current3;
+      const target2 = t[key8] ??= {};
+      const current4 = Object.hasOwn(target2, ac) ? target2[ac] : [];
+      const prior = key8 === "checks" && current4.length === 1 && current4[0] === "result" ? [] : current4;
       target2[ac] = [.../* @__PURE__ */ new Set([...prior, ...list.map((k) => safeText(k, 100))])];
     }
   }
@@ -6581,18 +7352,18 @@ function reset2(t, x, nextBatch = false) {
     if (Object.hasOwn(follow, "checks")) t.checks = {};
     configure2(t, follow, t.nextBatch);
   } else {
-    const current3 = new Set(t.criteria);
+    const current4 = new Set(t.criteria);
     const affected = new Set(x.affected ?? []);
     if (t.cases)
       t.cases = Object.fromEntries(
-        Object.entries(t.cases).filter(([, v]) => current3.has(v.ac) && !affected.has(v.ac))
+        Object.entries(t.cases).filter(([, v]) => current4.has(v.ac) && !affected.has(v.ac))
       );
     if (t.sourceImpact)
       t.sourceImpact = Object.fromEntries(
-        Object.entries(t.sourceImpact).map(([k, ids]) => [k, ids.filter((id) => current3.has(id))])
+        Object.entries(t.sourceImpact).map(([k, ids]) => [k, ids.filter((id) => current4.has(id))])
       );
-    for (const key6 of ["touches", "checks"])
-      if (t[key6]) t[key6] = Object.fromEntries(Object.entries(t[key6]).filter(([ac]) => current3.has(ac)));
+    for (const key8 of ["touches", "checks"])
+      if (t[key8]) t[key8] = Object.fromEntries(Object.entries(t[key8]).filter(([ac]) => current4.has(ac)));
     configure2(t, x);
   }
   return null;
@@ -6685,7 +7456,9 @@ function intent(t) {
 function guard3(t, x) {
   const { op } = x;
   const step2 = pending(t);
-  if (workflowNext(t.workflow)?.reviewStep && (["build", "candidate", "commit", "integrate", "adopt"].includes(op) || op === "verdict" && x.result === "PASS"))
+  const prior = x.job ? waits(t)[x.job.trim()] : void 0;
+  const writes = (v) => v?.buildTool || v?.dataMode === "write" || v?.dataMode === "create" || v?.resources?.some((k) => k.trim().toLowerCase().startsWith("file:"));
+  if (workflowNext(t.workflow)?.reviewStep && (op === "reserve" && (writes(x) || writes(prior)) || ["build", "candidate", "commit", "integrate", "adopt", "reconcile-branch"].includes(op) || op === "verdict" && x.result === "PASS"))
     throw new ValueError("当前流程确认尚未完成，先提交本步材料并核实用户答复");
   if (nonempty(t.approval)) {
     ensure(
@@ -6705,7 +7478,8 @@ function guard3(t, x) {
       "append",
       "revise",
       "review",
-      "ruling"
+      "ruling",
+      "review-decision"
     ].includes(op) && !(op === "reserve" && x.role && Object.hasOwn(t.handoffs ?? {}, x.role)))
       throw new ValueError("先核对待处理的增量，保留原实现");
     if (op === "cancel")
@@ -6777,7 +7551,7 @@ function delta(t, x) {
   const draft = t.changeDraft;
   if (Object.hasOwn(x, "cases")) proposal.cases = x.cases;
   else if (draft?.proposal.cases && ["criteria", "affected", "origin", "impact"].every(
-    (k) => (0, import_node_util6.isDeepStrictEqual)(draft.proposal[k], proposal[k])
+    (k) => (0, import_node_util7.isDeepStrictEqual)(draft.proposal[k], proposal[k])
   ))
     proposal.cases = draft.proposal.cases;
   configure2({ criteria }, proposal);
@@ -6867,6 +7641,7 @@ function answer(t, x) {
     return null;
   }
   if (choice2 === "revise") {
+    if (step2 === "workflow") recordStep(t.workflow, { op: "answer", choice: choice2 });
     if (t.review && !t.review.manual?.includes(step2)) (t.review.manual ??= []).push(step2);
     if (step2 === "repair" && t.authority) t.authority.repairUsed = t.version;
     t.next = "原岗位只修订本次材料 · " + note;
@@ -6904,39 +7679,38 @@ function answer(t, x) {
 function track(t, _x, failed2) {
   const bugs = t.defects ??= {};
   return failed2.map((ac) => {
-    let key6 = Object.keys(bugs).find((k) => bugs[k].criterion === ac && bugs[k].state !== "passed");
-    if (!key6) {
-      key6 = "BUG-" + String(Object.keys(bugs).length + 1).padStart(2, "0");
-      bugs[key6] = { criterion: ac, attempts: 0, failures: 0, state: "open" };
+    let key8 = Object.keys(bugs).find((k) => bugs[k].criterion === ac && bugs[k].state !== "passed");
+    if (!key8) {
+      key8 = "BUG-" + String(Object.keys(bugs).length + 1).padStart(2, "0");
+      bugs[key8] = { criterion: ac, attempts: 0, failures: 0, state: "open" };
     }
-    const bug = bugs[key6];
+    const bug = bugs[key8];
     Object.assign(bug, {
       state: "open",
       candidate: t.candidate,
       version: t.version,
       failures: bug.failures + 1
     });
-    return key6;
+    return key8;
   });
 }
 function retry(t) {
-  for (const key6 of t.repair?.defects ?? []) {
-    const bug = t.defects?.[key6];
-    if (!bug) throw new ValueError("缺少字段 " + key6);
+  for (const key8 of t.repair?.defects ?? []) {
+    const bug = t.defects?.[key8];
+    if (!bug) throw new ValueError("缺少字段 " + key8);
     bug.attempts++;
   }
   return null;
 }
 
 // engine/authority-store.ts
-var key4 = "podweft:authority";
-function published(db) {
-  const row = db.one("SELECT data FROM config WHERE name=?", key4);
-  return row ? JSON.parse(row.data) : { revision: 0, roles: {} };
+var key6 = "podweft:authority";
+function published(db, team2) {
+  return policyRow(db, key6, team2) ?? { revision: 0, roles: {} };
 }
-function snapshotAuthority(db) {
-  const current3 = published(db);
-  return { revision: 0, roles: current3.roles, ...current3.team ? { team: current3.team } : {} };
+function snapshotAuthority(db, team2) {
+  const current4 = published(db, team2);
+  return { revision: 0, roles: current4.roles, ...current4.team ? { team: current4.team } : {} };
 }
 
 // scheduler/casebook-model.ts
@@ -6953,13 +7727,13 @@ function disposition(t, rows) {
   const counts = {};
   const issues = {};
   for (const [id, row] of Object.entries(rows)) {
-    const status3 = at(row, "status");
+    const status4 = at(row, "status");
     ensure(
-      status3 !== "PASS" || at(row, "via") === at(cases[id], "via"),
+      status4 !== "PASS" || at(row, "via") === at(cases[id], "via"),
       "证据渠道不符，核实原回执后用 review，不自动结单"
     );
-    counts[status3] = (counts[status3] ?? 0) + 1;
-    if (status3 !== "PASS") issues[id] = status3;
+    counts[status4] = (counts[status4] ?? 0) + 1;
+    if (status4 !== "PASS") issues[id] = status4;
   }
   for (const result3 of ["FAIL", "BLOCKED", "UNTESTED"]) {
     counts[result3] ??= 0;
@@ -6973,17 +7747,17 @@ var import_node_crypto7 = require("node:crypto");
 
 // scheduler/casebook-catalog.ts
 var import_node_crypto6 = require("node:crypto");
-var import_node_fs4 = require("node:fs");
-function cell(text2) {
-  return html.escape(str(text2)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
+var import_node_fs5 = require("node:fs");
+function cell(text3) {
+  return html.escape(str(text3)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
 }
 function table(row) {
   return "| " + row.map(cell).join(" | ") + " |";
 }
 function slug(value) {
-  const text2 = str(value);
-  const label = text2.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 42) || "case";
-  return label + "-" + (0, import_node_crypto6.createHash)("sha256").update(text2).digest("hex").slice(0, 10);
+  const text3 = str(value);
+  const label = text3.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 42) || "case";
+  return label + "-" + (0, import_node_crypto6.createHash)("sha256").update(text3).digest("hex").slice(0, 10);
 }
 function directoryName(name) {
   if (typeof name !== "string" || !/^[\p{L}\p{N}_-]{1,64}$/u.test(name) || Path(name).is_reserved()) {
@@ -6999,7 +7773,7 @@ function location(db, t, module2, feature) {
   let folder = joinPath(root, rel);
   ensure(equal(folder.resolve(), folder), "文档路径有重定向，核实项目");
   const ignored = (part2) => gitWithStatus(root, ["check-ignore", "--", joinPath(rel, part2).as_posix()], [0, 1]);
-  if (git(root, "ls-files", "--", rel.as_posix()) || !ignored("cases.md") || !ignored("runs/example.md")) {
+  if (git2(root, "ls-files", "--", rel.as_posix()) || !ignored("cases.md") || !ignored("runs/example.md")) {
     const base = joinPath(joinPath(home(db).resolve(), "projects"), at(t, "projectId"));
     folder = joinPath(base, rel);
   }
@@ -7011,18 +7785,18 @@ function save(path2, old, data) {
   if (old?.equals(data)) return null;
   path2.parent.mkdir();
   const tmp = joinPath(path2.parent, ".rd-" + (0, import_node_crypto6.randomUUID)() + ".tmp");
-  const fd = (0, import_node_fs4.openSync)(String(tmp), "wx", 384);
+  const fd = (0, import_node_fs5.openSync)(String(tmp), "wx", 384);
   try {
     try {
-      (0, import_node_fs4.writeFileSync)(fd, data);
+      (0, import_node_fs5.writeFileSync)(fd, data);
     } finally {
-      (0, import_node_fs4.closeSync)(fd);
+      (0, import_node_fs5.closeSync)(fd);
     }
     if (old === null) {
-      (0, import_node_fs4.linkSync)(String(tmp), String(path2));
+      (0, import_node_fs5.linkSync)(String(tmp), String(path2));
     } else {
       ensure(path2.read_bytes().equals(old), "文档已被其他操作更新，重新核对");
-      (0, import_node_fs4.renameSync)(String(tmp), String(path2));
+      (0, import_node_fs5.renameSync)(String(tmp), String(path2));
     }
   } finally {
     tmp.unlink({ missing_ok: true });
@@ -7048,29 +7822,29 @@ function block(id, c, row) {
 function catalog(path2, t, p) {
   ensure(equal(path2.resolve(), path2), "用例文件路径异常");
   const old = path2.exists() ? path2.read_bytes() : null;
-  let text2 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode2(old);
+  let text3 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode2(old);
   const cases = at(t, "cases");
   for (const [id, c] of Object.entries(cases)) {
     const [start3, end] = markers(id);
     const section = block(id, c, at(p.steps, id));
-    const left = text2.indexOf(start3), right = text2.indexOf(end);
+    const left = text3.indexOf(start3), right = text3.indexOf(end);
     ensure(
-      left === -1 && right === -1 || left >= 0 && right > left && text2.lastIndexOf(start3) === left && text2.lastIndexOf(end) === right,
+      left === -1 && right === -1 || left >= 0 && right > left && text3.lastIndexOf(start3) === left && text3.lastIndexOf(end) === right,
       "保留已有内容，核实用例标记"
     );
     if (left < 0) {
-      text2 += "\n" + section + "\n";
+      text3 += "\n" + section + "\n";
       continue;
     }
     const stop = right + end.length;
-    if (text2.slice(left, stop).replaceAll("\r\n", "\n") === section) continue;
+    if (text3.slice(left, stop).replaceAll("\r\n", "\n") === section) continue;
     ensure(
       p.changed.includes(id),
       "已有同号用例内容不同，复用原定义、换稳定编号或在 changed 明确列出需更新编号：" + id
     );
-    text2 = text2.slice(0, left) + section + text2.slice(stop);
+    text3 = text3.slice(0, left) + section + text3.slice(stop);
   }
-  return save(path2, old, Buffer.from(text2));
+  return save(path2, old, Buffer.from(text3));
 }
 function reuse_info(t, original, request2) {
   const sameEnv = original.environment === t.environment;
@@ -7080,7 +7854,7 @@ function reuse_info(t, original, request2) {
       Object.keys(request2.select ?? {}).map((id) => at(at(original.cases, id), "ac"))
     );
     info.usage = Object.fromEntries(
-      Object.entries(original.usage ?? {}).filter(([, row]) => row.ac.some((ac) => used.has(ac))).map(([role, row]) => [role, at(row, "text")])
+      Object.entries(original.usage ?? {}).filter(([, row]) => row.ac.some((ac) => used.has(ac))).map(([role2, row]) => [role2, at(row, "text")])
     );
   }
   if (!Object.hasOwn(request2, "copyFrom")) return info;
@@ -7089,8 +7863,8 @@ function reuse_info(t, original, request2) {
     sameEnv && original.stage === "done" && original.projectId === t.projectId && at(original, "item") !== at(t, "item") && original.caseReport?.candidate === original.candidate,
     "仅允许同项目同环境已结单且有对应记录的独立测试对象"
   );
-  const report2 = at(original, "caseReport");
-  const saved = report2.fixture;
+  const report3 = at(original, "caseReport");
+  const saved = report3.fixture;
   if (nonempty(saved)) {
     ensure(saved?.name === name && saved.retained === true, "该对象不在已确认保留清单中");
   } else {
@@ -7098,7 +7872,7 @@ function reuse_info(t, original, request2) {
     const escaped = name.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
     const exact2 = new RegExp("(?<![\\p{L}\\p{N}_.-])" + escaped + "(?![\\p{L}\\p{N}_.-])", "u");
     ensure(
-      match2 && Number(match2[1]) === original.item && Number(match2[2]) === at(original, "version") && Object.values(report2.results).some(
+      match2 && Number(match2[1]) === original.item && Number(match2[2]) === at(original, "version") && Object.values(report3.results).some(
         (row) => at(row, "status") === "PASS" && exact2.test(at(row, "actual"))
       ),
       "原回执不能证明这是已创建的测试对象，请核对或选择新建"
@@ -7122,14 +7896,14 @@ function selected(db, t, request2) {
   const p = at(original, "casePlan");
   const path2 = joinPath(location(db, t, at(p, "module"), at(p, "feature")), "cases.md");
   ensure(equal(path2.resolve(), path2) && path2.is_file(), "原功能用例文档不存在");
-  const text2 = path2.read_text();
+  const text3 = path2.read_text();
   const cases = {};
   const steps = {};
   for (const [id, ac] of Object.entries(select2)) {
     ensure(Object.hasOwn(p.steps, id) && t.criteria.includes(ac), "核对用例编号及本次验收项 " + id);
     const c = at(original.cases, id);
     const step2 = p.steps[id];
-    ensure(text2.includes(block(id, c, step2)), "功能库中的 " + id + " 已变化，按新定义重新设计");
+    ensure(text3.includes(block(id, c, step2)), "功能库中的 " + id + " 已变化，按新定义重新设计");
     cases[id] = { ...c, ac };
     steps[id] = step2;
   }
@@ -7163,25 +7937,25 @@ function timings(db, t) {
   }
   return parts.join(" · ");
 }
-function summary(cases, report2, gaps2) {
+function summary(cases, report3, gaps2) {
   const counts = { PASS: 0, FAIL: 0, BLOCKED: 0, untested: 0, incomplete: 0 };
   for (const id of Object.keys(cases)) {
-    const status3 = Object.hasOwn(gaps2, id) ? gaps2[id] : "PASS";
-    if (status3 === "PASS" || status3 === "FAIL" || status3 === "BLOCKED") counts[status3]++;
-    else if (status3 === "UNTESTED" || status3 === "缺结果") counts.untested++;
+    const status4 = Object.hasOwn(gaps2, id) ? gaps2[id] : "PASS";
+    if (status4 === "PASS" || status4 === "FAIL" || status4 === "BLOCKED") counts[status4]++;
+    else if (status4 === "UNTESTED" || status4 === "缺结果") counts.untested++;
     else counts.incomplete++;
   }
   const tested = counts.PASS + counts.FAIL + counts.incomplete;
-  const reused = Object.values(report2.refs).filter((ref) => ref !== report2.ref).length;
+  const reused = Object.values(report3.refs).filter((ref) => ref !== report3.ref).length;
   return { ...counts, tested, reused };
 }
-function reportText(db, t, plan5, report2) {
+function reportText(db, t, plan5, report3) {
   const cases = at(t, "cases");
   const gaps2 = gaps(t);
-  const counts = summary(cases, report2, gaps2);
+  const counts = summary(cases, report3, gaps2);
   const { tested, reused } = counts;
   const source2 = t.caseSource;
-  const fixture2 = report2.fixture;
+  const fixture2 = report3.fixture;
   const lines = [
     "# " + cell(at(t, "title")) + " · 独立验收",
     "",
@@ -7200,7 +7974,7 @@ function reportText(db, t, plan5, report2) {
     "前置与数据 · " + cell(at(plan5, "preconditions")),
     "",
     timings(db, t),
-    ...report2.restart ? ["", "同一产物已按计划重启，验证用例 " + cell(report2.restart.case) + "。重启前后进程已分别核对。"] : [],
+    ...report3.restart ? ["", "同一产物已按计划重启，验证用例 " + cell(report3.restart.case) + "。重启前后进程已分别核对。"] : [],
     "",
     "耗时按调度事件统计，包含操作和等待，不等于产品接口响应时间。",
     "",
@@ -7214,10 +7988,10 @@ function reportText(db, t, plan5, report2) {
   ];
   const detail = [];
   for (const [id, c] of Object.entries(cases)) {
-    const row = Object.hasOwn(report2.results, id) ? report2.results[id] : void 0;
+    const row = Object.hasOwn(report3.results, id) ? report3.results[id] : void 0;
     let state = nonempty(row) ? Object.hasOwn(gaps2, id) ? gaps2[id] : "PASS" : "UNTESTED";
-    if (report2.retested && Object.hasOwn(report2.retested, id)) state += "（前次 " + report2.retested[id] + "）";
-    if (nonempty(row) && at(report2.refs, id) !== report2.ref) state += "（同版沿用）";
+    if (report3.retested && Object.hasOwn(report3.retested, id)) state += "（前次 " + report3.retested[id] + "）";
+    if (nonempty(row) && at(report3.refs, id) !== report3.ref) state += "（同版沿用）";
     const step2 = plan5.steps[id];
     lines.push(
       table([
@@ -7256,14 +8030,14 @@ function publish(db, t, results = false) {
     return String(path2);
   }
   if (!db || !equal(path2, Path(at(plan5, "file")))) throw new ValueError("用例目录变化，核实原计划");
-  const report2 = at(t, "caseReport");
+  const report3 = at(t, "caseReport");
   const run2 = joinPath(
     joinPath(joinPath(folder, "runs"), String(at(t, "item"))),
     "v" + at(t, "version") + "-" + slug(at(t, "candidate"))
   );
-  const ref = (0, import_node_crypto7.createHash)("sha256").update(at(report2, "ref")).digest("hex").slice(0, 12);
+  const ref = (0, import_node_crypto7.createHash)("sha256").update(at(report3, "ref")).digest("hex").slice(0, 12);
   const file = joinPath(run2, "验收-" + ref + ".md");
-  save(file, null, Buffer.from(reportText(db, t, plan5, report2)));
+  save(file, null, Buffer.from(reportText(db, t, plan5, report3)));
   return String(file);
 }
 
@@ -7278,33 +8052,33 @@ var stepHelp = "steps 按编号填 priority（" + priorities2.join("/") + "）�
 function validateSteps(ids, steps) {
   if (!isRecord2(steps)) throw new ValueError("steps 需要对象。" + stepHelp);
   const errors = /* @__PURE__ */ new Map();
-  const add = (msg, key6) => {
+  const add = (msg, key8) => {
     const list = errors.get(msg) ?? [];
-    list.push(key6.slice(0, 24));
+    list.push(key8.slice(0, 24));
     errors.set(msg, list);
   };
   const allowed4 = new Set(ids);
   let lostEncoding = false;
-  for (const key6 of ids) if (!Object.hasOwn(steps, key6)) add("缺少步骤", key6);
-  for (const [key6, row] of Object.entries(steps)) {
-    if (!allowed4.has(key6)) {
-      add("多余步骤，请核对编号或 extra", key6);
+  for (const key8 of ids) if (!Object.hasOwn(steps, key8)) add("缺少步骤", key8);
+  for (const [key8, row] of Object.entries(steps)) {
+    if (!allowed4.has(key8)) {
+      add("多余步骤，请核对编号或 extra", key8);
       continue;
     }
     if (!isRecord2(row) || Object.keys(row).some((f) => !["priority", "kind", "input"].includes(f))) {
-      add("每项只能有 priority、kind、input 三个字段", key6);
+      add("每项只能有 priority、kind、input 三个字段", key8);
       continue;
     }
     if (typeof row.priority !== "string" || !priorities2.includes(row.priority))
-      add("priority 可选 " + priorities2.join("/"), key6);
+      add("priority 可选 " + priorities2.join("/"), key8);
     if (typeof row.kind !== "string" || !kinds.includes(row.kind)) {
       if (typeof row.kind === "string" && /[?�]/.test(row.kind)) lostEncoding = true;
-      add("kind 可选 " + kinds.join("、"), key6);
+      add("kind 可选 " + kinds.join("、"), key8);
     }
     try {
       safeText(row.input, 2e3);
     } catch {
-      add("input 需要 1 至 2000 字脱敏文本", key6);
+      add("input 需要 1 至 2000 字脱敏文本", key8);
     }
   }
   if (errors.size) {
@@ -7331,7 +8105,7 @@ function planSpec(t, input) {
   }
   const fields2 = ["module", "feature", "scope", "changed", "preconditions", "steps", "limits", "extra"];
   ensure(
-    Object.keys(spec).every((key6) => fields2.includes(key6)),
+    Object.keys(spec).every((key8) => fields2.includes(key8)),
     message3
   );
   if (Object.hasOwn(spec, "extra")) {
@@ -7444,10 +8218,10 @@ function submit_results(t, x, actor) {
   return null;
 }
 function blocked_report(t) {
-  const { assessment, caseReport: report2, runtimeProof: proof2 } = t;
-  const ref = report2?.ref;
+  const { assessment, caseReport: report3, runtimeProof: proof2 } = t;
+  const ref = report3?.ref;
   ensure(t.strategy?.workType === "verify" || t.mode === "report", "研发交付的阻塞仍需复验，不能仅凭报告关闭");
-  if (!required2(t) || !valid(t) || assessment?.result !== "BLOCKED" || assessment.candidate !== t.candidate || report2?.candidate !== t.candidate || assessment.version !== report2.version || report2.version !== t.version || !ref || ref !== assessment.testRef || proof2?.ref !== ref || proof2.candidate !== t.candidate || !equal(new Set(Object.keys(report2.results ?? {})), new Set(Object.keys(at(t, "cases")))) || !Path(report2.file ?? "").is_file()) {
+  if (!required2(t) || !valid(t) || assessment?.result !== "BLOCKED" || assessment.candidate !== t.candidate || report3?.candidate !== t.candidate || assessment.version !== report3.version || report3.version !== t.version || !ref || ref !== assessment.testRef || proof2?.ref !== ref || proof2.candidate !== t.candidate || !equal(new Set(Object.keys(report3.results ?? {})), new Set(Object.keys(at(t, "cases")))) || !Path(report3.file ?? "").is_file()) {
     throw new ValueError("仅核对有完整逐项结果、实测版本和报告的阻塞交付");
   }
   const issues = gaps({ ...t, stage: "test", testRef: ref });
@@ -7507,6 +8281,8 @@ var needsActiveCard = /* @__PURE__ */ new Set([
   "review",
   "change",
   "repair-review",
+  "code-review",
+  "review-decision",
   "append",
   "reserve",
   "candidate",
@@ -7536,6 +8312,8 @@ function checkSource(t, x, actor, observedRef) {
       job && ENGINEERS.has(job.role) && job.ref && job.ref === x.ref && actor && actor === job.chat && actor !== t.coordinatorChat && !job.parentRef && t.chats?.[job.role] === actor,
       "仅限在途原开发岗按本次 ref 分批提交"
     );
+  } else if (op === "code-review") {
+    ensure(t.coordinatorChat && actor && actor !== t.coordinatorChat, "代码审查须由原审查岗独立提交");
   } else if (op === "test-plan" || op === "test-results") {
     ensure(t.coordinatorChat && actor !== t.coordinatorChat, "请由原测试岗提交用例");
   } else if (t.coordinatorChat && op !== "checkpoint" && !((op === "resolve-decision" || op === "decision-result") && x.job && x.ref) && !(op === "observe" && observedRef && observedRef === x.ref)) {
@@ -7598,6 +8376,8 @@ function checkWorkspace(db, t, x, data) {
     ensure(!nonempty(prerequisites(t, data)), "前置事项未完成或版本变化");
   if (t.projectId && ["reserve", "candidate", "build", "commit", "integrate"].includes(op)) {
     const p = bound(db, t);
+    if (op === "build" && x.codeReviewRequired)
+      requireReviewBinding(t.teamScope, p.codeReview, { codeReviewRequired: true });
     if (op !== "build" || t.smallBatch) ensure(t.workspace, "请先执行 workspace 绑定本单工作区");
     ensure(
       equal(guides(p.root), t.skillVersion),
@@ -7678,6 +8458,7 @@ function advance_batch(t) {
   for (const k of [
     "version",
     "candidate",
+    "codeReview",
     "testRef",
     "evidence",
     "build",
@@ -7696,6 +8477,9 @@ function advance_batch(t) {
   for (const k of ["build", "batchExtended", "lastStep", "waitingGrant"]) Reflect.deleteProperty(t, k);
   if (t.workspace) t.batchBase = t.workspace.head;
   reset2(t, {}, true);
+  delete t.codeReview;
+  delete t.codeReviewRequired;
+  delete t.reviewRisk;
   t.criteria = t.nextBatch;
   delete t.nextBatch;
   Object.assign(t, {
@@ -7729,7 +8513,7 @@ function isolate_test_data(t, x, resources) {
     const prefix2 = "QA" + at(t, "item") + "-V" + at(t, "version") + "-" + uuid4().hex.slice(0, 12);
     data = {
       prefix: prefix2,
-      resource: key2("data:" + at(t, "environment") + "/" + at(t, "projectId") + "/qa/" + prefix2),
+      resource: key3("data:" + at(t, "environment") + "/" + at(t, "projectId") + "/qa/" + prefix2),
       scope: "仅本轮新建对象。名称使用此前缀加唯一后缀，按本轮实际创建的 ID 操作。接管先核对原记录，不重复创建或修改既有数据。"
     };
     const template = !x.jointCheck && t.caseSource?.copyFrom;
@@ -7739,7 +8523,7 @@ function isolate_test_data(t, x, resources) {
     }
     x.testData = data;
   }
-  const allowed4 = /* @__PURE__ */ new Set([key2("data:" + at(t, "dataScope")), at(data, "resource")]);
+  const allowed4 = /* @__PURE__ */ new Set([key3("data:" + at(t, "dataScope")), at(data, "resource")]);
   ensure(
     resources.every((k) => !k.startsWith("data:") || allowed4.has(k)),
     "create 不能同时指定已有数据。已有对象用 dataMode=write 和真实 data 资源"
@@ -7761,10 +8545,10 @@ function withEnvironment(resources, p, mode) {
   ensure(mode === "exclusive" || mode === "read", "环境模式无效");
   const prefix2 = mode === "exclusive" ? "service:" : "service-read:";
   const services2 = ["env/" + at(p, "environment"), ...p.runtime.services];
-  const result3 = resources.concat(services2.map((service) => key2(prefix2 + service)));
+  const result3 = resources.concat(services2.map((service) => key3(prefix2 + service)));
   const gateway = p.runtime.nginx;
-  if (gateway && !result3.includes(key2("service:nginx/" + gateway))) {
-    result3.push(key2("service-read:nginx/" + gateway));
+  if (gateway && !result3.includes(key3("service:nginx/" + gateway))) {
+    result3.push(key3("service-read:nginx/" + gateway));
   }
   return result3;
 }
@@ -7783,16 +8567,16 @@ function resource_keys(db, t, x, resources) {
   }
   if (nonempty(t.maintenance)) {
     ensure(w.mode === "write" && w.kind === "primary", "维护仅使用已绑定的本地主树");
-    return [key2("file:" + path2)];
+    return [key3("file:" + path2)];
   }
   for (const file of files) {
     if (joint3) {
-      ensure(file === key2("file:" + path2), "联调仅锁定本单工作区");
+      ensure(file === key3("file:" + path2), "联调仅锁定本单工作区");
       continue;
     }
     ensure(Path(file.slice(5)).resolve().is_relative_to(path2), "不属于本单工作区");
     ensure(
-      !Object.keys(w.preserved ?? {}).some((name) => overlap(file, key2("file:" + joinPath(path2, name)))),
+      !Object.keys(w.preserved ?? {}).some((name) => overlap(file, key3("file:" + joinPath(path2, name)))),
       "保留已有改动，请缩小写范围或在规划时隔离重叠修改"
     );
   }
@@ -7801,7 +8585,7 @@ function resource_keys(db, t, x, resources) {
   const v = implementation ? t.verification : void 0;
   if (v?.kind === "design") {
     const doc = at(v, "document");
-    const expected = doc ? [key2("file:" + joinPath(path2, doc))] : [];
+    const expected = doc ? [key3("file:" + joinPath(path2, doc))] : [];
     ensure(
       equal(files, expected) && resources.every((k) => k.startsWith("slot:") || k.startsWith("file:")) && !buildTool && !dataMode && !x.accountPool && !env2,
       "只读调研用默认名额，写文档仅登记该文档，不申请业务资源"
@@ -7824,7 +8608,7 @@ function resource_keys(db, t, x, resources) {
   }
   if (dataMode === "write" && (runtime || joint3 || t.stage === "test" && x.role === QA)) {
     ensure(env2 === "exclusive", "网页写入需要 environmentMode=exclusive");
-    const scope2 = key2("data:" + at(t, "dataScope"));
+    const scope2 = key3("data:" + at(t, "dataScope"));
     ensure(
       resources.some((k) => k.startsWith("data:") && !overlap(k, scope2)),
       "事项 dataScope 已自动登记，不能代替目标。独立验收仅新建用 dataMode=create，无需手填标识。修改已有对象用 write 并传 data:服务/真实对象ID"
@@ -7837,7 +8621,7 @@ function resource_keys(db, t, x, resources) {
   if (dataMode === "write") resources.push("data:" + at(t, "dataScope"));
   if (buildTool === "maven") resources.push("builder:local/maven");
   if (env2 === "exclusive" && (joint3 || t.stage === "test" || x.role === OPS) && !runtime) {
-    resources.push(key2("file:" + path2));
+    resources.push(key3("file:" + path2));
   }
   const aliases = policy2(db).localHosts ?? [];
   resources.forEach((resource, i) => {
@@ -7847,92 +8631,7 @@ function resource_keys(db, t, x, resources) {
 }
 
 // scheduler/recovery.ts
-var import_node_util7 = require("node:util");
-
-// engine/health.ts
-function linked(t, job) {
-  return [t.jobs, t.slotWait, t.checkStop, t.handoffs].some(
-    (bag) => Object.values(bag ?? {}).some((child) => child.restartFor === job)
-  );
-}
-function summarize2(j) {
-  const values2 = Object.values(j.receipt?.results ?? {});
-  const count2 = (s) => values2.filter((row) => row?.status === s).length;
-  return {
-    passed: count2("PASS"),
-    failed: count2("FAIL"),
-    blocked: count2("BLOCKED"),
-    untested: count2("UNTESTED")
-  };
-}
-function decision(t) {
-  if (t.stage !== "test") return;
-  const pair = Object.entries(t.jobs ?? {}).find(([, job2]) => job2.receipt?.results);
-  if (!pair) return;
-  const [job, j] = pair;
-  return {
-    action: t.mode === "report" && Object.keys(t.jobs ?? {}).length === 1 && !summarize2(j).untested ? "report" : "review",
-    job,
-    role: j.role,
-    reason: "实测已登记，先核实原岗位已停止操作，再复核原回执",
-    summary: summarize2(j)
-  };
-}
-function health(t) {
-  const jobs = Object.entries(t.jobs ?? {});
-  const rows = jobs.map(([id, j]) => {
-    const role = j.role;
-    if (!role) return;
-    if (j.attention) return { role, code: "attention" };
-    if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after))
-      return { role, code: j.notice.state };
-    if (j.receipt) return { role, code: "registered" };
-    if (!j.ref && j.target) return { role, code: "unbound" };
-    if (j.restartReady && !j.after && !linked(t, id))
-      return { role, code: j.restartResult ? "unknown" : "restart" };
-  }).filter((r) => !!r);
-  if (!jobs.length && t.lastStep?.completed) rows.push({ role: t.lastStep.role, code: "reviewed" });
-  if (t.stage === "blocked") rows.push({ role: "研发总负责人", code: "blocked" });
-  return rows;
-}
-function noticeTarget(t, job, kind2, ref) {
-  const j = t.jobs?.[job];
-  const lead = t.coordinatorChat;
-  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
-    return;
-  const qa3 = kind2 === "results";
-  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
-    return;
-  return {
-    kind: kind2,
-    ref,
-    question: j.ref,
-    from: qa3 ? j.chat : lead,
-    to: qa3 ? lead : j.chat,
-    version: t.version,
-    run: t.run,
-    candidate: t.candidate,
-    state: "pending"
-  };
-}
-function matchesNotice(a, b) {
-  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
-}
-function pendingNotice(t) {
-  if (t.stage !== "test") return;
-  for (const [job, entry] of Object.entries(t.jobs ?? {})) {
-    const notice = entry.notice;
-    if (notice?.state !== "pending") continue;
-    const current3 = noticeTarget(t, job, notice.kind, notice.ref);
-    if (current3 && matchesNotice(notice, current3))
-      return {
-        action: "resume-notice",
-        job,
-        ref: notice.ref,
-        role: notice.kind === "restart" ? "研发总负责人" : "测试工程师"
-      };
-  }
-}
+var import_node_util8 = require("node:util");
 
 // scheduler/restart.ts
 var qa2 = "测试工程师";
@@ -8048,7 +8747,7 @@ function notify(t, job, ref, send2, marker = "") {
       "--type",
       "question",
       "--to",
-      "bot:" + qa2,
+      "bot:" + botName(t, qa2),
       "--chat",
       q.chat,
       "--subject",
@@ -8136,6 +8835,7 @@ var stopFields = [
   "flowRevision",
   "after",
   "smokeBaseline",
+  "reviewReport",
   "accountPool",
   "accounts",
   "checkpoint",
@@ -8145,11 +8845,11 @@ var stopFields = [
   "parentRef",
   ...PLACEMENT_FIELDS
 ];
-function record_stop(t, key6, j) {
+function record_stop(t, key8, j) {
   const stop = { role: j.role, ref: j.ref, resources: j.resources };
   for (const field2 of stopFields) if (Object.hasOwn(j, field2)) Object.assign(stop, { [field2]: j[field2] });
   const stops = t.checkStop ??= {};
-  Object.defineProperty(stops, key6, { value: stop, writable: true, enumerable: true, configurable: true });
+  Object.defineProperty(stops, key8, { value: stop, writable: true, enumerable: true, configurable: true });
   return null;
 }
 function recover(t, x, job, stop) {
@@ -8158,10 +8858,10 @@ function recover(t, x, job, stop) {
   ensure(!x.completed, "已完成的任务不能另派接管");
   ensure(stop.resources?.length, "缺少原资源记录，先核对原派工");
   ensure(x.note?.trim(), "先核实实际落盘和副作用");
-  const { role, ref, attempts = 0 } = stop;
+  const { role: role2, ref, attempts = 0 } = stop;
   if (attempts >= MAX_RECOVERIES) {
     const limits = t.recoveryLimit ??= {};
-    limits[role] = { job, ref };
+    limits[role2] = { job, ref };
     t.next = "连续技术接管已达上限，请负责人核实并报告，不再自动派工";
     if (!nonempty(t.jobs)) {
       t.previous = t.stage;
@@ -8175,7 +8875,7 @@ function recover(t, x, job, stop) {
   const handoff = {
     ...carry2,
     job,
-    role,
+    role: role2,
     ref,
     resources,
     attempts: attempts + 1,
@@ -8184,13 +8884,13 @@ function recover(t, x, job, stop) {
     verified: x.note
   };
   const handoffs = t.handoffs ??= {};
-  Object.assign(handoffs, { [role]: handoff });
+  Object.assign(handoffs, { [role2]: handoff });
   return null;
 }
-function resume_fields(t, x, role, job) {
-  const h = t.handoffs?.[role];
-  ensure(!Object.hasOwn(t.recoveryLimit ?? {}, role), "技术接管达到上限，需要明确决定");
-  ensure(!Object.entries(t.handoffs ?? {}).some(([r, v]) => v.job === job && r !== role), "请按原岗位接管");
+function resume_fields(t, x, role2, job) {
+  const h = t.handoffs?.[role2];
+  ensure(!Object.hasOwn(t.recoveryLimit ?? {}, role2), "技术接管达到上限，需要明确决定");
+  ensure(!Object.entries(t.handoffs ?? {}).some(([r, v]) => v.job === job && r !== role2), "请按原岗位接管");
   if (!h) return x;
   ensure(h.job === job, "技术接管沿用原任务号");
   const result3 = { ...x };
@@ -8206,7 +8906,7 @@ function resume_fields(t, x, role, job) {
   for (const field2 of PLACEMENT_FIELDS) {
     if (!Object.hasOwn(h, field2)) continue;
     if (!Object.hasOwn(result3, field2)) Object.assign(result3, { [field2]: h[field2] });
-    ensure((0, import_node_util7.isDeepStrictEqual)(result3[field2], h[field2]), "技术接管必须保留原环境、数据与构建条件");
+    ensure((0, import_node_util8.isDeepStrictEqual)(result3[field2], h[field2]), "技术接管必须保留原环境、数据与构建条件");
   }
   if (h.accountPool && !Object.hasOwn(result3, "accountPool")) result3.accountPool = h.accountPool;
   ensure((h.accountPool ?? null) === (result3.accountPool ?? null), "不能更换原账号池");
@@ -8305,8 +9005,8 @@ function due(db, rows, now2, claim3 = false) {
     const { item, rev, stage, jobs } = t;
     if (["done", "canceled", "decision", "paused"].includes(stage) || nonempty(t.recoveryLimit) && !nonempty(jobs))
       continue;
-    const slow = Object.entries(jobs).map(([key6, j]) => ({
-      key: key6,
+    const slow = Object.entries(jobs).map(([key8, j]) => ({
+      key: key8,
       ref: j.ref,
       at: j.progressAt ?? j.since,
       seconds: age(j.progressAt ?? j.since)
@@ -8323,7 +9023,7 @@ function due(db, rows, now2, claim3 = false) {
     const memo = get2(db, name);
     const markers2 = slow.map((j) => [j.key, j.ref, j.at]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
     const signature3 = [t.version, stage, markers2.length ? markers2 : rev];
-    const count2 = memo && (0, import_node_util7.isDeepStrictEqual)(memo.signature, signature3) ? memo.count : 0;
+    const count2 = memo && (0, import_node_util8.isDeepStrictEqual)(memo.signature, signature3) ? memo.count : 0;
     if (count2 >= 2 || count2 && age(memo?.at) < 600) continue;
     if (claim3) put(db, name, { signature: signature3, count: count2 + 1, at: iso(now2.valueOf()) });
     out.push({ item, rev, reason, staleJobs: slow.map((j) => j.key), attempt: count2 + 1 });
@@ -8332,9 +9032,9 @@ function due(db, rows, now2, claim3 = false) {
 }
 
 // scheduler/transition-reserve.ts
-function inherit(request2, key6, fallback) {
-  if (!Object.hasOwn(request2, key6)) request2[key6] = fallback;
-  return request2[key6];
+function inherit(request2, key8, fallback) {
+  if (!Object.hasOwn(request2, key8)) request2[key8] = fallback;
+  return request2[key8];
 }
 function inheritRequest(request2, prior) {
   if (!prior) return;
@@ -8345,27 +9045,27 @@ function inheritRequest(request2, prior) {
     }
   }
 }
-function requireTestOptions(t, request2, role, db) {
+function requireTestOptions(t, request2, role2, db) {
   if (request2.accountCount !== void 0) {
     ensure(
-      request2.accountPool && t.coordinatorChat && role === QA && t.stage === "test" && [1, 2].includes(request2.accountCount),
+      request2.accountPool && t.coordinatorChat && role2 === QA && t.stage === "test" && [1, 2].includes(request2.accountCount),
       "跨身份实测需按同一已登记账号池申请两份测试身份"
     );
   }
   if (request2.restartCase !== void 0) {
     ensure(
-      role === QA && t.stage === "test" && t.build?.validation === "runtime" && t.workspace?.mode === "write" && t.mode === "delivery" && t.coordinatorChat && typeof request2.restartCase === "string" && Object.hasOwn(t.cases ?? {}, request2.restartCase) && request2.environmentMode === "exclusive" && nonempty(bound(db, t).runtime?.localAI),
+      role2 === QA && t.stage === "test" && t.build?.validation === "runtime" && t.workspace?.mode === "write" && t.mode === "delivery" && t.coordinatorChat && typeof request2.restartCase === "string" && Object.hasOwn(t.cases ?? {}, request2.restartCase) && request2.environmentMode === "exclusive" && nonempty(bound(db, t).runtime?.localAI),
       "仅已登记本机独占环境的测试岗可指定原用例验证同产物重启"
     );
   }
   if (request2.fullRetest !== void 0) {
-    ensure(request2.fullRetest === true && role === QA && t.stage === "test", "仅测试岗可明确全量重测");
+    ensure(request2.fullRetest === true && role2 === QA && t.stage === "test", "仅测试岗可明确全量重测");
   }
 }
-function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2) {
+function prepareRequest({ t, job, role: role2, db, queued: queued2, handoff }, request2) {
   const prior = queued2 ?? handoff;
   inheritRequest(request2, prior);
-  requireTestOptions(t, request2, role, db);
+  requireTestOptions(t, request2, role2, db);
   if (prior && nonempty(prior)) {
     for (const field2 of ["jointCheck", "sharedLogic"]) {
       if (Object.hasOwn(prior, field2) || Object.hasOwn(request2, field2)) {
@@ -8374,16 +9074,16 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
       }
     }
   }
-  prepare2(t, request2, prior ?? {});
+  prepare3(t, request2, prior ?? {});
   const creating = request2.dataMode === "create";
   if (creating) {
     ensure(
-      t.projectId && (request2.jointCheck === true || role === QA && t.stage === "test" && t.tester === role && t.build?.validation === "runtime") && !request2.parentRef && !request2.system && (!Object.hasOwn(request2, "environmentMode") || request2.environmentMode === "exclusive"),
+      t.projectId && (request2.jointCheck === true || role2 === QA && t.stage === "test" && t.tester === role2 && t.build?.validation === "runtime") && !request2.parentRef && !request2.system && (!Object.hasOwn(request2, "environmentMode") || request2.environmentMode === "exclusive"),
       "dataMode=create 仅用于原岗联调或测试工程师独立运行验收，须独占环境。已有对象用 write 加实际 data 资源"
     );
     request2 = { ...request2, dataMode: "write", environmentMode: "exclusive" };
   }
-  const resolved = { ...resume_fields(t, request2, role, job) };
+  const resolved = { ...resume_fields(t, request2, role2, job) };
   if (queued2) {
     for (const field2 of ["scope", "include"]) {
       if (Object.hasOwn(queued2, field2)) {
@@ -8391,7 +9091,7 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
       }
     }
   }
-  scope(t, resolved, role);
+  scope(t, resolved, role2);
   if (Object.hasOwn(resolved, "include")) {
     const allowed4 = new Set(DOCUMENTS);
     ensure(Array.isArray(resolved.include) && resolved.include.every((id) => allowed4.has(id)), "材料类型无效");
@@ -8410,20 +9110,21 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
   }
   return { resolved, creating };
 }
-function routeRequest({ t, role, queued: queued2 }, request2) {
+function routeRequest({ t, role: role2, queued: queued2 }, request2) {
   if (t.coordinatorChat) {
-    if (role === "Worker") {
+    if (role2 === "Worker") {
       const parent = val(request2, "parentRef");
       const owner2 = Object.values(t.jobs).find((j) => j.chat && j.ref === parent);
       ensure(
-        !Object.hasOwn(request2, "chat") && role !== assignment(t) && owner2,
+        !Object.hasOwn(request2, "chat") && role2 !== assignment(t) && owner2,
         "辅助 Worker 需关联本单在途岗位聊天，不能代替主责岗位"
       );
       ensure(!nonempty(queued2) || queued2?.parentRef === parent, "排队期间不能更换主派工");
+      ensure(owner2?.role !== REVIEWER, "代码审查由原岗只读执行，不派辅助任务");
       limit_worker(request2, owner2);
     } else {
       ensure(!Object.hasOwn(request2, "parentRef"), "主责岗位须使用独立 Bot 聊天");
-      inherit(request2, "chat", t.chats?.[role] ?? "new");
+      inherit(request2, "chat", t.chats?.[role2] ?? "new");
     }
   }
   if (request2.restartFor !== void 0) {
@@ -8434,18 +9135,18 @@ function routeRequest({ t, role, queued: queued2 }, request2) {
     );
     assign3(t, { ...request2, restartFor });
   }
-  if (role === OPS) {
+  if (role2 === OPS) {
     ensure(
       t.projectId && (["build", "fix", "diagnose"].includes(t.stage) || request2.restartFor) && !nonempty(t.verification) && (request2.environmentMode === "read" || request2.environmentMode === "exclusive") && !request2.accountPool && !request2.dataMode && !nonempty(request2.resources) && !request2.system && (!request2.buildTool || request2.environmentMode === "exclusive"),
       "实施岗仅本机环境，使用 environmentMode=exclusive 或 read，不分配代码、账户、远程或数据写入"
     );
   }
 }
-function resourceKeys({ t, job, role, db, queued: queued2, handoff }, request2, creating) {
+function resourceKeys({ t, job, role: role2, db, queued: queued2, handoff }, request2, creating) {
   let resources;
   if (Object.hasOwn(request2, "resources")) {
     const requested = names2(request2, "resources");
-    resources = requested.map((id) => key2(id));
+    resources = requested.map((id) => key3(id));
   } else {
     resources = queued2 ? [...queued2.resources] : ["slot:" + t.item + "/" + job];
   }
@@ -8454,7 +9155,7 @@ function resourceKeys({ t, job, role, db, queued: queued2, handoff }, request2, 
     ensure(!creating || nonempty(prior?.testData), "接管或排队不能更换数据目标");
     if (nonempty(prior?.testData)) request2.testData = prior?.testData;
   }
-  if (t.caseSource?.copyFrom && role === QA && t.stage === "test") {
+  if (t.caseSource?.copyFrom && role2 === QA && t.stage === "test") {
     ensure(creating || nonempty(request2.testData), "复制只在 dataMode=create 的隔离测试中使用");
   }
   if (creating || nonempty(request2.testData)) isolate_test_data(t, request2, resources);
@@ -8472,21 +9173,21 @@ function resourceKeys({ t, job, role, db, queued: queued2, handoff }, request2, 
   }
   return resources;
 }
-function requireAvailable({ t, job, role }, pending5, active2) {
+function requireAvailable({ t, job, role: role2 }, pending5, active2) {
   ensure(
-    !Object.entries(t.checkStop ?? {}).some(([id, stop]) => id === job || stop.role === role),
+    !Object.entries(t.checkStop ?? {}).some(([id, stop]) => id === job || stop.role === role2),
     "先核实上次派工结果，用 checked 记录恢复依据"
   );
   ensure(
-    !active2.some((lease) => lease.item === t.item && lease.job.role === role),
+    !active2.some((lease) => lease.item === t.item && lease.job.role === role2),
     "本需求该角色已有派工，请核对或等待释放"
   );
   ensure(
-    !Object.entries(pending5).some(([id, wait2]) => id !== job && wait2.role === role),
+    !Object.entries(pending5).some(([id, wait2]) => id !== job && wait2.role === role2),
     "该角色正在排队，先核实原任务"
   );
 }
-function allocate2({ t, rows, db, job, role }, request2, resources, active2) {
+function allocate2({ t, rows, db, job, role: role2 }, request2, resources, active2) {
   direct(db, resources);
   let selected2 = null;
   if (t.coordinatorChat) {
@@ -8496,7 +9197,7 @@ function allocate2({ t, rows, db, job, role }, request2, resources, active2) {
       t,
       request2,
       job,
-      role,
+      role2,
       resources
     );
     if (!granted) return null;
@@ -8507,7 +9208,7 @@ function allocate2({ t, rows, db, job, role }, request2, resources, active2) {
     const pool = val(request2, "accountPool", 350);
     const account = allocate(db, rows, pool);
     if (!account || active2.length >= policy2(db).maxExecutors) {
-      wait(t, job, pool, role, resources);
+      wait(t, job, pool, role2, resources);
       const wait2 = at(t.accountWait, job);
       if (Object.hasOwn(request2, "scope")) wait2.scope = request2.scope;
       if (Object.hasOwn(request2, "include")) wait2.include = request2.include;
@@ -8538,26 +9239,26 @@ function allocate2({ t, rows, db, job, role }, request2, resources, active2) {
     ...identities.length > 1 ? { accounts: identities } : {}
   };
 }
-function register({ t, rows, db, job, role }, request2, resources, allocation) {
+function register({ t, rows, db, job, role: role2 }, request2, resources, allocation) {
   clear_wait2(t, job);
   const plan5 = preview2(t);
   const entry = {
-    role,
+    role: role2,
     resources,
     ref: "",
     since: now(),
     instruction: val(request2, "note"),
-    engine: engine(t, role, role === "Worker" ? config2(db, "models") : {})
+    engine: engine(t, role2, role2 === "Worker" ? config2(db, "models") : {})
   };
   t.jobs[job] = entry;
   if (request2.restartFor) {
     entry.restartRef = t.jobs[request2.restartFor].ref;
     entry.restartFor = request2.restartFor;
   }
-  if (role === "Worker" && t.coordinatorChat) entry.parentRef = val(request2, "parentRef");
+  if (role2 === "Worker" && t.coordinatorChat) entry.parentRef = val(request2, "parentRef");
   if (request2.jointCheck === true) {
-    entry.smokeBaseline = current(t);
-  } else if (ENGINEERS.has(role) && (t.stage === "build" || t.stage === "fix") && t.workspace?.mode === "write" && !nonempty(active(t))) {
+    entry.smokeBaseline = current2(t);
+  } else if (ENGINEERS.has(role2) && (t.stage === "build" || t.stage === "fix") && t.workspace?.mode === "write" && !nonempty(active(t))) {
     entry.development = true;
   }
   if (plan5.graph?.ready.includes(job)) entry.graphReady = true;
@@ -8575,9 +9276,9 @@ function register({ t, rows, db, job, role }, request2, resources, allocation) {
   if (Object.hasOwn(request2, "chat")) {
     let route2 = val(request2, "chat");
     if (route2 !== "new") {
-      route2 = check_chat(t, role, route2, rows, entry);
-      ensure(t.chats?.[role] === route2, "未找到本需求的原聊天，请先核对路由");
-    } else if (Object.hasOwn(t.chats ?? {}, role)) {
+      route2 = check_chat(t, role2, route2, rows, entry);
+      ensure(t.chats?.[role2] === route2, "未找到本需求的原聊天，请先核对路由");
+    } else if (Object.hasOwn(t.chats ?? {}, role2)) {
       entry.replacementReason = val(request2, "replacementReason");
     }
     entry.target = route2;
@@ -8596,35 +9297,42 @@ function reserve(t, event2, rows, db) {
   ensure(t.run, "请先绑定实际 Run");
   const job = val(event2, "job");
   ensure(!Object.hasOwn(t.jobs, job), "已占用任务编号");
-  const role = val(event2, "role");
+  const role2 = val(event2, "role");
   if (t.coordinatorChat) {
-    ensure(SPECIALISTS.has(role) || role === "Worker", "仅向团队在用岗位派工，评审及裁决由本单负责人完成");
+    ensure(SPECIALISTS.has(role2) || role2 === "Worker", "仅向团队在用岗位派工，评审及裁决由本单负责人完成");
   }
-  if (nonempty(t.verification) && ["build", "fix", "test"].includes(t.stage)) {
+  const first = firstCheck(t);
+  if (first && (role2 === QA || role2 === REVIEWER)) ensure(role2 === first, "当前流程须先派" + first);
+  if (role2 !== REVIEWER && nonempty(t.verification) && ["build", "fix", "test"].includes(t.stage)) {
     ensure(
-      role === assignment(t) && !nonempty(t.inlineProof) && t.stage !== "test",
+      role2 === assignment(t) && !nonempty(t.inlineProof) && t.stage !== "test",
       "单岗位任务复用原验收证据。范围扩大或需单独复验请先切回独立验收"
     );
   }
   ensure(!Object.hasOwn(event2, "testData"), "testData 由调度器分配，独立新建测试数据用 dataMode=create");
   const pending5 = waits(t);
   const queued2 = Object.hasOwn(pending5, job) ? pending5[job] : void 0;
-  const handoff = t.handoffs && Object.hasOwn(t.handoffs, role) ? t.handoffs[role] : void 0;
-  const reservation = { t, rows, db, job, role, queued: queued2, handoff };
-  const { resolved, creating } = prepareRequest(reservation, event2);
-  routeRequest(reservation, resolved);
-  let resources = resourceKeys(reservation, resolved, creating);
+  const handoff = t.handoffs && Object.hasOwn(t.handoffs, role2) ? t.handoffs[role2] : void 0;
+  const reservation2 = { t, rows, db, job, role: role2, queued: queued2, handoff };
+  const { resolved, creating } = prepareRequest(reservation2, event2);
+  routeRequest(reservation2, resolved);
+  let resources = resourceKeys(reservation2, resolved, creating);
+  if (role2 === REVIEWER) reserveReview(t, resolved, resources);
   const active2 = rows.flatMap((row) => Object.values(row.jobs).map((job2) => ({ item: row.item, job: job2 })));
-  requireAvailable(reservation, pending5, active2);
+  requireAvailable(reservation2, pending5, active2);
   if (queued2) {
     if (!Object.hasOwn(resolved, "resources")) resources = [...queued2.resources];
     ensure(
-      (queued2.pool ?? null) === (resolved.accountPool ?? null) && queued2.role === role && equal(new Set(queued2.resources), new Set(resources)),
+      (queued2.pool ?? null) === (resolved.accountPool ?? null) && queued2.role === role2 && equal(new Set(queued2.resources), new Set(resources)),
       "原排队条件已变，先核实并撤销旧排队"
     );
   }
-  const allocation = allocate2(reservation, resolved, resources, active2);
-  if (allocation) register(reservation, resolved, resources, allocation);
+  const allocation = allocate2(reservation2, resolved, resources, active2);
+  if (allocation) {
+    register(reservation2, resolved, resources, allocation);
+    if (ENGINEERS.has(role2) && ["build", "fix"].includes(t.stage) && resources.some((k) => /^(schema|contract|data):/.test(k)))
+      t.reviewRisk = true;
+  }
   return null;
 }
 
@@ -8633,7 +9341,7 @@ function plan_check(t, x) {
   const {
     verification: kind2 = "independent",
     validation = "runtime",
-    role = kind2 === "runtime-edit" ? QA : void 0
+    role: role2 = kind2 === "runtime-edit" ? QA : void 0
   } = x;
   if (kind2 === "independent") return null;
   const w = t.workspace;
@@ -8662,15 +9370,15 @@ function plan_check(t, x) {
     "只可在本单确认低风险、无需独立验收的范围内简化"
   );
   if (kind2 === "runtime-edit") {
-    if (role !== QA || w?.mode !== "runtime" || validation !== "runtime") {
+    if (role2 !== QA || w?.mode !== "runtime" || validation !== "runtime") {
       throw new ValueError("网页修改实测须由测试工程师使用 runtime 工作区");
     }
-  } else if (kind2 !== "self" || !role || !ENGINEERS.has(role) || w?.mode !== "write" || !["source", "runtime"].includes(validation)) {
+  } else if (kind2 !== "self" || !role2 || !ENGINEERS.has(role2) || w?.mode !== "write" || !["source", "runtime"].includes(validation)) {
     throw new ValueError("代码自测须为单一实现岗位和已绑定代码工作区");
   }
   const label = kind2 === "runtime-edit" ? "测试工程师修改并实测" : "工程师自测";
-  t.verification = { kind: kind2, label, role, validation, reason: val(x, "note") };
-  t.owner = role;
+  t.verification = { kind: kind2, label, role: role2, validation, reason: val(x, "note") };
+  t.owner = role2;
   return null;
 }
 function document_state(t, doc, require_output = true) {
@@ -8769,6 +9477,7 @@ function candidate2(db, t, x) {
   t.build = build3;
   delete t.runtimeProof;
   if (nonempty(t.verification)) use_proof(t, path2);
+  freezeReview(t, p.codeReview);
   return null;
 }
 function isComponent(input) {
@@ -8818,30 +9527,30 @@ function proof(x) {
   }
   return componentProof(obj);
 }
-function recordBefore(t, j, current3) {
+function recordBefore(t, j, current4) {
   ensure(!Object.hasOwn(j, "before"), "已记录首次观测");
   if (j.restartCase) {
     ensure(
-      current3.artifact && current3.digest && current3.stamp && current3.pid && !current3.components,
+      current4.artifact && current4.digest && current4.stamp && current4.pid && !current4.components,
       "重启验收须在操作前记录实际本机 PID 和产物 artifact 的绝对路径"
     );
     const smoke = t.smoke?.observed;
     const parts = smoke?.components ?? [smoke];
-    const prior = parts.find((c) => c?.pid === current3.pid && c?.stamp === current3.stamp);
+    const prior = parts.find((c) => c?.pid === current4.pid && c?.stamp === current4.stamp);
     if (prior?.artifact) {
       ensure(
-        current3.artifact === prior.artifact && current3.digest === prior.digest,
+        current4.artifact === prior.artifact && current4.digest === prior.digest,
         "与已核实交付产物不同，停止重启验证"
       );
     }
   }
   if (!j.fullRetest && followup(t)?.passed) {
     ensure(
-      inherits(t, { ...j, before: current3, after: current3 }),
+      inherits(t, { ...j, before: current4, after: current4 }),
       "前次运行基线不匹配，先核对实际进程及版本说明。已变更时由负责人明确安排重新全验。"
     );
   }
-  j.before = current3;
+  j.before = current4;
 }
 function observe2(db, t, x) {
   if (at(t, "stage") === "test" && required2(t)) {
@@ -8859,46 +9568,48 @@ function observe2(db, t, x) {
   if (nonempty(v)) ensure(at(v, "role") === at(j, "role") && !j.parentRef, "原岗实测不能使用辅助回执");
   const source2 = nonempty(v) && at(v, "validation") === "source";
   ensure(source2 || j.environmentMode === "exclusive", "运行实测需要独占环境");
-  const current3 = source2 ? {} : proof(x);
-  if (v?.kind === "self") current3.code = capture_code(t, j, path2);
+  const current4 = source2 ? {} : proof(x);
+  if (v?.kind === "self") current4.code = capture_code(t, j, path2);
   if (t.workspace?.mode === "runtime") {
     const digest3 = isComponent(x.runtime) ? x.runtime.runtimeDigest : void 0;
     ensure(
       /^[0-9a-f]{64}$/.test(String(digest3)) && (nonempty(v) || digest3 === t.build?.runtimeDigest),
       "实际运行内容与候选摘要不符"
     );
-    current3.runtimeDigest = digest3;
+    current4.runtimeDigest = digest3;
   }
   if (at(x, "point") === "before") {
-    recordBefore(t, j, current3);
+    recordBefore(t, j, current4);
   } else {
     ensure(x.point === "after" && j.before && !j.after, "需要先登记 before，每轮只接受一次 after");
-    if (j.restartResult) ensure(current3.pid === j.restartResult.pid, "复测进程与执行人回执不一致");
-    verifyAfter(j, current3);
-    j.after = current3;
+    if (j.restartResult) ensure(current4.pid === j.restartResult.pid, "复测进程与执行人回执不一致");
+    verifyAfter(j, current4);
+    j.after = current4;
   }
   return null;
 }
 
 // scheduler/transition-receipt.ts
 function checked2(t, event2) {
-  const key6 = val(event2, "job");
+  const key8 = val(event2, "job");
   const stops = t.checkStop;
-  ensure(stops && Object.hasOwn(stops, key6), "缺少对应中断记录");
-  const job = at(stops, key6);
+  ensure(stops && Object.hasOwn(stops, key8), "缺少对应中断记录");
+  const job = at(stops, key8);
   ensure(job.ref === val(event2, "ref"), "原派工引用不符");
   t.next = val(event2, "note");
-  if (Object.hasOwn(event2, "recover")) recover(t, event2, key6, job);
+  if (job.reviewReport) ensure(event2.completed === true, "已登记的代码审查回执须核实后保留，不得丢弃或另派");
+  if (Object.hasOwn(event2, "recover")) recover(t, event2, key8, job);
   if (event2.completed === true) {
     ensure(!HOLD.has(t.stage), "暂停或阻塞期间不得补记交付，恢复后重新核验");
     if (nonempty(t.verification) && (t.stage === "build" || t.stage === "fix")) {
       inline_release(t, job, event2);
     }
+    if (job.role === REVIEWER) finishReview(t, job);
     record5(t, job, event2);
     if (job.restartFor) complete2(t, job, { completed: true, services: event2.services ?? {} });
     save_proof(t, job, true);
   }
-  delete stops?.[key6];
+  delete stops?.[key8];
   if (!nonempty(stops)) delete t.checkStop;
   return null;
 }
@@ -8916,13 +9627,13 @@ var escalationFields = /* @__PURE__ */ new Set([
 ]);
 function escalation(t, event2) {
   ensure(
-    Object.keys(event2).every((key7) => escalationFields.has(key7)),
+    Object.keys(event2).every((key9) => escalationFields.has(key9)),
     "异常事件只登记关联标识和原因，不收原始输出"
   );
-  const key6 = val(event2, "job");
-  const job = t.jobs[key6];
+  const key8 = val(event2, "job");
+  const job = t.jobs[key8];
   ensure(
-    Object.hasOwn(t.jobs, key6) && nonempty(job) && !Object.hasOwn(job, "chat") && job.ref === val(event2, "ref") && val(event2, "run") === t.run && val(event2, "taskId") === job.taskId,
+    Object.hasOwn(t.jobs, key8) && nonempty(job) && !Object.hasOwn(job, "chat") && job.ref === val(event2, "ref") && val(event2, "run") === t.run && val(event2, "taskId") === job.taskId,
     "非本次在途 Worker 事件，先核实原 Run、任务和派工"
   );
   const stopReason = val(event2, "stopReason", 64);
@@ -8948,9 +9659,9 @@ function attachChat(t, event2, rows, job) {
   t.usedChats = [.../* @__PURE__ */ new Set([...t.usedChats ?? [], chat])].sort();
 }
 function attach2(t, event2, rows) {
-  const key6 = val(event2, "job");
-  ensure(Object.hasOwn(t.jobs, key6), "找不到该任务，核对旧回执");
-  const job = t.jobs[key6];
+  const key8 = val(event2, "job");
+  ensure(Object.hasOwn(t.jobs, key8), "找不到该任务，核对旧回执");
+  const job = t.jobs[key8];
   const ref = val(event2, "ref");
   ensure(
     !job.ref && !rows.some((row) => Object.values(row.jobs).some((other) => other.ref === ref)),
@@ -8981,7 +9692,7 @@ function attach2(t, event2, rows) {
   }
   return null;
 }
-function requireStopped(t, event2, key6, job) {
+function requireStopped(t, event2, key8, job) {
   ensure(
     typeof job.ref === "string" && job.ref === event2.ref && event2.confirmed === true,
     "核对派工引用及实际停止证据"
@@ -8996,7 +9707,7 @@ function requireStopped(t, event2, key6, job) {
       "先核实并结束关联辅助任务，再释放岗位派工"
     );
   }
-  assertFree(t, key6);
+  assertFree(t, key8);
   if (job.restartFor) currentTarget(t, job);
 }
 function recordCompleted(t, event2, job) {
@@ -9007,13 +9718,14 @@ function recordCompleted(t, event2, job) {
   }
   if (job.receipt) {
     ensure(
-      Object.entries(job.receipt).every(([key6, value]) => equal(get(event2, key6), value)),
+      Object.entries(job.receipt).every(([key8, value]) => equal(get(event2, key8), value)),
       "必须沿用原测试岗已登记的逐项回执"
     );
   }
   if (t.stage === "test" && job.role === QA && required2(t)) {
     ensure(valid(t) && nonempty(event2.results), "需已冻结用例和逐项 results，未执行用 UNTESTED");
   }
+  if (job.role === REVIEWER) finishReview(t, job);
   record5(t, job, event2);
   if (job.restartFor) complete2(t, job, { completed: true, services: event2.services ?? {} });
   if (runtimeTest && job.after) {
@@ -9021,10 +9733,10 @@ function recordCompleted(t, event2, job) {
   }
 }
 function release2(t, event2, db) {
-  const key6 = val(event2, "job");
-  ensure(Object.hasOwn(t.jobs, key6), "找不到该任务，核对旧回执");
-  const job = t.jobs[key6];
-  requireStopped(t, event2, key6, job);
+  const key8 = val(event2, "job");
+  ensure(Object.hasOwn(t.jobs, key8), "找不到该任务，核对旧回执");
+  const job = t.jobs[key8];
+  requireStopped(t, event2, key8, job);
   t.next = val(event2, "note");
   const completed = Object.hasOwn(event2, "completed") ? event2.completed : false;
   ensure(typeof completed === "boolean" && (!completed || job.ref), "交付必须有实际派工引用和布尔完成标记");
@@ -9033,9 +9745,9 @@ function release2(t, event2, db) {
   release(db, t, job, event2);
   if (job.ref) {
     if (!completed && !(job.accountPool && event2.accountStatus === "online"))
-      record_stop(t, key6, job);
+      record_stop(t, key8, job);
     t.lastStep = {
-      job: key6,
+      job: key8,
       role: job.role,
       ref: job.ref,
       stage: t.stage,
@@ -9047,21 +9759,21 @@ function release2(t, event2, db) {
   }
   save_proof(t, job, completed);
   if (completed && t.stage === "test" && job.role === QA && required2(t)) {
-    const report2 = at(t, "caseReport");
-    report2.file = publish(db, t, true);
+    const report3 = at(t, "caseReport");
+    report3.file = publish(db, t, true);
   }
-  delete t.jobs[key6];
+  delete t.jobs[key8];
   return null;
 }
 
 // scheduler/failure.ts
 function engineer(x, t) {
-  const role = val(x, "owner");
-  if (t.verification?.kind === "design") ensure(role === "架构师", "文档修订由原架构师处理");
+  const role2 = val(x, "owner");
+  if (t.verification?.kind === "design") ensure(role2 === "架构师", "文档修订由原架构师处理");
   else if (t.verification?.kind === "runtime-edit")
-    ensure(role === QA, "网页配置仅由原测试岗位在授权范围内调整");
-  else ensure(ENGINEERS.has(role), "主修人使用前端或后端岗位，全栈由其中一人兼任");
-  return role;
+    ensure(role2 === QA, "网页配置仅由原测试岗位在授权范围内调整");
+  else ensure(ENGINEERS.has(role2), "主修人使用前端或后端岗位，全栈由其中一人兼任");
+  return role2;
 }
 function route_failure(t, x) {
   const repair = t.repair;
@@ -9078,7 +9790,7 @@ function route_failure(t, x) {
       next: "返工次数耗尽，等待用户决策"
     });
     if (delegatedStep(t, "repair")) t.next = "负责人核实一次替代修复方案";
-  } else if (t.causes[cause] >= 2 || repair.defects?.some((key6) => at(at(t.defects, key6), "failures") >= 2)) {
+  } else if (t.causes[cause] >= 2 || repair.defects?.some((key8) => at(at(t.defects, key8), "failures") >= 2)) {
     Object.assign(t, { stage: "escalate", owner: "研发总负责人", next: "本单负责人核对失败证据并裁决" });
   } else {
     retry(t);
@@ -9093,7 +9805,7 @@ function candidate3(t, event2) {
   if (t.stage === "fix" && nonempty(t.repair)) {
     ensure(t.repair?.fixRef, "缺少对应工程师的修复派工回执");
   }
-  prepare3(t, event2);
+  prepare4(t, event2);
   if (t.projectId && !nonempty(t.verification) && (event2.validation === void 0 || event2.validation === "runtime") && (nonempty(t.cases) || t.intakeId)) {
     requireCoverage(t);
   }
@@ -9117,6 +9829,7 @@ function candidate3(t, event2) {
   return null;
 }
 function requirePassEvidence(t) {
+  requireReview(t);
   if (!nonempty(t.verification) && required2(t)) {
     ensure(valid(t) && t.caseReport?.file, "缺少测试设计或结果文档");
   }
@@ -9252,6 +9965,9 @@ function reopen2(t, event2) {
     t.authority.revision++;
   }
   reset2(t, event2);
+  delete t.codeReview;
+  delete t.codeReviewRequired;
+  delete t.reviewRisk;
   delete t.reportedFailures;
   delete t.reportGaps;
   delete t.externalClosure;
@@ -9375,16 +10091,23 @@ function build(t, event2, db) {
     const strategy = t.strategy ??= {};
     strategy.exposure = "high";
   }
-  const independent2 = !Object.hasOwn(event2, "verification") || event2.verification === "independent";
-  if (t.independentRequired) ensure(independent2, "本单已明确独立核验");
-  if (t.strategy?.exposure === "high") ensure(independent2, "高风险保留独立验收");
+  const independent3 = !Object.hasOwn(event2, "verification") || event2.verification === "independent";
+  if (t.independentRequired) ensure(independent3, "本单已明确独立核验");
+  if (t.strategy?.exposure === "high") ensure(independent3, "高风险保留独立验收");
+  if (event2.codeReviewRequired !== void 0) {
+    ensure(
+      typeof event2.codeReviewRequired === "boolean" && t.projectId && t.workspace?.mode === "write" && t.mode === "delivery",
+      "代码审查仅用于代码交付，传 codeReviewRequired 布尔值"
+    );
+    if (event2.codeReviewRequired) t.codeReviewRequired = true;
+  }
   plan_check(t, event2);
   configure(t, event2);
   t.next = val(event2, "note");
   t.stage = "build";
   return null;
 }
-function independent(t, event2) {
+function independent2(t, event2) {
   ensure(nonempty(t.verification) && ["build", "fix", "test"].includes(t.stage), "原岗实测才需切换");
   if (t.stage === "fix") {
     const repair = at(t, "repair");
@@ -9411,7 +10134,10 @@ function independent(t, event2) {
 }
 function ruling(t, event2) {
   ensure(t.stage === "escalate" && (t.rounds < 3 || t.extraRepair), "裁决不能绕过返工上限");
-  ensure(event2.reviewed === true && t.testRef && t.evidence, "负责人须核对本轮失败回执与证据，再记录裁决依据");
+  ensure(
+    event2.reviewed === true && (t.repair?.reviewRef || t.testRef) && t.evidence,
+    "负责人须核对本轮失败回执与证据，再记录裁决依据"
+  );
   const repair = at(t, "repair");
   const owner2 = engineer(event2, t);
   repair.owner = owner2;
@@ -9426,7 +10152,7 @@ function ruling(t, event2) {
   rulings.push({ plan: plan5, failed: failed2 });
   retry(t);
   delete t.extraRepair;
-  repair.ruling = { note: plan5, testRef: at(t, "testRef") };
+  repair.ruling = repair.reviewRef ? { note: plan5, reviewRef: repair.reviewRef } : { note: plan5, testRef: at(t, "testRef") };
   t.stage = "fix";
   t.rounds++;
   t.owner = owner2;
@@ -9473,9 +10199,11 @@ function advance(t, event2, db) {
     case "build":
       return build(t, event2, db);
     case "independent":
-      return independent(t, event2);
+      return independent2(t, event2);
     case "candidate":
       return candidate3(t, event2);
+    case "review-decision":
+      return decideReview(t, event2);
     case "verdict":
       return verdict(t, event2);
     case "route":
@@ -9578,21 +10306,21 @@ function apply2(task, event2, rows, db) {
 
 // scheduler/delivery.ts
 function merge2(root, head, target2, item) {
-  if (git(root, "merge-base", head, target2) !== target2) {
-    git(root, "merge-tree", "--write-tree", head, target2);
-    ensure(git(root, "rev-parse", "HEAD") === head && clean(root), "主分支已更新");
-    const additions = git(root, "diff", "--name-only", "--diff-filter=ACRT", "-z", head, target2);
+  if (git2(root, "merge-base", head, target2) !== target2) {
+    git2(root, "merge-tree", "--write-tree", head, target2);
+    ensure(git2(root, "rev-parse", "HEAD") === head && clean(root), "主分支已更新");
+    const additions = git2(root, "diff", "--name-only", "--diff-filter=ACRT", "-z", head, target2);
     for (const rel of additions.split("\0")) {
       if (!rel) continue;
       const file = joinPath(root, rel);
       if (file.exists() || file.is_symlink()) {
-        ensure(git(root, "ls-files", "--", ":(literal)" + rel), "目标与本地未跟踪或忽略的文件冲突");
+        ensure(git2(root, "ls-files", "--", ":(literal)" + rel), "目标与本地未跟踪或忽略的文件冲突");
       }
     }
-    git(root, "merge", "--no-overwrite-ignore", "--no-edit", "-m", "集成需求 #" + item, target2);
+    git2(root, "merge", "--no-overwrite-ignore", "--no-edit", "-m", "集成需求 #" + item, target2);
   }
-  const merged2 = git(root, "rev-parse", "HEAD");
-  git(root, "merge-base", "--is-ancestor", target2, merged2);
+  const merged2 = git2(root, "rev-parse", "HEAD");
+  git2(root, "merge-base", "--is-ancestor", target2, merged2);
   return merged2;
 }
 function integrate(db, t, data) {
@@ -9645,10 +10373,10 @@ function pending_tree(t) {
 }
 function checkTreeUsage(db, t, path2) {
   ensure(
-    !git(path2, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"),
+    !git2(path2, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"),
     "存在被忽略的内容，先核对是否为可回收的本次构建产物"
   );
-  const index = git(path2, "ls-files", "--stage");
+  const index = git2(path2, "ls-files", "--stage");
   ensure(!/^160000 /m.test(index), "含子模块，保留核实");
   ensure(!processUsing(path2), "临时树仍被进程引用或无法确认，保留待查");
   const tickets3 = tickets(db);
@@ -9658,7 +10386,7 @@ function checkTreeUsage(db, t, path2) {
       ensure(!w?.path || w.removed || !equal(Path(w.path).resolve(), path2), "另一事项仍登记该目录");
     }
   }
-  const entries2 = git(path2, "ls-files", "-v");
+  const entries2 = git2(path2, "ls-files", "-v");
   ensure(
     !entries2 || entries2.split(/\r?\n/).every((line) => line.startsWith("H ")),
     "有特殊索引文件，保留核实"
@@ -9679,11 +10407,11 @@ function cleanup(db, t, x) {
   const branch2 = at(w, "branch");
   ensure(!equal(path2, root) && branch2 === temporaryBranch(p, t.item, at(w, "generation")), "非本单临时分支");
   checkTreeUsage(db, t, path2);
-  ensure(git(root, "merge-base", w.head, head) === w.head, "存在尚未集成的提交，保留工作树");
-  ensure(clean(path2) && git(path2, "rev-parse", "HEAD") === w.head, "回收前工作树已变化");
-  git(root, "worktree", "remove", path2);
-  ensure(git(root, "rev-parse", "refs/heads/" + branch2) === w.head, "分支已变化，保留分支");
-  git(root, "branch", "-d", "--", branch2);
+  ensure(git2(root, "merge-base", w.head, head) === w.head, "存在尚未集成的提交，保留工作树");
+  ensure(clean(path2) && git2(path2, "rev-parse", "HEAD") === w.head, "回收前工作树已变化");
+  git2(root, "worktree", "remove", path2);
+  ensure(git2(root, "rev-parse", "refs/heads/" + branch2) === w.head, "分支已变化，保留分支");
+  git2(root, "branch", "-d", "--", branch2);
   w.removed = true;
   return null;
 }
@@ -9700,9 +10428,9 @@ function adopt(db, t, x) {
     at(x, "previous") === at(w, "head") && at(x, "head") === head && clean(path2),
     "工作区未清理或提交变化"
   );
-  git(path2, "merge-base", "--is-ancestor", w.head, head);
+  git2(path2, "merge-base", "--is-ancestor", w.head, head);
   if (p.protected?.length) {
-    ensure(!git(path2, "diff", "--name-only", w.head, head, "--", ...p.protected), "存在受保护文件变更");
+    ensure(!git2(path2, "diff", "--name-only", w.head, head, "--", ...p.protected), "存在受保护文件变更");
   }
   w.head = head;
   return null;
@@ -9763,26 +10491,38 @@ function next_step(t) {
     return { awaiting: nonempty(t.opsRunning) ? "ops-result" : "ops-take", request: at(ops, "request") };
   if (step2 === "escalate") return { awaiting: "ruling" };
   const queue = waits(t);
-  for (const [role2, job] of Object.entries(t.handoffs ?? {})) {
-    if (!Object.hasOwn(queue, at(job, "job")) && !Object.values(t.jobs).some((j) => j.role === role2))
+  for (const [role3, job] of Object.entries(t.handoffs ?? {})) {
+    if (!Object.hasOwn(queue, at(job, "job")) && !Object.values(t.jobs).some((j) => j.role === role3))
       return { dispatch: { ...job, step: "recover" } };
   }
   const receipt2 = decision(t);
   if (receipt2) return { decision: receipt2 };
+  const reviewState = t.codeReview;
+  if (step2 === "test" && reviewState?.required && reviewState.candidate === t.candidate) {
+    const held2 = [...Object.values(t.jobs), ...Object.values(queue)];
+    const first = firstCheck(t);
+    const needsReview = reviewState.status === "pending" && (!first || first === REVIEWER);
+    if (needsReview && !held2.some((j) => j.role === REVIEWER))
+      return { dispatch: { role: REVIEWER, chat: t.chats?.[REVIEWER] ?? "new", step: "code-review" } };
+    if (!held2.length && ["blocked", "decision"].includes(reviewState.status))
+      return { awaiting: "review-decision" };
+    if (!first && !t.testRef && t.tester && !held2.some((j) => j.role === t.tester) && held2.some((j) => j.role === REVIEWER))
+      return { dispatch: { role: t.tester, chat: t.chats?.[t.tester] ?? "new", step: step2 } };
+  }
   if (nonempty(t.jobs) || nonempty(queue)) return {};
-  const check3 = suggest(t);
-  if (check3) return { devCheck: check3 };
-  const role = assignment(t);
-  if (!role) return {};
-  const chat = t.chats?.[role] ?? "new";
+  const check4 = suggest(t);
+  if (check4) return { devCheck: check4 };
+  const role2 = assignment(t);
+  if (!role2) return {};
+  const chat = t.chats?.[role2] ?? "new";
   if (step2 === "build" || step2 === "fix") {
     const failed2 = unfinished(t);
-    if (failed2.length) return { dispatch: { role, chat, failed: failed2, step: step2 } };
+    if (failed2.length) return { dispatch: { role: role2, chat, failed: failed2, step: step2 } };
   }
   const proof2 = step2 === "test" ? t.testRef : step2 === "build" ? t.inlineProof : step2 === "fix" ? t.repair?.fixRef : t.repair?.diagnoseRef;
   if (nonempty(proof2))
     return { awaiting: step2 === "test" ? "verdict" : step2 === "diagnose" ? "route" : "candidate" };
-  return { dispatch: { role, chat, failed: t.repair?.failed ?? [], step: step2 } };
+  return { dispatch: { role: role2, chat, failed: t.repair?.failed ?? [], step: step2 } };
 }
 
 // scheduler/notices.ts
@@ -9795,8 +10535,8 @@ function inspectNotification(file, item, job, mail2) {
       const t = decodeLedger(row.data);
       const n = t.jobs?.[job]?.notice;
       if (!n || n.state === "delivered" || n.state === "pending") return false;
-      const current3 = noticeTarget(t, job, n.kind, n.ref);
-      if (!current3 || !matchesNotice(n, current3) || !permits(t, mirror(db, item))) return false;
+      const current4 = noticeTarget(t, job, n.kind, n.ref);
+      if (!current4 || !matchesNotice(n, current4) || !permits(t, mirror(db, item))) return false;
       const answers = mail2.filter(
         (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
       );
@@ -9938,12 +10678,19 @@ function mutate(db, x, actor = null, observedRef = null) {
     ensure(!nonempty(t), "已登记，禁止重复建单");
     t = fresh(x, ts);
     begin(t, x);
+    const scope2 = resolveTeam(new Store(db.db), x.team);
+    if (scope2) t.teamScope = scope2;
     bindWorkflow(new Store(db.db), t);
-    t.authority = snapshotAuthority(new Store(db.db));
+    t.authority = snapshotAuthority(new Store(db.db), scope2?.team);
     if (["coordinatorChat", "requestRef", "parentChat", "intakeId"].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data);
     }
     assign(db, t, x, data);
+    if (t.projectId)
+      requireReviewBinding(t.teamScope, registry(db, t.projectId).codeReview, {
+        mode: t.mode,
+        workType: t.strategy?.workType
+      });
     if (nonempty(active(t))) {
       ensure(nonempty(t.projectId) && nonempty(t.coordinatorChat), "维护需绑定项目和负责人");
     }
@@ -9961,6 +10708,8 @@ function mutate(db, x, actor = null, observedRef = null) {
   } else if (!t || at(t, "rev") !== x.rev || at(t, "version") !== x.version) {
     throw new ValueError("事项不存在或已变更，先重读 show，再判断回执归属");
   }
+  if (op === "new") bindFirst(db, t);
+  checkFirstAction(t, x);
   checkMutation(db, t, x, data, actor, observedRef);
   let signal2 = null;
   const tracked = op === "checked" ? t.checkStop?.[val(x, "job")] : op === "release" ? t.jobs[val(x, "job")] : void 0;
@@ -9976,7 +10725,10 @@ function mutate(db, x, actor = null, observedRef = null) {
   if (op === "request-decision") entry = requestChoice(t, x, actor);
   else if (op === "authority") entry = grantRequest(new Store(db.db), t, x, actor);
   else if (recording) entry = recordDecision(new Store(db.db), t, x, actor);
-  else if (op === "test-results") {
+  else if (op === "code-review") {
+    verify(db, t, true);
+    submitReview(t, x, actor);
+  } else if (op === "test-results") {
     ensure(nonempty(allowed(db, t)), "原卡已暂停，先核实");
     submit_results(t, x, actor);
     prepareNotice(t, val(x, "job"), "results", val(x, "ref"));
@@ -10028,6 +10780,7 @@ function mutate(db, x, actor = null, observedRef = null) {
       });
     }
     apply2(t, x, data, db);
+    if (op === "release") completeFirst(t, x, observedRef);
     if ((op === "release" || op === "checked") && x.completed && tracked?.restartFor)
       prepareNotice(t, tracked.restartFor, "restart", x.ref);
     if (op === "release" && nonempty(x.completed) && nonempty(active(t))) {
@@ -10074,9 +10827,17 @@ function mutate(db, x, actor = null, observedRef = null) {
   }
   if (t.workflow) {
     if (op === "reserve" && t.jobs[x.job.trim()]) pinStep(t.workflow, t.jobs[x.job.trim()]);
-    if (tracked && (op === "release" || op === "checked")) completePinned(t.workflow, x, tracked);
+    if (tracked && (op === "release" || op === "checked")) {
+      const result4 = tracked.role === REVIEWER ? { op, reviewStatus: x.completed ? t.codeReview?.status : void 0 } : x;
+      completePinned(t.workflow, result4, tracked);
+    }
+    if (op === "review-decision" && t.codeReview) {
+      const { status: status4, flowRevision, flowStage } = t.codeReview;
+      completePinned(t.workflow, { op, reviewStatus: status4 }, { role: REVIEWER, flowStage, flowRevision });
+    }
     if (op === "plan" || op === "verdict") recordStep(t.workflow, x);
   }
+  if (t.workflow?.failure && ["verdict", "answer", "review-decision"].includes(op)) applyFailurePolicy(t, x);
   record3(t, x, tracked);
   ensure(["P0", "P1", "P2", "P3"].includes(t.priority), "优先级要求 P0 至 P3");
   if (op === "candidate" && !nonempty(t.verification)) {
@@ -10125,7 +10886,7 @@ function mutate(db, x, actor = null, observedRef = null) {
       if (Object.hasOwn(job, "target")) {
         result3.route = {
           kind: "bot",
-          to: "bot:" + job.role,
+          to: "bot:" + botName(t, job.role),
           chat: at(job, "target"),
           type: "question"
         };
@@ -10146,8 +10907,8 @@ function mutate(db, x, actor = null, observedRef = null) {
   }
   if (op === "release" && observed?.costHint) result3.reviewSignal ??= observed.costHint;
   if (op === "answer" && t.projectId && !CLOSED.has(t.stage) && !nonempty(t.approval)) {
-    const current3 = guides(at(registry(db, t.projectId), "root"));
-    if (!equal(current3, t.skillVersion)) {
+    const current4 = guides(at(registry(db, t.projectId), "root"));
+    if (!equal(current4, t.skillVersion)) {
       result3.guideNotice = "指南已变化。先核对本次变更，再按 guides 记录，不重复发起已完成的审批。";
     }
   }
@@ -10223,13 +10984,14 @@ function mutate(db, x, actor = null, observedRef = null) {
 
 // scheduler/coord-intake.ts
 function resolveNew(db, chat, x) {
-  return resolve4(db, chat, { intent: "new", projectId: x.projectId ?? null });
+  return resolve5(db, chat, { intent: "new", projectId: x.projectId ?? null });
 }
 function intake_options(x) {
   if (Object.hasOwn(x, "topic")) safeText(x.topic, 96);
   const fields2 = [
     "environment",
     "topic",
+    "team",
     "relatedItem",
     "independentRequired",
     "mode",
@@ -10263,6 +11025,8 @@ function start2(exe, me, x, live = null) {
   const title = val(x, "title", 120), brief4 = val(x, "brief", 6e3), id = val(x, "intakeId", 120);
   if (x.decisionGrant) validateGrant(x.decisionGrant);
   if (x.workType === "maintenance") ensure(!x.nonProject, "Git 维护须指定已登记项目");
+  const selected2 = withLedger2((db) => resolveTeam(new Store(db.db), x.team));
+  if (selected2) x = { ...x, team: selected2.team };
   const follow = x.nonProject ? null : withLedger2((db) => decision2(db, id, x, me.id, live));
   if (!follow) return start_new(exe, me, x);
   if ("link" in follow) return start_new(exe, me, { ...x, relatedItem: follow.link });
@@ -10292,11 +11056,17 @@ function reserve2(db, me, x, id, title) {
       "合办须先核实项目和交付边界"
     );
     const mine2 = routes(db, me.id);
-    const pendingBatch = mine2.starting.filter((r) => r.smallBatch && r.projectId === projectId).map((r) => r.intakeId);
+    const pendingBatch = mine2.starting.filter((r) => r.smallBatch && r.projectId === projectId && r.planning?.team === x.team).map((r) => r.intakeId);
     if (pendingBatch.length) return { pendingBatch };
-    const checkBatch = mine2.routes.filter((r) => r.smallBatch && r.projectId === projectId && !CLOSED.has(r.stage)).map(({ item, coordinatorChat, stage }) => ({ item, coordinatorChat, stage }));
+    const checkBatch = mine2.routes.filter((r) => r.smallBatch && r.projectId === projectId && r.team === x.team && !CLOSED.has(r.stage)).map(({ item, coordinatorChat, stage }) => ({ item, coordinatorChat, stage }));
     if (checkBatch.length) return { checkBatch };
   }
+  if (projectId)
+    requireReviewBinding(
+      resolveTeam(new Store(db.db), x.team),
+      config2(db).projects?.[projectId]?.codeReview,
+      x
+    );
   if (!claim2(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) };
   const record7 = {
     ...intake(db, id),
@@ -10338,7 +11108,7 @@ function start_new(exe, me, x) {
   return { intakeId: id, sent: true, receipt: receipt2 };
 }
 function plan3(db, me, x, criteria) {
-  const record7 = prepare(db, me, x);
+  const record7 = prepare2(db, me, x);
   if ("duplicate" in record7) return { record: record7, extra: {} };
   const configured = "planning" in record7 ? record7.planning ?? {} : {};
   const options5 = planning(x);
@@ -10347,18 +11117,22 @@ function plan3(db, me, x, criteria) {
       configured.decisionGrant && options5.decisionGrant.replyRef !== x.requestRef,
       "转派消息不是用户授权，核实入口原始授权"
     );
-  for (const key6 of Object.keys(options5)) {
+  for (const key8 of Object.keys(options5)) {
     ensure(
-      !Object.hasOwn(configured, key6) || (0, import_node_util8.isDeepStrictEqual)(configured[key6], options5[key6]),
+      !Object.hasOwn(configured, key8) || (0, import_node_util9.isDeepStrictEqual)(configured[key8], options5[key8]),
       "入口分级和审批范围有变化，先核实原始受理"
     );
   }
   if (configured.decisionGrant)
     ensure(configured.decisionGrant.replyRef !== x.requestRef, "派工消息不能用作用户授权");
   const extra2 = { ...configured, ...options5 };
+  const scope2 = resolveTeam(new Store(db.db), extra2.team);
+  checkFirstInput(db, x, scope2);
+  if (scope2) extra2.team = scope2.team;
   if (extra2.decisionGrant) ensureGrantRef(new Store(db.db), extra2.decisionGrant.replyRef);
   if (extra2.mode === "report") val(extra2, "scopeReason");
   if ("projectId" in record7 && record7.projectId) {
+    requireReviewBinding(scope2, config2(db).projects?.[record7.projectId]?.codeReview, extra2);
     if (extra2.environment) select(db, record7.projectId, extra2.environment);
     if (extra2.relatedItem)
       ensure(tickets(db)[extra2.relatedItem]?.projectId === record7.projectId, "原单项目不符");
@@ -10460,15 +11234,15 @@ function init(exe, me, x) {
 }
 
 // scheduler/manual_state.ts
-var import_node_util10 = require("node:util");
+var import_node_util11 = require("node:util");
 
 // engine/manual-policy.ts
-var import_node_path7 = require("node:path");
-var import_node_util9 = require("node:util");
-var cardPath = (cache) => (0, import_node_path7.join)(cache, "bot-items.sqlite");
+var import_node_path8 = require("node:path");
+var import_node_util10 = require("node:util");
+var cardPath = (cache) => (0, import_node_path8.join)(cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
-function current2(db, owner2, t) {
+function current3(db, owner2, t) {
   const found = db.all(
     "SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
     owner2,
@@ -10492,7 +11266,7 @@ function current2(db, owner2, t) {
 function idle(cache, t) {
   const chats2 = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
   return withDb(
-    (0, import_node_path7.join)(cache, "agent-session-domain.db"),
+    (0, import_node_path8.join)(cache, "agent-session-domain.db"),
     (db) => [...chats2].every(
       (c) => !!c && db.one(
         "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
@@ -10515,7 +11289,7 @@ function candidates2(db, cache, tasks) {
     const result3 = [];
     for (const task of tasks) {
       if (!eligible3(task)) continue;
-      const card2 = current2(cards, owner2, task);
+      const card2 = current3(cards, owner2, task);
       if (matchesOwner(task, card2, mirror(db, task.item))) result3.push({ owner: owner2, task, card: card2 });
     }
     return result3;
@@ -10545,22 +11319,22 @@ function reconcile4(db, cache, expected, tasks, options5) {
   for (const old of expected) {
     const item = old.task.item;
     const t = byId.get(item);
-    if (owner2 !== old.owner || !t || !(0, import_node_util9.isDeepStrictEqual)(t, old.task)) continue;
-    const lookup3 = () => withDb(cardPath(cache), (cards) => current2(cards, owner2, t));
+    if (owner2 !== old.owner || !t || !(0, import_node_util10.isDeepStrictEqual)(t, old.task)) continue;
+    const lookup3 = () => withDb(cardPath(cache), (cards) => current3(cards, owner2, t));
     const card2 = lookup3();
     const m = mirror(db, item);
-    if (!matchesOwner(t, card2, m) || !(0, import_node_util9.isDeepStrictEqual)(card2, old.card)) continue;
+    if (!matchesOwner(t, card2, m) || !(0, import_node_util10.isDeepStrictEqual)(card2, old.card)) continue;
     const token = "manual-state-" + item + "-" + card2.event;
     if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
     const allow = options5.safe(t);
-    if (!(0, import_node_util9.isDeepStrictEqual)(lookup3(), card2)) continue;
+    if (!(0, import_node_util10.isDeepStrictEqual)(lookup3(), card2)) continue;
     if (allow || card2.version > (m?.nativeVersion ?? 0)) options5.importCard(card2);
     if (!allow || t.rev == null) {
       result3.held.push(item);
       continue;
     }
-    const status3 = card2.status;
-    const pause = status3 === "planned" || status3 === "paused";
+    const status4 = card2.status;
+    const pause = status4 === "planned" || status4 === "paused";
     const audit = {
       op: "manual-state",
       event: token,
@@ -10570,11 +11344,11 @@ function reconcile4(db, cache, expected, tasks, options5) {
       nativeVersion: card2.version,
       nativeEvent: card2.event,
       prior: t.stage,
-      status: status3,
+      status: status4,
       source: "owner",
       head: t.workspace?.head,
       reviewed: options5.reviewed?.(t) ?? false,
-      ...!pause && { externalClosure: status3 }
+      ...!pause && { externalClosure: status4 }
     };
     delete t.slotWait;
     delete t.accountWait;
@@ -10590,7 +11364,7 @@ function reconcile4(db, cache, expected, tasks, options5) {
       });
     } else {
       Object.assign(t, {
-        stage: status3,
+        stage: status4,
         externalClosure: true,
         next: "原生事项由用户结束，保留代码与历史，未判验收通过"
       });
@@ -10621,16 +11395,16 @@ var source = () => Path(orcaProfile());
 function baseline(db, t) {
   const w = t.workspace;
   const root = Path(bound(db, t).root).resolve({ strict: true });
-  if (!w?.path || !w.branch || !(0, import_node_util10.isDeepStrictEqual)(Path(w.path).resolve({ strict: true }), root))
+  if (!w?.path || !w.branch || !(0, import_node_util11.isDeepStrictEqual)(Path(w.path).resolve({ strict: true }), root))
     throw new ValueError("workspace");
   const head = verify_root(root, w.branch, joinPath(root, ".git").resolve({ strict: true }));
-  if (head !== w.head || git(root, "diff", "--cached", "--name-only"))
+  if (head !== w.head || git2(root, "diff", "--cached", "--name-only"))
     throw new ValueError("head or index changed");
   const old = w.preserved ?? {};
   const files = changed_files(root, head);
-  if (!(0, import_node_util10.isDeepStrictEqual)(files, new Set(Object.keys(old)))) throw new ValueError("unaccounted edits");
+  if (!(0, import_node_util11.isDeepStrictEqual)(files, new Set(Object.keys(old)))) throw new ValueError("unaccounted edits");
   const actual = file_states(root, files);
-  return [(0, import_node_util10.isDeepStrictEqual)(actual, old), digest(canonicalJson([t.item, t.rev, head, actual]))];
+  return [(0, import_node_util11.isDeepStrictEqual)(actual, old), digest(canonicalJson([t.item, t.rev, head, actual]))];
 }
 function safe(db, t, root, review4) {
   if (!releasable(String(root), t)) return false;
@@ -10668,7 +11442,7 @@ function sync(home2, root = null, only = null, project2 = null, review4 = null, 
     return result3;
   });
 }
-function check(...args) {
+function check2(...args) {
   try {
     return sync(...args);
   } catch (error) {
@@ -10678,7 +11452,7 @@ function check(...args) {
 }
 
 // scheduler/turn_cleanup.ts
-var import_node_util11 = require("node:util");
+var import_node_util12 = require("node:util");
 var exclusiveFields = [
   "accountPool",
   "account",
@@ -10699,8 +11473,8 @@ function receipt(t, j, mail2) {
   );
   if (sent.length !== 1) return null;
   const replies = mail2.filter((m) => m.thread_id === j.ref && m.id !== j.ref);
-  const text2 = j.role + " ended its turn without answering your question, so do it yourself or tell your owner that " + j.role + " couldn't take it.";
-  const markers2 = replies.filter((m) => m.body === text2);
+  const text3 = botName(t, j.role) + " ended its turn without answering your question, so do it yourself or tell your owner that " + botName(t, j.role) + " couldn't take it.";
+  const markers2 = replies.filter((m) => m.body === text3);
   if (markers2.length !== 1 || !markers2[0].delivered_at || replies.some(
     (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || nonempty(m.payload) || !(m.sequence > sent[0].sequence && m.sequence <= markers2[0].sequence)
   ))
@@ -10727,10 +11501,10 @@ function probe2(exe, t, j) {
     "bot",
     "chats",
     "--bot",
-    j.role,
+    botName(t, j.role),
     "--all"
   );
-  if (page.bot !== j.role || page.truncated) return null;
+  if (page.bot !== botName(t, j.role) || page.truncated) return null;
   if (!Array.isArray(page.chats)) throw new ValueError("缺少字段 chats");
   if (page.chats.some((row) => row.id === j.chat && !row.closed))
     return { inspect: "聊天仍可用，核实后由原协调者处理" };
@@ -10743,11 +11517,11 @@ function probe2(exe, t, j) {
   const card2 = manager_item(exe, t, true);
   return card2.title === t.title ? { card: card2, reply } : null;
 }
-function retire(db, expected, key6, proof2) {
+function retire(db, expected, key8, proof2) {
   const t = tickets(db)[expected.item];
-  if (!t || !(0, import_node_util11.isDeepStrictEqual)(t, expected) || CLOSED.has(t.stage) || HOLD.has(t.stage) || nonempty(t.approval))
+  if (!t || !(0, import_node_util12.isDeepStrictEqual)(t, expected) || CLOSED.has(t.stage) || HOLD.has(t.stage) || nonempty(t.approval))
     return false;
-  const j = t.jobs[key6];
+  const j = t.jobs[key8];
   if (!j || !readonly(t, j) || !j.chat || !j.ref) return false;
   const queued2 = waits(t);
   const groups = [t.jobs, queued2, t.handoffs ?? {}, t.checkStop ?? {}];
@@ -10766,7 +11540,7 @@ function retire(db, expected, key6, proof2) {
   const ts = now();
   const event2 = {
     op: "release",
-    job: key6,
+    job: key8,
     item: t.item,
     rev: t.rev,
     version: t.version,
@@ -10808,11 +11582,11 @@ function snapshot2(home2, pressure) {
     db.finish(false);
   }
 }
-function release3(home2, t, key6, proof2) {
+function release3(home2, t, key8, proof2) {
   const db = transaction(home2);
   let success = false;
   try {
-    const released = retire(db, t, key6, proof2);
+    const released = retire(db, t, key8, proof2);
     success = true;
     return released;
   } finally {
@@ -10823,9 +11597,9 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
   const out = [];
   for (const t of snapshot2(home2, pressure)) {
     if (only && only !== t.item || !t.coordinatorChat) continue;
-    for (const [key6, j] of Object.entries(t.jobs)) {
+    for (const [key8, j] of Object.entries(t.jobs)) {
       if (!j.ref || !j.chat) continue;
-      const info = { item: t.item, job: key6 };
+      const info = { item: t.item, job: key8 };
       try {
         if (pressure) {
           const start3 = Date.parse(j.progressAt || j.since || "");
@@ -10835,7 +11609,7 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
         const proof2 = probe2(exe, t, j);
         if (!proof2) continue;
         if ("inspect" in proof2) info.inspect = proof2.inspect;
-        else if (apply3) info.released = release3(home2, t, key6, proof2);
+        else if (apply3) info.released = release3(home2, t, key8, proof2);
         else {
           info.eligible = true;
           info.native = proof2.card.status;
@@ -10877,7 +11651,7 @@ function mine(db, me) {
   };
 }
 function reconcile5(exe, me) {
-  const endings = check(HOME);
+  const endings = check2(HOME);
   const turns = inspect2(HOME, exe, true);
   const state = withLedger2((db) => {
     const wakes = reconcile(db);
@@ -10901,13 +11675,13 @@ function reconcile5(exe, me) {
   return { ...state, turns, manualReleased: endings.released, manualHeld: endings.held };
 }
 function review2(db, me, live, x) {
-  const key6 = "wake:" + val(x, "id");
-  const record7 = get2(db, key6);
+  const key8 = "wake:" + val(x, "id");
+  const record7 = get2(db, key8);
   const target2 = record7?.target.coordinatorChat;
   if (!record7 || record7.status !== "verify" || x.confirmedAbsent !== true || !target2 || !live.has(target2) || target2 === me.id)
     throw new ValueError("请先核实未送达及收件人");
   record7.status = "pending";
-  put(db, key6, record7);
+  put(db, key8, record7);
   return { pending: record7.id };
 }
 function open(exe, me, live, input) {
@@ -10953,7 +11727,7 @@ function main({ action: action2, orca: orca2 }) {
     case "review":
       return withLedger2((db) => review2(db, me, live, input));
     case "resolve":
-      return withLedger2((db) => resolve4(db, me.id, input));
+      return withLedger2((db) => resolve5(db, me.id, input));
     case "recover": {
       const { item } = cli(orca2, "bot", "item", "show", int2(input.item));
       return withLedger2((db) => transfer(db, me, live, input, item));
@@ -10964,7 +11738,15 @@ function main({ action: action2, orca: orca2 }) {
 }
 
 // scheduler/command-source.ts
-var submission = (op) => ["resolve-decision", "decision-result", "commit", "observe", "test-plan", "test-results"].includes(op);
+var submission = (op) => [
+  "resolve-decision",
+  "decision-result",
+  "commit",
+  "observe",
+  "test-plan",
+  "test-results",
+  "code-review"
+].includes(op);
 function preflightSubmission(db, opt, op) {
   const ref = val({ ref: opt.arg }, "ref");
   const input = parse3(sys.stdin.read());
@@ -10979,7 +11761,10 @@ function preflightSubmission(db, opt, op) {
       ),
       "原岗位仅登记本次决策或验证结果"
     );
-  else if (op === "commit")
+  else if (op === "code-review") {
+    ensure(!opt.sandbox, "代码审查仅由在途审查岗提交");
+    fields2 = { report: input };
+  } else if (op === "commit")
     ensure(!opt.sandbox && matches("files", "message"), "开发岗提交仅传 files 和 message");
   else if (op === "observe") ensure(matches("runtime", "point"), "只接受本轮 runtime 和 point");
   else {
@@ -10989,24 +11774,38 @@ function preflightSubmission(db, opt, op) {
     );
     fields2 = op === "test-plan" ? { plan: input } : { receipt: testInput(input) };
   }
-  const [ticket, job] = reference(db, ref, "请核实本次派工已绑定且仍在执行");
-  const result3 = { ref, job, ticket, op, fields: fields2, actor: null };
+  const [ticket2, job] = reference(db, ref, "请核实本次派工已绑定且仍在执行");
+  const result3 = { ref, job, ticket: ticket2, op, fields: fields2, actor: null };
   if (opt.sandbox) return result3;
   if (op !== "observe") {
-    const j = ticket.jobs[job];
+    const j = ticket2.jobs[job];
     ensure(
-      (recording || (op === "commit" ? ENGINEERS.has(j.role) : j.role === QA)) && j.chat,
+      (recording || (op === "commit" ? ENGINEERS.has(j.role) : j.role === (op === "code-review" ? REVIEWER : QA))) && j.chat,
       "仅对应的在途岗位可提交"
     );
-    const active2 = cli(opt.orca, "bot", "chats", "--bot", j.role);
+    if (op === "code-review") {
+      const bound2 = ticket2.teamScope?.bots[REVIEWER];
+      const roster = cli(opt.orca, "bot", "list");
+      ensure(
+        bound2?.id && matchesBinding(roster.bots ?? [], bound2.name, bound2.id),
+        "本轮独立审查岗绑定已变化，请核实原 Bot 身份"
+      );
+    }
+    const active2 = cli(
+      opt.orca,
+      "bot",
+      "chats",
+      "--bot",
+      botName(ticket2, j.role)
+    );
     const mine2 = (active2.chats ?? []).filter((row) => row.self && !row.home && !row.closed);
     ensure(
-      active2.bot === j.role && mine2.length === 1 && mine2[0].id === j.chat,
+      active2.bot === botName(ticket2, j.role) && mine2.length === 1 && mine2[0].id === j.chat,
       "提交人须为本次派工的原岗位子会话"
     );
     result3.actor = mine2[0].id;
   }
-  result3.live = manager_item(opt.orca, ticket);
+  result3.live = manager_item(opt.orca, ticket2);
   return result3;
 }
 var requiresCard = /* @__PURE__ */ new Set([
@@ -11025,6 +11824,7 @@ var requiresCard = /* @__PURE__ */ new Set([
   "review",
   "change",
   "repair-review",
+  "review-decision",
   "answer",
   "append",
   "reserve",
@@ -11049,8 +11849,8 @@ function preflightEvent(db, opt, home2) {
   const ev = eventInput(parse3(raw.replace(/^\uFEFF/, "")));
   const { item, op } = ev;
   ensure(
-    !["commit", "test-plan", "test-results"].includes(op),
-    "请由原岗位使用 rd.cjs commit 或 test-plan <ref>"
+    !["commit", "test-plan", "test-results", "code-review"].includes(op),
+    "请由原岗位使用 rd.cjs commit、code-review 或 test-plan/test-results <ref>"
   );
   const store = new Store(db.db);
   const sender = { actor: null };
@@ -11065,14 +11865,25 @@ function preflightEvent(db, opt, home2) {
   if (op === "reserve" || op === "attach") {
     ensure(!me.home, "主派工仅由本单协调子会话直达岗位子会话，Home 不派工");
     if (!store.one("SELECT 1 FROM events WHERE token=?", ev.event)) {
-      const current3 = tickets(db)[item];
-      ensure(current3?.coordinatorChat === me.id, "非本单协调会话");
-      sender.tab = preflight(opt.orca, current3, ev);
+      const current4 = tickets(db)[item];
+      ensure(current4?.coordinatorChat === me.id, "非本单协调会话");
+      sender.tab = preflight(opt.orca, current4, ev);
     }
   }
-  if (requiresCard.has(op)) {
+  const first = op === "release" && ev.completed === true && store.one("SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.firstHandoff') IS NOT NULL", item);
+  if (requiresCard.has(op) || first) {
     const native2 = at(cli(opt.orca, "bot", "item", "show", item), "item");
     ensure(native2.chat?.id === me.id && native2.number === item, "原生卡已切换归属");
+    if (first) {
+      const t = parse3(first.data);
+      ensure(me.id === t.coordinatorChat && !me.home && t.run, "首次协作仅由原负责人核实回执");
+      ensure(
+        ["in-progress", "in_progress"].includes(native2.status) && native2.title === t.title,
+        "首次协作原卡已停止或变更，请先核实回执"
+      );
+      const box = cli(opt.orca, "orchestration", "inbox", "--run", t.run, "--full", "--limit", 100);
+      sender.firstReceipt = firstReceipt(t, ev, box.messages);
+    }
     if (op === "new" && nonempty(config2(db).projects))
       ensure(nonempty(ev.projectId) || ev.nonProject === true, "新项目须经 coord.cjs init 受理");
     sender.live = native2;
@@ -11082,14 +11893,14 @@ function preflightEvent(db, opt, home2) {
   if (op === "workspace" && (ev.mode === "read" || ev.mode === "write")) {
     const t = tickets(db)[item];
     if (t?.projectId && me.id === t.coordinatorChat)
-      check(home2, void 0, void 0, t.projectId, void 0, item);
+      check2(home2, void 0, void 0, t.projectId, void 0, item);
   }
   return { sender, ev };
 }
 function isRegistered(t, posted) {
-  const { job, ref, actor, ticket, fields: fields2 } = posted;
+  const { job, ref, actor, ticket: ticket2, fields: fields2 } = posted;
   const previous = t.jobs?.[job];
-  return previous?.ref === ref && previous.chat === actor && previous.role === QA && t.stage === "test" && t.chats?.[QA] === actor && t.coordinatorChat === ticket.coordinatorChat && previous.notice?.kind === "results" && previous.notice.ref === ref && previous.notice.version === t.version && previous.notice.candidate === t.candidate && previous.notice.run === t.run && equal(previous.receipt, fields2.receipt);
+  return previous?.ref === ref && previous.chat === actor && previous.role === QA && t.stage === "test" && t.chats?.[QA] === actor && t.coordinatorChat === ticket2.coordinatorChat && previous.notice?.kind === "results" && previous.notice.ref === ref && previous.notice.version === t.version && previous.notice.candidate === t.candidate && previous.notice.run === t.run && equal(previous.receipt, fields2.receipt);
 }
 
 // scheduler/action_errors.ts
@@ -11108,13 +11919,13 @@ var OPS3 = [
   "release"
 ];
 var prefix = (t) => "action-errors:" + t.item + ":";
-function key5(t, ev, actor) {
+function key7(t, ev, actor) {
   if (!t || !actor || t.coordinatorChat !== actor || t.rev !== ev.rev || !ev.op || !OPS3.includes(ev.op))
     return null;
   return prefix(t) + ev.op;
 }
-function check2(db, t, ev, actor) {
-  const name = key5(t, ev, actor);
+function check3(db, t, ev, actor) {
+  const name = key7(t, ev, actor);
   if (!name || !t) return null;
   const seen = get2(db, name);
   if (seen?.rev === t.rev && seen.count >= 2) {
@@ -11220,6 +12031,20 @@ function dispatch_context(db, ref) {
     const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role);
     if (task) out.workflowTask = { label: task.label, work: task.work };
   }
+  if (j.role === REVIEWER && t.codeReview) {
+    const { base, head, candidate: candidate4, recheck, reason } = t.codeReview;
+    out.codeReview = {
+      base,
+      head,
+      candidate: candidate4,
+      recheck,
+      reason,
+      readOnly: true,
+      command: "rd.cjs code-review <原消息ID>"
+    };
+    return out;
+  }
+  if (t.stage === "fix" && t.codeReview?.findings?.length) out.reviewFindings = t.codeReview.findings;
   if (j.restartFor) out.localRestart = pinned(t, j);
   if (at(t, "stage") === "test" && equal(at(j, "role"), QA) && nonempty(required2(t))) {
     if (nonempty(get(t, "caseSource"))) {
@@ -11267,10 +12092,10 @@ function startWrite(db, sender) {
   }
 }
 function submit2(db, opt, home2, p) {
-  const { ticket, fields: fields2, op, ref, job, actor } = p;
-  const t = tickets(db)[ticket.item];
-  ensure(t?.coordinatorChat && t.version === ticket.version, "重新核实派工");
-  if (op === "commit") ensure(t.coordinatorChat === ticket.coordinatorChat, "负责人已变更，请重新核实");
+  const { ticket: ticket2, fields: fields2, op, ref, job, actor } = p;
+  const t = tickets(db)[ticket2.item];
+  ensure(t?.coordinatorChat && t.version === ticket2.version, "重新核实派工");
+  if (op === "commit") ensure(t.coordinatorChat === ticket2.coordinatorChat, "负责人已变更，请重新核实");
   const origin2 = { item: t.item, event: uuid4().hex, job, ref, version: t.version, rev: t.rev };
   const e = op === "resolve-decision" || op === "decision-result" ? { ...origin2, ...specialistDecision(op, fields2) } : { ...fields2, op, ...origin2 };
   const result3 = op === "test-results" && isRegistered(t, p) ? t : mutate(db, e, actor, op === "observe" ? ref : null);
@@ -11278,6 +12103,10 @@ function submit2(db, opt, home2, p) {
   if (op === "resolve-decision" || op === "decision-result") {
     db.commit();
     return { item, rev, job, ...op === "resolve-decision" ? { decisionId: e.event } : { registered: true } };
+  }
+  if (op === "code-review") {
+    db.commit();
+    return { item, rev, job, registered: true };
   }
   if (op === "test-plan") {
     const recorded = tickets(db)[item];
@@ -11327,20 +12156,20 @@ function afterApply(db, opt, home2, sender, ev, out) {
       "restart",
       actor,
       (...a) => cli(opt.orca, ...a),
-      (current3) => manager_item(opt.orca, current3, true)
+      (current4) => manager_item(opt.orca, current4, true)
     );
     delete out.resumeJob;
   }
   if (live && ev.op === "sync" && out.nextAction === "cleanup") {
     try {
       db.execute("BEGIN IMMEDIATE");
-      const current3 = tickets(db)[ev.item];
-      ensure(current3.coordinatorChat === actor && current3.rev === out.rev, "待回收任务已变更");
-      close_tree(db, current3);
+      const current4 = tickets(db)[ev.item];
+      ensure(current4.coordinatorChat === actor && current4.rev === out.rev, "待回收任务已变更");
+      close_tree(db, current4);
       db.commit();
       delete out.nextAction;
       out.cleaned = true;
-      out.workspace = current3.workspace;
+      out.workspace = current4.workspace;
     } catch (error) {
       if (error instanceof Exit) throw error;
       db.rollback();
@@ -11376,17 +12205,17 @@ function applyRequest(db, opt, home2) {
   const { sender, ev: input } = preflightEvent(db, opt, home2);
   const ev = input;
   startWrite(db, sender);
-  const current3 = tickets(db)[ev.item];
-  const counter = check2(db, current3, ev, sender.actor);
+  const current4 = tickets(db)[ev.item];
+  const counter = check3(db, current4, ev, sender.actor);
   let out;
   try {
-    out = mutate(db, ev, sender.actor);
+    out = mutate(db, ev, sender.actor, sender.firstReceipt);
   } catch (error) {
     if (error instanceof Exit) throw error;
     db.rollback();
     if (counter) {
       db.execute("BEGIN IMMEDIATE");
-      const signal2 = record6(db, counter, current3, error);
+      const signal2 = record6(db, counter, current4, error);
       db.commit();
       if (signal2) throw new ValueError(signal2 + " " + str(error));
     }
@@ -11512,11 +12341,11 @@ function execute(opt) {
       ensure(req?.confirmedOffline === true, "请先核实专用测试账号确已离线");
       const data = readTasks(db), before = available(db, data);
       clear(db, val(req, "account"), val(req, "event"));
-      const status3 = status(db, data), ready3 = available(db, data);
+      const status4 = status(db, data), ready3 = available(db, data);
       const notices = notifications2(db, before, ready3);
       db.commit();
       wake(home2, opt, notices);
-      return { ...status3, ready: [...new Set(ready3.map((d) => d.item))], wake: notices };
+      return { ...status4, ready: [...new Set(ready3.map((d) => d.item))], wake: notices };
     }
     if (opt.action === "board") {
       const data = readTasks(db), other = native_view(db, data);
@@ -11536,8 +12365,8 @@ function execute(opt) {
 var import_node_crypto9 = require("node:crypto");
 
 // scheduler/actions-dispatch.ts
-var import_node_fs5 = require("node:fs");
-var import_node_path8 = require("node:path");
+var import_node_fs6 = require("node:fs");
+var import_node_path9 = require("node:path");
 
 // scheduler/actions-ledger.ts
 var homePath = () => joinPath(Path.home(), ".orca-rd");
@@ -11559,10 +12388,10 @@ function load2(home2, item) {
 
 // scheduler/actions-dispatch.ts
 function checkDispatch(home2, t, x) {
-  const { role, job, note } = x;
-  if (!role || !SPECIALISTS.has(role)) throw new ValueError("请用在用岗位");
+  const { role: role2, job, note } = x;
+  if (!role2 || !SPECIALISTS.has(role2)) throw new ValueError("请用在用岗位");
   ensure(
-    !(role === QA && ["build", "fix"].includes(t.stage) && !t.verification),
+    !(role2 === QA && ["build", "fix"].includes(t.stage) && !t.verification),
     "独立测试先 verify 确定候选再 dispatch，未发送"
   );
   ensure(
@@ -11583,14 +12412,14 @@ function checkDispatch(home2, t, x) {
     )
   );
   ensure(
-    !sent || t.handoffs?.[role]?.job === job,
+    !sent || t.handoffs?.[role2]?.job === job,
     "该 job 已派过，先核对原回执。仅新一轮复验或明确补验使用新 job。"
   );
   if (!Object.hasOwn(x, "environmentMode")) {
     if (x.restartFor) x.environmentMode = "exclusive";
-    else if (role === OPS) x.environmentMode = "read";
+    else if (role2 === OPS) x.environmentMode = "read";
   }
-  if (role === OPS) {
+  if (role2 === OPS) {
     ensure(
       ["build", "fix", "diagnose"].includes(t.stage) || x.restartFor,
       "实施岗须先 build。已有运行信息只需复核，不必重派"
@@ -11618,8 +12447,11 @@ function qa_note(t) {
   }
   return msg + '仅按本次原消息关联回复，无需读脚本或登记裁决。按 cases 编号和实际渠道逐项回传 results，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，actual 和 evidence 各限500字，脱敏且不带查询串。如 {"C1":{"via":"ui","status":"PASS","actual":"实际结果","evidence":"可复核证据"}}，按实测填写。';
 }
-function question(t, x, role, out, subject) {
-  let body = subject + "\n" + x.note + '\n只执行本次范围。先用本条原消息 ID 读取 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，核对版本及资源。终态按 context-manager 关联回复并在岗位聊天写结果。服务有变更或复用时附 services，验收按 cases 回传 results。';
+function question(t, x, role2, out, subject) {
+  let body = subject + "\n" + x.note + '\n只执行本次范围。先用本条原消息 ID 读取 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，核对版本及资源。终态按 context-manager 关联回复并在岗位聊天写结果。';
+  if (role2 === REVIEWER)
+    return body + "按 code-review 技能只读核对 context.codeReview 的差异。用 rd.cjs code-review <原消息ID> 提交本轮证据及问题。禁止改代码、提交、操作环境、代验或裁决。";
+  body += "服务有变更或复用时附 services，验收按 cases 回传 results。";
   if (active(t)) {
     body += "\n仅限本次授权的本地 Git 维护，按 context.maintenance 使用原生 Git。禁止改代码、推送和重启。保留本地修改，原回执列出新 HEAD、变更和核对结果。";
   }
@@ -11632,7 +12464,7 @@ function question(t, x, role, out, subject) {
   }
   if (out.brief?.jointCheck) {
     body += "\n本轮仅联调，复用服务，按 context.jointCheck 实测。登记 observe 前后观测，回传 smokeStatus、evidence，不交 results、不改代码或服务。";
-  } else if (ENGINEERS.has(role) && ["build", "fix"].includes(t.stage) && !active(t)) {
+  } else if (ENGINEERS.has(role2) && ["build", "fix"].includes(t.stage) && !active(t)) {
     if (out.brief?.regressionRequired) {
       body = body + "\n公共逻辑变更，回传 regression，覆盖新行为和既有调用。";
     }
@@ -11641,7 +12473,7 @@ function question(t, x, role, out, subject) {
   if (x.accountPool || out.account) {
     body += "\n账号仅用当前派工已分配的身份。遵循 resource-manager 登录规范，禁止打印账号池、原始填充返回值或凭据。终态附 accountStatus，确认注销 logged-out、未登录 unused、未知 unknown、在线未执行 online。";
   }
-  if (role === QA) {
+  if (role2 === QA) {
     body += "\n" + qa_note(t);
     const gaps2 = x.fullRetest ? void 0 : followup(t);
     if (gaps2)
@@ -11658,32 +12490,32 @@ function question(t, x, role, out, subject) {
   }
   if (x.restartFor) {
     body += "\n使用 context.localRestart 复核被测本机进程和产物。仅重启该组件，保持启动参数，查业务就绪；不能重新构建、修改配置、操作账号或更新远端。回复原负责人并提交 services、action=restarted 及实际 pid、head、health、state。异常回报，不重复重启。";
-  } else if (role === OPS) {
+  } else if (role2 === OPS) {
     body += '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。';
   }
   if (t.authority)
     body += "\n按 context.authority 处理本岗位可委托决策，超出范围直接回原需求负责人，不扩大本轮操作或验收权限。";
   return body;
 }
-function newChat(exe, role, subject) {
-  const listing = cli(exe, "bot", "chats", "--bot", role);
+function newChat(exe, role2, subject) {
+  const listing = cli(exe, "bot", "chats", "--bot", role2);
   const prefix2 = new RegExp("^" + MANAGER + "\\s*[:：]\\s*");
   const found = listing.chats?.filter((r) => !r.closed && !r.home && (r.title || "").replace(prefix2, "") === subject) ?? [];
-  ensure(listing.bot === role && found.length === 1 && found[0].id, "核对新会话标题");
+  ensure(listing.bot === role2 && found.length === 1 && found[0].id, "核对新会话标题");
   return found[0].id;
 }
 function dispatch(exe, t, x, out, apply3) {
   const { route: route2 } = out;
   if (route2?.kind !== "bot" || route2.type !== "question") throw new ValueError("只处理在用岗位 Bot");
-  const { role, job } = x;
-  if (!role || !job) throw new ValueError("核实本次派工岗位和 job");
-  const subject = ["#" + t.item, role, x.event.slice(-10), t.title.slice(0, 22)].join(" · ");
-  const body = question(t, x, role, out, subject);
+  const { role: role2, job } = x;
+  if (!role2 || !job) throw new ValueError("核实本次派工岗位和 job");
+  const subject = ["#" + t.item, role2, x.event.slice(-10), t.title.slice(0, 22)].join(" · ");
+  const body = question(t, x, role2, out, subject);
   const folder = tempfile.TemporaryDirectory({ prefix: "rd-question-" });
   let ref;
   try {
-    const file = (0, import_node_path8.join)(folder.value, "body.txt");
-    (0, import_node_fs5.writeFileSync)(file, body, { mode: 384 });
+    const file = (0, import_node_path9.join)(folder.value, "body.txt");
+    (0, import_node_fs6.writeFileSync)(file, body, { mode: 384 });
     ref = cli(
       exe,
       "orchestration",
@@ -11706,7 +12538,7 @@ function dispatch(exe, t, x, out, apply3) {
   }
   if (!ref) return { pending: "核实原消息后 attach，勿重发", subject };
   try {
-    const chat = route2.chat === "new" ? newChat(exe, role, subject) : route2.chat;
+    const chat = route2.chat === "new" ? newChat(exe, botName(t, role2), subject) : route2.chat;
     const latest = apply3("attach", { job, ref, chat }, out.rev);
     return { ref, chat, tab: latest.tab ?? null, attached: true };
   } catch (error) {
@@ -11799,7 +12631,7 @@ function closeReport(t, x, run2) {
   ensure(!t.assessment || t.assessment.result === result3, "上轮裁决不一致");
   const summaryText = [
     result3,
-    Object.entries(counts).map(([key6, count2]) => key6 + " " + count2).join(", "),
+    Object.entries(counts).map(([key8, count2]) => key8 + " " + count2).join(", "),
     note
   ].join(" · ");
   function step2(action2, fields2) {
@@ -11830,7 +12662,7 @@ function closeReport(t, x, run2) {
 }
 
 // scheduler/actions-status.ts
-var import_node_util12 = require("node:util");
+var import_node_util13 = require("node:util");
 function service_notice(records) {
   const bad = Object.entries(records).filter(([, r]) => r.state === "down" || r.state === "degraded").map(([name, r]) => name + "=" + r.state);
   return bad.length ? "交接时健康异常（" + bad.join(", ") + "），不可据此认定可用。单列实际影响，不推断需重启。" : "";
@@ -11844,18 +12676,26 @@ function summary2(t, value) {
 }
 function jobStatus(t) {
   return Object.fromEntries(
-    Object.entries(t.jobs).map(([key6, j]) => {
-      const fields2 = ["role", "ref", "checkpoint", "commits", "attention", "testData"];
+    Object.entries(t.jobs).map(([key8, j]) => {
+      const fields2 = [
+        "role",
+        "ref",
+        "checkpoint",
+        "commits",
+        "attention",
+        "testData",
+        "reviewReport"
+      ];
       const state = {};
       for (const field2 of fields2) if (Object.hasOwn(j, field2)) Object.assign(state, { [field2]: j[field2] });
       if (nonempty(j.receipt)) state.receipt = j.receipt;
       const progress2 = progress_hint(j);
       if (progress2) state.progressHint = progress2;
-      return [key6, state];
+      return [key8, state];
     })
   );
 }
-function initialHint(t, n, current3) {
+function initialHint(t, n, current4) {
   const step2 = t.stage, jobs = Object.values(t.jobs);
   if (step2 === "done" && t.synced !== t.rev) return "finish";
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction;
@@ -11867,16 +12707,18 @@ function initialHint(t, n, current3) {
     return "核实运行对象后 verify，再 dispatch 验收";
   if (n.devCheck) return n.devCheck.action;
   if (n.dispatch) return "dispatch";
-  if (eligible2(t) && current3) return "verify";
+  if (eligible2(t) && current4) return "verify";
   if (step2 === "queued") return "plan";
+  if (step2 === "plan" && t.firstHandoff)
+    return t.attemptCount ? "核对原消息，勿重发" : "dispatch " + t.firstHandoff.role + "，仅限首次只读任务";
   if (step2 === "plan" && active(t)) return nonempty(t.workspace) ? "dispatch" : "workspace";
   if (step2 === "plan") return t.projectId && !nonempty(t.workspace) ? "workspace" : "build 或准备审批";
   return "dispatch 或核实交付后 verify";
 }
 function addContext(t, n, build3) {
-  const current3 = !!(build3 && nonempty(t.smoke) && !nonempty(t.jobs) && !n.devCheck && fresh2(t, false));
+  const current4 = !!(build3 && nonempty(t.smoke) && !nonempty(t.jobs) && !n.devCheck && fresh2(t, false));
   if (build3) {
-    if (nonempty(t.lastSmoke)) n.lastSmoke = { ...t.lastSmoke, current: current3 };
+    if (nonempty(t.lastSmoke)) n.lastSmoke = { ...t.lastSmoke, current: current4 };
     if (t.developers && nonempty(t.developers)) n.delivered = Object.keys(t.developers);
     const unfinished2 = unfinished(t);
     if (unfinished2.length) n.regressionGaps = unfinished2;
@@ -11888,7 +12730,7 @@ function addContext(t, n, build3) {
   if (t.caseReport?.ref && t.caseReport.ref === t.testRef) n.results = t.caseReport.results;
   if (active(t) || nonempty(t.maintenance)) {
     n.maintenance = Object.fromEntries(
-      Object.entries(t.maintenance ?? t.strategy ?? {}).filter(([key6]) => key6 !== "index")
+      Object.entries(t.maintenance ?? t.strategy ?? {}).filter(([key8]) => key8 !== "index")
     );
   }
   if (nonempty(t.reportGaps)) n.reportGaps = t.reportGaps;
@@ -11917,7 +12759,7 @@ function addContext(t, n, build3) {
   if (t.verification) n.verification = t.verification.kind;
   if (t.stage === "test" && !nonempty(t.jobs) && t.tester === QA && t.build?.validation === "runtime")
     n.dataHint = "只读不传 dataMode。独立新建传 dataMode=create，自动分配前缀。改已有对象用 write 和真实 data:服务/对象ID。登录另传 accountPool。";
-  return current3;
+  return current4;
 }
 function coverageHint(t, n, hint, gaps2) {
   const jobs = Object.values(t.jobs);
@@ -11940,16 +12782,26 @@ function assertStatusTicket(t) {
   for (const field2 of ["item", "stage", "version", "rev", "criteria", "jobs"])
     if (!Object.hasOwn(t, field2)) throw new ValueError("缺少字段 " + field2);
 }
-function status2(t) {
+function status3(t) {
   assertStatusTicket(t);
   const n = next_step(t);
   const records = services(t);
   const notice = service_notice(records);
   if (notice) n.healthNotice = notice;
   const jobs = jobStatus(t);
-  const current3 = addContext(t, n, t.stage === "build" || t.stage === "fix");
+  const current4 = addContext(t, n, t.stage === "build" || t.stage === "fix");
   const gaps2 = t.stage === "test" && t.testRef ? gaps(t) : {};
-  let hint = coverageHint(t, n, initialHint(t, n, current3), gaps2);
+  let hint = coverageHint(t, n, initialHint(t, n, current4), gaps2);
+  if (t.stage === "test" && t.codeReview?.required) {
+    if (n.awaiting === "review-decision")
+      hint = t.codeReview.status === "blocked" ? "阻断项须修复，用 act review-decision，传 decision=fix、owner、candidate、reviewed=true 和 note" : "P2 待负责人用 act review-decision，传 decision=accept 或 fix、candidate、reviewed=true 和理由 note";
+    else if (n.dispatch && firstCheck(t)) hint = "按当前流程先 dispatch " + n.dispatch.role;
+    else if (n.dispatch?.role === REVIEWER) hint = "dispatch 代码审查工程师，仅审查冻结差异，可与验收并行";
+    else if (n.dispatch && Object.values(t.jobs).some((j) => j.role === REVIEWER))
+      hint = "dispatch 独立业务验收，与代码审查并行";
+    else if (Object.values(t.jobs).some((j) => j.role === REVIEWER))
+      hint = "核实审查岗已登记证据且停止后用 act review 释放";
+  }
   const workflow = workflowNext(t.workflow);
   if (workflow) {
     n.workflow = workflow;
@@ -11975,7 +12827,17 @@ function status2(t) {
   if (authority.delegatedStep && (n.nextAction === "prepare-review" || authority.delegatedStep === "repair") && !n.awaiting && n.reviewStep !== "workflow") {
     hint = authority.delegatedStep === "repair" ? "核实新方案后 act repair-review，仅自主追加一次，不重置返工计数" : "授权内自主裁决。核对材料后 act approve，传 step、artifact、note；明确要求人工确认时加 human=true";
   }
+  if (workflow?.failure && !nonempty(jobs) && !t.approval && !assist && !n.awaiting && !n.nextAction && !n.dispatch && !HOLD.has(t.stage) && !CLOSED.has(t.stage)) {
+    const f = workflow.failure;
+    hint = f.label + " · " + {
+      return: "按失败证据退回原责任岗修正，保留已通过项",
+      decide: "本单负责人评估失败影响并裁决，保留原证据",
+      hold: "暂缓并保留已完成工作，核实恢复条件后再继续"
+    }[f.action];
+    if (f.action !== "return") delete n.suggestedRoles;
+  }
   return {
+    ...t.teamScope ? { team: t.teamScope.team, roles: Object.keys(t.teamScope.bots) } : {},
     authority,
     item: t.item,
     version: t.version,
@@ -11984,6 +12846,7 @@ function status2(t) {
     criteria: t.criteria,
     jobs,
     candidate: t.candidate ?? null,
+    ...t.codeReview ? { codeReview: t.codeReview } : {},
     head: t.workspace?.head ?? null,
     services: records,
     cases: t.cases ?? {},
@@ -12008,7 +12871,7 @@ function next(home2, exe, t) {
     } catch {
     }
   }
-  const result3 = status2(t);
+  const result3 = status3(t);
   const { projectId } = t;
   if (!projectId || CLOSED.has(t.stage)) return result3;
   return readLedger(home2, (db) => {
@@ -12018,13 +12881,13 @@ function next(home2, exe, t) {
       ...result3,
       ...nonempty(stopped2) ? { stopNotice: { operations: stopped2, next: "先反馈，条件改变后传 correction 简述变化" } } : {},
       ...!allowed(db, t) ? { cardNotice: "核实原卡状态与归属。已获恢复指令时先更新原卡进度，勿新开单。" } : {},
-      ...!(0, import_node_util12.isDeepStrictEqual)(guides(registered.root), t.skillVersion ?? null) ? { guideNotice: "无在途且核实变化后 act guides，传 reviewed=true 与 note" } : {}
+      ...!(0, import_node_util13.isDeepStrictEqual)(guides(registered.root), t.skillVersion ?? null) ? { guideNotice: "无在途且核实变化后 act guides，传 reviewed=true 与 note" } : {}
     };
   });
 }
 
 // scheduler/actions-validation.ts
-var import_node_util13 = require("node:util");
+var import_node_util14 = require("node:util");
 function build2(home2, t, x) {
   if (Object.hasOwn(x, "fromItem")) {
     if (!Object.hasOwn(x, "select")) x.select = Object.fromEntries(t.criteria.map((k) => [k, k]));
@@ -12041,10 +12904,10 @@ function build2(home2, t, x) {
 function review3(t, x) {
   const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
   if (job?.receipt && x.completed) {
-    for (const [key6, value] of Object.entries(job.receipt)) {
-      if (!Object.hasOwn(x, key6))
-        Object.defineProperty(x, key6, { value, writable: true, configurable: true, enumerable: true });
-      ensure((0, import_node_util13.isDeepStrictEqual)(x[key6], value), "原岗已登记回执，禁止重新转录或覆盖");
+    for (const [key8, value] of Object.entries(job.receipt)) {
+      if (!Object.hasOwn(x, key8))
+        Object.defineProperty(x, key8, { value, writable: true, configurable: true, enumerable: true });
+      ensure((0, import_node_util14.isDeepStrictEqual)(x[key8], value), "原岗已登记回执，禁止重新转录或覆盖");
     }
   }
   if (Object.hasOwn(x, "usage")) usage_text(x.usage);
@@ -12059,14 +12922,14 @@ function review3(t, x) {
 }
 function observations(t) {
   const records = /* @__PURE__ */ Object.create(null);
-  const report2 = t.caseReport;
-  if (!report2) throw new ValueError("缺少字段 caseReport");
-  for (const [key6, c] of Object.entries(t.cases ?? {})) {
-    const row = report2.results[key6];
+  const report3 = t.caseReport;
+  if (!report3) throw new ValueError("缺少字段 caseReport");
+  for (const [key8, c] of Object.entries(t.cases ?? {})) {
+    const row = report3.results[key8];
     const dim = row.via === "ui" ? "flow" : row.via === "api" || row.via === "data" ? "logic" : "result";
     const parts = records[c.ac] ??= {};
-    const text2 = [parts[dim] ?? "", key6, row.actual, row.evidence].join(" ").trim();
-    parts[dim] = [...text2].length > 500 ? "详见本次逐项实测回执 " + report2.ref : text2;
+    const text3 = [parts[dim] ?? "", key8, row.actual, row.evidence].join(" ").trim();
+    parts[dim] = [...text3].length > 500 ? "详见本次逐项实测回执 " + report3.ref : text3;
   }
   return records;
 }
@@ -12080,7 +12943,7 @@ function decide2(t, x) {
   ensure(!nonempty(missing), "缺少用例证据 " + dump(missing));
   if (!nonempty(t.cases)) return;
   const coverage = new Set(Object.values(t.cases ?? {}).map((c) => c.ac));
-  ensure((0, import_node_util13.isDeepStrictEqual)(coverage, new Set(t.criteria)), "仍有验收项未定义用例，核对本轮范围");
+  ensure((0, import_node_util14.isDeepStrictEqual)(coverage, new Set(t.criteria)), "仍有验收项未定义用例，核对本轮范围");
   if (!nonempty(x.observations)) x.observations = observations(t);
   if (!Object.hasOwn(x, "passed")) x.passed = t.criteria;
 }
@@ -12162,6 +13025,7 @@ var ACTIONS = {
   build: "build",
   dispatch: "reserve",
   review: "release",
+  "review-decision": "review-decision",
   verify: "candidate",
   decide: "verdict",
   approve: "review",
@@ -12189,7 +13053,7 @@ function resumeNotice(opt, t, x) {
   if (!notice || notice.ref !== ref || notice.state !== "pending")
     throw new ValueError("仅允许继续本次未发送的通知");
   const exe = opt.orca ?? null;
-  const chat = notice.kind === "restart" ? identity(exe)[0] : cli(exe, "bot", "chats", "--bot", QA).chats?.find((c) => c.self);
+  const chat = notice.kind === "restart" ? identity(exe)[0] : cli(exe, "bot", "chats", "--bot", botName(t, QA)).chats?.find((c) => c.self);
   if (!chat || chat.home || chat.closed || chat.id !== notice.from)
     throw new ValueError("仅原会话可续发未发送的通知");
   return {
@@ -12202,15 +13066,15 @@ function resumeNotice(opt, t, x) {
       notice.kind,
       chat.id,
       (...args) => cli(exe, ...args),
-      (current3) => manager_item(exe, current3, true)
+      (current4) => manager_item(exe, current4, true)
     )
   };
 }
 function joint2(t, x) {
   if (nonempty(t.cases)) requireCoverage(t);
-  const role = owner(t);
-  if (!Object.hasOwn(x, "role")) x.role = role;
-  ensure(x.role === role, "按页面或接口自动选择联调负责人");
+  const role2 = owner(t);
+  if (!Object.hasOwn(x, "role")) x.role = role2;
+  ensure(x.role === role2, "按页面或接口自动选择联调负责人");
   x.jointCheck = true;
   x.environmentMode = "exclusive";
   if (!Object.hasOwn(x, "note")) x.note = "原岗复用本机服务验证主路径，回传联调证据";
@@ -12288,7 +13152,7 @@ function perform(opt, t, action2, x, execute2) {
     "tab"
   ];
   const result3 = {};
-  for (const key6 of visible) if (Object.hasOwn(out, key6)) Object.assign(result3, { [key6]: out[key6] });
+  for (const key8 of visible) if (Object.hasOwn(out, key8)) Object.assign(result3, { [key8]: out[key8] });
   if (action2 === "plan" && !out.approval) {
     const sync2 = plan4(exe, t, x);
     if (sync2) apply3("sync", sync2, out.rev);
@@ -12306,7 +13170,7 @@ function perform(opt, t, action2, x, execute2) {
   if (out.continuation) result3.continuation = out.continuation;
   if (action2 === "finish" && final.requestRef)
     result3.replyHint = "核实以原 requestRef 关联回复入口一次，勿重复发送";
-  return { ...status2(final), ...result3 };
+  return { ...status3(final), ...result3 };
 }
 function step(opt, execute2) {
   return (request2) => {
@@ -12340,7 +13204,7 @@ function executeRequest(opt, request2, execute2) {
   const action2 = requested === "joint" ? "dispatch" : requested;
   if (!isAction(action2) && action2 !== "report" && action2 !== "retest")
     throw new ValueError("可用 joint, retest, report, consult, " + Object.keys(ACTIONS).join(", "));
-  ensure(!Object.keys(x).some((key6) => reserved2.has(key6)), "勿传底层事件字段");
+  ensure(!Object.keys(x).some((key8) => reserved2.has(key8)), "勿传底层事件字段");
   ensure(rev === t.rev, "事项已变化，读 next 核对当前进度");
   ensure(t.coordinatorChat && t.run, "先用 coord.cjs init 绑定原卡及 Run");
   if (action2 === "retest") return retest(opt, t, x, execute2);
@@ -12352,13 +13216,13 @@ function run(opt, request2, execute2) {
 }
 
 // scheduler/recover_all.ts
-var import_node_util15 = require("node:util");
-var import_node_fs6 = require("node:fs");
+var import_node_util16 = require("node:util");
+var import_node_fs7 = require("node:fs");
 var import_node_os2 = require("node:os");
-var import_node_path9 = require("node:path");
+var import_node_path10 = require("node:path");
 
 // scheduler/recovery-inspection.ts
-var import_node_util14 = require("node:util");
+var import_node_util15 = require("node:util");
 var PREFIX = "recovery-notice:";
 function inventory3(exe) {
   const args = ["bot", "item", "list", "--bot", MANAGER, "--all", "--limit", "100"];
@@ -12409,32 +13273,32 @@ function disposition2(db, t, card2, owner2, live, data) {
   if (!t.run) return ["review", "未绑定 Run，先查已有记录"];
   if (card2.title !== t.title) return ["review", "原生标题变化"];
   if (card2.snoozedUntil && card2.snoozedUntil > Date.now()) return ["hold", "原生事项暂缓"];
-  const status3 = (card2.status ?? "").replaceAll("_", "-");
-  if (["needs-you", "canceled", "done"].includes(status3)) return ["hold", "原生 " + status3];
-  if (status3 === "planned" && (stage !== "queued" || t.startedNative)) return ["hold", "原生计划中，核实暂停"];
-  if (status3 === "waiting" && !nonempty(waits(t)) && !nonempty(t.workspaceWait))
+  const status4 = (card2.status ?? "").replaceAll("_", "-");
+  if (["needs-you", "canceled", "done"].includes(status4)) return ["hold", "原生 " + status4];
+  if (status4 === "planned" && (stage !== "queued" || t.startedNative)) return ["hold", "原生计划中，核实暂停"];
+  if (status4 === "waiting" && !nonempty(waits(t)) && !nonempty(t.workspaceWait))
     return ["hold", "等待外部条件"];
-  if (!["in-progress", "planned", "waiting"].includes(status3)) return ["review", "原生状态未知"];
+  if (!["in-progress", "planned", "waiting"].includes(status4)) return ["review", "原生状态未知"];
   if (!Number.isSafeInteger(card2.version) || card2.version < 1) return ["review", "原生版本未知"];
   const mirrored = native(db, t.item).nativeVersion;
   if ((t.nativeVersion ?? 0) > card2.version || (mirrored ?? 0) > card2.version)
     return ["review", "原生版本过旧"];
   if (t.nativeVersion != null && card2.version !== t.nativeVersion)
     return ["review", "原生卡有未核实的更新，先比对活动与原单"];
-  if (status3 === "planned" && card2.version !== t.nativeVersion)
+  if (status4 === "planned" && card2.version !== t.nativeVersion)
     return ["review", "原生计划状态未同步，先辨明是否主动暂停"];
   if (prerequisites(t, data).length && !nonempty(t.jobs) && !nonempty(t.checkStop))
     return ["hold", "等待前置事项或版本确认"];
   return ["inspect", "仅通知原协调者核对在途、检查点和实际结果"];
 }
 function classify(db, t, card2, owner2, live, data) {
-  const [status3, reason] = disposition2(db, t, card2, owner2, live, data);
+  const [status4, reason] = disposition2(db, t, card2, owner2, live, data);
   const jobs = Object.values(t.jobs);
   const result3 = {
     item: t.item,
     stage: t.stage,
     rev: t.rev,
-    status: status3,
+    status: status4,
     reason,
     jobs: jobs.length,
     unattached: jobs.filter((j) => !j.ref).length,
@@ -12450,8 +13314,8 @@ function classify(db, t, card2, owner2, live, data) {
   result3.noticeStatus = rec.status;
   if (rec.message) result3.message = rec.message;
   if (rec.outcome) result3.outcome = rec.outcome;
-  if (status3 !== "inspect") return result3;
-  if ((rec.status === "verify" || rec.status === "notified") && (!(0, import_node_util14.isDeepStrictEqual)(rec.signature, signature2(t)) || rec.nativeVersion !== card2?.version))
+  if (status4 !== "inspect") return result3;
+  if ((rec.status === "verify" || rec.status === "notified") && (!(0, import_node_util15.isDeepStrictEqual)(rec.signature, signature2(t)) || rec.nativeVersion !== card2?.version))
     return { ...result3, status: "review", reason: "原通知已过期，核实原消息后处理" };
   return { ...result3, status: rec.status, reason: "已有恢复记录，请核实原消息和回执" };
 }
@@ -12467,8 +13331,8 @@ function discover(owner2, cards, live) {
       const intake2 = decodeLedger(row.data);
       if (bound2.has(intake2.intakeId)) continue;
       const entry = { intakeId: intake2.intakeId };
-      for (const key6 of ["delivery", "coordinatorChat", "sentRef"])
-        if (Object.hasOwn(intake2, key6)) entry[key6] = intake2[key6];
+      for (const key8 of ["delivery", "coordinatorChat", "sentRef"])
+        if (Object.hasOwn(intake2, key8)) entry[key8] = intake2[key8];
       starting.push(entry);
     }
     const items = [];
@@ -12499,9 +13363,9 @@ function discover(owner2, cards, live) {
 var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
 function send(exe, n, record7) {
   const token = record7.notice;
-  const text2 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
-  const path2 = (0, import_node_path9.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
-  (0, import_node_fs6.writeFileSync)(path2, text2, { flag: "wx", mode: 384 });
+  const text3 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
+  const path2 = (0, import_node_path10.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
+  (0, import_node_fs7.writeFileSync)(path2, text3, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
     "orchestration",
@@ -12519,7 +13383,7 @@ function send(exe, n, record7) {
   );
   const ids = new Set(dump(receipt2).match(/\bmsg_[\w-]+/g));
   ensure(ids.size === 1, "发送结果待核对");
-  (0, import_node_fs6.unlinkSync)(path2);
+  (0, import_node_fs7.unlinkSync)(path2);
   return [...ids][0];
 }
 function show2(exe, item) {
@@ -12532,7 +13396,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
   ensure(actor.home && actor.id === home2, "入口已变更");
   live.delete(home2);
   const card2 = show2(exe, n);
-  const key6 = PREFIX + n;
+  const key8 = PREFIX + n;
   const { row, rec } = withLedger(HOME, true, (db) => {
     check_owner(db, owner2);
     const data = readTasks(db);
@@ -12550,7 +13414,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
       nativeVersion: card2.version,
       at: now()
     };
-    put(db, key6, rec2);
+    put(db, key8, rec2);
     return { row: row2, rec: rec2 };
   });
   if (!rec) return row;
@@ -12562,15 +13426,15 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
     return { ...row, status: "verify", notice: rec.notice, reason: "投递结果未知，先核对原消息，禁止重发" };
   }
   return withLedger(HOME, true, (db) => {
-    const current3 = noticeFor(db, n);
-    if (!current3 || current3.notice !== rec.notice) throw new ValueError("恢复批次已变更");
-    if (current3.status === "verify") {
-      current3.status = "notified";
-      current3.message = message3;
-      put(db, key6, current3);
+    const current4 = noticeFor(db, n);
+    if (!current4 || current4.notice !== rec.notice) throw new ValueError("恢复批次已变更");
+    if (current4.status === "verify") {
+      current4.status = "notified";
+      current4.message = message3;
+      put(db, key8, current4);
     }
-    if (current3.outcome) row.outcome = current3.outcome;
-    return { ...row, status: current3.status, notice: rec.notice, message: message3, reason: "原协调者回执为准" };
+    if (current4.outcome) row.outcome = current4.outcome;
+    return { ...row, status: current4.status, notice: rec.notice, message: message3, reason: "原协调者回执为准" };
   });
 }
 function inspect_all(exe, notify2, item = null) {
@@ -12639,9 +13503,9 @@ function transition(args) {
     const t = data.find((t2) => t2.item === item);
     if (!t) throw new ValueError("原单、Run 或版本已变化");
     const sig = signature2(t);
-    const unchanged = (0, import_node_util15.isDeepStrictEqual)(sig, rec.signature);
+    const unchanged = (0, import_node_util16.isDeepStrictEqual)(sig, rec.signature);
     ensure(
-      fromHome || (0, import_node_util15.isDeepStrictEqual)(sig.slice(0, 3), rec.signature.slice(0, 3)),
+      fromHome || (0, import_node_util16.isDeepStrictEqual)(sig.slice(0, 3), rec.signature.slice(0, 3)),
       "原单、Run 或版本已变化"
     );
     if (action2 === "take") {
@@ -12707,21 +13571,21 @@ function transition(args) {
 }
 
 // scheduler/cli.ts
-var import_node_path10 = require("node:path");
+var import_node_path12 = require("node:path");
 function options4(args) {
   const fields2 = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
-    const key6 = args[i];
-    if (!key6.startsWith("--")) pos.push(key6);
-    else if (key6 === "--precheck" || key6 === "--apply") fields2[key6.slice(2)] = true;
+    const key8 = args[i];
+    if (!key8.startsWith("--")) pos.push(key8);
+    else if (key8 === "--precheck" || key8 === "--apply") fields2[key8.slice(2)] = true;
     else {
       ensure(
         ["--orca", "--sandbox", "--item", "--notice", "--message", "--outcome", "--proof", "--rev"].includes(
-          key6
+          key8
         ) && args[i + 1],
         "请检查命令参数"
       );
-      fields2[key6.slice(2)] = args[++i];
+      fields2[key8.slice(2)] = args[++i];
     }
   }
   ensure(pos.length > 0 && pos.length <= 2, "请指定调度命令与事项或原消息编号");
@@ -12736,10 +13600,26 @@ function options4(args) {
 }
 function team(opt) {
   ensure(!opt.apply || opt.action === "restore-cases", "--apply 仅用于恢复定义");
-  const valid2 = "act next resolve-decision decision-result commit test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases".split(
+  const valid2 = "publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases".split(
     " "
   );
   ensure(valid2.includes(opt.action), "未知命令，可用 " + valid2.join(", "));
+  if (opt.action === "publish") {
+    ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ""), "仅限原审查会话按指定事项执行");
+    const item = Number(opt.arg), file = (0, import_node_path11.join)(String(HOME), "state.sqlite");
+    const { reviewer, chat } = publicationActor(file, item);
+    const roster = cli(opt.orca, "bot", "list");
+    ensure(matchesBinding(roster.bots, reviewer.name, reviewer.id), "核实独立审查岗位身份");
+    const listing = cli(opt.orca, "bot", "chats", "--bot", reviewer.name);
+    const active2 = listing.chats.filter(
+      (c) => c.self && !c.home && !c.closed
+    );
+    ensure(
+      listing.bot === reviewer.name && active2.length === 1 && active2[0].id === chat,
+      "请回到本次审查原会话"
+    );
+    return executePush(file, item, active2[0].id);
+  }
   if (opt.action === "restore-cases") {
     const id = Number(opt.arg), rev = Number(opt.rev);
     ensure(
@@ -12786,7 +13666,7 @@ function recover2(opt) {
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
-function main2(name = (0, import_node_path10.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+function main2(name = (0, import_node_path12.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
   try {
     const opt = options4(argv);
     const out = name === "coord" ? router(opt) : name === "recover_all" ? recover2(opt) : team(opt);

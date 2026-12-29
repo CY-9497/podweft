@@ -1,6 +1,9 @@
+import { auditSummary } from './audit-summary'
+import { botName } from './role-binding'
 import { authorityView } from './authority'
 import { decisionReport } from './decision-log'
 import { health, pendingNotice } from './health'
+import { recoveryTargets } from './recovery'
 import { workflowNext } from './workflow'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -219,7 +222,12 @@ const listFields =
   'item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval'.split(
     ' ',
   ) as (keyof Card)[]
-export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', item?: number) {
+export function readCards(
+  p: Paths,
+  op: 'list' | 'run' | 'detail' | 'snapshot',
+  item?: number,
+  capture?: (targets: ReturnType<typeof recoveryTargets>) => void,
+) {
   if (!existsSync(p.db)) return op === 'list' ? { cards: [], missing: true } : null
   const now = iso(),
     single = op === 'run',
@@ -297,6 +305,12 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
         const raw = tickets.get(c.item)!
         return {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
+          ...(!c.closed &&
+          (recoveryTargets(raw, c, native.get(c.item)).length ||
+            ['blocked', 'decision'].includes(raw.codeReview?.status))
+            ? { attention: true }
+            : {}),
+          ...(raw.teamScope ? { team: raw.teamScope.team } : {}),
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...(raw.version ? { version: raw.version } : {}),
         }
@@ -309,7 +323,10 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
   const t = tickets.get(card.item)!
   Object.assign(
     card,
-    { authority: authorityView(t.authority, !card.closed && !!t.version) },
+    {
+      ...(t.teamScope ? { team: t.teamScope.team } : {}),
+      authority: authorityView(t.authority, !card.closed && !!t.version),
+    },
     decisionReport(
       card.closed && t.stage === 'decision' ? { ...t, stage: card.stage } : t,
       events.get(card.item) ?? [],
@@ -317,21 +334,37 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
     ),
   )
   // Native holds and closures can arrive ahead of the coordinator's mirror.
-  const active =
-    !card.closed &&
-    card.stage === 'test' &&
-    (!card.native || ['working', 'in-progress', 'in_progress'].includes(card.native))
-  const pending = active ? pendingNotice(t) : undefined
-  const status = card.closed ? [] : health(t).filter((row) => row.code !== 'pending' || pending)
+  const targets = recoveryTargets(t, card, native.get(card.item))
+  capture?.(targets)
+  const recovery = targets.map((target) => target.view)
+  if (recovery.length) Object.assign(card, { recovery })
+  const has = (code: string) => recovery.some((row) => row.code === code)
+  const pending = has('pending') ? pendingNotice(t) : undefined
+  const status = card.closed
+    ? []
+    : health(t).filter((row) => ['registered', 'reviewed'].includes(row.code) || has(row.code))
   if (status.length) Object.assign(card, { health: status })
   if (pending) {
     const { action, job, role } = pending
     Object.assign(card, { pendingNotice: { action, job, role } })
   }
+  if (t.codeReview) {
+    const grant = withDb(
+      p.db,
+      (db) => db.one('SELECT data FROM config WHERE name=?', 'podweft:publication:' + t.item)?.data,
+    )
+    Object.assign(card, { audit: auditSummary(t, grant ? JSON.parse(grant) : undefined) })
+  }
   const flow = workflowNext(t.workflow)
   if (flow)
     Object.assign(card, {
-      workflow: { team: flow.team, name: flow.name, revision: flow.revision, step: flow.step },
+      workflow: {
+        team: flow.team,
+        name: flow.name,
+        revision: flow.revision,
+        step: flow.step,
+        ...(flow.failure ? { failure: flow.failure } : {}),
+      },
     })
   if (single) return card
   const timing = activeSpan(
@@ -365,9 +398,10 @@ export async function openChat(p: Paths, item: number, chat: string, run: Cli) {
     const row = db.one('SELECT data FROM tickets WHERE id=?', item)
     if (!row) return
     const t: Ticket = JSON.parse(row.data)
-    if (!t.coordinatorHistory?.includes(chat)) return ownership(t).get(chat)
+    const fn = ownership(t).get(chat)
+    if (fn && ROLES.has(fn) && !t.coordinatorHistory?.includes(chat)) return botName(t, fn)
   })
-  if (!role || !ROLES.has(role)) return false
+  if (!role) return false
   const list = await run('bot', 'chats', '--bot', role, '--environment', 'local')
   if (list.bot !== role || !list.chats?.some((c: Row) => c.id === chat && !c.closed && !c.home)) return false
   const opened = await run('bot', 'chats', 'open', chat, '--bot', role, '--focus', '--environment', 'local')

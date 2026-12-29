@@ -9,6 +9,7 @@ import { Workflows, type WorkflowState } from './workflow'
 import { ResourceCenter, type ResourcesState } from './resources'
 
 interface PanelState {
+  firstTask?: import('../../host/onboarding').FirstTask
   page: PageId
   language: string
   team: string
@@ -132,6 +133,7 @@ const Panel = defineComponent({
                     : null,
               ]),
             ]),
+            s.firstTask && !s.firstTask.closed ? firstStatus(s.firstTask, s.language === 'en') : null,
             content(s),
           ]),
         ]),
@@ -139,6 +141,30 @@ const Panel = defineComponent({
     }
   },
 })
+function firstStatus(first: NonNullable<PanelState['firstTask']>, en: boolean) {
+  const status = first.received
+    ? ['已收到回执', 'Receipt recorded']
+    : first.stopped
+      ? ['请核对原任务', 'Check original task']
+      : first.assigned
+        ? ['已派工，等待回执', 'Assigned, awaiting reply']
+        : first.item
+          ? ['已登记，等待派工', 'Awaiting assignment']
+          : first.delivery === 'sent'
+            ? ['已发送，等待登记', 'Awaiting registration']
+            : ['请核对负责人聊天', 'Check lead chat']
+  return h('div', { class: 'bar rule', role: 'status' }, [
+    h(
+      'span',
+      (en ? 'First task' : '首次任务') + (first.item ? ' #' + first.item : '') + ' · ' + status[en ? 1 : 0],
+    ),
+    h(
+      'button',
+      { class: 'tiny', 'data-a': first.item ? 'open:' + first.item : 'setup' },
+      en ? 'Review' : '查看进度',
+    ),
+  ])
+}
 export function paint(root: HTMLElement, state: PanelState) {
   if (!root.hasAttribute('data-v-app')) {
     root.replaceChildren()

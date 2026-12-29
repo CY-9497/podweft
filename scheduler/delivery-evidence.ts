@@ -14,6 +14,7 @@ import {
   type FilePath,
   ValueError,
 } from './runtime'
+import { freezeReview } from './code-review'
 import { ENGINEERS, QA } from './roles'
 import { val } from './fields'
 import * as casebook from './casebook-model'
@@ -206,6 +207,7 @@ export function candidate(db: Connection, t: Task, x: CandidateInput): null {
   t.build = build
   delete t.runtimeProof
   if (nonempty(t.verification)) use_proof(t, path)
+  freezeReview(t, p.codeReview)
   return null
 }
 

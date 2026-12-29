@@ -62,6 +62,7 @@ export function advance_batch(t: Batch) {
   for (const k of [
     'version',
     'candidate',
+    'codeReview',
     'testRef',
     'evidence',
     'build',
@@ -79,6 +80,9 @@ export function advance_batch(t: Batch) {
   for (const k of ['build', 'batchExtended', 'lastStep', 'waitingGrant']) Reflect.deleteProperty(t, k)
   if (t.workspace) t.batchBase = t.workspace.head
   policy.reset(t, {}, true)
+  delete t.codeReview
+  delete t.codeReviewRequired
+  delete t.reviewRisk
   t.criteria = t.nextBatch
   delete t.nextBatch
   Object.assign(t, {

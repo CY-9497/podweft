@@ -5,13 +5,15 @@ import { LEAD, ROLES } from './labels'
 import { authorityView, validAuthority, preset, type Authority, type AuthorityPolicy } from './authority'
 import { CLOSED } from './queue-policy'
 
+import { roleKey } from './role-binding'
+import { policyRow, putPolicy } from './team-scope'
 const key = 'podweft:authority'
 type Published = { revision: number; team?: string; roles: Record<string, Authority> }
 interface Config {
   version: number
   settings: {
     teams: string[]
-    templates: { roles: { name: string; on: boolean; authority?: Authority }[] }[]
+    templates: { roles: { name: string; roleKey?: string; on: boolean; authority?: Authority }[] }[]
   }
 }
 export interface Publish {
@@ -32,22 +34,21 @@ export type ErrorCode = 'missing' | 'stale' | 'closed' | 'invalid'
 export interface TeamStatus extends Published {
   error?: ErrorCode
 }
-function published(db: Store): Published {
-  const row = db.one('SELECT data FROM config WHERE name=?', key)
-  return row ? JSON.parse(row.data) : { revision: 0, roles: {} }
+function published(db: Store, team?: string): Published {
+  return policyRow<Published>(db, key, team) ?? { revision: 0, roles: {} }
 }
 // A ticket inherits one immutable copy. Switching the team in the panel
 // or editing a template cannot silently change the executing coordinator.
-export function snapshotAuthority(db: Store): AuthorityPolicy {
-  const current = published(db)
+export function snapshotAuthority(db: Store, team?: string): AuthorityPolicy {
+  const current = published(db, team)
   return { revision: 0, roles: current.roles, ...(current.team ? { team: current.team } : {}) }
 }
-export function teamAuthority(file: string, config?: Config, input?: Publish): TeamStatus {
+export function teamAuthority(file: string, config?: Config, input?: Publish, selected?: string): TeamStatus {
   if (!existsSync(file)) return { revision: 0, roles: {}, error: 'missing' }
   return withDb(
     file,
     (db) => {
-      const old = published(db)
+      const old = published(db, input ? config?.settings.teams[input.team] : selected)
       if (!input) return old
       if (
         input.confirmed !== true ||
@@ -70,15 +71,16 @@ export function teamAuthority(file: string, config?: Config, input?: Publish): T
         return invalid
       if (input.enabled !== false) {
         for (const r of template.roles) {
-          if (!ROLES.has(r.name) || r.on !== true) continue
+          const fn = roleKey(r)
+          if (!ROLES.has(fn) || r.on !== true) continue
           const a = r.authority === undefined ? preset(0) : r.authority
-          if (Object.hasOwn(roles, r.name) || !validAuthority(a, r.name)) return invalid
-          roles[r.name] = { level: a.level, scopes: a.scopes }
+          if (Object.hasOwn(roles, fn) || !validAuthority(a, fn)) return invalid
+          roles[fn] = { level: a.level, scopes: a.scopes }
         }
         if (!roles[LEAD]) return invalid
       }
       const next = { revision: old.revision + 1, roles, ...(input.enabled === false ? {} : { team }) }
-      db.put(key, next)
+      putPolicy(db, key, team, next)
       return next
     },
     input ? 'write' : 'read',

@@ -10,6 +10,7 @@ export interface Project {
   temporaryBranchPrefix: string
   remote: string
   environment: string
+  codeReview?: 'off' | 'risk' | 'all'
   autoCommit?: boolean
   autoCleanup?: boolean
   protected?: string[]

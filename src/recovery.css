@@ -1,0 +1,57 @@
+.recoveryCenter {
+  flex: 1 0 100%;
+  min-width: 0;
+  border-inline-start: 3px solid var(--amber);
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--amber) 6%, var(--panel));
+  border-radius: 5px;
+}
+.recoveryCenter h3 {
+  color: color-mix(in srgb, var(--amber) 72%, var(--fg));
+  margin-bottom: 5px;
+}
+.recoveryCenter article,
+.recoveryTitle,
+.recoveryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+  min-width: 0;
+}
+.recoveryCenter article + article {
+  border-top: 1px solid var(--line);
+  margin-top: 9px;
+  padding-top: 9px;
+}
+.recoveryCopy {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+.recoveryTitle b {
+  font-size: 14px;
+}
+.recoveryTitle span {
+  color: var(--muted);
+}
+.recoveryCopy p {
+  color: var(--fg);
+  margin-top: 3px;
+}
+.recoveryActions {
+  gap: 5px;
+}
+.recoveryActions button {
+  max-width: 100%;
+  white-space: normal;
+}
+@container workbench (max-width: 490px) {
+  .recoveryCenter article {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .recoveryCopy {
+    flex: auto;
+  }
+}

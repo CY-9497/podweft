@@ -67,9 +67,9 @@ async function fixture(fn) {
     await rm(root, { recursive: true, force: true })
   }
 }
-test('15 built-in skills, single override and reset are independent of local and other skills', () =>
+test('16 built-in skills, single override and reset are independent of local and other skills', () =>
   fixture(async (root, ref) => {
-    assert.equal(Object.keys(catalog).length, 15)
+    assert.equal(Object.keys(catalog).length, 16)
     for (const id of Object.keys(catalog)) assert.equal((await ref.read(id)).local, null)
     const a = await ref.read('fault-diagnosis'),
       b = await ref.read('prototype-design')
@@ -413,14 +413,14 @@ test('fresh local Skill installation preserves overrides and becomes a no-op on 
     const mount = (input) => setMount(home, input)
     const result = await installSkills({ team, bots, api, mount, confirmed: true })
     assert.equal(result.failed.length, 0)
-    assert.equal(result.installed, 15)
-    assert.equal(result.linked, 22)
+    assert.equal(result.installed, 16)
+    assert.equal(result.linked, 23)
     const id = 'context-manager'
     const path = join(home, '.agents', 'skills', id, 'SKILL.md')
     const text = (await readFile(path, 'utf8')) + '\nlocal edit'
     await writeFile(path, text)
     const retry = await installSkills({ team, bots: await mounts(home), api, mount, confirmed: true })
-    assert.equal(retry.existing, 22)
+    assert.equal(retry.existing, 23)
     assert.equal(retry.linked, 0)
     assert.equal(await readFile(path, 'utf8'), text)
   }))

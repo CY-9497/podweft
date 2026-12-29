@@ -93,6 +93,7 @@ const byRole = new Map<string, Scope[]>([
   ['后端工程师', developer],
   ['需求分析师', ['planning', 'recovery']],
   ['架构师', ['technical', 'planning', 'fix', 'recovery']],
+  ['代码审查工程师', ['technical', 'recovery']],
   ['测试工程师', ['testing', 'recovery']],
   ['实施运维工程师', ['local', 'recovery', 'technical']],
   ['文档工程师', ['planning', 'technical', 'recovery']],

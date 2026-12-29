@@ -1,6 +1,7 @@
 import type { LegacyTeam, Team as PanelTeam } from './ui/contracts'
 
 export interface BoardItem {
+  team?: string
   version?: number
   authority?: import('../engine/authority').AuthorityView
   decisionLog?: import('../engine/authority').DecisionEntry[]
@@ -240,6 +241,10 @@ export const Model = {
   reset(config: { roles?: Team['roles']; skills?: string[][] }, baseline: string[][]) {
     if (config.roles) {
       for (const r of config.roles) {
+        if (r.id === 'reviewer') {
+          r.skills = ['context-manager', 'code-review']
+          continue
+        }
         const match = /^r(\d+)$/.exec(r.id)
         if (match && baseline[+match[1]]) r.skills = [...baseline[+match[1]]]
       }

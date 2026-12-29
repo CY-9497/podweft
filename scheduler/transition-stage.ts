@@ -1,3 +1,4 @@
+import { decideReview } from './code-review'
 import { assignment, waits } from './assignment'
 import { engineer, route_failure } from './failure'
 import { HOLD } from '../engine/queue-policy'
@@ -27,6 +28,7 @@ type StageEvent = TransitionEvent<
   | 'independent'
   | 'candidate'
   | 'verdict'
+  | 'review-decision'
   | 'route'
   | 'ruling'
 >
@@ -71,6 +73,9 @@ export function reopen(t: TransitionTask, event: TransitionEvent<'reopen'>): nul
     t.authority.revision++
   }
   policy.reset(t, event)
+  delete t.codeReview
+  delete t.codeReviewRequired
+  delete t.reviewRisk
   delete t.reportedFailures
   delete t.reportGaps
   delete t.externalClosure
@@ -212,6 +217,16 @@ function build(t: TransitionTask, event: TransitionEvent<'build'>, db: Connectio
   const independent = !Object.hasOwn(event, 'verification') || event.verification === 'independent'
   if (t.independentRequired) ensure(independent, '本单已明确独立核验')
   if (t.strategy?.exposure === 'high') ensure(independent, '高风险保留独立验收')
+  if (event.codeReviewRequired !== undefined) {
+    ensure(
+      typeof event.codeReviewRequired === 'boolean' &&
+        t.projectId &&
+        t.workspace?.mode === 'write' &&
+        t.mode === 'delivery',
+      '代码审查仅用于代码交付，传 codeReviewRequired 布尔值',
+    )
+    if (event.codeReviewRequired) t.codeReviewRequired = true
+  }
   delivery.plan_check(t, event)
   devcheck.configure(t, event)
   t.next = val(event, 'note')
@@ -247,7 +262,10 @@ function independent(t: TransitionTask, event: TransitionEvent<'independent'>): 
 
 function ruling(t: TransitionTask, event: TransitionEvent<'ruling'>): null {
   ensure(t.stage === 'escalate' && (t.rounds < 3 || t.extraRepair), '裁决不能绕过返工上限')
-  ensure(event.reviewed === true && t.testRef && t.evidence, '负责人须核对本轮失败回执与证据，再记录裁决依据')
+  ensure(
+    event.reviewed === true && (t.repair?.reviewRef || t.testRef) && t.evidence,
+    '负责人须核对本轮失败回执与证据，再记录裁决依据',
+  )
   const repair: NonNullable<TransitionTask['repair']> = at(t, 'repair')
   const owner: string = engineer(event, t)
   repair.owner = owner
@@ -262,7 +280,9 @@ function ruling(t: TransitionTask, event: TransitionEvent<'ruling'>): null {
   rulings.push({ plan, failed })
   approval.retry(t)
   delete t.extraRepair
-  repair.ruling = { note: plan, testRef: at(t, 'testRef') }
+  repair.ruling = repair.reviewRef
+    ? { note: plan, reviewRef: repair.reviewRef }
+    : { note: plan, testRef: at(t, 'testRef') }
   t.stage = 'fix'
   t.rounds++
   t.owner = owner
@@ -315,6 +335,8 @@ export function advance(t: TransitionTask, event: StageEvent, db: Connection | n
       return independent(t, event)
     case 'candidate':
       return candidate(t, event)
+    case 'review-decision':
+      return decideReview(t, event)
     case 'verdict':
       return verdict(t, event)
     case 'route':

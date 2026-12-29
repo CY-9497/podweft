@@ -1,3 +1,4 @@
+import { botName } from '../engine/role-binding'
 import { delegatedStep, consult } from './delegation'
 import { randomUUID } from 'node:crypto'
 import { checkDispatch, dispatch } from './actions-dispatch'
@@ -38,6 +39,7 @@ export const ACTIONS = {
   build: 'build',
   dispatch: 'reserve',
   review: 'release',
+  'review-decision': 'review-decision',
   verify: 'candidate',
   decide: 'verdict',
   approve: 'review',
@@ -72,7 +74,7 @@ function resumeNotice(opt: Options, t: ActionTask, x: Fields) {
   const chat: Chat | undefined =
     notice.kind === 'restart'
       ? coord.identity(exe)[0]
-      : coord.cli(exe, 'bot', 'chats', '--bot', QA).chats?.find((c: Chat) => c.self)
+      : coord.cli(exe, 'bot', 'chats', '--bot', botName(t, QA)).chats?.find((c: Chat) => c.self)
   if (!chat || chat.home || chat.closed || chat.id !== notice.from)
     throw new ValueError('仅原会话可续发未发送的通知')
   return {

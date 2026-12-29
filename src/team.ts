@@ -123,12 +123,12 @@ function confirmWorkflow(enabled: boolean) {
     : ui('停用交付流程', 'Deactivate workflow')
   const effect = enabled
     ? ui(
-        '此设置对本机所有团队生效。新交付任务会固定当前阶段和岗位建议，并在下一步提示人工确认。既有授权和操作规程优先。不会自动部署或派工，不影响在途任务。',
-        'This applies to all local teams. New delivery tasks keep a snapshot of the stages and role recommendations. Next steps include approval prompts. Existing permissions and procedures take priority. No automatic deployment or dispatch. In-flight tasks stay unchanged.',
+        '本次只更新当前团队的流程，须发布岗位绑定后才能按团队指定受理。新交付任务会固定当前阶段和岗位建议，并在下一步提示人工确认。既有授权和操作规程优先。不会自动部署或派工，不影响在途任务。',
+        'This applies to the current team. New delivery tasks keep a snapshot of the stages and role recommendations. Next steps include approval prompts. Existing permissions and procedures take priority. No automatic deployment or dispatch. In-flight tasks stay unchanged.',
       )
     : ui(
-        '所有团队的新交付任务将停止使用此模板。在途任务保留原流程。',
-        'New delivery tasks across all teams will stop using this template. In-flight tasks keep their original workflow.',
+        '当前团队的新交付任务将停止使用此模板。在途任务保留原流程。',
+        'New deliveries for this team will stop using this template. In-flight tasks keep their original workflow.',
       )
   const targets = [
     active ? [tr(active.team), tr(active.name), active.revision].join(' / ') : '',

@@ -19,6 +19,9 @@ import {
 import * as environments from './environments'
 import * as evolution from './evolution'
 import { names, val } from './fields'
+import { requireReviewBinding } from './code-review'
+import { checkFirstInput } from './first-task'
+import { resolveTeam } from '../engine/team-scope'
 import { Store } from '../engine/store'
 import { validateGrant, ensureGrantRef } from './delegation'
 import { mutate } from './mutation'
@@ -36,6 +39,7 @@ export function intake_options(x: IntakeInput): Planning {
   const fields = [
     'environment',
     'topic',
+    'team',
     'relatedItem',
     'independentRequired',
     'mode',
@@ -79,6 +83,8 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
     id = val(x, 'intakeId', 120)
   if (x.decisionGrant) validateGrant(x.decisionGrant)
   if (x.workType === 'maintenance') ensure(!x.nonProject, 'Git 维护须指定已登记项目')
+  const selected = withLedger((db) => resolveTeam(new Store(db.db), x.team))
+  if (selected) x = { ...x, team: selected.team }
   const follow = x.nonProject ? null : withLedger((db) => decision(db, id, x, me.id, live))
   if (!follow) return start_new(exe, me, x)
   if ('link' in follow) return start_new(exe, me, { ...x, relatedItem: follow.link })
@@ -122,14 +128,20 @@ function reserve(db: Connection, me: Chat, x: IntakeInput, id: string, title: st
     )
     const mine = routes(db, me.id)
     const pendingBatch = mine.starting
-      .filter((r) => r.smallBatch && r.projectId === projectId)
+      .filter((r) => r.smallBatch && r.projectId === projectId && r.planning?.team === x.team)
       .map((r) => r.intakeId)
     if (pendingBatch.length) return { pendingBatch }
     const checkBatch = mine.routes
-      .filter((r) => r.smallBatch && r.projectId === projectId && !CLOSED.has(r.stage))
+      .filter((r) => r.smallBatch && r.projectId === projectId && r.team === x.team && !CLOSED.has(r.stage))
       .map(({ item, coordinatorChat, stage }) => ({ item, coordinatorChat, stage }))
     if (checkBatch.length) return { checkBatch }
   }
+  if (projectId)
+    requireReviewBinding(
+      resolveTeam(new Store(db.db), x.team),
+      projects.config(db).projects?.[projectId]?.codeReview,
+      x,
+    )
   if (!claim(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) }
   const record: Intake = {
     ...intake(db, id),
@@ -202,9 +214,13 @@ function plan(db: Connection, me: Chat, x: IntakeInput, criteria: string[]) {
   if (configured.decisionGrant)
     ensure(configured.decisionGrant.replyRef !== x.requestRef, '派工消息不能用作用户授权')
   const extra: Planning & Pick<IntakeInput, 'checks' | 'touches'> = { ...configured, ...options }
+  const scope = resolveTeam(new Store(db.db), extra.team)
+  checkFirstInput(db, x, scope)
+  if (scope) extra.team = scope.team
   if (extra.decisionGrant) ensureGrantRef(new Store(db.db), extra.decisionGrant.replyRef)
   if (extra.mode === 'report') val(extra, 'scopeReason')
   if ('projectId' in record && record.projectId) {
+    requireReviewBinding(scope, projects.config(db).projects?.[record.projectId]?.codeReview, extra)
     if (extra.environment) environments.select(db, record.projectId, extra.environment)
     if (extra.relatedItem)
       ensure(projects.tickets(db)[extra.relatedItem]?.projectId === record.projectId, '原单项目不符')

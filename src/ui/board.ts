@@ -3,6 +3,8 @@ import { Model, type BoardItem } from '../model'
 import { tr } from './i18n'
 export interface BoardState {
   cards: BoardItem[]
+  team?: string
+  teams?: string[]
   mode: number
   query: string
   project: string
@@ -73,7 +75,7 @@ function requestList(rows: BoardItem[], s: BoardState) {
           [
             h('span', [
               h('button', { class: 'reqOpen', 'data-a': 'open:' + t.item }, t.title),
-              h('small', t.next || t.execution || '—'),
+              h('small', (t.team ? t.team + ' · ' : '') + (t.next || t.execution || '—')),
             ]),
             h('span', t.project || '—'),
             h('span', [
@@ -215,17 +217,42 @@ export const Board = defineComponent({
   setup(props) {
     return () => {
       const s = props.state,
-        list = Model.find(Model.boardRows(s.cards, s.mode), s.query, s.project)
+        scoped = s.cards.filter((t) => !s.team || (t.team ? 'team:' + t.team : 'legacy') === s.team),
+        list = Model.find(Model.boardRows(scoped, s.mode), s.query, s.project)
       const counts = [0, 0, 0, 0]
       const rows = list.filter((t) => {
         const idx = Model.bucket(t)
         counts[idx]++
         return s.filter < 0 || s.filter === idx
       })
-      const projects = [...new Set(s.cards.map((t) => t.project).filter(Boolean))]
+      const projects = [...new Set(scoped.map((t) => t.project).filter(Boolean))]
         .filter((p) => p.toLowerCase().includes(s.project.toLowerCase()))
         .slice(0, 30)
+      const names = new Set([
+        ...(s.teams ?? []),
+        ...s.cards.map((c) => c.team).filter((name): name is string => !!name),
+      ])
+      const en = s.language === 'en'
       return h(Fragment, [
+        names.size > 1 || s.cards.some((c) => c.team)
+          ? h('div', { class: 'bar line', style: { marginBottom: '8px' } }, [
+              h('small', en ? 'Shared ledger · Filter history' : '本机共享台账 · 筛选历史'),
+              h(
+                'select',
+                {
+                  id: 'filterTeam',
+                  'aria-label': en ? 'Filter team' : '筛选团队',
+                  value: s.team,
+                  style: { maxWidth: '53%' },
+                },
+                [
+                  h('option', { value: '' }, en ? 'All teams' : '全部团队'),
+                  ...[...names].map((name) => h('option', { value: 'team:' + name }, tr(name))),
+                  h('option', { value: 'legacy' }, en ? 'Unassigned' : '未归属'),
+                ],
+              ),
+            ])
+          : null,
         h(
           'div',
           { class: 'tally' },

@@ -55,17 +55,7 @@ export interface LegacyTeam {
   defs: Workflow<number | string>[]
 }
 export type Settings<T = Team> = { teams: string[]; templates: T[] }
-export interface SetupPreview {
-  rows: {
-    id: string
-    name: string
-    en: string
-    bot: string
-    state: 'missing' | 'ready' | 'paused' | 'ambiguous'
-  }[]
-  hosts: Pick<Bot, 'name' | 'id'>[]
-  pending: boolean
-}
+export type SetupPreview = Awaited<ReturnType<typeof import('../../host/onboarding').onboarding>>
 
 export type Pool = { key: string; name: string; domain: string; web: boolean; browsers: number; idle: number }
 export interface Account {
@@ -85,6 +75,7 @@ export interface Account {
   since: string | null
 }
 export interface Project {
+  codeReview?: string
   key: string
   name: string
   repo: string
@@ -149,8 +140,16 @@ export type HandoffCode =
   | 'blocked'
   | 'reviewed'
 export interface RunStatus {
+  audit?: import('../../engine/audit-summary').AuditSummary
+  recovery?: import('../../engine/recovery').RecoveryRow[]
   health?: { code: HandoffCode; role: string }[]
-  workflow?: { team: string; name: string; revision: string; step?: string }
+  workflow?: {
+    team: string
+    name: string
+    revision: string
+    step?: string
+    failure?: import('../../engine/workflow').Workflow['failure']
+  }
   pendingNotice?: { action: 'resume-notice'; job: string; role: string }
 }
 export type UsageCount = 'inputs' | 'outputs' | 'cached' | 'reasoning' | 'total'
@@ -215,22 +214,41 @@ export interface WorkflowStatus {
 }
 // Keep worker and SQLite implementation details out of the webview.
 export interface PanelRequests {
+  reviewerOffer(input: {
+    name: string
+    team: number
+    version: number
+    confirmed: true
+    language: Language
+  }): { result: string }
+  pushPlan(input: { item: number }): ReturnType<typeof import('../../engine/publication').previewPush>
+  pushConsent(input: { item: number; digest: string; confirmed: boolean; revoke?: boolean }): {
+    state: string
+  }
+  teamSettings(input: { name: string }): ReturnType<typeof import('../../engine/team-scope').teamSettings>
+  publishScope(
+    input: Parameters<typeof import('../../engine/team-scope').publishTeam>[2],
+  ): ReturnType<typeof import('../../engine/team-scope').publishTeam>
   teamAuthority(
-    input?: import('../../engine/authority-store').Publish,
+    input?: import('../../engine/authority-store').Publish | { selected: string },
   ): import('../../engine/authority-store').TeamStatus
   ticketAuthority(
     input: import('../../engine/authority-store').Override,
   ):
     | import('../../engine/authority').AuthorityView
     | { error: import('../../engine/authority-store').ErrorCode }
-  workflow(input?: {
-    version: number
-    revision: string
-    team: number
-    flow: number
-    confirmed: true
-    enabled: boolean
-  }): WorkflowStatus
+  workflow(
+    input?:
+      | { selected: string }
+      | {
+          version: number
+          revision: string
+          team: number
+          flow: number
+          confirmed: true
+          enabled: boolean
+        },
+  ): WorkflowStatus
   settings(): {
     version: number
     selected: number
@@ -241,6 +259,7 @@ export interface PanelRequests {
   language(input?: { language: Language }): { language: Language }
   chooseTeam(input: { index: number }): { selected: number }
   setupPreview(): SetupPreview
+  firstTask(input: import('../../host/onboarding').FirstInput): { sent: boolean }
   setupOffer(input: {
     host: string
     language: Language
@@ -263,10 +282,17 @@ export interface PanelRequests {
   bots(input: { refresh: boolean }): Bot[]
   directory(): Bot[]
   shared(): Pick<Bot, 'name' | 'shared'>[]
-  list(input?: { force: boolean }): { cards: BoardItem[]; missing?: boolean }
+  list(input?: { force: boolean }): {
+    cards: BoardItem[]
+    missing?: boolean
+    first?: import('../../host/onboarding').FirstTask
+  }
   run(input: Selection): RunCard | null
   detail(input: Selection): RunCard | null
   chat(input: { item: number; chat: string }): { opened: boolean }
+  recovery(
+    input: import('../../engine/recovery').RecoveryRequest,
+  ): import('../../engine/recovery').RecoveryResult
   resources(): Resources | { error: string }
   'resource-save'(input: ResourceInput): { saved: true } | { error: string }
   catalog(): Skill[]

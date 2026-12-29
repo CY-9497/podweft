@@ -1,7 +1,11 @@
+import { requestReviewer } from './host/reviewer'
+import { previewPush, authorizePush, revokePush } from './engine/publication'
+import { publishTeam, teamSettings } from './engine/team-scope'
 import { roleProfiles } from './host/profiles'
 import { teamAuthority, ticketAuthority } from './engine/authority-store'
 import { workflowSettings } from './engine/workflow'
-import { inventory, propose, installSkills } from './host/provision'
+import { propose, installSkills } from './host/provision'
+import { onboarding, firstTask, firstProgress } from './host/onboarding'
 import { syncDuty } from './host/role-sync'
 import { diagnostics } from './host/diagnostics'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +16,7 @@ import { join } from 'node:path'
 import type { Host, Panels, Role, Bot } from './host/types'
 import { locations, withDb, initialize, any, type Row, type Cli } from './engine/store'
 import { readCards, snapshot, openChat } from './engine/ledger'
+import { recoverHandoff } from './host/recovery'
 import { resourceView, saveResources } from './engine/resources'
 import { Invalid } from './engine/config'
 import { nativeEvent } from './engine/native'
@@ -107,13 +112,21 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     if (reads.size > 15) reads.delete(reads.keys().next().value!)
     return cell.pending
   }
-  handle('setupPreview', async () => {
-    const bots: Bot[] = (await run('bot', 'list')).bots
-    const rows = inventory(bots)
-    const last = await orca.storage.get('setup-pending')
-    const pending = rows.some((r) => r.state === 'missing' && last?.key?.includes(r.id))
-    return { rows, hosts: bots.filter((b) => !b.paused).map(({ name, id }) => ({ name, id })), pending }
-  })
+  const skillRoot = fileURLToPath(new URL('./skills/rd-orchestrator/', import.meta.url))
+  handle('setupPreview', () => onboarding(paths, orca.storage, run, skillRoot))
+  handle('firstTask', (input) =>
+    serial(async () => {
+      const result = await firstTask(paths, orca.storage, run, input, skillRoot)
+      reads.delete('list')
+      notify('pw.changed', {})
+      return result
+    }),
+  )
+  handle('reviewerOffer', (input) =>
+    serial(async () => ({
+      result: await requestReviewer(run, orca.storage, await orca.storage.get('configuration'), input),
+    })),
+  )
   handle('setupOffer', (input) => serial(() => propose(run, orca.storage, input)))
   handle('setupSkills', (input) =>
     serial(async () => {
@@ -142,11 +155,26 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       return result
     }),
   )
-  handle('list', (input) => cached('list', input?.force, async () => readCards(paths, 'list')))
+  handle('list', (input) =>
+    cached('list', input?.force, async () => {
+      const list = readCards(paths, 'list')
+      const first = firstProgress(paths)
+      return first ? { ...list, first } : list
+    }),
+  )
   handle('run', ({ item, force }) =>
     cached('run:' + checkItem(item), force, async () => readCards(paths, 'run', item)),
   )
   handle('detail', ({ item }) => readCards(paths, 'detail', checkItem(item)))
+  handle('recovery', (input) =>
+    serial(async () => {
+      checkItem(input?.item)
+      const result = await recoverHandoff(paths, input, run)
+      reads.clear()
+      if (result.status === 'verified') await notify('pw.changed', {})
+      return result
+    }),
+  )
   handle('resources', () => {
     try {
       return resourceView(paths)
@@ -201,9 +229,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     })
     return pendingBots
   })
-  handle('diagnostics', () =>
-    diagnostics(home, fileURLToPath(new URL('./skills/rd-orchestrator/', import.meta.url))),
-  )
+  handle('diagnostics', () => diagnostics(home, skillRoot))
   handle('catalog', async () =>
     Promise.all(
       Object.entries(catalog).map(async ([id, name]) => {
@@ -267,12 +293,36 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     if (['zh', 'en'].includes(input?.language)) await orca.storage.set('language', input.language)
     return { language: (await orca.storage.get('language')) === 'en' ? 'en' : 'zh' }
   })
+  handle('pushPlan', ({ item }) => previewPush(paths.db, checkItem(item)))
+  handle('pushConsent', ({ item, digest, confirmed, revoke }) =>
+    serial(async () => {
+      const out =
+        revoke === true
+          ? revokePush(paths.db, checkItem(item), digest)
+          : authorizePush(paths.db, checkItem(item), digest, confirmed)
+      reads.clear()
+      notify('pw.changed', {})
+      return out
+    }),
+  )
+  handle('teamSettings', async ({ name }) => teamSettings(paths.db, name))
+  handle('publishScope', (input) =>
+    serial(async () =>
+      publishTeam(
+        paths.db,
+        await orca.storage.get('configuration'),
+        input,
+        (await run('bot', 'list')).bots ?? [],
+      ),
+    ),
+  )
   handle('teamAuthority', (input) =>
     serial(async () =>
       teamAuthority(
         paths.db,
         await orca.storage.get('configuration'),
-        Object.keys(input ?? {}).length ? input : undefined,
+        input?.selected === undefined && Object.keys(input ?? {}).length ? input : undefined,
+        input?.selected,
       ),
     ),
   )
@@ -289,7 +339,12 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   handle('workflow', (input) =>
     serial(async () => {
       const saved = await orca.storage.get('configuration')
-      return workflowSettings(paths.db, saved, input)
+      return workflowSettings(
+        paths.db,
+        saved,
+        input?.selected === undefined ? input : undefined,
+        input?.selected,
+      )
     }),
   )
   handle('settings', async () => ({

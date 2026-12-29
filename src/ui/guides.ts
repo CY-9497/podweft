@@ -3,6 +3,10 @@ export const skillLabel = (s: { id: string; name: string }) =>
   language === 'en' ? skillGuide[s.id]?.[0] || s.id : s.name
 // Reader-facing summaries only. The editor always contains the unmodified executable Skill.
 export const skillGuide: Record<string, [string, string]> = {
+  'code-review': [
+    'Code review',
+    'Check the assigned diff against the accepted candidate. Report reproducible findings with severity and evidence. Do not change code or release without permission.',
+  ],
   'rd-orchestrator': [
     'Engineering coordination',
     'Use for intake, routing, delivery and recovery. Identify the owning request, dispatch by dependency and reconcile replies against the current candidate before closing.',

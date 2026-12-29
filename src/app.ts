@@ -1,3 +1,5 @@
+import { confirmPush } from './ui/review-panel'
+import { scopeDialog } from './ui/team-dialog'
 import { state, currentTeam, Page, pages, isPage, among, type PageId } from './ui/state'
 import type { LegacyTeam, Team } from './ui/contracts'
 import {
@@ -33,6 +35,7 @@ import {
   details,
 } from './runs'
 import { pickerRows, showPicker } from './ui/ticket-picker'
+import { recoveryMessage } from './ui/recovery'
 import { publishAuthority, ticketDialog } from './ui/authority-dialog'
 import { Org } from './organization'
 import {
@@ -110,10 +113,13 @@ function render() {
       : tr(pages[state.page].title)
   const subtitles: Record<PageId, string> = {
     [Page.Run]: state.selected
-      ? `${state.selected.project} · ${tr(state.selected.phase)} · ${dt(state.selected.updated)}`
+      ? `${[state.selected.team, state.selected.project].filter(Boolean).join(' · ')} · ${tr(state.selected.phase)} · ${dt(state.selected.updated)}`
       : '暂无选择',
-    [Page.Organization]: '分组不转发任务 · 绑定只保存在插件',
-    [Page.Roles]: '保存团队的目标岗位与现有 Bot 绑定',
+    [Page.Organization]: ui(
+      '分组只用于展示 · 发布绑定后用于新需求',
+      'Groups are visual · Publish bindings for new work',
+    ),
+    [Page.Roles]: ui('编辑后发布岗位绑定 · 在途任务保留原设置', 'Publish role bindings for future requests'),
     [Page.Workflows]: '编辑团队流程模板 · 不触发实际派工',
     [Page.Skills]: '团队配置、本机挂载和内置 Skill 版本',
     [Page.Resources]: '本机项目、账号池与资源占用',
@@ -127,6 +133,8 @@ function render() {
     state.page === Page.Board && !loading && !state.firstRun && (state.data.length || state.loadNotice)
       ? {
           cards: state.data,
+          teams,
+          team: state.filterTeam,
           mode: state.mode,
           query: state.query,
           project: state.filterProject,
@@ -173,6 +181,10 @@ function render() {
     loading,
     skills: state.allSkills.length,
     board,
+    firstTask:
+      state.page === Page.Board && !loading && state.firstTask?.team === teams[state.team]
+        ? state.firstTask
+        : undefined,
     body,
     run,
     skillsPage,
@@ -372,6 +384,7 @@ async function flushBoard() {
       return
     }
     state.data = list.cards
+    state.firstTask = list.first
     state.firstRun = Boolean(list.missing)
     state.loadNotice = ''
     render()
@@ -394,6 +407,7 @@ async function refresh(force = true) {
       const list = await ask('list', { force }).catch(() => null)
       if (!current()) return
       if (list) state.data = list.cards
+      state.firstTask = list?.first
       if (list) state.firstRun = Boolean(list.missing)
       if (!list) state.loadNotice = '本机台账不可用，请检查本机调度目录和 SQLite 文件。'
     }
@@ -409,7 +423,7 @@ async function refresh(force = true) {
       }
     }
   } else if (target === Page.Workflows) {
-    const status = await ask('workflow').catch(() => null)
+    const status = await ask('workflow', { selected: teams[state.team] }).catch(() => null)
     if (!current()) return
     if (!state.workflowBusy) state.workflow = status
   } else if (target === Page.Resources) {
@@ -471,7 +485,7 @@ async function click(e: MouseEvent) {
   const [a, raw, arg] = b.dataset.a.split(':'),
     n = Number(raw)
   if (guard(a === 'language' ? 'refresh' : a)) return
-  if (['setup', 'starterOffer', 'starterSkills', 'starterSave'].includes(a)) {
+  if (['setup', 'starterOffer', 'starterSkills', 'starterSave', 'starterTask', 'starterSwitch'].includes(a)) {
     if (!guard('teams')) return setupAction(a)
     return
   }
@@ -482,11 +496,54 @@ async function click(e: MouseEvent) {
     return
   }
   if (a === 'close') return state.formBusy ? undefined : modal.close()
+  if (b.closest('.onboarding') && ['go', 'open'].includes(a)) modal.close()
   if (a === 'dismiss') return $<HTMLDialogElement>('#drawer').close()
   if (state.page === Page.Resources && resourceAction(a, n) !== false) return
   if (a !== 'play') stop()
   if (state.page === Page.Workflows && flowAction(a, n, +arg) !== false) return
   switch (a) {
+    case 'reviewerOffer': {
+      if (Org.dirty()) return toast(ui('请先保存岗位', 'Save the role first'))
+      dialog(
+        ui('申请创建审查 Bot', 'Request reviewer Bot'),
+        '<p>' +
+          ui(
+            '将向已绑定的研发总负责人新聊天发出一次请求，可能消耗模型额度。请在原生卡确认创建后刷新并绑定岗位。',
+            'Send one request to a new lead chat. Model charges may apply. Accept the native card, refresh and link the role.',
+          ) +
+          '</p>' +
+          B(ui('确认发送申请', 'Send request'), 'confirmReviewer', 'primary'),
+      )
+      return
+    }
+    case 'confirmReviewer': {
+      const button = b as HTMLButtonElement
+      button.disabled = true
+      await state.saveQueue
+      const { result } = await ask('reviewerOffer', {
+        team: state.team,
+        name: teams[state.team],
+        version: state.version,
+        confirmed: true,
+        language,
+      })
+      modal.close()
+      return toast(
+        result === 'sent'
+          ? ui('已发申请，请核对原生卡', 'Request sent. Check the native card')
+          : result === 'pending'
+            ? ui('请先核对负责人原聊天，勿重发', 'Check the original chat before retrying')
+            : ui('核实负责人绑定及已有同名 Bot', 'Check the lead binding and existing reviewer Bots'),
+      )
+    }
+    case 'pushPlan':
+      return confirmPush(n, refresh)
+    case 'publishScope': {
+      if (Org.dirty()) return toast(ui('请先保存岗位', 'Save role changes first'))
+      const setup = !!b.closest('.onboarding')
+      if (!state.version || state.teamMigrationPending) await persist()
+      return scopeDialog(() => (setup ? setupAction('setup') : refresh()))
+    }
     case 'publishAuthority':
       if (Org.dirty()) return toast(ui('请先保存岗位授权再发布', 'Save the role before publishing'))
       if (!state.version) await persist()
@@ -594,13 +651,14 @@ async function click(e: MouseEvent) {
     case 'clear':
       resetPages()
       state.statusFilter = -1
-      state.query = state.filterProject = ''
+      state.query = state.filterTeam = state.filterProject = ''
       state.week = 0
       return refresh(true)
     case 'teams':
       return dialog(
         '团队配置',
         B(ui('一键组建研发团队', 'Set up team'), 'setup', 'primary', 'tree') +
+          B(ui('发布岗位绑定', 'Publish role bindings'), 'publishScope') +
           teams
             .map((name, i) =>
               B(
@@ -611,7 +669,7 @@ async function click(e: MouseEvent) {
               ),
             )
             .join('') +
-          `<form class="stack" id="duplicate"><input required maxlength="38" name="name" placeholder="${tr('新团队名称')}"><button>${tr('复制当前团队')}</button></form><p>${tr('团队之间独立保存目标配置。原生 Bot 和本机调度规则保持原状。')}</p>`,
+          `<form class="stack" id="duplicate"><input required maxlength="38" name="name" placeholder="${tr('新团队名称')}"><button>${tr('复制当前团队')}</button></form><p>${tr(ui('切换团队只改变编辑对象。新单使用已发布的默认团队或受理时指定的团队。', 'Switching changes the editor only. New work uses the published default or the team specified at intake.'))}</p>`,
       )
     case 'team':
       await ask('chooseTeam', { index: n })
@@ -619,6 +677,10 @@ async function click(e: MouseEvent) {
       state.cfg = templates[n]
       modal.close()
       showFlow(0)
+      if (state.page === Page.Workflows) {
+        state.workflow = null
+        return refresh()
+      }
       break
     case 'axis':
       state.fullAxis = !!n
@@ -658,6 +720,26 @@ async function click(e: MouseEvent) {
       state.view = 0
       state.step = state.feed.findIndex((e) => e.index === n)
       break
+    case 'recover': {
+      const item = state.selected?.item
+      const row = state.selected?.recovery?.find((row) => row.key === raw)
+      const action = arg === 'inbox' && row?.inbox ? 'inbox' : row?.action
+      if (state.page !== Page.Run || !item || !action || action !== arg || !(b instanceof HTMLButtonElement))
+        return
+      b.disabled = true
+      try {
+        const result = await ask('recovery', { item, key: raw, action }).catch(() => ({
+          status: 'unavailable' as const,
+        }))
+        if (state.page !== Page.Run || state.selected?.item !== item) return
+        const message = recoveryMessage(result.status, action)
+        if (message) toast(message)
+        if (result.status === 'changed' || result.status === 'verified') await refresh()
+      } finally {
+        b.disabled = false
+      }
+      return
+    }
     case 'chat': {
       if (!state.selected) return
       const chat =
@@ -758,10 +840,14 @@ document.addEventListener('submit', (e) => {
     state.team = teams.length - 1
     modal.close()
     showFlow(0)
+    if (state.page === Page.Workflows) state.workflow = null
     const copyIndex = state.team
     persist()
       .then(() => {
-        if (!state.stale && state.team === copyIndex) return ask('chooseTeam', { index: copyIndex })
+        if (!state.stale && state.team === copyIndex) {
+          if (state.page === Page.Workflows) void refresh()
+          return ask('chooseTeam', { index: copyIndex })
+        }
       })
       .catch(handleError)
     render()
@@ -806,6 +892,13 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target
   if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return
+  if (el.id === 'filterTeam') {
+    state.filterTeam = el.value
+    state.filterProject = ''
+    resetPages()
+    render()
+    return
+  }
   if (el.id === 'range') {
     stop()
     state.step = +el.value
@@ -874,7 +967,7 @@ async function showTaskBoard() {
   state.week = 0
   state.span = 7
   state.statusFilter = -1
-  state.query = state.filterProject = ''
+  state.query = state.filterTeam = state.filterProject = ''
   positions.delete('dates')
   positions.delete('requests')
   state.loadNotice = ''

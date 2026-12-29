@@ -1,9 +1,10 @@
+import { botName, matchesBinding } from '../engine/role-binding'
 import { Store } from '../engine/store'
 import { at, ensure, equal, nonempty } from './collections'
 import { type Connection, type FilePath, sys, parse } from './runtime'
 import type { Command, LedgerTask } from './commands'
 import type { Card, Chat } from './coord-host'
-import { ENGINEERS, QA } from './roles'
+import { ENGINEERS, QA, REVIEWER } from './roles'
 import * as coord from './coord'
 import * as projects from './projects'
 import * as manual from './manual_state'
@@ -11,12 +12,29 @@ import { inspect } from './turn_cleanup'
 import { eventInput, testInput } from './inputs'
 import { reference } from './queries'
 import { val } from './fields'
+import { firstReceipt } from './first-task'
 
-type Submission = 'resolve-decision' | 'decision-result' | 'commit' | 'observe' | 'test-plan' | 'test-results'
+type Submission =
+  | 'resolve-decision'
+  | 'decision-result'
+  | 'commit'
+  | 'observe'
+  | 'test-plan'
+  | 'test-results'
+  | 'code-review'
 export const submission = (op: string): op is Submission =>
-  ['resolve-decision', 'decision-result', 'commit', 'observe', 'test-plan', 'test-results'].includes(op)
+  [
+    'resolve-decision',
+    'decision-result',
+    'commit',
+    'observe',
+    'test-plan',
+    'test-results',
+    'code-review',
+  ].includes(op)
 export interface Sender {
   actor: string | null
+  firstReceipt?: string
   live?: Card
   tab?: [string, string] | null
   turns?: ReturnType<typeof inspect>
@@ -46,7 +64,10 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
         ),
       '原岗位仅登记本次决策或验证结果',
     )
-  else if (op === 'commit')
+  else if (op === 'code-review') {
+    ensure(!opt.sandbox, '代码审查仅由在途审查岗提交')
+    fields = { report: input }
+  } else if (op === 'commit')
     ensure(!opt.sandbox && matches('files', 'message'), '开发岗提交仅传 files 和 message')
   else if (op === 'observe') ensure(matches('runtime', 'point'), '只接受本轮 runtime 和 point')
   else {
@@ -62,13 +83,29 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
   if (op !== 'observe') {
     const j = ticket.jobs[job]
     ensure(
-      (recording || (op === 'commit' ? ENGINEERS.has(j.role) : j.role === QA)) && j.chat,
+      (recording ||
+        (op === 'commit' ? ENGINEERS.has(j.role) : j.role === (op === 'code-review' ? REVIEWER : QA))) &&
+        j.chat,
       '仅对应的在途岗位可提交',
     )
-    const active: { bot?: string; chats?: Chat[] } = coord.cli(opt.orca, 'bot', 'chats', '--bot', j.role)
+    if (op === 'code-review') {
+      const bound = ticket.teamScope?.bots[REVIEWER]
+      const roster = coord.cli(opt.orca, 'bot', 'list')
+      ensure(
+        bound?.id && matchesBinding(roster.bots ?? [], bound.name, bound.id),
+        '本轮独立审查岗绑定已变化，请核实原 Bot 身份',
+      )
+    }
+    const active: { bot?: string; chats?: Chat[] } = coord.cli(
+      opt.orca,
+      'bot',
+      'chats',
+      '--bot',
+      botName(ticket, j.role),
+    )
     const mine = (active.chats ?? []).filter((row) => row.self && !row.home && !row.closed)
     ensure(
-      active.bot === j.role && mine.length === 1 && mine[0].id === j.chat,
+      active.bot === botName(ticket, j.role) && mine.length === 1 && mine[0].id === j.chat,
       '提交人须为本次派工的原岗位子会话',
     )
     result.actor = mine[0].id
@@ -93,6 +130,7 @@ const requiresCard = new Set([
   'review',
   'change',
   'repair-review',
+  'review-decision',
   'answer',
   'append',
   'reserve',
@@ -118,8 +156,8 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
   const ev = eventInput(parse(raw.replace(/^\uFEFF/, '')))
   const { item, op } = ev
   ensure(
-    !['commit', 'test-plan', 'test-results'].includes(op),
-    '请由原岗位使用 rd.cjs commit 或 test-plan <ref>',
+    !['commit', 'test-plan', 'test-results', 'code-review'].includes(op),
+    '请由原岗位使用 rd.cjs commit、code-review 或 test-plan/test-results <ref>',
   )
   const store = new Store(db.db)
   const sender: Sender = { actor: null }
@@ -143,9 +181,23 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
       sender.tab = coord.preflight(opt.orca, current, ev)
     }
   }
-  if (requiresCard.has(op)) {
+  const first =
+    op === 'release' &&
+    ev.completed === true &&
+    store.one("SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.firstHandoff') IS NOT NULL", item)
+  if (requiresCard.has(op) || first) {
     const native: Card = at(coord.cli(opt.orca, 'bot', 'item', 'show', item), 'item')
     ensure(native.chat?.id === me.id && native.number === item, '原生卡已切换归属')
+    if (first) {
+      const t = parse<LedgerTask>(first.data)
+      ensure(me.id === t.coordinatorChat && !me.home && t.run, '首次协作仅由原负责人核实回执')
+      ensure(
+        ['in-progress', 'in_progress'].includes(native.status) && native.title === t.title,
+        '首次协作原卡已停止或变更，请先核实回执',
+      )
+      const box = coord.cli(opt.orca, 'orchestration', 'inbox', '--run', t.run, '--full', '--limit', 100)
+      sender.firstReceipt = firstReceipt(t, ev, box.messages)
+    }
     if (op === 'new' && nonempty(projects.config(db).projects))
       ensure(nonempty(ev.projectId) || ev.nonProject === true, '新项目须经 coord.cjs init 受理')
     sender.live = native

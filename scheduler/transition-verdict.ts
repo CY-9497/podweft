@@ -1,3 +1,4 @@
+import { requireReview } from './code-review'
 import { delegatedStep } from './delegation'
 import { assignment } from './assignment'
 import { dump, reset_check } from './task-helpers'
@@ -51,6 +52,7 @@ export function candidate(t: TransitionTask, event: TransitionEvent<'candidate'>
 }
 
 function requirePassEvidence(t: TransitionTask) {
+  requireReview(t)
   if (!nonempty(t.verification) && casebook.required(t)) {
     ensure(casebook.valid(t) && t.caseReport?.file, '缺少测试设计或结果文档')
   }

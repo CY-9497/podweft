@@ -200,6 +200,12 @@ function settings(s: WorkflowState) {
         onInput: input((work) => s.update({ work })),
       }),
     ),
+    h(
+      'p',
+      en
+        ? 'The scheduler checks completion and approval. Hold pauses after a confirmed failure or revision. The lead handles dispatch and decisions.'
+        : '系统核对完成记录和审批。验收失败、审查返工或人工退回时，暂缓策略会在裁决后暂停。派工与裁决由负责人执行。',
+    ),
     field(approval ? '不同意时' : '未通过时', select('nodeFail', replies, 'fail')),
     h(
       'p',

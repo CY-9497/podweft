@@ -40,6 +40,8 @@ export const OPS: Record<string, string> = {
   release: '结束执行',
   escalation: '执行异常',
   checked: '核实现场',
+  'code-review': '提交代码审查',
+  'review-decision': '裁决审查意见',
   commit: '本地提交',
   integrate: '分支集成',
   transfer: '移交协调',
@@ -72,6 +74,7 @@ export const LEAD = '研发总负责人',
     '测试工程师',
     '文档工程师',
     '实施运维工程师',
+    '代码审查工程师',
   ])
 export const valid = (x: unknown): x is string =>
   typeof x === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(x)

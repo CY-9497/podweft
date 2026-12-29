@@ -1,19 +1,32 @@
-import type { Bot, Storage, Mount, Template } from './types'
+import type { Bot, Storage, Mount, Template, Settings } from './types'
 import type { Cli, Row } from '../engine/store'
 import type { library } from '../library'
 import { roleProfiles } from './profiles'
+import { roleKey } from '../engine/role-binding'
 export const core = roleProfiles('zh').map((p) => [p.name, p.en, p.purpose])
-export function inventory(bots: Bot[]) {
+export function inventory(bots: Bot[], team?: Template) {
   return core.map(([name, en, purpose], i) => {
-    const matches = bots.filter((b) => b.name === name)
+    const id = 'r' + i
+    const linked = team?.roles.find((r) => r.id === id && roleKey(r) === name)?.bot
+    const target = linked && i > 0 ? bots.find((b) => b.id === linked)?.name : name
+    const matches = bots.filter((b) => b.name === target)
     const bot = matches.length === 1 ? matches[0] : null
     return {
-      id: 'r' + i,
+      id,
       name,
       en,
       purpose,
       bot: bot?.id || '',
-      state: !matches.length ? 'missing' : !bot ? 'ambiguous' : bot.paused ? 'paused' : 'ready',
+      state:
+        linked && linked !== bot?.id
+          ? 'unavailable'
+          : !matches.length
+            ? 'missing'
+            : !bot
+              ? 'ambiguous'
+              : bot.paused
+                ? 'paused'
+                : 'ready',
     }
   })
 }
@@ -25,7 +38,11 @@ export async function propose(
   if (confirmed !== true || !Array.isArray(missing)) throw Error('confirmation required')
   const { bots } = await run('bot', 'list')
   const source = bots.find((b: Bot) => b.id === host && !b.paused)
-  const rows = inventory(bots).filter((r) => r.state === 'missing')
+  const settings: Settings | undefined = (await storage.get('configuration'))?.settings
+  const rows = inventory(
+    bots,
+    settings?.templates.find((t) => t.starter),
+  ).filter((r) => r.state === 'missing')
   if (!source || !rows.length || rows.map((r) => r.id).join() !== missing.join()) return { changed: true }
   const key = rows.map((r) => r.id)
   const last = await storage.get('setup-pending')
@@ -83,11 +100,16 @@ export async function installSkills({
 }) {
   if (!confirmed || !team?.starter) throw Error('confirmation required')
   const result = { installed: 0, linked: 0, existing: 0, failed: [] as string[] }
-  const ready = inventory(bots).filter((r) => r.state === 'ready')
+  const ready = inventory(bots, team).filter((r) => r.state === 'ready')
   const seen = new Set()
   for (const role of team.roles) {
-    const row = ready.find((r) => r.id === role.id && r.bot === role.bot)
-    if (!row || !role.on || row.name !== role.name) continue
+    const reviewer =
+      roleKey(role) === '代码审查工程师' && role.bot && bots.find((b) => b.id === role.bot && !b.paused)
+    const row =
+      reviewer && bots.filter((b) => b.name === reviewer.name).length === 1
+        ? { bot: reviewer.id, name: roleKey(role) }
+        : ready.find((r) => r.id === role.id && r.bot === role.bot)
+    if (!row || !role.on || row.name !== roleKey(role)) continue
     const bot = bots.find((b) => b.id === row.bot)
     for (const id of new Set(role.skills)) {
       try {

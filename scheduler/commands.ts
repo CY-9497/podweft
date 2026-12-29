@@ -16,6 +16,7 @@ export interface Command {
   precheck?: boolean
 }
 export interface Envelope {
+  team?: string
   op: string
   event: string
   item: number
@@ -30,13 +31,16 @@ type LocalOps =
   | 'cleanup'
   | 'adopt'
   | 'reconcile-branch'
+  | 'code-review'
   | 'test-results'
   | 'test-plan'
   | 'reconcile-report'
   | 'reconcile-history'
   | 'checkpoint'
   | 'guides'
-type LocalEvent = { [K in LocalOps]: { op: K; job?: string; ref?: string; reviewed?: boolean } }[LocalOps]
+type LocalEvent = {
+  [K in LocalOps]: { op: K; job?: string; ref?: string; reviewed?: boolean; report?: unknown }
+}[LocalOps]
 interface Origin {
   job?: string
   ref?: string

@@ -48,16 +48,16 @@ function resetPages() {
   positions.clear()
 }
 function emptyBoard() {
-  const wizard = B(ui('一键组建研发团队', 'Set up team'), 'setup', 'primary', 'tree')
+  const wizard = B(ui('安装检查与首次协作', 'Set up and send a first task'), 'setup', 'primary', 'tree')
   if (state.firstRun)
     return `<section class="box pad stack"><h2>${tr('开始使用 Podweft')}</h2>
-  <p>${tr('可以先探索团队模板和内置 Skill。要管理本机资源，请先创建空台账。')}</p>
+  <p>${ui('检查 Orca 和 Node.js，绑定负责人和一名专业 Bot，再确认发送首个只读任务。无需项目，也可先浏览。', 'Check Orca and Node.js, link a lead and one specialist, then confirm a read-only task. No project required. You can also explore first.')}</p>
   <div class="controls">${wizard}${B('查看组织架构', 'go:2')}${B('浏览能力中心', 'go:5')}</div>
   <h3>${tr('本机调度台账')}</h3>
   <p>${language === 'en' ? 'Creates ~/.orca-rd/state.sqlite only if absent. No Bots, accounts or tasks are created. A compatible coordinator supplies live tasks.' : '将在用户目录创建 ~/.orca-rd/state.sqlite，已有文件保持不变。不会创建 Bot、导入账号或发起派工。配置资源后，实际任务由配套调度器写入。'}</p>
   <div class="controls">${B('创建空台账', 'initialize', 'primary')}</div></section>`
   if (!state.data.length && !state.loadNotice)
-    return `<section class="box pad stack"><h2>${tr('台账已就绪')}</h2><p>${tr('前往资源中心配置环境和项目，按需添加账号。调度器登记首个需求后，时间线将在这里显示。')}</p><div class="controls">${wizard}${B('配置资源', 'go:6', 'primary')}${B('绑定岗位', 'go:3')}</div></section>`
+    return `<section class="box pad stack"><h2>${tr('台账已就绪')}</h2><p>${ui('继续安装检查，查看首次任务的发送与登记状态。负责人登记后，实际派工和回执会出现在看板与运行工作台。', 'Continue setup to check delivery and registration. Open a registered task to see real handoffs and receipts.')}</p><div class="controls">${wizard}${B('配置资源', 'go:6')}${B('绑定岗位', 'go:3')}</div></section>`
 }
 
 function play() {
@@ -99,6 +99,8 @@ function replay() {
     history: c.history,
     pendingNotice: c.pendingNotice,
     health: c.health,
+    recovery: c.recovery,
+    audit: c.audit,
     workflow: c.workflow,
     date: dt,
     duration,

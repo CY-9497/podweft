@@ -19,6 +19,7 @@ export function withLedger<T>(work: (db: Connection) => T): T {
 }
 
 export interface Planning extends RoutingOptions {
+  team?: string
   decisionGrant?: import('./commands').UserGrant
   environment?: string
   relatedItem?: number
@@ -129,7 +130,12 @@ export function routes(db: Connection, entry: string | null = null) {
       .map((t) => {
         const route: Route = { item: t.item, title: t.title, stage: t.stage }
         for (const field of fields) if (Object.hasOwn(t, field)) Object.assign(route, { [field]: t[field] })
-        return { ...route, active: Object.keys(t.jobs).length, waiting: Object.keys(waits(t)) }
+        return {
+          ...route,
+          ...(t.teamScope ? { team: t.teamScope.team } : {}),
+          active: Object.keys(t.jobs).length,
+          waiting: Object.keys(waits(t)),
+        }
       }),
     starting: intakes(db).filter((r) => !bound.has(r.intakeId) && visible(r)),
     ready: available(db, data).filter(visible),

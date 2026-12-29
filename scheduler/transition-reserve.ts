@@ -1,7 +1,8 @@
 import { assignment, waits } from './assignment'
 import { check_chat, key, names, val } from './fields'
 import { clear_wait } from './clear-wait'
-import { ENGINEERS, QA, SPECIALISTS } from './roles'
+import { firstCheck, reserveReview } from './code-review'
+import { ENGINEERS, QA, REVIEWER, SPECIALISTS } from './roles'
 import { now } from './task-helpers'
 import { overlap, slotCost } from '../engine/resource-policy'
 import { at, ensure, equal, nonempty, type Connection } from './runtime'
@@ -148,6 +149,7 @@ function routeRequest({ t, role, queued }: Reservation, request: Request) {
         '辅助 Worker 需关联本单在途岗位聊天，不能代替主责岗位',
       )
       ensure(!nonempty(queued) || queued?.parentRef === parent, '排队期间不能更换主派工')
+      ensure(owner?.role !== REVIEWER, '代码审查由原岗只读执行，不派辅助任务')
       policy.limit_worker(request, owner)
     } else {
       ensure(!Object.hasOwn(request, 'parentRef'), '主责岗位须使用独立 Bot 聊天')
@@ -369,7 +371,9 @@ export function reserve(
   if (t.coordinatorChat) {
     ensure(SPECIALISTS.has(role) || role === 'Worker', '仅向团队在用岗位派工，评审及裁决由本单负责人完成')
   }
-  if (nonempty(t.verification) && ['build', 'fix', 'test'].includes(t.stage)) {
+  const first = firstCheck(t)
+  if (first && (role === QA || role === REVIEWER)) ensure(role === first, '当前流程须先派' + first)
+  if (role !== REVIEWER && nonempty(t.verification) && ['build', 'fix', 'test'].includes(t.stage)) {
     ensure(
       role === assignment(t) && !nonempty(t.inlineProof) && t.stage !== 'test',
       '单岗位任务复用原验收证据。范围扩大或需单独复验请先切回独立验收',
@@ -383,6 +387,7 @@ export function reserve(
   const { resolved, creating } = prepareRequest(reservation, event)
   routeRequest(reservation, resolved)
   let resources = resourceKeys(reservation, resolved, creating)
+  if (role === REVIEWER) reserveReview(t, resolved, resources)
   const active = rows.flatMap((row) => Object.values(row.jobs).map((job) => ({ item: row.item, job })))
   requireAvailable(reservation, pending, active)
   if (queued) {
@@ -395,6 +400,14 @@ export function reserve(
     )
   }
   const allocation = allocate(reservation, resolved, resources, active)
-  if (allocation) register(reservation, resolved, resources, allocation)
+  if (allocation) {
+    register(reservation, resolved, resources, allocation)
+    if (
+      ENGINEERS.has(role) &&
+      ['build', 'fix'].includes(t.stage) &&
+      resources.some((k) => /^(schema|contract|data):/.test(k))
+    )
+      t.reviewRisk = true
+  }
   return null
 }

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { Path, joinPath, UUID, orca, tempfile } from './runtime'
 import { ensure, Exit, ValueError } from './collections'
 import { names, val } from './fields'
+import { botName, matchesBinding, type TeamScope } from '../engine/role-binding'
 import { SPECIALISTS } from './roles'
 
 export const HOME = joinPath(Path.home(), '.orca-rd')
@@ -53,6 +54,7 @@ export function verify_chat(exe: Executable, role: string, chat: string, item: n
 }
 
 interface Dispatch {
+  teamScope?: TeamScope
   item: number
   jobs: Record<string, { role: string; target?: string; ref?: string }>
   handoffs?: Record<string, { chat?: string }>
@@ -72,11 +74,14 @@ export function preflight(exe: Executable, t: Dispatch, ev: DispatchEvent): [str
     const role = val(ev, 'role')
     if (role === 'Worker') return null
     ensure(SPECIALISTS.has(role), '仅向团队在用岗位派工，评审和裁决由本单负责人负责')
-    const { bots }: { bots?: { name: string; paused?: boolean }[] } = cli(exe, 'bot', 'list')
-    const matches = bots?.filter((b) => b.name === role) ?? []
-    ensure(role !== MANAGER && matches.length === 1 && !matches[0].paused, '请先核实本机唯一可用的岗位 Bot')
+    const { bots }: { bots?: { id?: string; name: string; paused?: boolean }[] } = cli(exe, 'bot', 'list')
+    const name = botName(t, role)
+    ensure(
+      name !== MANAGER && matchesBinding(bots ?? [], name, t.teamScope?.bots[role]?.id),
+      '请先核实本机唯一可用的岗位 Bot 及已发布绑定',
+    )
     const target = ev.chat || t.handoffs?.[role]?.chat || t.chats?.[role]
-    if (target && target !== 'new') verify_chat(exe, role, UUID(target.replace(/^orca_session_id:/, '')))
+    if (target && target !== 'new') verify_chat(exe, name, UUID(target.replace(/^orca_session_id:/, '')))
   } else if (ev.op === 'attach') {
     const key = val(ev, 'job')
     const job = t.jobs[key]
@@ -84,8 +89,8 @@ export function preflight(exe: Executable, t: Dispatch, ev: DispatchEvent): [str
     if (Object.hasOwn(job, 'target')) {
       ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, 'ref')), '需要原始 Bot 派工消息 ID')
       const chat = UUID(val(ev, 'chat').replace(/^orca_session_id:/, ''))
-      verify_chat(exe, job.role, chat, job.target === 'new' ? t.item : null)
-      return [job.role, chat]
+      verify_chat(exe, botName(t, job.role), chat, job.target === 'new' ? t.item : null)
+      return [botName(t, job.role), chat]
     }
   }
   return null

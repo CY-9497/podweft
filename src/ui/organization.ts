@@ -353,7 +353,40 @@ function inspector(s: OrganizationState, i: Index) {
           ? h('span', { class: 'tag' }, tr('团队入口'))
           : pick('group', i.path(d.group).join(' / ') || '选择分组', 'folder'),
       ),
+      !lead
+        ? field(
+            text('调度职能', 'Scheduler role'),
+            h(
+              'select',
+              {
+                id: 'roleKey',
+                class: 'chooser',
+                value: d.roleKey || (ROLES.has(d.name) ? d.name : ''),
+                onChange: (event: Event) => {
+                  if (event.target instanceof HTMLSelectElement) {
+                    d.roleKey = event.target.value
+                    delete d.authority
+                  }
+                },
+              },
+              [
+                h('option', { value: '' }, text('按岗位名匹配', 'Match by name')),
+                ...[...ROLES].slice(1).map((value) => h('option', { value }, tr(value))),
+              ],
+            ),
+            true,
+          )
+        : null,
       field('绑定 Orca Bot', pick('bot', i.bot(d.bot), 'bot'), true),
+      exists && d.on && !d.bot && (d.roleKey || d.name) === '代码审查工程师'
+        ? actions(
+            h(
+              'button',
+              { 'data-a': 'reviewerOffer', class: 'tiny ghost' },
+              text('申请创建审查 Bot', 'Request reviewer Bot'),
+            ),
+          )
+        : null,
       field('岗位职责', area('duty', d.duty, '描述工作范围与交付要求'), true),
       s.profile ? actions(btn(text('使用通用模板', 'Use role template'), 'profile', 'ghost hot')) : null,
       d.bot && exists
@@ -390,7 +423,7 @@ function inspector(s: OrganizationState, i: Index) {
       ),
     )
   } else if (s.sub === 3) {
-    const role = d.name.trim()
+    const role = d.roleKey || d.name.trim()
     body.push(
       h('div', { class: 'wide roleAuthority' }, [
         !ROLES.has(role)
@@ -398,8 +431,8 @@ function inspector(s: OrganizationState, i: Index) {
               'p',
               { class: 'authorityWarning' },
               text(
-                '调度按内置岗位名匹配。当前名称未匹配，发布后此岗位的授权不会生效。',
-                'Only built-in role names match the scheduler. This role’s authority will not take effect.',
+                '请先指定调度职能，当前岗位不会获得调度权限。',
+                'Map this role to a built-in scheduler role first.',
               ),
             )
           : null,
@@ -538,6 +571,12 @@ export function Organization({ state: s }: { state: OrganizationState }) {
       h('small', summary),
       h('div', { class: 'row' }, [
         !s.roles ? btn('', 'resetGroups', 'ghost', 'reset', '恢复默认分组') : null,
+        s.roles && !s.team.roles.some((r) => (r.roleKey || r.name) === '代码审查工程师')
+          ? btn(text('加入审查岗', 'Add reviewer'), 'newreviewer', '', 'plus')
+          : null,
+        s.roles
+          ? h('button', { 'data-a': 'publishScope', class: 'ghost' }, text('发布绑定', 'Publish bindings'))
+          : null,
         btn('新增分组', 'newgroup:', '', 'plus'),
         btn('新增岗位', 'newrole:', 'primary', 'plus'),
       ]),

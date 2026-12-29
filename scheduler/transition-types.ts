@@ -89,6 +89,7 @@ export interface DispatchJob extends RestartJob, Placement, Routing {
   }
   account?: string
   accounts?: string[]
+  reviewReport?: import('./code-review').ReviewReport
   receipt?: Receipt
 }
 interface Repair {
@@ -100,7 +101,8 @@ interface Repair {
   cause?: string
   fixRef?: string
   diagnoseRef?: string
-  ruling?: { note: string; testRef: string }
+  reviewRef?: string
+  ruling?: { note: string; testRef?: string; reviewRef?: string }
 }
 
 // The ledger owns persistence and revision increments. Transitions change this
@@ -120,6 +122,8 @@ export interface TransitionTask
       | 'nativeVersion'
       | 'startedNative'
     > {
+  teamScope?: import('../engine/role-binding').TeamScope
+  firstHandoff?: { role: string; receipt?: string }
   authority?: import('../engine/authority').AuthorityPolicy
   intakeId?: string
   run: string
@@ -169,6 +173,9 @@ export interface TransitionTask
     mode?: string
   }
   priorReviews?: AcceptedReviews[]
+  codeReview?: import('./code-review').CodeReview
+  codeReviewRequired?: boolean
+  reviewRisk?: boolean
   strategy?: { exposure?: Risk; workType?: string }
   independentRequired?: boolean
   verification?: { kind: Verification; role: string; label?: string }
@@ -220,6 +227,7 @@ interface Reopen extends Note, Scope {
   independentRequired?: boolean
 }
 interface Build extends Note, Scope {
+  codeReviewRequired?: boolean
   fromItem?: number
   copyFrom?: string
   select?: Record<string, string>
@@ -351,6 +359,7 @@ interface TransitionFields {
     runtimeDigest?: string
     channelReason?: string
   }
+  'review-decision': Note & { candidate: string; decision: 'accept' | 'fix'; owner?: string; reviewed: true }
   verdict: Verdict
   route: Note & { owner: string; cause: string }
   ruling: Note & { owner: string; reviewed: boolean }

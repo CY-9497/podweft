@@ -1,3 +1,4 @@
+import { botName } from '../engine/role-binding'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Store } from '../engine/store'
@@ -8,7 +9,7 @@ import { ensure, Exit, nonempty, ValueError } from './collections'
 import { followup } from './followup'
 import * as maintenance from './git_maintenance'
 import { safe } from './routing_policy'
-import { ENGINEERS, QA, OPS, SPECIALISTS } from './roles'
+import { ENGINEERS, QA, OPS, SPECIALISTS, REVIEWER } from './roles'
 import { tempfile, type FilePath } from './runtime'
 import { readLedger } from './actions-ledger'
 import type { ActionTask, Applied, Apply, Fields } from './actions-types'
@@ -91,7 +92,13 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
     subject +
     '\n' +
     x.note +
-    '\n只执行本次范围。先用本条原消息 ID 读取 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，核对版本及资源。终态按 context-manager 关联回复并在岗位聊天写结果。服务有变更或复用时附 services，验收按 cases 回传 results。'
+    '\n只执行本次范围。先用本条原消息 ID 读取 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，核对版本及资源。终态按 context-manager 关联回复并在岗位聊天写结果。'
+  if (role === REVIEWER)
+    return (
+      body +
+      '按 code-review 技能只读核对 context.codeReview 的差异。用 rd.cjs code-review <原消息ID> 提交本轮证据及问题。禁止改代码、提交、操作环境、代验或裁决。'
+    )
+  body += '服务有变更或复用时附 services，验收按 cases 回传 results。'
   if (maintenance.active(t)) {
     body +=
       '\n仅限本次授权的本地 Git 维护，按 context.maintenance 使用原生 Git。禁止改代码、推送和重启。保留本地修改，原回执列出新 HEAD、变更和核对结果。'
@@ -208,7 +215,7 @@ export function dispatch(
   }
   if (!ref) return { pending: '核实原消息后 attach，勿重发', subject }
   try {
-    const chat = route.chat === 'new' ? newChat(exe, role, subject) : route.chat
+    const chat = route.chat === 'new' ? newChat(exe, botName(t, role), subject) : route.chat
     const latest = apply('attach', { job, ref, chat }, out.rev)
     return { ref, chat, tab: latest.tab ?? null, attached: true }
   } catch (error) {

@@ -26,6 +26,7 @@ export const catalog = {
   'implementation-plan': '实施计划',
   'prototype-design': '原型设计',
   'project-onboarding': '项目接手',
+  'code-review': '代码审查',
   'quality-gate': '质量验收',
   'environment-diagnosis': '环境诊断',
   'fault-diagnosis': '故障诊断',

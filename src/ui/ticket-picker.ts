@@ -33,7 +33,10 @@ export function pickerRows(index = 0) {
                 'data-a': 'pickTicket:' + t.item,
               },
               [
-                h('div', [h('b', t.title), h('small', t.project + ' · ' + dt(t.updated))]),
+                h('div', [
+                  h('b', t.title),
+                  h('small', [t.team, t.project, dt(t.updated)].filter(Boolean).join(' · ')),
+                ]),
                 h(
                   'span',
                   {

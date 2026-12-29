@@ -1,3 +1,4 @@
+import { botName } from '../engine/role-binding'
 import { isDeepStrictEqual } from 'node:util'
 import { Store } from '../engine/store'
 import { CLOSED, HOLD } from '../engine/queue-policy'
@@ -47,7 +48,7 @@ interface Message {
   body?: string
 }
 export function receipt(
-  t: { coordinatorChat?: string; run?: string },
+  t: { coordinatorChat?: string; run?: string; teamScope?: import('../engine/role-binding').TeamScope },
   j: { chat?: string; role: string; ref?: string },
   mail: Message[],
 ) {
@@ -67,9 +68,9 @@ export function receipt(
   // Older Orca versions supply no dedicated reason. Only the exact host
   // marker after ordinary progress is conclusive, never an actual answer.
   const text =
-    j.role +
+    botName(t, j.role) +
     ' ended its turn without answering your question, so do it yourself or tell your owner that ' +
-    j.role +
+    botName(t, j.role) +
     " couldn't take it."
   const markers = replies.filter((m) => m.body === text)
   if (
@@ -117,10 +118,10 @@ export function probe(
     'bot',
     'chats',
     '--bot',
-    j.role,
+    botName(t, j.role),
     '--all',
   )
-  if (page.bot !== j.role || page.truncated) return null
+  if (page.bot !== botName(t, j.role) || page.truncated) return null
   if (!Array.isArray(page.chats)) throw new ValueError('缺少字段 chats')
   if (page.chats.some((row) => row.id === j.chat && !row.closed))
     return { inspect: '聊天仍可用，核实后由原协调者处理' }

@@ -9,6 +9,7 @@ export const VIEWS: Record<string, string[]> = {
   需求分析师: ['requirements', 'prototype', 'baseline'],
   前端工程师: ['requirements', 'prototype', 'contract', 'plan', 'baseline'],
   后端工程师: ['requirements', 'sql', 'contract', 'plan', 'baseline'],
+  代码审查工程师: ['requirements', 'contract', 'sql', 'architecture', 'plan', 'baseline'],
   测试工程师: ['requirements', 'prototype', 'sql', 'contract', 'baseline'],
   文档工程师: ['requirements', 'prototype', 'contract', 'baseline'],
 }
@@ -18,6 +19,7 @@ export const OUTPUT: Record<string, string> = {
   需求分析师: '范围、可观察验收项和剩余问题',
   架构师: '依据、取舍、落点、验证与回退',
   文档工程师: '与已验版本一致的交付位置',
+  代码审查工程师: '只读核实本轮代码差异、风险和修复证据，按稳定问题编号登记',
   测试工程师: '同版逐项预期与实际，合并所有已知阻塞点',
 }
 

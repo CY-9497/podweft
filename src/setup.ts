@@ -1,9 +1,10 @@
 import { state, Page } from './ui/state'
-import { modal, templates, dialog, ask, esc, B, chip, $, find, teams, seed } from './shared'
+import { modal, templates, dialog, ask, esc, B, $, find, teams, seed, toast } from './shared'
 import { getBots, getCatalog, render, upgradeTeam, refresh } from './app'
 import { defaults, showFlow } from './team'
 import { Org } from './organization'
 import { Model } from './model'
+import { checks, roster, continueSetup } from './ui/onboarding'
 import { language } from './ui/i18n'
 import type { SetupPreview } from './ui/contracts'
 const ui = (zh: string, en: string) => (language === 'en' ? en : zh)
@@ -14,30 +15,12 @@ modal.addEventListener('cancel', (event) => {
 })
 const starterIndex = () => templates.findIndex((t) => t.starter === true)
 async function setupTeam(message = '', fallback = '') {
-  const title = ui('一键组建研发团队', 'Set up an engineering team')
+  const title = ui('安装检查与首次协作', 'Setup and first task')
   dialog(title, ui('正在核对本机 Bot…', 'Checking local Bots…'))
   const info = await ask('setupPreview')
   if (!modal.open) return
   setupInfo = info
   const missing = info.rows.filter((r) => r.state === 'missing')
-  const statuses = {
-    missing: ui('待创建', 'Missing'),
-    ready: ui('可复用', 'Available'),
-    paused: ui('已暂停', 'Paused'),
-    ambiguous: ui('同名冲突', 'Ambiguous'),
-  }
-  const exists = starterIndex() >= 0
-  const linked = info.rows.filter(
-    (row) =>
-      row.state === 'ready' &&
-      templates[starterIndex()]?.roles.some(
-        (r) => r.id === row.id && r.bot === row.bot && r.on && r.name === row.name,
-      ),
-  ).length
-  const text = ui(
-    '8 个核心岗位，含负责人，不含项目顾问。使用固定中文 Bot 名称以兼容调度器。同名且唯一的可用 Bot 会直接绑定，不改已有团队。',
-    'Eight roles including a lead, without project advisors. Chinese Bot names match the coordinator. Only unique active matches are linked. Other teams are unchanged.',
-  )
   const hosts = info.hosts
   const options = hosts
     .map(
@@ -51,29 +34,29 @@ async function setupTeam(message = '', fallback = '') {
         '</option>',
     )
     .join('')
-  const setup = B(
-    exists ? ui('刷新并绑定岗位', 'Refresh and link roles') : ui('一键建立团队', 'Create team template'),
-    'starterSave',
-    'primary',
-  )
-  const proposal = missing.length
-    ? hosts.length
-      ? `<h3>${ui('申请创建缺少的 Bot', 'Request missing Bots')}</h3><p>${ui('选择发起 Bot。点击后会向其新聊天发送一次建队请求，可能消耗模型额度。请在 Orca 逐张确认创建卡，再回来刷新绑定。卡片使用摘要，完整规范可在岗位配置中对比后应用。', 'Choose a host Bot. Sending one request to a new chat may use model credits. Accept each card in Orca, then refresh bindings here. Cards use summaries. Review and apply full instructions in Roles.')}</p><select id="setupHost" aria-label="Bot">${options}</select>
+  const proposal =
+    missing.length && info.readiness.cli
+      ? hosts.length
+        ? `<h3>${ui('申请创建缺少的 Bot', 'Request missing Bots')}</h3><p>${ui('选择发起 Bot。点击后会向其新聊天发送一次建队请求，可能消耗模型额度。请在 Orca 逐张确认创建卡，再回来刷新绑定。卡片使用摘要，完整规范可在岗位配置中对比后应用。', 'Choose a host Bot. Sending one request to a new chat may use model credits. Accept each card in Orca, then refresh bindings here. Cards use summaries. Review and apply full instructions in Roles.')}</p><select id="setupHost" aria-label="Bot">${options}</select>
   ${info.pending ? '<label><input type="checkbox" id="retryOffers">' + ui('核对过聊天，确认需要重新申请', 'I checked the chat and want to retry') + '</label>' : ''}
   ${B(ui('发送创建申请', 'Send creation request') + ' · ' + missing.length, 'starterOffer')}`
-      : `<div class="rule">${ui('暂无可用 Bot。请在 Orca 的 Bots 页面新建一个名为「研发总负责人」的 Codex Bot 或启用已有 Bot，然后刷新。', 'No active Bot. In Orca, create a Codex Bot named 研发总负责人 or enable an existing Bot, then refresh.')}</div>`
-    : ''
+        : `<div class="rule">${ui('暂无可用 Bot。请在 Orca 的 Bots 页面新建一个名为「研发总负责人」的 Codex Bot 或启用已有 Bot，然后刷新。', 'No active Bot. In Orca, create a Codex Bot named 研发总负责人 or enable an existing Bot, then refresh.')}</div>`
+      : ''
   dialog(
     title,
-    `<p>${text}</p>${message ? '<div class="rule" role="status">' + esc(message) + '</div>' : ''}
-  <div class="setupRows">${info.rows.map((r) => `<div class="bar"><span>${esc(ui(r.name, r.en + ' · ' + r.name))}</span>${chip(statuses[r.state], r.state === 'ready' ? 'ok' : 'dim')}</div>`).join('')}</div>
-  <p>${ui('建立模板会创建缺失的空台账，保存独立团队和五套流程。重复执行只补充空绑定，不覆盖已有岗位。', 'Creates a missing ledger and a separate team with five workflows. Running again fills empty bindings only.')}</p>
-  <div class="controls">${setup}${B(ui('重新检查', 'Check again'), 'setup')}</div>
-  ${proposal}
-  ${fallback ? '<p>' + ui('若聊天未收到消息，可复制以下内容到一个 Bot 聊天。', 'If delivery failed, paste this into a Bot chat.') + '</p><textarea readonly>' + esc(fallback) + '</textarea>' : ''}
-  ${linked ? `<h3>${ui('安装岗位能力', 'Install role Skills')}</h3><p>${ui('仅给模板中已绑定的核心岗位安装缺失的共享 Skill 和目录链接。保留已有文件。挂载对同一 Bot 的所有团队生效。', 'Adds missing shared Skills and links for matched roles only. Existing files are kept. Links affect all teams using the Bot.')}</p>${B(ui('安装并挂载缺失能力', 'Install and link missing Skills'), 'starterSkills')}` : ''}`,
+    `<div class="onboarding stack">
+    <div class="bar"><p>${ui('检查与保存不会发消息。', 'Checks and saves send no messages.')}</p>${B(ui('重新检查', 'Check again'), 'setup', 'tiny')}</div>
+    ${message ? '<div class="rule" role="status">' + esc(message) + '</div>' : ''}
+    ${checks(info.readiness)}
+    ${roster(info)}
+    ${proposal ? '<details class="startOffer"><summary>' + ui('可选 · 申请缺少的 Bot', 'Optional · Request missing Bots') + '</summary><div class="stack">' + proposal + '</div></details>' : ''}
+    ${fallback ? '<p>' + ui('仅在确认未送达后复制到 Bot 聊天。', 'Paste into a Bot chat only after verifying non-delivery.') + '</p><textarea readonly>' + esc(fallback) + '</textarea>' : ''}
+    ${continueSetup(info)}
+    </div>`,
   )
   modal.scrollTop = 0
+  if (info.readiness.first && !message)
+    modal.querySelector('.startStep:last-child')?.scrollIntoView({ block: 'nearest' })
 }
 async function setupAction(action: string) {
   if (setupBusy) return
@@ -84,7 +67,52 @@ async function setupAction(action: string) {
     for (const b of buttons) b.disabled = true
     const info = setupInfo
     if (!info) return await setupTeam()
+    if (state.stale || state.saving || info.readiness.version !== state.version) throw Error('stale')
+    if (action === 'starterSwitch') {
+      const index = starterIndex()
+      if (index < 0) return await setupTeam()
+      await ask('chooseTeam', { index })
+      state.team = index
+      state.cfg = templates[index]
+      Org.sync()
+      showFlow(0)
+      render()
+      return await setupTeam()
+    }
+    if (action === 'starterTask') {
+      const consent = $<HTMLInputElement>('#firstConsent')
+      if (!consent.checked) {
+        consent.required = true
+        consent.reportValidity()
+        return
+      }
+      const role = $<HTMLSelectElement>('#firstRole').value
+      const out = await ask('firstTask', {
+        team: state.team,
+        version: state.version,
+        revision: info.readiness.revision,
+        role,
+        language,
+        confirmed: true,
+      })
+      return await setupTeam(
+        out.sent
+          ? ''
+          : ui(
+              '未确认发送，请核对状态和原聊天。',
+              'Delivery not confirmed. Check the status and original chat.',
+            ),
+      )
+    }
+    const selected = info.rows.map((r) => $<HTMLSelectElement>('#setup-' + r.id).value)
     if (action === 'starterOffer') {
+      if (info.rows.some((r, i) => selected[i] && selected[i] !== r.bot))
+        return toast(
+          ui(
+            '请先保存已有 Bot 的绑定，再申请缺失岗位。',
+            'Save your Bot selections before requesting missing roles.',
+          ),
+        )
       const retry = find<HTMLInputElement>('#retryOffers')?.checked
       if (info.pending && !retry)
         return await setupTeam(ui('请先核对已有申请', 'Check the previous request first'))
@@ -126,13 +154,24 @@ async function setupAction(action: string) {
           result.failed.join(', '),
       )
     }
-    if (state.stale || state.saving) throw Error('stale')
+    if (action !== 'starterSave') return
     const latest = await ask('setupPreview')
-    if (JSON.stringify(info.rows) !== JSON.stringify(latest.rows))
+    if (
+      !latest.readiness.cli ||
+      latest.readiness.version !== state.version ||
+      JSON.stringify(info.rows) !== JSON.stringify(latest.rows) ||
+      JSON.stringify(info.hosts) !== JSON.stringify(latest.hosts)
+    )
       return await setupTeam(ui('名单已变化，请重新核对', 'Roster changed. Check again.'))
+    const bindings = latest.rows.map((r, i) => {
+      const choice = latest.hosts.find(
+        (b) => b.id === selected[i] && b.unique && (i === 0) === (b.name === latest.rows[0].name),
+      )
+      return { ...r, bot: choice?.id ?? '', state: choice ? 'ready' : 'missing' }
+    })
     await ask('initialize')
     state.firstRun = false
-    const next = Model.starter({ teams, templates }, latest.rows, () => {
+    const next = Model.starter({ teams, templates }, bindings, () => {
       const t = seed()
       t.profileLanguage = language
       t.defs = defaults(t)
@@ -153,10 +192,13 @@ async function setupAction(action: string) {
     state.cfg = templates[state.team]
     Org.sync()
     showFlow(0)
-    state.page = Page.Organization
+    state.page = Page.Board
     await refresh(true)
     await setupTeam(
-      ui('已保存团队。已绑定核心岗位 ', 'Team saved. Core roles linked: ') + next.bound + ' / 8',
+      ui('已保存团队。已绑定核心岗位 ', 'Team saved. Core roles linked: ') +
+        next.bound +
+        ' / ' +
+        latest.rows.length,
     )
   } catch {
     dialog(

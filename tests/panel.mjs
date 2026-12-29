@@ -1,4 +1,5 @@
 // End-to-end panel checks. The worker only sees a disposable home and fake Bot list.
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright-core'
 import { start, deactivate } from '../worker.mjs'
@@ -31,7 +32,13 @@ try {
     paths,
     async (...args) => {
       assert.deepEqual(args, ['bot', 'list'])
-      return { bots: [{ id: 'demo', name: '前端工程师' }] }
+      return {
+        bots: [
+          { id: 'lead', name: '研发总负责人' },
+          { id: 'cr', name: '代码审查工程师' },
+          { id: 'demo', name: '前端工程师' },
+        ],
+      }
     },
   )
   const request = (key, value) => handlers.get(key)(value)
@@ -138,27 +145,44 @@ try {
   const db = new DatabaseSync(paths.db)
   try {
     const task = JSON.parse(db.prepare('SELECT data FROM tickets WHERE id=1').get().data)
+    const qaChat = randomUUID()
     const notice = {
+      marker: ' [pw-example]',
       kind: 'results',
       state: 'pending',
       ref: 'msg_qa',
       question: 'msg_qa',
-      from: 'qa1',
+      from: qaChat,
       to: task.coordinatorChat,
       run: 'r1',
       candidate: 'v1',
       version: 1,
     }
     Object.assign(task, {
+      teamScope: { team: '测试组', revision: 1, bots: {} },
+      codeReview: {
+        status: 'blocked',
+        head: 'e'.repeat(40),
+        findings: [
+          {
+            file: 'core.ts',
+            line: 9,
+            problem: '遗漏空态',
+            level: 'P1',
+            suggestion: '补齐分支',
+            evidence: '进入空数据页面',
+          },
+        ],
+      },
       stage: 'test',
       run: 'r1',
       candidate: 'v1',
-      chats: { 测试工程师: 'qa1' },
+      chats: { 测试工程师: qaChat },
       jobs: {
         qa: {
           role: '测试工程师',
           ref: 'msg_qa',
-          chat: 'qa1',
+          chat: qaChat,
           notice,
           receipt: { results: { A: { status: 'PASS' } } },
         },
@@ -173,6 +197,10 @@ try {
     save.run(JSON.stringify(task))
     await click('refresh')
     await el('[data-health="unknown"]').waitFor()
+    await el('.auditSummary details summary').click()
+    assert.match(await el('.auditSummary').innerText(), /补齐分支/)
+    assert.equal(await el('[data-recovery-action="verify"]').count(), 1)
+    assert.equal(await el('[data-recovery-action="sender"]').count(), 0)
     assert.doesNotMatch(await el('.handoffStatus').innerText(), /仅从原会话续发/)
   } finally {
     db.close()
@@ -219,6 +247,17 @@ try {
   await page.fill('#q', '')
   await go(3)
   await el('[data-act="profile"]').waitFor()
+  await org('newreviewer')
+  assert.equal(await field('name').inputValue(), '代码审查工程师')
+  await org('save')
+  await org('role:reviewer')
+  await click('publishScope')
+  await el('#confirmScope').click()
+  await el('#modal').waitFor({ state: 'hidden' })
+  const bindings = await request('pw.teamSettings', { name: '研发团队' })
+  assert.equal(bindings.scope.bots['代码审查工程师'].name, '代码审查工程师')
+  assert.equal(bindings.defaultTeam, '研发团队')
+  assert.equal(await el('#roleKey').inputValue(), '代码审查工程师')
   await org('role:r2')
   await org('pick:group')
   await page.fill('#filter', '交付小组')
@@ -284,7 +323,7 @@ try {
   await el('#capQuery').waitFor()
   await el('.skillVersions').waitFor()
   assert.match(await el('.skillVersions').innerText(), /缺失|未安装/)
-  assert.equal(await el('.capGrid tbody tr').count(), 15)
+  assert.equal(await el('.capGrid tbody tr').count(), 16)
   await click('capTab:1')
   await el('#syncHint').waitFor()
   await click('capTab:0')
@@ -308,6 +347,11 @@ try {
   await el('#modal').waitFor({ state: 'hidden' })
   await page.getByText('https://test.example.org', { exact: true }).first().waitFor()
   for (const tab of [0, 1, 2, 4]) await click('rtab:' + tab)
+  await click('rtab:0')
+  await click('addResource')
+  assert.equal(await el('#rc-codeReview').inputValue(), 'risk')
+  await el('#rc-codeReview').selectOption('all')
+  await click('close')
   await go(7)
   await el('.metricsRow').first().waitFor()
   assert.match(await el('.stat').first().innerText(), /无可归属的执行时段/)
@@ -324,6 +368,12 @@ try {
   await page.evaluate(() => window.handlers['pw.showBoard']())
   await el('.calendar').waitFor()
   assert.equal(await count.innerText(), '30')
+  await el('#filterTeam').selectOption('team:测试组')
+  assert.equal(await count.innerText(), '1')
+  await click('status:2')
+  await el('.calendar').waitFor()
+  await el('#filterTeam').selectOption('legacy')
+  assert.equal(await count.innerText(), '29')
   assert.deepEqual(errors, [])
   console.log(
     'PASS · eight pages · 45 cards · 12 rounds · workflow reload · Skill reset · env save · 4 widths · theme/language',

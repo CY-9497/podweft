@@ -1,7 +1,9 @@
+import { reviewPanel } from './review-panel'
 import { defineComponent, h, Fragment, ref, type PropType, type VNodeChild } from 'vue'
 import { Model } from '../model'
 import { tr } from './i18n'
 import { pager } from './board'
+import { recoveryCenter } from './recovery'
 import { decisions, recordPageKey, type RecordState } from './decision-log'
 import type { RunStatus, HandoffCode } from './contracts'
 type Round = ReturnType<typeof Model.timeline>[number]
@@ -330,8 +332,12 @@ const handoffLabels: Record<HandoffCode, [string, string]> = {
   reviewed: ['负责人已处理回执', 'Reply reviewed by lead'],
 }
 function runStatus(s: ReplayState) {
-  const { workflow, health, pendingNotice } = s
-  if (!workflow && !health?.length && !pendingNotice) return null
+  const { workflow, recovery } = s
+  const health = recovery?.length
+    ? s.health?.filter((row) => ['registered', 'reviewed'].includes(row.code))
+    : s.health
+  const pendingNotice = recovery?.length ? null : s.pendingNotice
+  if (!s.audit && !workflow && !health?.length && !pendingNotice && !recovery?.length) return null
   const en = s.language === 'en'
   return h(
     'section',
@@ -343,6 +349,17 @@ function runStatus(s: ReplayState) {
             [workflow.team, tr(workflow.name), workflow.revision, workflow.step ? tr(workflow.step) : '']
               .filter(Boolean)
               .join(' / '),
+          ])
+        : null,
+      workflow?.failure
+        ? h('span', { class: 'warn' }, [
+            workflow.failure.label,
+            ' · ',
+            tr(workflow.failure.role),
+            ' · ',
+            tr(
+              { return: '交原岗调整', decide: '负责人裁决', hold: '暂缓并保留进度' }[workflow.failure.action],
+            ),
           ])
         : null,
       pendingNotice
@@ -361,6 +378,8 @@ function runStatus(s: ReplayState) {
           (role ? tr(role) + ' · ' : '') + label,
         ])
       }),
+      reviewPanel(s.audit),
+      recoveryCenter(recovery),
     ],
   )
 }

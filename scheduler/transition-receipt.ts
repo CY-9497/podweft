@@ -1,7 +1,8 @@
 import { check_chat, val } from './fields'
 import { HOLD } from '../engine/queue-policy'
 import { now, save_proof } from './task-helpers'
-import { QA } from './roles'
+import { QA, REVIEWER } from './roles'
+import { finishReview } from './code-review'
 import { waits } from './assignment'
 import { at, ensure, equal, get, nonempty, type Connection } from './runtime'
 import * as accounts from './account_pool'
@@ -24,12 +25,14 @@ export function checked(t: TransitionTask, event: TransitionEvent<'checked'>): n
   const job: DispatchJob = at(stops, key)
   ensure(job.ref === val(event, 'ref'), '原派工引用不符')
   t.next = val(event, 'note')
+  if (job.reviewReport) ensure(event.completed === true, '已登记的代码审查回执须核实后保留，不得丢弃或另派')
   if (Object.hasOwn(event, 'recover')) recovery.recover(t, event, key, job)
   if (event.completed === true) {
     ensure(!HOLD.has(t.stage), '暂停或阻塞期间不得补记交付，恢复后重新核验')
     if (nonempty(t.verification) && (t.stage === 'build' || t.stage === 'fix')) {
       delivery.inline_release(t, job, event)
     }
+    if (job.role === REVIEWER) finishReview(t, job)
     receipt.record(t, job, event)
     if (job.restartFor) restart.complete(t, job, { completed: true, services: event.services ?? {} })
     save_proof(t, job, true)
@@ -161,6 +164,7 @@ function recordCompleted(t: TransitionTask, event: Release, job: DispatchJob) {
   if (t.stage === 'test' && job.role === QA && casebook.required(t)) {
     ensure(casebook.valid(t) && nonempty(event.results), '需已冻结用例和逐项 results，未执行用 UNTESTED')
   }
+  if (job.role === REVIEWER) finishReview(t, job)
   // A partial retest merges the previous proof, so only replace it afterwards.
   receipt.record(t, job, event)
   if (job.restartFor) restart.complete(t, job, { completed: true, services: event.services ?? {} })

@@ -28,6 +28,7 @@ export interface Host {
   log(message: string): void
 }
 export type Role = {
+  roleKey?: string
   authority?: import('../engine/authority').Authority
   id: string
   name: string

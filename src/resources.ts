@@ -72,7 +72,7 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
     fresh = !orig || clone
   const title = tr(fresh ? '新增' : '编辑') + ui('', ' ') + tr(labels[tab])
   const init = [
-    { remote: 'origin' },
+    { remote: 'origin', codeReview: 'risk' },
     { domain: r.domain, browsers: 2, idle: 20 },
     { pool: state.poolFilter || r.pools.find((p) => p.web)?.key || '' },
     {},
@@ -116,6 +116,16 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
       input('branch', '远程主分支', 'main', true),
       input('mine', '个人开发分支', 'dev', true),
       select('pool', '关联资源池', r.pools),
+      select(
+        'codeReview',
+        ui('代码审查', 'Code review'),
+        [
+          { key: 'risk', name: ui('按风险审查（默认）', 'By risk (default)') },
+          { key: 'off', name: ui('关闭', 'Off') },
+          { key: 'all', name: ui('全部审查（须绑定审查岗）', 'Always (requires reviewer)') },
+        ],
+        true,
+      ),
     )
     fields += `<div class="binding" id="rc-preview"></div><p>${ui('构建任务和命名空间按部署环境维护。关联池用于项目配置预览，实际派工仍按登录站点分配账号。', 'Build jobs and namespaces follow the environment. Allocations use the login site.')}</p>`
   } else if (tab === 1) {

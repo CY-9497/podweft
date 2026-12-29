@@ -64,6 +64,7 @@ const englishLabels = new Map(
     运行状态: 'Run status',
     运行动态: 'Activity',
     项目与分支: 'Projects',
+    代码审查工程师: 'Code reviewer',
     共享资源池: 'Pools',
     账号管理: 'Accounts',
     环境与构建: 'Environments',

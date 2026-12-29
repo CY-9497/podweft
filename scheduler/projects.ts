@@ -164,6 +164,7 @@ export function guides(root: string | R.FilePath) {
     'rd-orchestrator',
     'requirement-manager',
     'quality-gate',
+    'code-review',
     'progress-report',
     'task-recovery',
     'context-manager',

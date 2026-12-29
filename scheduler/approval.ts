@@ -31,6 +31,7 @@ type Task = Reviewing & {
   repairExtensions?: { request: string; rounds: number; reason: string }[]
 }
 interface Action {
+  job?: string
   op: string
   result?: string
   wholeTask?: boolean
@@ -69,9 +70,16 @@ export function intent(t: Task): Intent {
 export function guard(t: Task, x: Action) {
   const { op } = x
   const step = pending(t)
+  const prior = x.job ? waits(t)[x.job.trim()] : undefined
+  const writes = (v?: Pick<Action, 'buildTool' | 'dataMode' | 'resources'>) =>
+    v?.buildTool ||
+    v?.dataMode === 'write' ||
+    v?.dataMode === 'create' ||
+    v?.resources?.some((k) => k.trim().toLowerCase().startsWith('file:'))
   if (
     workflowNext(t.workflow)?.reviewStep &&
-    (['build', 'candidate', 'commit', 'integrate', 'adopt'].includes(op) ||
+    ((op === 'reserve' && (writes(x) || writes(prior))) ||
+      ['build', 'candidate', 'commit', 'integrate', 'adopt', 'reconcile-branch'].includes(op) ||
       (op === 'verdict' && x.result === 'PASS'))
   )
     throw new ValueError('当前流程确认尚未完成，先提交本步材料并核实用户答复')
@@ -95,6 +103,7 @@ export function guard(t: Task, x: Action) {
         'revise',
         'review',
         'ruling',
+        'review-decision',
       ].includes(op) &&
       !(op === 'reserve' && x.role && Object.hasOwn(t.handoffs ?? {}, x.role))
     )
@@ -295,6 +304,7 @@ export function answer(t: Task, x: Reply) {
     return null
   }
   if (choice === 'revise') {
+    if (step === 'workflow') recordStep(t.workflow, { op: 'answer', choice })
     // A user who requested changes owns the next review of that material.
     if (t.review && !t.review.manual?.includes(step)) (t.review.manual ??= []).push(step)
     if (step === 'repair' && t.authority) t.authority.repairUsed = t.version

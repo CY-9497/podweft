@@ -1,3 +1,4 @@
+import { botName } from '../engine/role-binding'
 import { ensure, processStamp, fileDigest, Path } from './runtime'
 import type { RuntimeObservation } from './followup'
 import { linked, type TrackedJob } from '../engine/health'
@@ -26,6 +27,7 @@ interface Job extends TrackedJob {
 type LinkedJob = Pick<Job, 'role' | 'restartFor' | 'resources'>
 export type { Job as RestartJob }
 interface Request {
+  teamScope?: import('../engine/role-binding').TeamScope
   stage: string
   mode: string
   item: number
@@ -253,7 +255,7 @@ export function notify(
       '--type',
       'question',
       '--to',
-      'bot:' + qa,
+      'bot:' + botName(t, qa),
       '--chat',
       q.chat,
       '--subject',

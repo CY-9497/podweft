@@ -73,20 +73,26 @@ export function decision(t: Work) {
     summary: summarize(j),
   }
 }
+export function serviceState(r: { health?: string; state?: string }) {
+  return /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? '') ? 'down' : (r.state ?? 'unknown')
+}
+
+export function jobHealth(t: Work, id: string, j: TrackedJob) {
+  if (!j.role) return
+  if (j.attention) return 'attention'
+  if (j.notice && (j.notice.kind === 'results' ? j.receipt : !j.after)) return j.notice.state
+  if (j.receipt) return 'registered'
+  if (!j.ref && j.target) return 'unbound'
+  if (j.restartReady && !j.after && !linked(t, id)) return j.restartResult ? 'unknown' : 'restart'
+}
+
 // The panel only gets display states. Never include a message body, ref or login.
 export function health(t: Work) {
   const jobs = Object.entries(t.jobs ?? {})
   const rows = jobs
     .map(([id, j]) => {
-      const role = j.role
-      if (!role) return
-      if (j.attention) return { role, code: 'attention' }
-      if (j.notice && (j.notice.kind === 'results' ? j.receipt : !j.after))
-        return { role, code: j.notice.state }
-      if (j.receipt) return { role, code: 'registered' }
-      if (!j.ref && j.target) return { role, code: 'unbound' }
-      if (j.restartReady && !j.after && !linked(t, id))
-        return { role, code: j.restartResult ? 'unknown' : 'restart' }
+      const code: string | undefined = jobHealth(t, id, j)
+      if (code) return { role: j.role, code }
     })
     .filter((r) => !!r)
   if (!jobs.length && t.lastStep?.completed) rows.push({ role: t.lastStep.role, code: 'reviewed' })
@@ -142,13 +148,17 @@ export function matchesNotice(a: Notice, b: Notice) {
     a.candidate === b.candidate
   )
 }
+export function currentNotice(t: Ticket, job: string): Notice | undefined {
+  const notice: Notice | undefined = t.jobs?.[job]?.notice
+  if (!notice || !['results', 'restart'].includes(notice.kind)) return
+  const current = noticeTarget(t, job, notice.kind, notice.ref)
+  if (current && matchesNotice(notice, current)) return notice
+}
 export function pendingNotice(t: Ticket): PendingNotice | undefined {
   if (t.stage !== 'test') return
-  for (const [job, entry] of Object.entries(t.jobs ?? {})) {
-    const notice: Notice | undefined = entry.notice
-    if (notice?.state !== 'pending') continue
-    const current = noticeTarget(t, job, notice.kind, notice.ref)
-    if (current && matchesNotice(notice, current))
+  for (const job of Object.keys(t.jobs ?? {})) {
+    const notice = currentNotice(t, job)
+    if (notice?.state === 'pending')
       return {
         action: 'resume-notice',
         job,

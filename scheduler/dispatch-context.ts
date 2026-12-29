@@ -8,7 +8,7 @@ import * as evolution from './evolution'
 import * as policy from './routing_policy'
 import * as projects from './projects'
 import * as schedule from './schedule'
-import { QA } from './roles'
+import { QA, REVIEWER } from './roles'
 import { now, dump } from './task-helpers'
 import { HOLD, CLOSED } from '../engine/queue-policy'
 import { rows, reference } from './queries'
@@ -101,6 +101,20 @@ export function dispatch_context(db: R.Connection, ref: string) {
     const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role)
     if (task) out.workflowTask = { label: task.label, work: task.work }
   }
+  if (j.role === REVIEWER && t.codeReview) {
+    const { base, head, candidate, recheck, reason } = t.codeReview
+    out.codeReview = {
+      base,
+      head,
+      candidate,
+      recheck,
+      reason,
+      readOnly: true,
+      command: 'rd.cjs code-review <原消息ID>',
+    }
+    return out
+  }
+  if (t.stage === 'fix' && t.codeReview?.findings?.length) out.reviewFindings = t.codeReview.findings
   if (j.restartFor) out.localRestart = restart.pinned(t, j)
   if (R.at(t, 'stage') === 'test' && R.equal(R.at(j, 'role'), QA) && R.nonempty(casebook.required(t))) {
     if (R.nonempty(R.get(t, 'caseSource'))) {
