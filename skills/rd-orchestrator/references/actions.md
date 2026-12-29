@@ -42,6 +42,8 @@ $action | ConvertTo-Json -Depth 10 -Compress | node $rd act $item
 
 该动作按已有授权依次完成 plan、workspace、build、verify 和独立派工。无须重建基础用例。无复制来源省略 copyFrom，需要测试从零创建时不要复用。仅查看选 read 并省略 copyFrom。禁止将原对象用于写入、启停、运行、发布或清理。出现异常仅查 next 补缺，不重复执行 retest。不同项目、环境或未验证的来源不用快捷方式，改走常规授权流程。
 
+收到测试通知或恢复中断事项时，先看 next 的 health 和 decision。pending 表示待发送，unknown 表示发送结果未知，notified 表示原生接口已返回消息编号，delivered 表示收件记录已核实。以上状态仅代表交接进度，不能代替验收。已收到结果时只处理原回执，不重新派工。
+
 原测试岗完成 test-results 后，负责人用 next 核对 jobs 中的 receipt，逐项核对真实证据、候选、缺口和退出状态。确认原岗停止后提交 `@{action='report';candidate=$candidate;ref=$question;result=$outcome;reviewed=$true;confirmed=$true;note=$summary}`。系统复用已登记结果并串联 review、decide、finish，原消息回复入口一次。任何阻塞必须保留，不能标 PASS。仅报告任务允许 BLOCKED 或 FAIL 的报告交付，不代表产品通过。仍有未测、真实渠道不符或需要其他验证时走常规 review，补验缺项。普通研发任务不适用快捷结单。
 
 ### 独立测试派工与选测

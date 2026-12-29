@@ -1,3 +1,4 @@
+import { prepareNotice, deliverNotice } from './notices'
 import { HOLD, CLOSED } from '../engine/queue-policy'
 import type { QueueTicket } from '../engine/model'
 import * as R from './runtime'
@@ -508,7 +509,7 @@ export function clear_wait(t: any, job: any): any {
 }
 
 export function available(db: R.Connection, data: readonly QueueTicket[]) {
-  return schedule.available(db,data)
+  return schedule.available(db, data)
 }
 
 export function append_small(t: any, x: any): any {
@@ -1087,6 +1088,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
   if (op === 'test-results') {
     need(R.nonempty(schedule.allowed(db, t)), '原卡已暂停，先核实')
     casebook.submit_results(t, x, actor)
+    prepareNotice(t, x.job, 'results', x.ref)
   } else if (op === 'test-plan') {
     casebook.submit(db, t, x, actor)
   } else if (op === 'reconcile-report') {
@@ -1149,6 +1151,8 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
       })
     }
     apply(t, x, data, db)
+    if (op === 'release' && x.completed && tracked?.restartFor)
+      prepareNotice(t, tracked.restartFor, 'restart', x.ref)
     if (op === 'release' && R.nonempty(R.get(x, 'completed')) && R.nonempty(maintenance.active(t))) {
       maintenance.complete(db, t, x, ts)
     }
@@ -1228,6 +1232,8 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
     board: card(t),
     pending: !R.equal(R.at(t, 'rev'), R.at(t, 'synced')),
   }
+  if (op === 'release' && tracked?.restartFor && t.jobs[tracked.restartFor]?.notice?.ref === x.ref)
+    result.resumeJob = tracked.restartFor
   if (op === 'release' && R.nonempty(R.get(x, 'services'))) {
     result['services'] = work_receipt.services(t)
   }
@@ -1626,7 +1632,7 @@ export function dispatch_context(db: any, ref: any): any {
     }
     if (R.get(t, 'mode') === 'report') {
       out['resultCommand'] =
-        'observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。再向负责人回复，勿自行结单。'
+        'observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。命令按原消息通知负责人，见 continuation。已发送或结果未知均勿重复回复，勿自行结单。'
     }
     const pending = j.fullRetest ? undefined : retry.followup(t)
     if (pending) out.followup = pending
@@ -2206,6 +2212,25 @@ export function execute(opt: any): any {
         out = { board: R.str(board), count: R.len(rows(db)) }
       }
       db.commit()
+      // Notify only after the receipt is durable, in the authenticated caller's
+      // CLI session. A background worker must never impersonate a role.
+      if (
+        !opt.sandbox &&
+        actor &&
+        (opt.action === 'test-results' || (opt.action === 'apply' && out?.resumeJob))
+      ) {
+        const qa = opt.action === 'test-results'
+        out.continuation = deliverNotice(
+          String(R.joinPath(home, 'state.sqlite')),
+          out.item,
+          qa ? job : out.resumeJob,
+          qa ? ref : ev.ref,
+          qa ? 'results' : 'restart',
+          actor,
+          (...args) => coord.cli(opt.orca, ...args),
+        )
+        delete out.resumeJob
+      }
       if (opt.action === 'apply' && !R.nonempty(R.get(out, 'duplicate')) && !R.nonempty(opt.sandbox)) {
         if (R.at(ev, 'op') === 'sync' && R.get(out, 'nextAction') === 'cleanup' && R.nonempty(live_card)) {
           try {

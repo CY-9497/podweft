@@ -1,3 +1,5 @@
+import { decision, health } from '../engine/health'
+import { inspectNotification } from './notices'
 import * as R from './runtime'
 import * as restart from './restart'
 import * as retry from './followup'
@@ -320,6 +322,13 @@ export function status(t: any): any {
       }
     }
   }
+  const receiptDecision = decision(t)
+  if (receiptDecision) {
+    n.decision = receiptDecision
+    if (!n.awaiting && !n.nextAction && !t.approval) hint = receiptDecision.reason
+  }
+  const healthRows = health(t)
+  if (healthRows.length) n.health = healthRows
   const assist = restart.readyTarget(t)
   if (assist) {
     n.localRestart = assist
@@ -353,7 +362,7 @@ export function qa_note(t: any): any {
     if (R.get(t, 'mode') === 'report' && R.get(R.get(t, 'strategy', {}), 'workType') === 'verify') {
       msg =
         msg +
-        '实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。回复原负责人只需结论、缺口和证据摘要。'
+        '实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。'
     }
     msg = R.plus(
       msg,
@@ -818,6 +827,31 @@ export function run(opt: any, request: any, execute: any): any {
   projects.require(!R.nonempty(opt.sandbox), '现场操作由真实协调聊天执行，沙盒用离线模拟')
   t = load(home, R.int(opt.arg))
   if (opt.action === 'next') {
+    // On-demand evidence only. A worker signal or opening a panel must never send a message.
+    const pending = Object.keys(t.jobs || {}).filter((k) =>
+      ['unknown', 'notified'].includes(t.jobs[k].notice?.state),
+    )
+    if (pending.length && t.run && t.stage === 'test') {
+      try {
+        const inbox = coord.cli(
+          opt.orca,
+          'orchestration',
+          'inbox',
+          '--run',
+          t.run,
+          '--full',
+          '--limit',
+          '100',
+        )
+        if (Array.isArray(inbox.messages)) {
+          for (const job of pending)
+            inspectNotification(String(R.joinPath(home, 'state.sqlite')), t.item, job, inbox.messages)
+          t = load(home, t.item)
+        }
+      } catch {
+        /* Older hosts can still review the recorded result without inbox access. */
+      }
+    }
     result = status(t)
     if (R.nonempty(R.get(t, 'projectId')) && !R.has(rd.CLOSED, R.at(t, 'stage'))) {
       {
@@ -1243,10 +1277,7 @@ export function run(opt: any, request: any, execute: any): any {
     }
   }
   final = load(home, R.at(t, 'item'))
-  if (action === 'review' && x.completed && t.jobs[x.job]?.restartFor && !out.duplicate) {
-    const job = t.jobs[x.job].restartFor
-    result.continuation = restart.notify(final, job, x.ref, (...argv) => coord.cli(opt.orca, ...argv))
-  }
+  if (out.continuation) result.continuation = out.continuation
   if (action === 'finish' && R.nonempty(R.get(final, 'requestRef'))) {
     result['replyHint'] = '核实以原 requestRef 关联回复入口一次，勿重复发送'
   }

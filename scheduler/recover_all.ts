@@ -1,3 +1,4 @@
+import { health, decision } from '../engine/health'
 import * as R from './runtime'
 import * as coord from './coord'
 import * as projects from './projects'
@@ -188,6 +189,10 @@ export function classify(db: any, t: any, card: any, owner: any, live: any, data
     ),
     checkStop: R.len(R.get(t, 'checkStop', {})),
   }
+  const handoffs = health(t)
+  if (handoffs.length) result.handoffs = handoffs
+  const next = decision(t)
+  if (next) result.decision = next
   rec = projects.get(db, R.plus(PREFIX, R.str(n)))
   if (R.nonempty(rec) && R.at(rec, 'status') !== 'resolved') {
     R.update(result, { notice: R.at(rec, 'notice'), noticeStatus: R.at(rec, 'status') })

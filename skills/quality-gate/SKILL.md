@@ -20,7 +20,7 @@ $receipt=@{results=$results;accountStatus=$actualStatus;fixture=@{name=$actualNa
 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref
 ```
 
-results 逐项含 via、status、actual、evidence，缺条件标 BLOCKED。如实写退出状态，未分配账户时省略 accountStatus。fixture 只登记确认由本轮创建的可复用对象，独立新建填 new，无此对象省略 fixture。登记成功后向原负责人回复结论和阻塞、耗时、账号状态及证据摘要。在途任务不得提前宣布结束。
+results 逐项含 via、status、actual、evidence，缺条件标 BLOCKED。如实写退出状态，未分配账户时省略 accountStatus。fixture 只登记确认由本轮创建的可复用对象，独立新建填 new，无此对象省略 fixture。若 test-results 返回 continuation，系统已按原问题处理通知。notified 或 delivered 无需另发回复，unknown 先核对原会话，stale 核对原派工，绝不重派或重复执行。仅旧版未返回 continuation 时，按原问题回复一次结论和证据摘要。在途任务不得提前宣布结束。
 
 ## 独立黑盒验收先设计用例
 

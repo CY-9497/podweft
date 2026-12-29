@@ -794,6 +794,25 @@ function initialize(p) {
   return { created: true };
 }
 
+// engine/health.ts
+function health(t) {
+  const jobs = Object.entries(t.jobs ?? {});
+  const rows = jobs.map(([id, j]) => {
+    const role = j.role;
+    if (!role) return;
+    if (j.attention) return { role, code: "attention" };
+    if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after))
+      return { role, code: j.notice.state };
+    if (j.receipt) return { role, code: "registered" };
+    if (!j.ref && j.target) return { role, code: "unbound" };
+    if (j.restartReady && !j.after && !jobs.some(([, child]) => child.restartFor === id))
+      return { role, code: j.restartResult ? "unknown" : "restart" };
+  }).filter((r) => !!r);
+  if (!jobs.length && t.lastStep?.completed) rows.push({ role: t.lastStep.role, code: "reviewed" });
+  else if (!rows.length && t.stage === "blocked") rows.push({ role: "研发总负责人", code: "blocked" });
+  return rows;
+}
+
 // engine/ledger.ts
 import { existsSync as existsSync2 } from "node:fs";
 import { join as join6 } from "node:path";
@@ -1672,21 +1691,21 @@ function readCards(p, op, item) {
     };
   });
   const links = /* @__PURE__ */ new Map(), closed = /* @__PURE__ */ new Map(), traces = /* @__PURE__ */ new Map();
-  for (const [id, t] of tickets) {
-    const h = trace(t, events.get(id) || [], now, brief || item != null && item !== id);
+  for (const [id, t2] of tickets) {
+    const h = trace(t2, events.get(id) || [], now, brief || item != null && item !== id);
     traces.set(id, h);
     for (const c of h.roles.keys()) {
       if (!links.has(c)) links.set(c, /* @__PURE__ */ new Set());
       links.get(c).add(id);
     }
-    if (t.stage === "done" || t.stage === "canceled") closed.set(id, [t.created, t.updated]);
+    if (t2.stage === "done" || t2.stage === "canceled") closed.set(id, [t2.created, t2.updated]);
   }
   const { stats, at } = brief || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item);
   if (op === "snapshot") return { covered: [...stats.values()].filter((s) => s.usage).length };
   const cards = [];
-  for (const [id, t] of tickets)
+  for (const [id, t2] of tickets)
     if (item == null || item === id)
-      cards.push(project(t, traces.get(id), stats, now, native.get(id), brief));
+      cards.push(project(t2, traces.get(id), stats, now, native.get(id), brief));
   reflect(p, cards, owner, versions);
   if (brief) {
     cards.sort(
@@ -1695,8 +1714,11 @@ function readCards(p, op, item) {
     return { cards: cards.map((c) => Object.fromEntries(listFields.map((k) => [k, c[k]]))), asOf: now };
   }
   if (!cards.length) return null;
-  if (single) return cards[0];
   const card = cards[0];
+  const t = tickets.get(card.item);
+  const status = card.closed ? [] : health(t);
+  if (status.length) Object.assign(card, { health: status });
+  if (single) return card;
   const timing = activeSpan(
     traces.get(card.item).roles.keys(),
     stats,

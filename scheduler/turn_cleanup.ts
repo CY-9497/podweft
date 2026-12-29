@@ -33,61 +33,59 @@ export function readonly(t: any, j: any): any {
 }
 
 // Match the platform no-answer response to the original question, not a subject or keyword.
-export function receipt(t: any, j: any, mail: any): any {
-  let dest: any, r: any, replies: any, role: any, run: any, sent: any, source: any
-
-  source = 'orca_session_id:' + R.at(t, 'coordinatorChat')
-  dest = 'orca_session_id:' + R.at(j, 'chat')
-  run = R.at(t, 'run')
-  sent = Array.from(
-    (function* (): Generator<any> {
-      for (const m of R.items(mail)) {
-        if (
-          !(
-            R.equal(R.get(m, 'id'), R.at(j, 'ref')) &&
-            R.equal(R.get(m, 'run_id'), run) &&
-            R.get(m, 'type') === 'question' &&
-            R.equal(R.get(m, 'from_handle'), source) &&
-            R.equal(R.get(m, 'to_handle'), dest)
-          )
-        )
-          continue
-        yield m
-      }
-    })(),
+interface Message {
+  id: string
+  run_id: string
+  type: string
+  thread_id?: string
+  sequence: number
+  from_handle: string
+  to_handle: string
+  delivered_at?: unknown
+  payload?: unknown
+  body?: string
+}
+export function receipt(
+  t: { coordinatorChat?: string; run?: string },
+  j: { chat?: string; role: string; ref?: string },
+  mail: Message[],
+) {
+  if (!j.ref || !j.chat || !t.coordinatorChat || !t.run) return null
+  const source = 'orca_session_id:' + t.coordinatorChat,
+    dest = 'orca_session_id:' + j.chat
+  const sent = mail.filter(
+    (m) =>
+      m.id === j.ref &&
+      m.run_id === t.run &&
+      m.type === 'question' &&
+      m.from_handle === source &&
+      m.to_handle === dest,
   )
-  replies = Array.from(
-    (function* (): Generator<any> {
-      for (const m of R.items(mail)) {
-        if (!R.equal(R.get(m, 'thread_id'), R.at(j, 'ref'))) continue
-        yield m
-      }
-    })(),
-  )
-  if (R.len(sent) !== 1 || R.len(replies) !== 1) {
-    return null
-  }
-  r = R.at(replies, 0)
-  role = R.at(j, 'role')
+  if (sent.length !== 1) return null
+  const replies = mail.filter((m) => m.thread_id === j.ref && m.id !== j.ref)
+  // Older Orca versions supply no dedicated reason. Only the exact host
+  // marker after ordinary progress is conclusive, never an actual answer.
+  const text =
+    j.role +
+    ' ended its turn without answering your question, so do it yourself or tell your owner that ' +
+    j.role +
+    " couldn't take it."
+  const markers = replies.filter((m) => m.body === text)
   if (
-    R.equal(R.get(r, 'run_id'), run) &&
-    R.get(r, 'type') === 'status' &&
-    R.equal(R.get(r, 'from_handle'), dest) &&
-    R.has([source, 'run:' + run], R.get(r, 'to_handle')) &&
-    R.nonempty(R.get(r, 'delivered_at')) &&
-    !R.nonempty(R.get(r, 'payload')) &&
-    R.get(r, 'sequence', 0) > R.at(R.at(sent, 0), 'sequence') &&
-    R.equal(
-      R.get(r, 'body'),
-      R.str(role) +
-        ' ended its turn without answering your question, so do it yourself or tell your owner that ' +
-        R.str(role) +
-        " couldn't take it.",
+    markers.length !== 1 ||
+    !markers[0].delivered_at ||
+    replies.some(
+      (m) =>
+        m.run_id !== t.run ||
+        m.type !== 'status' ||
+        m.from_handle !== dest ||
+        ![source, 'run:' + t.run].includes(m.to_handle) ||
+        R.nonempty(m.payload) ||
+        !(m.sequence > sent[0].sequence && m.sequence <= markers[0].sequence),
     )
-  ) {
-    return R.get(r, 'id')
-  }
-  return null
+  )
+    return null
+  return markers[0].id
 }
 
 export function probe(exe: any, t: any, j: any): any {

@@ -1,4 +1,8 @@
-import { it, expect } from 'vitest'
+import { it, expect, vi } from 'vitest'
+import { execute, dump } from '../scheduler/rd'
+import { Path, sys } from '../scheduler/runtime'
+import * as coord from '../scheduler/coord'
+import { withDb } from '../engine/store'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sandbox } from './fixture'
@@ -66,6 +70,53 @@ function prepare() {
   t.jobs.qa = j
   return { t, j, event: { job: 'qa', ref: 'new', receipt: { results: { detail: output('PASS') } } } }
 }
+it('registers case evidence before replying via the CLI and does not send twice on replay', () => {
+  const { t, j, event } = prepare(),
+    p = sandbox()
+  Object.assign(t, {
+    rev: 3,
+    synced: 3,
+    priority: 'P1',
+    created: '2026-01-01',
+    coordinatorChat: 'lead',
+    chats: { [qa]: 'agent' },
+    run: 'run1',
+    owner: '研发总负责人',
+    mode: 'delivery',
+    project: 'sample',
+    next: 'review',
+  })
+  j.ref = 'msg_original'
+  withDb(p.db, (db) => db.run('INSERT INTO tickets VALUES(?,?)', 1, dump(t)), 'write')
+  const sent: string[][] = []
+  const card = {
+    number: 1,
+    version: 1,
+    title: t.title,
+    chat: { id: 'lead' },
+    owner: { botId: 'leadbot' },
+    status: 'in-progress',
+    updatedAt: Date.now(),
+  }
+  vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
+  vi.spyOn(sys.stdin, 'read').mockReturnValue(dump(event.receipt))
+  vi.spyOn(coord, 'manager_item').mockReturnValue(card)
+  vi.spyOn(coord, 'cli').mockImplementation((_exe, ...args) => {
+    if (args[0] === 'bot') return { bot: qa, chats: [{ id: 'agent', self: true }] }
+    sent.push(args)
+    if (!withDb(p.db, (db) => db.tickets()[0].jobs?.qa.receipt)) throw Error('not committed')
+    return { messageId: 'msg_receipt' }
+  })
+  try {
+    const opts = { action: 'test-results', arg: j.ref, sandbox: null, orca: null }
+    expect(execute(opts)).toMatchObject({ registered: true, continuation: { state: 'notified' } })
+    expect(execute(opts)).toMatchObject({ registered: true, continuation: { state: 'notified' } })
+    expect(sent).toHaveLength(1)
+    expect(sent[0].slice(0, 4)).toEqual(['orchestration', 'reply', '--id', j.ref])
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
 it('resumes the same blocked plan, attributes old passes and keeps the separate new proof', () => {
   const { t, j, event } = prepare()
   expect(followup(t)).toMatchObject({ pending: ['detail'], passed: 1 })
@@ -202,7 +253,6 @@ it('keeps QA in the original session, lends no account and returns directly to t
 
 import { selectAccounts, slotCost } from '../engine/resource-policy'
 import { available } from '../engine/queue'
-import { withDb } from '../engine/store'
 it('makes identical choices in the panel and dispatcher with one slot and a paused tester', () => {
   const p = sandbox(),
     db = new Connection(p.db)

@@ -1,3 +1,4 @@
+import { health } from './health'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -291,8 +292,11 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
     return { cards: cards.map((c) => Object.fromEntries(listFields.map((k) => [k, c[k]]))), asOf: now }
   }
   if (!cards.length) return null
-  if (single) return cards[0]
   const card = cards[0]
+  const t = tickets.get(card.item)!
+  const status = card.closed ? [] : health(t)
+  if (status.length) Object.assign(card, { health: status })
+  if (single) return card
   const timing = activeSpan(
     traces.get(card.item)!.roles.keys(),
     stats,

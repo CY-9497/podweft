@@ -5,9 +5,9 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target2, all2) => {
+var __export = (target3, all2) => {
   for (var name in all2)
-    __defProp(target2, name, { get: all2[name], enumerable: true });
+    __defProp(target3, name, { get: all2[name], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -17,12 +17,12 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target2) => (target2 = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+var __toESM = (mod, isNodeMode, target3) => (target3 = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
   // If the importer is in node compatibility mode or this is not an ESM
   // file that has been converted to a CommonJS file using a Babel-
   // compatible transform (i.e. "__esModule" has not been set), then set
   // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target2, "default", { value: mod, enumerable: true }) : target2,
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target3, "default", { value: mod, enumerable: true }) : target3,
   mod
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
@@ -33,6 +33,120 @@ __export(cli_exports, {
   main: () => main2
 });
 module.exports = __toCommonJS(cli_exports);
+
+// engine/codec.ts
+function decodeLedger(raw) {
+  return JSON.parse(raw, (_key, value, ctx) => {
+    const literal = ctx?.source;
+    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal && /^-?\d+$/.test(literal) ? BigInt(literal) : value;
+  });
+}
+function encodeLedger(value, options5 = {}) {
+  const encode2 = (v) => {
+    if (v == null) return "null";
+    if (typeof v === "bigint") return v.toString();
+    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
+    if (typeof v === "object") {
+      if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
+      const record7 = v;
+      const keys = Object.keys(record7);
+      if (options5.sort_keys) keys.sort();
+      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record7[k])).join(", ") + "}";
+    }
+    const encoded = JSON.stringify(v);
+    return options5.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  };
+  return encode2(value);
+}
+
+// engine/health.ts
+function summarize(j) {
+  const values3 = Object.values(j.receipt?.results ?? {});
+  const count2 = (s) => values3.filter((row) => row?.status === s).length;
+  return {
+    passed: count2("PASS"),
+    failed: count2("FAIL"),
+    blocked: count2("BLOCKED"),
+    untested: count2("UNTESTED")
+  };
+}
+function decision(t) {
+  if (t.stage !== "test") return;
+  const pair = Object.entries(t.jobs ?? {}).find(([, job2]) => job2.receipt?.results);
+  if (!pair) return;
+  const [job, j] = pair;
+  return {
+    action: "review",
+    job,
+    role: j.role,
+    reason: "实测已登记，先核实原岗位已停止操作，再复核原回执",
+    summary: summarize(j)
+  };
+}
+function health(t) {
+  const jobs = Object.entries(t.jobs ?? {});
+  const rows2 = jobs.map(([id, j]) => {
+    const role = j.role;
+    if (!role) return;
+    if (j.attention) return { role, code: "attention" };
+    if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after))
+      return { role, code: j.notice.state };
+    if (j.receipt) return { role, code: "registered" };
+    if (!j.ref && j.target) return { role, code: "unbound" };
+    if (j.restartReady && !j.after && !jobs.some(([, child]) => child.restartFor === id))
+      return { role, code: j.restartResult ? "unknown" : "restart" };
+  }).filter((r) => !!r);
+  if (!jobs.length && t.lastStep?.completed) rows2.push({ role: t.lastStep.role, code: "reviewed" });
+  else if (!rows2.length && t.stage === "blocked") rows2.push({ role: "研发总负责人", code: "blocked" });
+  return rows2;
+}
+
+// engine/store.ts
+var import_node_sqlite = require("node:sqlite");
+var import_node_fs = require("node:fs");
+var Store = class {
+  constructor(db) {
+    this.db = db;
+  }
+  db;
+  all(sql, ...args) {
+    return this.db.prepare(sql).all(...args);
+  }
+  one(sql, ...args) {
+    return this.db.prepare(sql).get(...args);
+  }
+  run(sql, ...args) {
+    return this.db.prepare(sql).run(...args);
+  }
+  has(table2) {
+    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table2);
+  }
+  columns(table2) {
+    return new Set(this.all("PRAGMA table_info(" + table2 + ")").map((r) => r.name));
+  }
+  tickets() {
+    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
+  }
+  put(key5, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key5, JSON.stringify(value));
+  }
+};
+function withDb(path2, work, mode = "read") {
+  if (mode !== "create" && !(0, import_node_fs.existsSync)(path2)) throw Error("台账不存在");
+  const ro = mode === "read";
+  const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
+  try {
+    con.exec(
+      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
+    );
+    const result2 = work(new Store(con));
+    if (result2 instanceof Promise) throw Error("Database transactions must be synchronous");
+    con.exec("COMMIT");
+    return result2;
+  } finally {
+    con.close();
+  }
+}
 
 // engine/queue-policy.ts
 var import_node_path = require("node:path");
@@ -133,7 +247,7 @@ function planQueue({ tickets: tickets2, projects, native: native2, now: now2, he
     slots -= cost;
     grants.push([{ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat }, account]);
   }
-  const ready2 = grants.map(([target2]) => target2);
+  const ready2 = grants.map(([target3]) => target3);
   const seen = /* @__PURE__ */ new Set();
   candidates2.sort(
     (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
@@ -152,9 +266,27 @@ function planQueue({ tickets: tickets2, projects, native: native2, now: now2, he
   return { grants, ready: ready2 };
 }
 
+// engine/queue.ts
+function mirror(db, id) {
+  if (!db.has("native")) return;
+  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
+  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+}
+function queueSnapshot(db, tickets2, request2) {
+  const native2 = /* @__PURE__ */ new Map();
+  let needsPool = !!request2?.[2].pool;
+  for (const t of tickets2) {
+    if (!queued(t) && t.item !== request2?.[0]) continue;
+    const card2 = mirror(db, t.item);
+    if (card2) native2.set(t.item, card2);
+    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
+  }
+  return { native: native2, needsPool };
+}
+
 // host/cli.ts
 var import_node_child_process = require("node:child_process");
-var import_node_fs = require("node:fs");
+var import_node_fs2 = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path2 = require("node:path");
 
@@ -232,8 +364,8 @@ var has = (v, k) => typeof v === "string" ? v.includes(k) : Array.isArray(v) ? v
 var items = (v) => v != null && typeof v[Symbol.iterator] === "function" ? v : Object.keys(v);
 var list = (v = []) => Array.from(items(v));
 var set = (v = []) => new Set(items(v));
-var entries = (v) => Object.entries(v);
-var values = (v) => Object.values(v);
+var entries2 = (v) => Object.entries(v);
+var values2 = (v) => Object.values(v);
 var record = (pairs) => Object.fromEntries(pairs);
 var unique = (v) => Array.from(set(v));
 var iter = items;
@@ -392,7 +524,7 @@ function executable(option, env2) {
   }
   if (!file || !(0, import_node_path2.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
   try {
-    if ((0, import_node_fs.statSync)(file).isFile()) return file;
+    if ((0, import_node_fs2.statSync)(file).isFile()) return file;
   } catch {
   }
   throw unavailable();
@@ -432,33 +564,8 @@ function runOrcaSync(option, args, parse3) {
   return result(response.status, response.stdout, parse3);
 }
 
-// engine/codec.ts
-function decodeLedger(raw) {
-  return JSON.parse(raw, (_key, value, ctx) => {
-    const literal = ctx?.source;
-    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal && /^-?\d+$/.test(literal) ? BigInt(literal) : value;
-  });
-}
-function encodeLedger(value, options5 = {}) {
-  const encode2 = (v) => {
-    if (v == null) return "null";
-    if (typeof v === "bigint") return v.toString();
-    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
-    if (typeof v === "object") {
-      if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
-      const record7 = v;
-      const keys = Object.keys(record7);
-      if (options5.sort_keys) keys.sort();
-      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record7[k])).join(", ") + "}";
-    }
-    const encoded = JSON.stringify(v);
-    return options5.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-  };
-  return encode2(value);
-}
-
 // scheduler/runtime.ts
-var import_node_sqlite = require("node:sqlite");
+var import_node_sqlite2 = require("node:sqlite");
 var fs = __toESM(require("node:fs"), 1);
 var path = __toESM(require("node:path"), 1);
 var env = __toESM(require("node:os"), 1);
@@ -792,7 +899,7 @@ var Connection = class {
     const filename = url ? (0, import_node_url.fileURLToPath)(url) : String(file);
     const mode = url?.searchParams.get("mode");
     if (mode === "rw" && !fs.existsSync(filename)) throw new ValueError("调度台账不存在");
-    this.db = new import_node_sqlite.DatabaseSync(filename, { readOnly: opts.readOnly || mode === "ro" });
+    this.db = new import_node_sqlite2.DatabaseSync(filename, { readOnly: opts.readOnly || mode === "ro" });
     this.db.exec("PRAGMA busy_timeout=" + Math.trunc((opts.timeout ?? 5) * 1e3));
   }
   execute(sql, args = []) {
@@ -1039,6 +1146,107 @@ function notify(t, job, ref, send2) {
   };
 }
 
+// scheduler/notices.ts
+function inspectNotification(file, item, job, mail2) {
+  return withDb(
+    file,
+    (db) => {
+      const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+      if (!row) return false;
+      const t = decodeLedger(row.data);
+      const n = t.jobs?.[job]?.notice;
+      if (!n || n.state === "delivered" || n.state === "pending") return false;
+      const current2 = target(t, job, n.kind, n.ref);
+      if (!current2 || !match(n, current2) || !permits(t, mirror(db, item))) return false;
+      const answers = mail2.filter(
+        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (!n.messageId || m.id === n.messageId) && (n.kind === "restart" ? m.type === "question" && m.id === n.messageId : m.thread_id === n.question && ["answer", "reply"].includes(m.type))
+      );
+      if (answers.length !== 1) return false;
+      n.state = "delivered";
+      n.messageId = answers[0].id;
+      db.run(
+        "UPDATE tickets SET data=? WHERE id=?",
+        encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
+        item
+      );
+      return true;
+    },
+    "write"
+  );
+}
+function target(t, job, kind2, ref) {
+  const j = t.jobs?.[job];
+  const lead = t.coordinatorChat;
+  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
+    return;
+  const qa3 = kind2 === "results";
+  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
+    return;
+  return {
+    kind: kind2,
+    ref,
+    question: j.ref,
+    from: qa3 ? j.chat : lead,
+    to: qa3 ? lead : j.chat,
+    version: t.version,
+    run: t.run,
+    candidate: t.candidate,
+    state: "pending"
+  };
+}
+function prepareNotice(t, job, kind2, ref) {
+  const next2 = target(t, job, kind2, ref);
+  if (!next2) return;
+  const j = t.jobs[job];
+  if (j.notice?.ref === ref && j.notice.kind === kind2) return;
+  j.notice = next2;
+}
+function match(a, b) {
+  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
+}
+function deliverNotice(file, item, job, ref, kind2, actor, send2) {
+  function change(ack) {
+    return withDb(
+      file,
+      (db) => {
+        const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+        if (!row) return;
+        const t = decodeLedger(row.data);
+        const now2 = target(t, job, kind2, ref);
+        const n = t.jobs?.[job]?.notice;
+        if (!now2 || now2.from !== actor || !n || !match(n, now2) || !permits(t, mirror(db, item))) return;
+        if (n.state !== (ack ? "unknown" : "pending")) return { state: n.state };
+        n.state = ack ? "notified" : "unknown";
+        if (ack) n.messageId = ack;
+        db.run(
+          "UPDATE tickets SET data=? WHERE id=?",
+          encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
+          item
+        );
+        return { state: n.state, t };
+      },
+      "write"
+    );
+  }
+  try {
+    const claim2 = change();
+    if (!claim2) return { state: "stale", note: "结果已保存，任务或会话已变化，核对原事项。" };
+    if (!claim2.t) return { state: claim2.state };
+    const t = claim2.t;
+    let id;
+    if (kind2 === "results") {
+      const c = summarize(t.jobs[job]);
+      const body = "#" + item + " 实测结果已登记。PASS " + c.passed + "，FAIL " + c.failed + "，BLOCKED " + c.blocked + "，UNTESTED " + c.untested + "。请用 next 核对原派工、逐项结果和退出状态，确认操作结束后再 review。";
+      id = send2("orchestration", "reply", "--id", ref, "--run", t.run, "--body", body)?.messageId;
+    } else {
+      id = notify(t, job, ref, send2)?.messageId;
+    }
+    if (typeof id === "string" && id && change(id)?.state === "notified") return { state: "notified" };
+  } catch {
+  }
+  return { state: "unknown", note: "原结果已保存，请核对原会话收件记录，勿重复回复、重派或重启。" };
+}
+
 // scheduler/followup.ts
 var import_node_crypto2 = require("node:crypto");
 var qa2 = "测试工程师";
@@ -1231,7 +1439,7 @@ function load(db, requested = null) {
   shared = has(cfg, "authDomain") ? label(at(cfg, "authDomain"), 1) : null;
   pools = {};
   selected2 = null;
-  for ([raw, aliases] of items(entries(at(cfg, "pools")))) {
+  for ([raw, aliases] of items(entries2(at(cfg, "pools")))) {
     name = canonical(raw);
     if (has(pools, name)) {
       throw new ValueError("站点或分组重复");
@@ -1286,7 +1494,7 @@ function load(db, requested = null) {
   }
   return [pools, selected2];
 }
-function inventory(db) {
+function inventory2(db) {
   return at(load(db), 0);
 }
 function holds(db) {
@@ -1314,7 +1522,7 @@ function busy(data) {
   return record(
     (function* () {
       for (const t of items(data)) {
-        for (const [k, j] of items(entries(at(t, "jobs")))) {
+        for (const [k, j] of items(entries2(at(t, "jobs")))) {
           for (const a of items(at(j, "resources"))) {
             if (!nonempty(startswith(a, "account:"))) continue;
             yield [a, { item: at(t, "item"), job: k }];
@@ -1338,10 +1546,10 @@ function direct(db, resources) {
     return null;
   }
   blocked = holds(db);
-  pools = inventory(db);
+  pools = inventory2(db);
   managed = new Set(
     (function* () {
-      for (const ids of items(values(pools))) {
+      for (const ids of items(values2(pools))) {
         for (const a2 of items(ids)) {
           yield a2;
         }
@@ -1350,7 +1558,7 @@ function direct(db, resources) {
   );
   domains = new Set(
     (function* () {
-      for (const [k, ids] of items(entries(pools))) {
+      for (const [k, ids] of items(entries2(pools))) {
         if (!has(k, "://")) continue;
         for (const a2 of items(ids)) {
           yield at(split(a2, "/"), 0);
@@ -1370,7 +1578,7 @@ function direct(db, resources) {
 }
 function allocate(db, data, name) {
   let pools, unavailable2;
-  pools = inventory(db);
+  pools = inventory2(db);
   if (!nonempty(get(pools, name))) {
     throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
   }
@@ -1455,7 +1663,7 @@ function ready(db, data) {
     return [];
   }
   try {
-    pools = inventory(db);
+    pools = inventory2(db);
   } catch (_caught) {
     if (_caught instanceof Exit) throw _caught;
     return [];
@@ -1479,7 +1687,7 @@ function ready(db, data) {
     if (!has(/* @__PURE__ */ new Set(["plan", "build", "test", "fix", "diagnose"]), at(t, "stage"))) {
       continue;
     }
-    for (w of items(values(get(t, "accountWait", {})))) {
+    for (w of items(values2(get(t, "accountWait", {})))) {
       a = next(
         (function* () {
           for (const a2 of items(get(pools, at(w, "pool"), []))) {
@@ -1501,14 +1709,14 @@ function ready(db, data) {
 }
 function status(db, data) {
   let a, accounts, keys, pending4, pools, taken;
-  pools = inventory(db);
+  pools = inventory2(db);
   pending4 = holds(db);
   taken = busy(data);
   keys = union(
     union(set(pending4), set(taken)),
     new Set(
       (function* () {
-        for (const ids of items(values(pools))) {
+        for (const ids of items(values2(pools))) {
           for (const a2 of items(ids)) {
             yield a2;
           }
@@ -1569,7 +1777,7 @@ function reset(t, nodes) {
   require2(
     all(
       (function* () {
-        for (const n of items(values(graph))) {
+        for (const n of items(values2(graph))) {
           for (const a of items(at(n, "after"))) {
             yield has(graph, a);
           }
@@ -1583,7 +1791,7 @@ function reset(t, nodes) {
       TopologicalSorter(
         record(
           (function* () {
-            for (const [k2, n] of items(entries(graph))) {
+            for (const [k2, n] of items(entries2(graph))) {
               yield [k2, at(n, "after")];
             }
           })()
@@ -1625,7 +1833,7 @@ function reset(t, nodes) {
       max(
         [
           (function* () {
-            for (const n of items(values(graph))) {
+            for (const n of items(values2(graph))) {
               if (!has(at(n, "after"), k)) continue;
               yield at(n, "remaining");
             }
@@ -1708,7 +1916,7 @@ function preview(t) {
   [ready2, done, missing, waiting] = [[], [], [], {}];
   roles = set(
     (function* () {
-      for (const v of items(values(held))) {
+      for (const v of items(values2(held))) {
         yield at(v, "role");
       }
     })()
@@ -1790,7 +1998,7 @@ function configure(t, x) {
   require2(
     kind2 !== "api" || !any(
       (function* () {
-        for (const c of items(values(get(t, "cases", {})))) {
+        for (const c of items(values2(get(t, "cases", {})))) {
           yield at(c, "via") === "ui";
         }
       })()
@@ -1802,7 +2010,7 @@ function configure(t, x) {
     require2(
       !any(
         (function* () {
-          for (const c of items(values(get(t, "cases", {})))) {
+          for (const c of items(values2(get(t, "cases", {})))) {
             yield has(["ui", "api"], at(c, "via"));
           }
         })()
@@ -1817,7 +2025,7 @@ function kind(t) {
   let via;
   via = new Set(
     (function* () {
-      for (const c of items(values(get(t, "cases", {})))) {
+      for (const c of items(values2(get(t, "cases", {})))) {
         yield at(c, "via");
       }
     })()
@@ -1865,7 +2073,7 @@ function fresh(t, check_artifacts = true) {
       if (has(c, "pid") && !equal(stamps.get(at(c, "pid")), get(c, "stamp"))) {
         return false;
       }
-      if (nonempty(check_artifacts) && has(c, "artifact") && !equal(digest([Path(at(c, "artifact"))]), at(c, "digest"))) {
+      if (nonempty(check_artifacts) && has(c, "artifact") && !equal(digest2([Path(at(c, "artifact"))]), at(c, "digest"))) {
         return false;
       }
     }
@@ -1912,7 +2120,7 @@ function transfer_self(t) {
   results = get(get(t, "caseReport", {}), "results", {});
   if (any(
     (function* () {
-      for (const v2 of items(values(results))) {
+      for (const v2 of items(values2(results))) {
         yield at(v2, "status") !== "PASS";
       }
     })()
@@ -1921,7 +2129,7 @@ function transfer_self(t) {
   }
   if (any(
     (function* () {
-      for (const [k, _case] of items(entries(get(t, "cases", {})))) {
+      for (const [k, _case] of items(entries2(get(t, "cases", {})))) {
         yield first(
           () => !has(results, k),
           () => at(at(results, k), "status") !== "PASS",
@@ -1948,7 +2156,7 @@ function transfer_self(t) {
     via: kind(t),
     observed: record(
       (function* () {
-        for (const [k, v2] of items(entries(o))) {
+        for (const [k, v2] of items(entries2(o))) {
           if (!(k !== "code")) continue;
           yield [k, v2];
         }
@@ -2064,7 +2272,7 @@ function record3(t, j, x) {
   }
   if (nonempty(get(x, "services")) && any(
     (function* () {
-      for (const v of items(values(at(x, "services")))) {
+      for (const v of items(values2(at(x, "services")))) {
         if (!isKind(v, "dict")) continue;
         yield first(
           () => has(["started", "restarted", "hot", "failed", "stopped"], get(v, "action")),
@@ -2103,7 +2311,7 @@ function record3(t, j, x) {
         !any(
           (function* () {
             for (const r2 of items(
-              values(
+              values2(
                 first(
                   () => get(x, "services"),
                   () => ({})
@@ -2179,7 +2387,7 @@ function record3(t, j, x) {
         }
       })()
     );
-    at(t, "regressions")[role] = list(values(merged2));
+    at(t, "regressions")[role] = list(values2(merged2));
   }
   if (nonempty(unfinished(t))) {
     pop(t, "inlineProof", null);
@@ -2208,7 +2416,7 @@ function record3(t, j, x) {
 function unfinished(t) {
   return Array.from(
     (function* () {
-      for (const rows2 of items(values(get(t, "regressions", {})))) {
+      for (const rows2 of items(values2(get(t, "regressions", {})))) {
         for (const r of items(rows2)) {
           if (!(at(r, "status") !== "PASS")) continue;
           yield at(r, "scenario");
@@ -2225,7 +2433,7 @@ function candidate(t, x) {
     () => get(t, "intakeId"),
     () => any(
       (function* () {
-        for (const c of items(values(get(t, "cases", {})))) {
+        for (const c of items(values2(get(t, "cases", {})))) {
           yield has(["ui", "api"], at(c, "via"));
         }
       })()
@@ -2240,7 +2448,7 @@ function candidate(t, x) {
       require2(get(x, "validation", "runtime") === "source", "纯源码任务需明确 source");
     } else if (get(x, "validation", "runtime") === "runtime" || nonempty(get(t, "integration")) || any(
       (function* () {
-        for (const c of items(values(get(t, "cases", {})))) {
+        for (const c of items(values2(get(t, "cases", {})))) {
           yield has(["ui", "api"], at(c, "via"));
         }
       })()
@@ -2274,7 +2482,7 @@ function brief(t, j, result2) {
       handoff: get(t, "developers", {}),
       usage: record(
         (function* () {
-          for (const [k, v] of items(entries(get(t, "usage", {})))) {
+          for (const [k, v] of items(entries2(get(t, "usage", {})))) {
             yield [k, at(v, "text")];
           }
         })()
@@ -2360,7 +2568,7 @@ function route(x) {
   require2(isKind(docs, "dict") && within(set(docs), set(DOCUMENTS)), "材料类型不在支持范围");
   docs = record(
     (function* () {
-      for (const [k, v] of items(entries(docs))) {
+      for (const [k, v] of items(entries2(docs))) {
         yield [k, safe(v, 480)];
       }
     })()
@@ -2485,7 +2693,7 @@ function configure2(t, x, criteria = null) {
       isKind(values3, "dict") && within(set(values3), set(criteria)),
       "按本次验收编号登记 " + key5
     );
-    for ([ac, lst] of items(entries(values3))) {
+    for ([ac, lst] of items(entries2(values3))) {
       require2(
         isKind(lst, "list") && nonempty(lst) && all(
           (function* () {
@@ -2560,7 +2768,7 @@ function reset2(t, x, next_batch = false) {
   } else if (has(t, "cases")) {
     t["cases"] = record(
       (function* () {
-        for (const [k, v] of items(entries(at(t, "cases")))) {
+        for (const [k, v] of items(entries2(at(t, "cases")))) {
           if (!(has(at(t, "criteria"), at(v, "ac")) && !has(get(x, "affected", []), at(v, "ac"))))
             continue;
           yield [k, v];
@@ -2587,7 +2795,7 @@ function reset2(t, x, next_batch = false) {
     if (has(t, "sourceImpact")) {
       t["sourceImpact"] = record(
         (function* () {
-          for (const [k, ids] of items(entries(at(t, "sourceImpact")))) {
+          for (const [k, ids] of items(entries2(at(t, "sourceImpact")))) {
             yield [
               k,
               Array.from(
@@ -2607,7 +2815,7 @@ function reset2(t, x, next_batch = false) {
       if (has(t, key5)) {
         t[key5] = record(
           (function* () {
-            for (const [k, v] of items(entries(at(t, key5)))) {
+            for (const [k, v] of items(entries2(at(t, key5)))) {
               if (!has(at(t, "criteria"), k)) continue;
               yield [k, v];
             }
@@ -2620,12 +2828,12 @@ function reset2(t, x, next_batch = false) {
   return null;
 }
 function extend2(t, x, queued2) {
-  let ac, target2;
-  target2 = nonempty(queued2) ? setdefault(t, "nextPolicy", nonempty(get(t, "intakeId")) ? { checks: {} } : {}) : t;
-  configure2(target2, x, at(x, "criteria"));
-  if (has(target2, "checks")) {
+  let ac, target3;
+  target3 = nonempty(queued2) ? setdefault(t, "nextPolicy", nonempty(get(t, "intakeId")) ? { checks: {} } : {}) : t;
+  configure2(target3, x, at(x, "criteria"));
+  if (has(target3, "checks")) {
     for (ac of items(nonempty(queued2) ? at(t, "nextBatch") : at(t, "criteria"))) {
-      setdefault(at(target2, "checks"), ac, ["result"]);
+      setdefault(at(target3, "checks"), ac, ["result"]);
     }
   }
   return null;
@@ -2655,12 +2863,12 @@ function joint(t) {
   let ac, area, areas, groups, ids, k, path2, result2;
   groups = {};
   if (nonempty(get(t, "smallBatch"))) {
-    for ([ac, areas] of items(entries(get(t, "touches", {})))) {
+    for ([ac, areas] of items(entries2(get(t, "touches", {})))) {
       for (area of items(areas)) {
         setdefault(groups, area, []).push(ac);
       }
     }
-    for ([path2, ids] of items(entries(get(t, "sourceImpact", {})))) {
+    for ([path2, ids] of items(entries2(get(t, "sourceImpact", {})))) {
       if (len(ids) > 1) {
         extend(setdefault(groups, "共同文件 · " + rsplit(path2, "/", 1).at(-1), []), ids);
       }
@@ -2668,7 +2876,7 @@ function joint(t) {
   }
   result2 = record(
     (function* () {
-      for (const [k2, v] of items(entries(groups))) {
+      for (const [k2, v] of items(entries2(groups))) {
         if (!(len(set(v)) > 1)) continue;
         yield [k2, list(unique(v))];
       }
@@ -2757,7 +2965,7 @@ function brief2(t, j) {
   }
   docs = record(
     (function* () {
-      for (const [k, v] of items(entries(get(strategy, "materials", {})))) {
+      for (const [k, v] of items(entries2(get(strategy, "materials", {})))) {
         if (!has(selected2, k)) continue;
         yield [k, v];
       }
@@ -2776,7 +2984,7 @@ function brief2(t, j) {
       goal: "原生 Git 仅按授权维护，保留索引与本地修改，不改业务、不推送、不切分支。回传实际 HEAD、提交清单及一致性证据。",
       maintenance: record(
         (function* () {
-          for (const [k, v] of items(entries(at(t, "maintenance")))) {
+          for (const [k, v] of items(entries2(at(t, "maintenance")))) {
             if (!(k !== "index")) continue;
             yield [k, v];
           }
@@ -2799,7 +3007,7 @@ function brief2(t, j) {
   if (nonempty(get(t, "cases")) && !equal(role, OPS)) {
     result2["cases"] = record(
       (function* () {
-        for (const [k, v] of items(entries(at(t, "cases")))) {
+        for (const [k, v] of items(entries2(at(t, "cases")))) {
           if (!has(ids, at(v, "ac"))) continue;
           yield [k, v];
         }
@@ -2812,7 +3020,7 @@ function brief2(t, j) {
   if (role === "测试工程师" && at(t, "stage") === "test") {
     usage = record(
       (function* () {
-        for (const [k, v] of items(entries(get(t, "usage", {})))) {
+        for (const [k, v] of items(entries2(get(t, "usage", {})))) {
           if (!nonempty(intersection(set(ids), at(v, "ac")))) continue;
           yield [k, at(v, "text")];
         }
@@ -2864,7 +3072,7 @@ function brief2(t, j) {
         for (const k of items(ids)) {
           if (!(has(failed, k) || any(
             (function* () {
-              for (const g of items(values(joint(t)))) {
+              for (const g of items(values2(joint(t)))) {
                 yield chain(
                   () => has(g, k),
                   () => intersect(set(g), set(failed))
@@ -2881,7 +3089,7 @@ function brief2(t, j) {
   if (has(["test", "fix"], at(t, "stage")) || nonempty(get(t, "verification"))) {
     groups = record(
       (function* () {
-        for (const [k, v] of items(entries(joint(t)))) {
+        for (const [k, v] of items(entries2(joint(t)))) {
           if (!nonempty(intersect(set(v), set(ids)))) continue;
           yield [k, v];
         }
@@ -2899,7 +3107,7 @@ function compact(t, j, out) {
   if (has(out, "workspace")) {
     out["workspace"] = record(
       (function* () {
-        for (const [k, v] of items(entries(at(out, "workspace")))) {
+        for (const [k, v] of items(entries2(at(out, "workspace")))) {
           if (!has(["kind", "path", "mode", "branch", "head", "base"], k)) continue;
           yield [k, v];
         }
@@ -2909,7 +3117,7 @@ function compact(t, j, out) {
   if (has(out, "skillVersion")) {
     out["skillVersion"] = record(
       (function* () {
-        for (const [k, v] of items(entries(at(out, "skillVersion")))) {
+        for (const [k, v] of items(entries2(at(out, "skillVersion")))) {
           if (!(k !== "files")) continue;
           yield [k, v];
         }
@@ -2934,20 +3142,20 @@ function assess(t, x) {
     within(set(actual), set(at(t, "criteria"))) && within(set(union2), set(groups)),
     "证据不属于本轮验收范围"
   );
-  for ([key5, entries3] of items(entries(actual))) {
+  for ([key5, entries3] of items(entries2(actual))) {
     require2(
       isKind(entries3, "dict") && nonempty(entries3) && within(set(entries3), /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"])),
       "验收维度不正确"
     );
-    for (v of items(values(entries3))) {
+    for (v of items(values2(entries3))) {
       safe(v, 500);
     }
   }
-  for (v of items(values(union2))) {
+  for (v of items(values2(union2))) {
     safe(v, 500);
   }
   if (outcome === "PASS") {
-    for ([key5, checks] of items(entries(needed))) {
+    for ([key5, checks] of items(entries2(needed))) {
       required2 = subtract(set(checks), /* @__PURE__ */ new Set(["result"]));
       require2(
         within(required2, set(get(actual, key5, {}))),
@@ -3047,7 +3255,7 @@ function compare2(x) {
   require2(len(scores) === 2, "请给两个不同的方案");
   return {
     scores,
-    preferred: len(set(values(scores))) > 1 ? max([scores], { key: (key5) => get(scores, key5) }) : null
+    preferred: len(set(values2(scores))) > 1 ? max([scores], { key: (key5) => get(scores, key5) }) : null
   };
 }
 
@@ -3086,7 +3294,7 @@ function extra(x) {
     isKind(data, "dict") && within(set(data), union(set(COLUMNS), /* @__PURE__ */ new Set(["files"]))),
     "交付摘要字段无效"
   );
-  for ([k, v] of items(entries(data))) {
+  for ([k, v] of items(entries2(data))) {
     if (k === "files") {
       require2(isKind(v, "list") && len(v) <= 16, "只交关键文件");
       for (f of items(v)) {
@@ -3110,7 +3318,7 @@ function extra(x) {
 function references(t) {
   let parents, s;
   parents = nonempty(get(t, "relatedItem")) ? /* @__PURE__ */ new Set([at(t, "relatedItem")]) : set();
-  for (s of [get(t, "title", ""), ...items(values(get(get(t, "strategy", {}), "materials", {})))]) {
+  for (s of [get(t, "title", ""), ...items(values2(get(get(t, "strategy", {}), "materials", {})))]) {
     update(
       parents,
       (function* () {
@@ -3163,14 +3371,14 @@ function record4(db, t, x, ts, legacy = false) {
   checks = get(x, "observations", {});
   lines = Array.from(
     (function* () {
-      for (const [k2, rec] of items(entries(checks))) {
+      for (const [k2, rec] of items(entries2(checks))) {
         if (!isKind(rec, "dict")) continue;
         yield clean(
           str(k2) + " · " + str(
             join2(
               ", ",
               (function* () {
-                for (const v2 of items(values(rec))) {
+                for (const v2 of items(values2(rec))) {
                   yield str(v2);
                 }
               })()
@@ -3299,7 +3507,7 @@ function candidates(db, pid, x) {
   query = join2(" ", [
     title,
     get(x, "topic", ""),
-    ...items(values(get(x, "materials", {}))),
+    ...items(values2(get(x, "materials", {}))),
     get(x, "brief", "")
   ]);
   files = new Set(
@@ -3408,7 +3616,7 @@ function carry(db, t) {
   return {};
 }
 function decide(db, pid, x, live, caller) {
-  let choices, exact, n, t, target2;
+  let choices, exact, n, t, target3;
   require2(
     has([null, "continue", "independent", "linked"], get(x, "relation")),
     "关系须为 continue、independent 或 linked"
@@ -3455,8 +3663,8 @@ function decide(db, pid, x, live, caller) {
     nonempty(t) && equal(get(t, "projectId"), pid) && nonempty(pid),
     "核实关联单及项目"
   );
-  target2 = get(t, "coordinatorChat");
-  if (get(x, "relation") === "linked" || at(t, "stage") === "canceled" || live !== null && !has(live, target2)) {
+  target3 = get(t, "coordinatorChat");
+  if (get(x, "relation") === "linked" || at(t, "stage") === "canceled" || live !== null && !has(live, target3)) {
     if (!has(["done", "canceled"], at(t, "stage")) && get(x, "relation") !== "linked") {
       return { recover: n, stage: at(t, "stage") };
     }
@@ -3468,15 +3676,15 @@ function decide(db, pid, x, live, caller) {
   if (has(["paused", "blocked", "decision"], at(t, "stage")) || nonempty(get(t, "approval")) || nonempty(get(t, "checkStop")) || nonempty(get(t, "recoveryLimit"))) {
     return { hold: n, stage: at(t, "stage") };
   }
-  if (!nonempty(target2)) {
+  if (!nonempty(target3)) {
     return { checkRelated: [{ item: n, stage: at(t, "stage") }] };
   }
   return {
     continueItem: n,
-    coordinatorChat: target2,
+    coordinatorChat: target3,
     version: at(t, "version"),
     stage: at(t, "stage"),
-    action: equal(caller, target2) ? "here" : at(t, "stage") === "done" ? "reopen" : "follow"
+    action: equal(caller, target3) ? "here" : at(t, "stage") === "done" ? "reopen" : "follow"
   };
 }
 function reopen(t, x) {
@@ -3516,54 +3724,6 @@ function reopen(t, x) {
   return null;
 }
 
-// engine/store.ts
-var import_node_sqlite2 = require("node:sqlite");
-var Store = class {
-  constructor(db) {
-    this.db = db;
-  }
-  db;
-  all(sql, ...args) {
-    return this.db.prepare(sql).all(...args);
-  }
-  one(sql, ...args) {
-    return this.db.prepare(sql).get(...args);
-  }
-  run(sql, ...args) {
-    return this.db.prepare(sql).run(...args);
-  }
-  has(table2) {
-    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table2);
-  }
-  columns(table2) {
-    return new Set(this.all("PRAGMA table_info(" + table2 + ")").map((r) => r.name));
-  }
-  tickets() {
-    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
-  }
-  put(key5, value) {
-    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key5, JSON.stringify(value));
-  }
-};
-
-// engine/queue.ts
-function mirror(db, id) {
-  if (!db.has("native")) return;
-  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
-}
-function queueSnapshot(db, tickets2, request2) {
-  const native2 = /* @__PURE__ */ new Map();
-  let needsPool = !!request2?.[2].pool;
-  for (const t of tickets2) {
-    if (!queued(t) && t.item !== request2?.[0]) continue;
-    const card2 = mirror(db, t.item);
-    if (card2) native2.set(t.item, card2);
-    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
-  }
-  return { native: native2, needsPool };
-}
-
 // scheduler/ledger.ts
 var transaction2 = transaction;
 
@@ -3575,7 +3735,7 @@ function reader(path2) {
   return sqlite3.connect(path2, { readOnly: true });
 }
 function get_card(db, owner2, t) {
-  let actor, at2, chat, event, row, status3, target2, title, updated, version;
+  let actor, at2, chat, event, row, status3, target3, title, updated, version;
   row = db.execute(
     "SELECT i.status,i.version,i.updated_at,i.title,i.chat_id,e.id,e.created_at,\n                        json_extract(e.actor,'$.kind'),json_extract(e.data,'$.to')\n                 FROM items i JOIN item_events e ON e.id=(\n                     SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status')\n                 WHERE i.owner_bot_id=? AND i.number=?",
     [owner2, at(t, "item")]
@@ -3584,7 +3744,7 @@ function get_card(db, owner2, t) {
     return null;
   }
   ;
-  [status3, version, updated, title, chat, event, at2, actor, target2] = at(row, 0);
+  [status3, version, updated, title, chat, event, at2, actor, target3] = at(row, 0);
   if (!nonempty(chat) || !equal(chat, get(t, "coordinatorChat")) || !equal(title, at(t, "title"))) {
     return null;
   }
@@ -3600,14 +3760,14 @@ function get_card(db, owner2, t) {
     at: at2,
     manual: chain(
       () => actor === "owner",
-      () => equal(status3, target2)
+      () => equal(status3, target3)
     )
   };
 }
 function idle(root, t) {
   let chat, chats, row, sessions;
   chats = union(
-    union(set(get(t, "usedChats", [])), set(values(get(t, "chats", {})))),
+    union(set(get(t, "usedChats", [])), set(values2(get(t, "chats", {})))),
     /* @__PURE__ */ new Set([at(t, "coordinatorChat")])
   );
   {
@@ -3921,39 +4081,20 @@ function readonly(t, j) {
   );
 }
 function receipt(t, j, mail2) {
-  let dest, r, replies, role, run2, sent, source2;
-  source2 = "orca_session_id:" + at(t, "coordinatorChat");
-  dest = "orca_session_id:" + at(j, "chat");
-  run2 = at(t, "run");
-  sent = Array.from(
-    (function* () {
-      for (const m of items(mail2)) {
-        if (!(equal(get(m, "id"), at(j, "ref")) && equal(get(m, "run_id"), run2) && get(m, "type") === "question" && equal(get(m, "from_handle"), source2) && equal(get(m, "to_handle"), dest)))
-          continue;
-        yield m;
-      }
-    })()
+  if (!j.ref || !j.chat || !t.coordinatorChat || !t.run) return null;
+  const source2 = "orca_session_id:" + t.coordinatorChat, dest = "orca_session_id:" + j.chat;
+  const sent = mail2.filter(
+    (m) => m.id === j.ref && m.run_id === t.run && m.type === "question" && m.from_handle === source2 && m.to_handle === dest
   );
-  replies = Array.from(
-    (function* () {
-      for (const m of items(mail2)) {
-        if (!equal(get(m, "thread_id"), at(j, "ref"))) continue;
-        yield m;
-      }
-    })()
-  );
-  if (len(sent) !== 1 || len(replies) !== 1) {
+  if (sent.length !== 1) return null;
+  const replies = mail2.filter((m) => m.thread_id === j.ref && m.id !== j.ref);
+  const text = j.role + " ended its turn without answering your question, so do it yourself or tell your owner that " + j.role + " couldn't take it.";
+  const markers = replies.filter((m) => m.body === text);
+  if (markers.length !== 1 || !markers[0].delivered_at || replies.some(
+    (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || nonempty(m.payload) || !(m.sequence > sent[0].sequence && m.sequence <= markers[0].sequence)
+  ))
     return null;
-  }
-  r = at(replies, 0);
-  role = at(j, "role");
-  if (equal(get(r, "run_id"), run2) && get(r, "type") === "status" && equal(get(r, "from_handle"), dest) && has([source2, "run:" + run2], get(r, "to_handle")) && nonempty(get(r, "delivered_at")) && !nonempty(get(r, "payload")) && get(r, "sequence", 0) > at(at(sent, 0), "sequence") && equal(
-    get(r, "body"),
-    str(role) + " ended its turn without answering your question, so do it yourself or tell your owner that " + str(role) + " couldn't take it."
-  )) {
-    return get(r, "id");
-  }
-  return null;
+  return markers[0].id;
 }
 function probe(exe, t, j) {
   let box, call, card2, page, reply;
@@ -4017,7 +4158,7 @@ function retire(db, expected, key5, proof2) {
         get(t, "handoffs", {}),
         get(t, "checkStop", {})
       ]) {
-        for (const x of items(values(group))) {
+        for (const x of items(values2(group))) {
           yield equal(get(x, "parentRef"), at(j, "ref"));
         }
       }
@@ -4085,7 +4226,7 @@ function inspect(home2, exe = null, apply3 = false, only = null, pressure = fals
       rows2 = tickets(db);
       if (nonempty(pressure) && sum(
         (function* () {
-          for (const t2 of items(values(rows2))) {
+          for (const t2 of items(values2(rows2))) {
             yield len(at(t2, "jobs"));
           }
         })()
@@ -4099,11 +4240,11 @@ function inspect(home2, exe = null, apply3 = false, only = null, pressure = fals
       _scope.finish(_success);
     }
   }
-  for (t of items(values(rows2))) {
+  for (t of items(values2(rows2))) {
     if (nonempty(only) && !equal(only, at(t, "item"))) {
       continue;
     }
-    for ([key5, j] of items(entries(at(t, "jobs")))) {
+    for ([key5, j] of items(entries2(at(t, "jobs")))) {
       if (!nonempty(get(j, "ref")) || !nonempty(get(j, "chat")) || !nonempty(get(t, "coordinatorChat"))) {
         continue;
       }
@@ -4190,7 +4331,7 @@ function verify_chat(exe, role, chat, item = null) {
   return null;
 }
 function preflight(exe, t, ev) {
-  let bots, chat, job, matches, retry2, role, target2;
+  let bots, chat, job, matches, retry2, role, target3;
   if (at(ev, "op") === "reserve") {
     role = val(ev, "role");
     if (role === "Worker") {
@@ -4211,13 +4352,13 @@ function preflight(exe, t, ev) {
       "请先核实本机唯一可用的岗位 Bot"
     );
     retry2 = get(get(t, "handoffs", {}), role, {});
-    target2 = first(
+    target3 = first(
       () => get(ev, "chat"),
       () => get(retry2, "chat"),
       () => get(get(t, "chats", {}), role)
     );
-    if (nonempty(target2) && target2 !== "new") {
-      verify_chat(exe, role, str(UUID(removeprefix(target2, "orca_session_id:"))));
+    if (nonempty(target3) && target3 !== "new") {
+      verify_chat(exe, role, str(UUID(removeprefix(target3, "orca_session_id:"))));
     }
   } else if (at(ev, "op") === "attach") {
     job = get(at(t, "jobs"), val(ev, "job"));
@@ -4461,7 +4602,7 @@ function mail(exe, chat, title, body, kind2 = "handoff") {
   return null;
 }
 function start(exe, me, x, live = null) {
-  let body, chat, db, delta2, follow, k, link2, match2, note, old, pid, receipt2, title;
+  let body, chat, db, delta2, follow, k, link2, match3, note, old, pid, receipt2, title;
   link2 = {};
   follow = null;
   val(x, "title", 120);
@@ -4478,11 +4619,11 @@ function start(exe, me, x, live = null) {
       let _success = true;
       try {
         if (nonempty(get(config(db), "projects"))) {
-          match2 = resolve4(db, chat, { intent: "new", projectId: get(x, "projectId") });
-          if (nonempty(get(match2, "clarify"))) {
-            return match2;
+          match3 = resolve4(db, chat, { intent: "new", projectId: get(x, "projectId") });
+          if (nonempty(get(match3, "clarify"))) {
+            return match3;
           }
-          pid = at(match2, "projectId");
+          pid = at(match3, "projectId");
           route(x);
           if (nonempty(get(x, "environment"))) {
             select(db, pid, at(x, "environment"));
@@ -4715,7 +4856,7 @@ function prepare2(db, me, x) {
     _require(equal(ref, at(a, "sentRef")), "原交接消息不符");
   }
   if (nonempty(get(config(db), "projects")) && !(nonempty(get(a, "nonProject")) || !nonempty(ref) && get(x, "nonProject") === true)) {
-    pid = match(
+    pid = match2(
       db,
       first(
         () => get(x, "projectId"),
@@ -4724,7 +4865,7 @@ function prepare2(db, me, x) {
       )
     );
     _require(!nonempty(get(a, "projectId")) || equal(at(a, "projectId"), pid), "上游项目与本次不一致");
-    _require(equal(match(db, at(x, "project")), pid), "项目名不一致");
+    _require(equal(match2(db, at(x, "project")), pid), "项目名不一致");
     registry(db, pid);
     a["projectId"] = pid;
   }
@@ -4795,7 +4936,7 @@ function init(exe, me, x) {
       need(
         all(
           (function* () {
-            for (const [k, v] of items(entries(opts))) {
+            for (const [k, v] of items(entries2(opts))) {
               yield first(
                 () => !has(configured, k),
                 () => equal(v, at(configured, k))
@@ -5180,7 +5321,7 @@ function main(args) {
         missing = Array.from(
           (function* () {
             for (const t of items(data)) {
-              for (const [j, v] of items(entries(at(t, "jobs")))) {
+              for (const [j, v] of items(entries2(at(t, "jobs")))) {
                 if (!!nonempty(at(v, "ref"))) continue;
                 yield { item: at(t, "item"), job: j };
               }
@@ -5386,7 +5527,7 @@ function snapshot(db, tickets2, request2) {
   let inventory4 = /* @__PURE__ */ new Map();
   if (needsPool) {
     try {
-      inventory4 = new Map(Object.entries(inventory(db)));
+      inventory4 = new Map(Object.entries(inventory2(db)));
     } catch (error) {
       if (!(error instanceof ValueError)) throw error;
     }
@@ -5456,7 +5597,7 @@ function request(db, data, t, x, job, role, resources) {
     allocate(db, data, at(w, "pool"));
     if (w.accountCount === 2)
       require2(
-        new Set(inventory(db)[w.pool]).size >= 2,
+        new Set(inventory2(db)[w.pool]).size >= 2,
         "该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用"
       );
   }
@@ -5723,7 +5864,7 @@ function selected(db, t, request2) {
   text = path2.read_text({ encoding: "utf8" });
   cases = {};
   steps = {};
-  for ([k, ac] of items(entries(mapping))) {
+  for ([k, ac] of items(entries2(mapping))) {
     require2(
       has(at(p, "steps"), k) && has(at(t, "criteria"), ac),
       "核对用例编号及本次验收项 " + k
@@ -5746,13 +5887,13 @@ function selected(db, t, request2) {
   };
 }
 function reuse_info(t, original, request2) {
-  let info, match2, name, report2, same_env, saved;
+  let info, match3, name, report2, same_env, saved;
   same_env = equal(get(original, "environment"), get(t, "environment"));
   info = {};
   if (nonempty(same_env)) {
     info["usage"] = record(
       (function* () {
-        for (const [role, row] of items(entries(get(original, "usage", {})))) {
+        for (const [role, row] of items(entries2(get(original, "usage", {})))) {
           if (!nonempty(
             intersect(
               set(at(row, "ac")),
@@ -5782,11 +5923,11 @@ function reuse_info(t, original, request2) {
   report2 = at(original, "caseReport");
   saved = get(report2, "fixture", {});
   if (!nonempty(saved)) {
-    match2 = re.fullmatch("QA(\\d+)-V(\\d+)-[0-9a-f]{12}-[\\w.-]+", name);
+    match3 = re.fullmatch("QA(\\d+)-V(\\d+)-[0-9a-f]{12}-[\\w.-]+", name);
     require2(
-      nonempty(match2) && equal(int(at(match2, 1)), at(original, "item")) && equal(int(at(match2, 2)), at(original, "version")) && any(
+      nonempty(match3) && equal(int(at(match3, 1)), at(original, "item")) && equal(int(at(match3, 2)), at(original, "version")) && any(
         (function* () {
-          for (const r of items(values(at(report2, "results")))) {
+          for (const r of items(values2(at(report2, "results")))) {
             yield chain(
               () => at(r, "status") === "PASS",
               () => re.search("(?<![\\w.-])" + re.escape(name) + "(?![\\w.-])", at(r, "actual"))
@@ -5847,7 +5988,7 @@ function disposition(t, rows2) {
   require2(equal(set(rows2), set(at(t, "cases"))), "结果缺项，请核对本次范围");
   counts = Counter(
     (function* () {
-      for (const r of items(values(rows2))) {
+      for (const r of items(values2(rows2))) {
         yield at(r, "status");
       }
     })()
@@ -5855,7 +5996,7 @@ function disposition(t, rows2) {
   require2(
     !any(
       (function* () {
-        for (const [k, r] of items(entries(rows2))) {
+        for (const [k, r] of items(entries2(rows2))) {
           yield chain(
             () => at(r, "status") === "PASS",
             () => !equal(at(r, "via"), at(at(at(t, "cases"), k), "via"))
@@ -5871,7 +6012,7 @@ function disposition(t, rows2) {
     counts: { ...counts },
     issues: record(
       (function* () {
-        for (const [k, r] of items(entries(rows2))) {
+        for (const [k, r] of items(entries2(rows2))) {
           if (!(at(r, "status") !== "PASS")) continue;
           yield [k, at(r, "status")];
         }
@@ -5926,7 +6067,7 @@ function catalog(path2, t, p) {
   old = nonempty(path2.exists()) ? path2.read_bytes() : null;
   title = "# " + str(at(p, "feature")) + " · 可复用测试用例";
   text = old !== null ? decode(old, "utf8") : title + "\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n";
-  for ([k, c] of items(entries(at(t, "cases")))) {
+  for ([k, c] of items(entries2(at(t, "cases")))) {
     row = at(at(p, "steps"), k);
     identity2 = slug(k);
     [a, b] = ["<!-- case " + str(identity2) + " -->", "<!-- /case " + str(identity2) + " -->"];
@@ -5989,7 +6130,7 @@ function publish(db, t, results = false) {
       }
     })()
   );
-  incomplete = subtract(subtract(len(at(t, "cases")), sum(values(counts))), untested);
+  incomplete = subtract(subtract(len(at(t, "cases")), sum(values2(counts))), untested);
   tested = plus(plus(at(counts, "PASS"), at(counts, "FAIL")), incomplete);
   run2 = joinPath(
     joinPath(joinPath(folder, "runs"), str(at(t, "item"))),
@@ -6002,7 +6143,7 @@ function publish(db, t, results = false) {
   fixture = get(report2, "fixture", {});
   reused = sum(
     (function* () {
-      for (const ref of items(values(at(report2, "refs")))) {
+      for (const ref of items(values2(at(report2, "refs")))) {
         if (!!equal(ref, at(report2, "ref"))) continue;
         yield 1;
       }
@@ -6040,7 +6181,7 @@ function publish(db, t, results = false) {
     "|---|---|---|---|---|---|"
   ];
   detail = [];
-  for ([k, c] of items(entries(at(t, "cases")))) {
+  for ([k, c] of items(entries2(at(t, "cases")))) {
     row = get(at(report2, "results"), k, {});
     state = nonempty(row) ? get(gaps2, k, "PASS") : "UNTESTED";
     if (has(get(report2, "retested", {}), k)) {
@@ -6064,7 +6205,7 @@ function publish(db, t, results = false) {
   }
   if (nonempty(gaps2)) {
     extend(lines, ["", "## 未完成项与复验范围", ""]);
-    for ([k, v] of items(entries(gaps2))) {
+    for ([k, v] of items(entries2(gaps2))) {
       lines.push(
         "- " + str(cell(k)) + " · " + str(cell(v)) + " · " + str(cell(at(at(at(t, "cases"), k), "expect")))
       );
@@ -6159,7 +6300,7 @@ function submit(db, t, x, actor) {
     require2(
       isKind(at(spec, "extra"), "dict") && all(
         (function* () {
-          for (const c2 of items(values(at(spec, "extra")))) {
+          for (const c2 of items(values2(at(spec, "extra")))) {
             yield chain(
               () => isKind(c2, "dict"),
               () => !has(["mock", "source"], get(c2, "via"))
@@ -6175,7 +6316,7 @@ function submit(db, t, x, actor) {
   require2(
     all(
       (function* () {
-        for (const c2 of items(values(cases))) {
+        for (const c2 of items(values2(cases))) {
           yield !has(["source", "mock"], at(c2, "via"));
         }
       })()
@@ -6186,7 +6327,7 @@ function submit(db, t, x, actor) {
     equal(
       new Set(
         (function* () {
-          for (const c2 of items(values(cases))) {
+          for (const c2 of items(values2(cases))) {
             yield at(c2, "ac");
           }
         })()
@@ -6198,7 +6339,7 @@ function submit(db, t, x, actor) {
   steps = get(spec, "steps");
   validateSteps(Object.keys(cases), steps);
   seen = set();
-  for ([key5, row] of items(entries(steps))) {
+  for ([key5, row] of items(entries2(steps))) {
     c = at(cases, key5);
     signature3 = [at(c, "action"), at(c, "expect"), strip(at(row, "input"))];
     require2(!has(seen, signature3), "重复用例，请区分输入与预期");
@@ -6206,7 +6347,7 @@ function submit(db, t, x, actor) {
   }
   kinds2 = new Set(
     (function* () {
-      for (const r of items(values(steps))) {
+      for (const r of items(values2(steps))) {
         yield at(r, "kind");
       }
     })()
@@ -6263,7 +6404,7 @@ function blocked_report(t) {
     "仅核对有完整逐项结果、实测版本和报告的阻塞交付"
   );
   issues = gaps({ ...t, stage: "test", testRef: ref });
-  require2(nonempty(issues) && has(values(issues), "BLOCKED"), "缺少与裁决一致的阻塞项");
+  require2(nonempty(issues) && has(values2(issues), "BLOCKED"), "缺少与裁决一致的阻塞项");
   update(t, {
     stage: "done",
     owner: "研发总负责人",
@@ -6507,7 +6648,7 @@ function complete2(db, t, x, ts) {
     !any(
       (function* () {
         for (const d of (function* () {
-          for (const o of items(values(tickets(db)))) {
+          for (const o of items(values2(tickets(db)))) {
             yield get(o, "maintenance", {});
           }
         })()) {
@@ -7409,7 +7550,7 @@ function cleanup(db, t, x) {
     "含子模块，保留核实"
   );
   require2(!nonempty(process_using(path2)), "临时树仍被进程引用或无法确认，保留待查");
-  for (other of items(values(tickets(db)))) {
+  for (other of items(values2(tickets(db)))) {
     if (equal(at(other, "item"), at(t, "item"))) {
       continue;
     }
@@ -7494,7 +7635,7 @@ function proof(x) {
   if (has(obj, "artifact")) {
     p = Path(at(obj, "artifact"));
     require2(nonempty(p.is_absolute()) && nonempty(p.is_file()), "构建产物不存在");
-    update(record7, { artifact: str(p.resolve()), digest: digest([p.resolve()]) });
+    update(record7, { artifact: str(p.resolve()), digest: digest2([p.resolve()]) });
     if (has(record7, "stamp")) {
       require2(
         within(p.stat().st_mtime, Number(at(record7, "stamp")) / 1e7 - 11644473600 + 2),
@@ -7625,7 +7766,7 @@ function isolate_test_data(t, x, resources) {
   return null;
 }
 function resource_keys(db, t, x, resources) {
-  let a, aliases, env2, expected, files, gateway, host, i, joint2, k, kind2, p, part, path2, port, prefix, runtime_only, scope3, sep2, target2, v;
+  let a, aliases, env2, expected, files, gateway, host, i, joint2, k, kind2, p, part, path2, port, prefix, runtime_only, scope3, sep2, target3, v;
   if (!nonempty(get(t, "projectId"))) {
     return resources;
   }
@@ -7784,9 +7925,9 @@ function resource_keys(db, t, x, resources) {
     );
     gateway = get(at(p, "runtime"), "nginx");
     if (nonempty(gateway)) {
-      target2 = "nginx/" + gateway;
-      if (!has(resources, key2("service:" + target2))) {
-        resources.push(key2("service-read:" + target2));
+      target3 = "nginx/" + gateway;
+      if (!has(resources, key2("service:" + target3))) {
+        resources.push(key2("service-read:" + target3));
       }
     }
   }
@@ -7891,7 +8032,7 @@ function define(t, x) {
   }
   cases = at(x, "cases");
   require2(isKind(cases, "dict") && nonempty(cases), "用例按稳定编号提供");
-  for ([key5, c] of items(entries(cases))) {
+  for ([key5, c] of items(entries2(cases))) {
     safe(key5, 64);
     require2(
       isKind(c, "dict") && equal(set(c), /* @__PURE__ */ new Set(["ac", "via", "action", "expect"])) && has(at(t, "criteria"), at(c, "ac")),
@@ -7908,10 +8049,10 @@ function define(t, x) {
     }
   }
   update(setdefault(t, "cases", {}), cases);
-  for ([ac, checks] of items(entries(get(t, "checks", {})))) {
+  for ([ac, checks] of items(entries2(get(t, "checks", {})))) {
     if (has(checks, "flow") && nonempty(get(get(t, "review", {}), "hasUI")) && any(
       (function* () {
-        for (const c2 of items(values(at(t, "cases")))) {
+        for (const c2 of items(values2(at(t, "cases")))) {
           yield equal(at(c2, "ac"), ac);
         }
       })()
@@ -7919,7 +8060,7 @@ function define(t, x) {
       require2(
         any(
           (function* () {
-            for (const c2 of items(values(at(t, "cases")))) {
+            for (const c2 of items(values2(at(t, "cases")))) {
               yield chain(
                 () => equal(at(c2, "ac"), ac),
                 () => at(c2, "via") === "ui"
@@ -7944,7 +8085,7 @@ function prepare3(t, x) {
     "仅首次只读核查候选前可更正结果项渠道"
   );
   safe(get(x, "channelReason"));
-  for ([key5, via] of items(entries(at(x, "channels")))) {
+  for ([key5, via] of items(entries2(at(x, "channels")))) {
     c = get(get(t, "cases", {}), key5);
     require2(
       nonempty(c) && equal(get(get(t, "checks", {}), at(c, "ac")), ["result"]) && has(["ops", "manual"], via),
@@ -7983,7 +8124,7 @@ function record5(t, j, x) {
       isKind(results, "dict") && nonempty(results) && within(set(results), set(get(t, "cases", {}))),
       "用例编号不属于本轮"
     );
-    for ([key5, row] of items(entries(results))) {
+    for ([key5, row] of items(entries2(results))) {
       require2(
         isKind(row, "dict") && equal(set(row), /* @__PURE__ */ new Set(["via", "status", "actual", "evidence"])) && has(CHANNELS, at(row, "via")) && has(["PASS", "FAIL", "BLOCKED", "UNTESTED"], at(row, "status")),
         key5 + " 需带 via、status、actual、evidence"
@@ -7997,7 +8138,7 @@ function record5(t, j, x) {
     if (inherits(t, j)) {
       prev = record(
         (function* () {
-          for (const [k, v] of items(entries(at(old, "results")))) {
+          for (const [k, v] of items(entries2(at(old, "results")))) {
             if (!(at(v, "status") === "PASS" && old.refs?.[k] && has(at(t, "cases"), k) && equal(at(v, "via"), at(at(at(t, "cases"), k), "via"))))
               continue;
             yield [k, v];
@@ -8068,7 +8209,7 @@ function record5(t, j, x) {
     has(union(ENGINEERS, /* @__PURE__ */ new Set([OPS])), at(j, "role")) && (has(["build", "fix"], at(t, "stage")) || t.stage === "test" && !!j.restartFor) && has(["read", "exclusive"], get(j, "environmentMode")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")) && nonempty(get(t, "projectId")),
     "仅本项目已绑定环境的开发或实施岗可登记已核实的本机运行版本"
   );
-  for ([component, r] of items(entries(updates))) {
+  for ([component, r] of items(entries2(updates))) {
     safe(component, 70);
     require2(
       isKind(r, "dict") && within(set(r), /* @__PURE__ */ new Set(["action", "head", "version", "pid", "health", "state"])) && has(["started", "restarted", "hot", "reused", "stopped", "failed", "observed"], get(r, "action")),
@@ -8121,7 +8262,7 @@ function record5(t, j, x) {
 function services(t) {
   let advice2, k, live, out, r, state;
   out = {};
-  for ([k, r] of items(entries(get(t, "services", {})))) {
+  for ([k, r] of items(entries2(get(t, "services", {})))) {
     live = false;
     if (nonempty(at(r, "stamp")) && equal(at(r, "environment"), get(t, "environment")) && (!nonempty(get(r, "head")) || equal(at(r, "head"), get(get(t, "workspace", {}), "head")))) {
       try {
@@ -8148,7 +8289,7 @@ function gaps(t) {
   ref = at(t, "stage") === "test" ? get(t, "testRef") : get(get(t, "inlineProof", {}), "ref");
   results = nonempty(ref) && equal(get(report2, "ref"), ref) && equal(get(report2, "version"), at(t, "version")) ? get(report2, "results", {}) : {};
   missing = {};
-  for ([key5, c] of items(entries(get(t, "cases", {})))) {
+  for ([key5, c] of items(entries2(get(t, "cases", {})))) {
     r = get(results, key5, {});
     if (get(r, "status") !== "PASS") {
       missing[key5] = get(r, "status", "缺结果");
@@ -8667,7 +8808,7 @@ function apply_delta(t, p) {
     update(t, { stage: "build", owner: "研发总负责人" });
     pop(t, "repair", null);
   }
-  for (d of items(values(get(t, "defects", {})))) {
+  for (d of items(values2(get(t, "defects", {})))) {
     if (!has(at(t, "criteria"), at(d, "criterion")) && at(d, "state") === "open") {
       d["state"] = "scope-changed";
     }
@@ -8770,7 +8911,7 @@ function track(t, x, failed) {
   for (ac of items(failed)) {
     key5 = next(
       (function* () {
-        for (const [k, d2] of items(entries(bugs))) {
+        for (const [k, d2] of items(entries2(bugs))) {
           if (!(equal(at(d2, "criterion"), ac) && get(d2, "state") !== "passed")) continue;
           yield k;
         }
@@ -8932,7 +9073,7 @@ function dispatch_guard(x) {
   );
   return null;
 }
-function target(db, t, x) {
+function target2(db, t, x) {
   let deployment, e, job, p, s, system;
   require2(
     within(
@@ -9018,7 +9159,7 @@ function ask2(db, t, x) {
     !nonempty(get(t, "opsGrant")) && !nonempty(get(t, "opsRunning")),
     "已有本次授权或未核实的操作，先对账"
   );
-  p = target(db, t, x);
+  p = target2(db, t, x);
   dest = first(
     () => get(p, "job"),
     () => join2(
@@ -9101,7 +9242,7 @@ function apply2(db, t, x, data) {
     pop(t, "opsGrant");
     return null;
   }
-  p = target(db, t, x);
+  p = target2(db, t, x);
   require2(
     equal(at(grant, "target"), p) && all(
       (function* () {
@@ -9121,7 +9262,7 @@ function apply2(db, t, x, data) {
     active2 = plus(
       Array.from(
         (function* () {
-          for (const j of items(values(get(other, "jobs", {})))) {
+          for (const j of items(values2(get(other, "jobs", {})))) {
             yield at(j, "resources");
           }
         })()
@@ -9209,12 +9350,12 @@ function select(db, pid, name = null) {
 }
 function lookup(db, x) {
   let base, cfg, _default, e, ids, item, k, key5, matches, name, pid, prop, result2, source2, system;
-  pid = match(db, at(x, "projectId"));
+  pid = match2(db, at(x, "projectId"));
   cfg = config(db, "environments");
   _default = at(at(at(config(db), "projects"), pid), "environment");
   ids = Array.from(
     (function* () {
-      for (const [k2, v] of items(entries(at(cfg, "environments")))) {
+      for (const [k2, v] of items(entries2(at(cfg, "environments")))) {
         if (!(equal(k2, _default) || has(get(v, "projects", []), pid))) continue;
         yield k2;
       }
@@ -9264,7 +9405,7 @@ function lookup(db, x) {
       result2[k] = at(e, k);
     }
   }
-  for ([key5, source2] of items(entries(get(e, "systems", {})))) {
+  for ([key5, source2] of items(entries2(get(e, "systems", {})))) {
     if (nonempty(get(x, "system")) && !equal(key5, at(x, "system"))) {
       continue;
     }
@@ -9343,7 +9484,7 @@ function tickets(db) {
     })()
   );
 }
-function match(db, name) {
+function match2(db, name) {
   let candidates2, ids;
   function norm(s) {
     return casefold(re.sub("\\s+", "", rstrip(replace(s, "\\", "/"), "/")));
@@ -9354,7 +9495,7 @@ function match(db, name) {
   }
   ids = Array.from(
     (function* () {
-      for (const [k, p] of items(entries(candidates2))) {
+      for (const [k, p] of items(entries2(candidates2))) {
         if (!has(
           new Set(
             (function* () {
@@ -9387,7 +9528,7 @@ function bind(db, chat, key5) {
   ensure(
     !any(
       (function* () {
-        for (const t of items(values(tickets(db)))) {
+        for (const t of items(values2(tickets(db)))) {
           yield equal(get(t, "coordinatorChat"), chat);
         }
       })()
@@ -9404,7 +9545,7 @@ function bind(db, chat, key5) {
     ),
     "此会话正在受理需求"
   );
-  pid = nonempty(key5) ? match(db, key5) : null;
+  pid = nonempty(key5) ? match2(db, key5) : null;
   put(db, "entry:" + chat, pid);
   put(db, "focus:" + chat, null);
   return { projectId: pid };
@@ -9427,7 +9568,7 @@ function resolve4(db, chat, x) {
   ts = tickets(db);
   own = next(
     (function* () {
-      for (const t2 of items(values(ts))) {
+      for (const t2 of items(values2(ts))) {
         if (!equal(get(t2, "coordinatorChat"), chat)) continue;
         yield t2;
       }
@@ -9443,7 +9584,7 @@ function resolve4(db, chat, x) {
     clarify: true,
     choices: Array.from(
       (function* () {
-        for (const [n2, t2] of items(entries(ts))) {
+        for (const [n2, t2] of items(entries2(ts))) {
           if (!(nonempty(get(t2, "projectId")) && (!nonempty(fixed) || equal(get(t2, "projectId"), fixed)) && !has(["done", "canceled"], at(t2, "stage")) && (has([get(t2, "entryChat"), get(t2, "coordinatorChat"), get(t2, "parentChat")], chat) || equal(n2, get(f, "item")))))
             continue;
           yield { item: n2, projectId: get(t2, "projectId"), title: at(t2, "title") };
@@ -9454,7 +9595,7 @@ function resolve4(db, chat, x) {
   intent2 = get(x, "intent", "follow");
   ensure(has(["follow", "new", "event", "query"], intent2), "意图无效");
   try {
-    pid = nonempty(get(x, "projectId")) ? match(db, at(x, "projectId")) : null;
+    pid = nonempty(get(x, "projectId")) ? match2(db, at(x, "projectId")) : null;
   } catch (_caught) {
     if (_caught instanceof Exit) throw _caught;
     return options5;
@@ -9466,10 +9607,10 @@ function resolve4(db, chat, x) {
     ref = get(x, "ref");
     matches = Array.from(
       (function* () {
-        for (const [n2, t2] of items(entries(ts))) {
+        for (const [n2, t2] of items(entries2(ts))) {
           if (!(nonempty(ref) && (equal(ref, get(t2, "requestRef")) || equal(ref, get(t2, "run")) || any(
             (function* () {
-              for (const j of items(values(at(t2, "jobs")))) {
+              for (const j of items(values2(at(t2, "jobs")))) {
                 yield equal(ref, get(j, "ref"));
               }
             })()
@@ -9558,7 +9699,7 @@ function resolve4(db, chat, x) {
     coordinatorChat: at(t, "coordinatorChat")
   };
 }
-var digest = fileDigest;
+var digest2 = fileDigest;
 function guides(root) {
   let files, folder, name, names2, scripts, team2;
   root = Path(root);
@@ -9614,7 +9755,7 @@ function guides(root) {
     {}
   );
   return {
-    team: digest(
+    team: digest2(
       sorted(
         [
           (function* () {
@@ -9627,7 +9768,7 @@ function guides(root) {
         {}
       )
     ),
-    project: digest(files),
+    project: digest2(files),
     files: list(map(str, files))
   };
 }
@@ -9650,8 +9791,8 @@ function assign3(db, t, x, data) {
   if (!nonempty(get(x, "projectId"))) {
     return null;
   }
-  pid = match(db, at(x, "projectId"));
-  ensure(equal(match(db, at(x, "project")), pid), "项目与项目编号冲突");
+  pid = match2(db, at(x, "projectId"));
+  ensure(equal(match2(db, at(x, "project")), pid), "项目与项目编号冲突");
   p = registry(db, pid);
   env2 = first(
     () => get(x, "environment"),
@@ -9777,7 +9918,7 @@ function mismatch(cmd, code) {
     )
   );
 }
-function summarize(samples) {
+function summarize2(samples) {
   let batches, first2, level, repeats, result2, when;
   batches = [];
   for (when of items(
@@ -9862,13 +10003,13 @@ var GOAL = re.compile(
   "(?i)(?:^|\\s)(?:clean|test|verify|package|install|compile|build|typecheck)(?:\\s|$)"
 );
 function build_key(cmd) {
-  let args, binding, match2, tool;
+  let args, binding, match3, tool;
   if (!isKind(cmd, "str")) {
     return null;
   }
-  for (match2 of items(BUILD.finditer(cmd))) {
-    tool = removesuffix(removesuffix(lower(at(match2, "tool")), ".cmd"), ".bat");
-    args = strip(strip(at(match2, "args")), `'"`);
+  for (match3 of items(BUILD.finditer(cmd))) {
+    tool = removesuffix(removesuffix(lower(at(match3, "tool")), ".cmd"), ".bat");
+    args = strip(strip(at(match3, "args")), `'"`);
     args = strip(re.sub("\\s+(?:\\d|\\*|&{1,2})$", "", args), `'" `);
     if (!nonempty(GOAL.search(args))) {
       continue;
@@ -9878,7 +10019,7 @@ function build_key(cmd) {
       if (!nonempty(
         re.search(
           "(?i)\\$" + binding + "\\s*=[^;\\r\\n]*\\bmvnw?(?:\\.cmd)?\\b",
-          cmd.slice(0, match2.start())
+          cmd.slice(0, match3.start())
         )
       )) {
         continue;
@@ -9935,8 +10076,8 @@ function aggregate(rows2) {
   }
   summaries = record(
     (function* () {
-      for (const [key6, values3] of items(entries(samples))) {
-        yield [key6, summarize(values3)];
+      for (const [key6, values3] of items(entries2(samples))) {
+        yield [key6, summarize2(values3)];
       }
     })()
   );
@@ -9944,7 +10085,7 @@ function aggregate(rows2) {
     key: (k) => [index(LEVELS, at(at(summaries, k), "level")), at(at(summaries, k), "errors")],
     default: null
   });
-  top = get(summaries, best, summarize([]));
+  top = get(summaries, best, summarize2([]));
   out = {
     ...top,
     family: best,
@@ -9956,7 +10097,7 @@ function aggregate(rows2) {
   };
   matches = Array.from(
     (function* () {
-      for (const v of items(values(costly))) {
+      for (const v of items(values2(costly))) {
         if (!(len(v) >= 3 && sum(v) >= 12e4)) continue;
         yield [len(v), sum(v)];
       }
@@ -10097,7 +10238,7 @@ function report(db, t) {
   extend(
     runs,
     (function* () {
-      for (const q of items(values(pending4))) {
+      for (const q of items(values2(pending4))) {
         if (!nonempty(get(q, "ref"))) continue;
         yield q;
       }
@@ -10299,7 +10440,7 @@ function resume_fields(t, x, role, job) {
   check3(
     !any(
       (function* () {
-        for (const [r, v] of items(entries(get(t, "handoffs", {})))) {
+        for (const [r, v] of items(entries2(get(t, "handoffs", {})))) {
           yield chain(
             () => equal(at(v, "job"), job),
             () => !equal(r, role)
@@ -10455,21 +10596,21 @@ function due(db, rows2, now2, claim2 = false) {
     age = (ts) => max([0, int(total_seconds(subtract(now2, dt.datetime.fromisoformat(ts))))], {});
     job_age = record(
       (function* () {
-        for (const [k, v] of items(entries(jobs))) {
+        for (const [k, v] of items(entries2(jobs))) {
           yield [k, age(get(v, "progressAt", at(v, "since")))];
         }
       })()
     );
     slow = Array.from(
       (function* () {
-        for (const [k, v] of items(entries(job_age))) {
+        for (const [k, v] of items(entries2(job_age))) {
           if (!(v >= 300)) continue;
           yield k;
         }
       })()
     );
     if (nonempty(slow)) {
-      reason = max([values(job_age)], {}) < 900 ? "check-running" : "check-environment";
+      reason = max([values2(job_age)], {}) < 900 ? "check-running" : "check-environment";
     } else if (has(ready2, at(t, "item"))) {
       reason = "recheck-queue";
     } else if (nonempty(jobs) || age(at(t, "updated")) < 300) {
@@ -11609,7 +11750,7 @@ function check_chat(t, role, chat, allrows, current2) {
     !any(
       (function* () {
         for (const o of items(allrows)) {
-          for (const j of items(values(at(o, "jobs")))) {
+          for (const j of items(values2(at(o, "jobs")))) {
             if (!(j !== current2)) continue;
             yield first(
               () => equal(get(j, "chat"), chat),
@@ -11624,7 +11765,7 @@ function check_chat(t, role, chat, allrows, current2) {
   need(
     !any(
       (function* () {
-        for (const [k, v] of items(entries(get(t, "chats", {})))) {
+        for (const [k, v] of items(entries2(get(t, "chats", {})))) {
           yield chain(
             () => !equal(k, role),
             () => equal(v, chat)
@@ -11655,7 +11796,7 @@ function card(t) {
     () => join2(
       "、",
       (function* () {
-        for (const j of items(values(at(t, "jobs")))) {
+        for (const j of items(values2(at(t, "jobs")))) {
           yield at(j, "role");
         }
       })()
@@ -11760,7 +11901,7 @@ function next_step(t) {
   }
   attention = Array.from(
     (function* () {
-      for (const [k, j] of items(entries(at(t, "jobs")))) {
+      for (const [k, j] of items(entries2(at(t, "jobs")))) {
         if (!nonempty(get(j, "attention"))) continue;
         yield k;
       }
@@ -11781,10 +11922,10 @@ function next_step(t) {
   if (step === "escalate") {
     return { awaiting: "ruling" };
   }
-  for ([name, h] of items(entries(get(t, "handoffs", {})))) {
+  for ([name, h] of items(entries2(get(t, "handoffs", {})))) {
     if (!has(waits(t), at(h, "job")) && !any(
       (function* () {
-        for (const j of items(values(at(t, "jobs")))) {
+        for (const j of items(values2(at(t, "jobs")))) {
           yield equal(at(j, "role"), name);
         }
       })()
@@ -11828,15 +11969,15 @@ function next_step(t) {
   };
 }
 function save_proof(t, job, completed) {
-  let stage, target2;
+  let stage, target3;
   if (nonempty(get(job, "jointCheck")) || nonempty(get(job, "parentRef")) || !equal(at(job, "role"), assignment(t)) || at(t, "stage") === "build") {
     return null;
   }
   stage = at(t, "stage");
-  target2 = stage === "test" ? t : at(t, "repair");
-  pop(target2, stage + "Ref", null);
+  target3 = stage === "test" ? t : at(t, "repair");
+  pop(target3, stage + "Ref", null);
   if (nonempty(completed)) {
-    target2[stage + "Ref"] = at(job, "ref");
+    target3[stage + "Ref"] = at(job, "ref");
   }
   return null;
 }
@@ -11944,7 +12085,7 @@ function append_small(t, x) {
     () => !nonempty(get(t, "smoke")),
     () => !any(
       (function* () {
-        for (const j of items(values(at(t, "jobs")))) {
+        for (const j of items(values2(at(t, "jobs")))) {
           yield first(
             () => get(j, "jointCheck"),
             () => get(j, "before"),
@@ -12221,7 +12362,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
         /* @__PURE__ */ new Set([
           get(t, "requestRef"),
           ...(function* () {
-            for (const j2 of items(values(at(t, "jobs")))) {
+            for (const j2 of items(values2(at(t, "jobs")))) {
               yield get(j2, "ref");
             }
           })()
@@ -12381,6 +12522,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
   if (op === "test-results") {
     need(nonempty(allowed(db, t)), "原卡已暂停，先核实");
     submit_results(t, x, actor);
+    prepareNotice(t, x.job, "results", x.ref);
   } else if (op === "test-plan") {
     submit(db, t, x, actor);
   } else if (op === "reconcile-report") {
@@ -12437,6 +12579,8 @@ function mutate(db, x, actor = null, observed_ref = null) {
       });
     }
     apply(t, x, data, db);
+    if (op === "release" && x.completed && tracked?.restartFor)
+      prepareNotice(t, tracked.restartFor, "restart", x.ref);
     if (op === "release" && nonempty(get(x, "completed")) && nonempty(active(t))) {
       complete2(db, t, x, ts);
     }
@@ -12452,7 +12596,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
             nonempty(get(t, "cases")) && equal(
               new Set(
                 (function* () {
-                  for (const c of items(values(at(t, "cases")))) {
+                  for (const c of items(values2(at(t, "cases")))) {
                     yield at(c, "ac");
                   }
                 })()
@@ -12506,6 +12650,8 @@ function mutate(db, x, actor = null, observed_ref = null) {
     board: card(t),
     pending: !equal(at(t, "rev"), at(t, "synced"))
   };
+  if (op === "release" && tracked?.restartFor && t.jobs[tracked.restartFor]?.notice?.ref === x.ref)
+    result2.resumeJob = tracked.restartFor;
   if (op === "release" && nonempty(get(x, "services"))) {
     result2["services"] = services(t);
   }
@@ -12654,7 +12800,7 @@ function native_view(db, data) {
     }
   }
   display = [];
-  for (r of items(values(mirrored))) {
+  for (r of items(values2(mirrored))) {
     status3 = at(r, "status");
     stage = get(
       {
@@ -12730,7 +12876,7 @@ function render(data, path2, other = []) {
           candidate: at(t, "candidate"),
           resources: Array.from(
             (function* () {
-              for (const j of items(values(at(t, "jobs")))) {
+              for (const j of items(values2(at(t, "jobs")))) {
                 for (const a of items(at(j, "resources"))) {
                   yield a;
                 }
@@ -12870,7 +13016,7 @@ function dispatch_context(db, ref) {
       out["caseSource"] = at(t, "caseSource");
     }
     if (get(t, "mode") === "report") {
-      out["resultCommand"] = "observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。再向负责人回复，勿自行结单。";
+      out["resultCommand"] = "observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。命令按原消息通知负责人，见 continuation。已发送或结果未知均勿重复回复，勿自行结单。";
     }
     const pending4 = j.fullRetest ? void 0 : followup(t);
     if (pending4) out.followup = pending4;
@@ -12903,7 +13049,7 @@ function dispatch_context(db, ref) {
   return out;
 }
 function execute(opt) {
-  let active2, actor, alerts, before, board, counter, current2, data, db, e, ev, event, event_result, fields, hits, home2, j, job, k, latest, live_card, match2, matches, me, mine, other, out, prior, query, raw, ready2, reclaimed, recorded, ref, req, roles, signal2, t, tab, ticket, ts, w;
+  let active2, actor, alerts, before, board, counter, current2, data, db, e, ev, event, event_result, fields, hits, home2, j, job, k, latest, live_card, match3, matches, me, mine, other, out, prior, query, raw, ready2, reclaimed, recorded, ref, req, roles, signal2, t, tab, ticket, ts, w;
   if (has(["strategy", "compare"], opt.action)) {
     req = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
     print(dump(opt.action === "strategy" ? preview2(req) : compare2(req)));
@@ -12954,7 +13100,7 @@ function execute(opt) {
           out = versions(db, int(opt.arg));
         } else if (opt.action === "related") {
           query = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
-          out = candidates(db, match(db, at(query, "projectId")), query);
+          out = candidates(db, match2(db, at(query, "projectId")), query);
         } else {
           out = lookup(db, json.loads(lstrip(sys.stdin.read(), "\uFEFF")));
         }
@@ -13004,7 +13150,7 @@ function execute(opt) {
         hits = Array.from(
           (function* () {
             for (const t2 of items(rows(db))) {
-              for (const [k2, j2] of items(entries(at(t2, "jobs")))) {
+              for (const [k2, j2] of items(entries2(at(t2, "jobs")))) {
                 if (!equal(at(j2, "ref"), ref)) continue;
                 yield [t2, k2];
               }
@@ -13237,7 +13383,7 @@ function execute(opt) {
         matches = Array.from(
           (function* () {
             for (const t2 of items(rows(db))) {
-              for (const [k2, j2] of items(entries(at(t2, "jobs")))) {
+              for (const [k2, j2] of items(entries2(at(t2, "jobs")))) {
                 if (!equal(at(j2, "ref"), ref)) continue;
                 yield [t2, k2];
               }
@@ -13325,9 +13471,9 @@ function execute(opt) {
           })()
         );
       } else if (has(["show", "handover"], opt.action)) {
-        match2 = db.execute("SELECT data FROM tickets WHERE id=?", [int(opt.arg)]).fetchone();
-        need(nonempty(match2), "事项未登记");
-        out = json.loads(at(match2, 0));
+        match3 = db.execute("SELECT data FROM tickets WHERE id=?", [int(opt.arg)]).fetchone();
+        need(nonempty(match3), "事项未登记");
+        out = json.loads(at(match3, 0));
         prior = carry(db, out);
         if (opt.action === "handover") {
           out = handover(out);
@@ -13368,6 +13514,19 @@ function execute(opt) {
         out = { board: str(board), count: len(rows(db)) };
       }
       db.commit();
+      if (!opt.sandbox && actor && (opt.action === "test-results" || opt.action === "apply" && out?.resumeJob)) {
+        const qa3 = opt.action === "test-results";
+        out.continuation = deliverNotice(
+          String(joinPath(home2, "state.sqlite")),
+          out.item,
+          qa3 ? job : out.resumeJob,
+          qa3 ? ref : ev.ref,
+          qa3 ? "results" : "restart",
+          actor,
+          (...args) => cli(opt.orca, ...args)
+        );
+        delete out.resumeJob;
+      }
       if (opt.action === "apply" && !nonempty(get(out, "duplicate")) && !nonempty(opt.sandbox)) {
         if (at(ev, "op") === "sync" && get(out, "nextAction") === "cleanup" && nonempty(live_card)) {
           try {
@@ -13498,7 +13657,7 @@ function service_notice(records) {
   let bad;
   bad = Array.from(
     (function* () {
-      for (const [k, r] of items(entries(records))) {
+      for (const [k, r] of items(entries2(records))) {
         if (!has(["down", "degraded"], at(r, "state"))) continue;
         yield plus(k + "=", at(r, "state"));
       }
@@ -13531,7 +13690,7 @@ function status2(t) {
   }
   jobs = record(
     (function* () {
-      for (const [k, j] of items(entries(at(t, "jobs")))) {
+      for (const [k, j] of items(entries2(at(t, "jobs")))) {
         yield [
           k,
           record(
@@ -13546,7 +13705,7 @@ function status2(t) {
       }
     })()
   );
-  for ([key5, job] of items(entries(at(t, "jobs")))) {
+  for ([key5, job] of items(entries2(at(t, "jobs")))) {
     if (nonempty(get(job, "receipt"))) {
       at(jobs, key5)["receipt"] = at(job, "receipt");
     }
@@ -13589,7 +13748,7 @@ function status2(t) {
   } else if (nonempty(jobs)) {
     hint = any(
       (function* () {
-        for (const j of items(values(jobs))) {
+        for (const j of items(values2(jobs))) {
           yield !nonempty(get(j, "ref"));
         }
       })()
@@ -13617,7 +13776,7 @@ function status2(t) {
   } else {
     hint = "dispatch 或核实交付后 verify";
   }
-  if (len(jobs) === 1 && nonempty(get(next(iter(values(jobs))), "receipt")) && get(t, "mode") === "report") {
+  if (len(jobs) === 1 && nonempty(get(next(iter(values2(jobs))), "receipt")) && get(t, "mode") === "report") {
     hint = "核对证据后 act report，传 ref、candidate、result、confirmed=true、reviewed=true、note";
   }
   const pending4 = followup(t);
@@ -13632,7 +13791,7 @@ function status2(t) {
   if (nonempty(active(t)) || nonempty(get(t, "maintenance"))) {
     n["maintenance"] = record(
       (function* () {
-        for (const [k, v] of items(entries(get(t, "maintenance", get(t, "strategy", {}))))) {
+        for (const [k, v] of items(entries2(get(t, "maintenance", get(t, "strategy", {}))))) {
           if (!(k !== "index")) continue;
           yield [k, v];
         }
@@ -13709,6 +13868,13 @@ function status2(t) {
       }
     }
   }
+  const receiptDecision = decision(t);
+  if (receiptDecision) {
+    n.decision = receiptDecision;
+    if (!n.awaiting && !n.nextAction && !t.approval) hint = receiptDecision.reason;
+  }
+  const healthRows = health(t);
+  if (healthRows.length) n.health = healthRows;
   const assist = readyTarget(t);
   if (assist) {
     n.localRestart = assist;
@@ -13739,7 +13905,7 @@ function qa_note(t) {
   msg = "无需查调度脚本、数据库或全量历史。先验业务主路径，工具报错按提示修正一次仍阻塞就反馈。";
   if (nonempty(required(t))) {
     if (get(t, "mode") === "report" && get(get(t, "strategy", {}), "workType") === "verify") {
-      msg = msg + "实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。回复原负责人只需结论、缺口和证据摘要。";
+      msg = msg + "实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。";
     }
     msg = plus(
       msg,
@@ -13983,7 +14149,7 @@ function close_report(opt, t, x, execute2) {
   note = safe(get(x, "note"), 320);
   if (nonempty(at(t, "jobs"))) {
     require2(len(at(t, "jobs")) === 1, "其他任务尚未结束");
-    [job, j] = next(iter(entries(at(t, "jobs"))));
+    [job, j] = next(iter(entries2(at(t, "jobs"))));
     require2(
       equal(get(j, "ref"), ref) && equal(at(j, "role"), QA) && nonempty(get(j, "receipt")),
       "等原测试岗用 test-results 登记完整实测回执"
@@ -14013,7 +14179,7 @@ function close_report(opt, t, x, execute2) {
       join2(
         ", ",
         (function* () {
-          for (const [k, v] of items(entries(at(d, "counts")))) {
+          for (const [k, v] of items(entries2(at(d, "counts")))) {
             yield plus(str(k) + " ", str(v));
           }
         })()
@@ -14038,7 +14204,7 @@ function close_report(opt, t, x, execute2) {
         [
           new Set(
             (function* () {
-              for (const [k, status3] of items(entries(at(d, "issues")))) {
+              for (const [k, status3] of items(entries2(at(d, "issues")))) {
                 if (!(status3 === "FAIL")) continue;
                 yield at(at(at(t, "cases"), k), "ac");
               }
@@ -14076,6 +14242,29 @@ function run(opt, request2, execute2) {
   require2(!nonempty(opt.sandbox), "现场操作由真实协调聊天执行，沙盒用离线模拟");
   t = load2(home2, int(opt.arg));
   if (opt.action === "next") {
+    const pending4 = Object.keys(t.jobs || {}).filter(
+      (k2) => ["unknown", "notified"].includes(t.jobs[k2].notice?.state)
+    );
+    if (pending4.length && t.run && t.stage === "test") {
+      try {
+        const inbox = cli(
+          opt.orca,
+          "orchestration",
+          "inbox",
+          "--run",
+          t.run,
+          "--full",
+          "--limit",
+          "100"
+        );
+        if (Array.isArray(inbox.messages)) {
+          for (const job of pending4)
+            inspectNotification(String(joinPath(home2, "state.sqlite")), t.item, job, inbox.messages);
+          t = load2(home2, t.item);
+        }
+      } catch {
+      }
+    }
     result2 = status2(t);
     if (nonempty(get(t, "projectId")) && !has(CLOSED, at(t, "stage"))) {
       {
@@ -14286,7 +14475,7 @@ function run(opt, request2, execute2) {
   if (action === "review") {
     stored = get(get(at(t, "jobs"), get(x, "job"), {}), "receipt");
     if (nonempty(stored) && nonempty(get(x, "completed"))) {
-      for ([k, value] of items(entries(stored))) {
+      for ([k, value] of items(entries2(stored))) {
         require2(equal(setdefault(x, k, value), value), "原岗已登记回执，禁止重新转录或覆盖");
       }
     }
@@ -14320,7 +14509,7 @@ function run(opt, request2, execute2) {
           equal(
             set(
               (function* () {
-                for (const c2 of items(values(at(t, "cases")))) {
+                for (const c2 of items(values2(at(t, "cases")))) {
                   yield at(c2, "ac");
                 }
               })()
@@ -14331,7 +14520,7 @@ function run(opt, request2, execute2) {
         );
         if (!nonempty(get(x, "observations"))) {
           obs = {};
-          for ([key5, c] of items(entries(at(t, "cases")))) {
+          for ([key5, c] of items(entries2(at(t, "cases")))) {
             row = at(at(at(t, "caseReport"), "results"), key5);
             dim = get({ ui: "flow", api: "logic", data: "logic" }, at(row, "via"), "result");
             parts = setdefault(obs, at(c, "ac"), {});
@@ -14351,7 +14540,7 @@ function run(opt, request2, execute2) {
       if (nonempty(get(t, "cases")) && equal(
         set(
           (function* () {
-            for (const c2 of items(values(at(t, "cases")))) {
+            for (const c2 of items(values2(at(t, "cases")))) {
               yield at(c2, "ac");
             }
           })()
@@ -14465,10 +14654,7 @@ function run(opt, request2, execute2) {
     }
   }
   final = load2(home2, at(t, "item"));
-  if (action === "review" && x.completed && t.jobs[x.job]?.restartFor && !out.duplicate) {
-    const job = t.jobs[x.job].restartFor;
-    result2.continuation = notify(final, job, x.ref, (...argv) => cli(opt.orca, ...argv));
-  }
+  if (out.continuation) result2.continuation = out.continuation;
   if (action === "finish" && nonempty(get(final, "requestRef"))) {
     result2["replyHint"] = "核实以原 requestRef 关联回复入口一次，勿重复发送";
   }
@@ -14629,13 +14815,17 @@ function classify(db, t, card2, owner2, live, data) {
     jobs: len(at(t, "jobs")),
     unattached: sum(
       (function* () {
-        for (const j of items(values(at(t, "jobs")))) {
+        for (const j of items(values2(at(t, "jobs")))) {
           yield !nonempty(get(j, "ref"));
         }
       })()
     ),
     checkStop: len(get(t, "checkStop", {}))
   };
+  const handoffs = health(t);
+  if (handoffs.length) result2.handoffs = handoffs;
+  const next2 = decision(t);
+  if (next2) result2.decision = next2;
   rec = get2(db, plus(PREFIX, str(n)));
   if (nonempty(rec) && at(rec, "status") !== "resolved") {
     update(result2, { notice: at(rec, "notice"), noticeStatus: at(rec, "status") });
@@ -14716,7 +14906,7 @@ function discover(owner2, cards, live) {
         }
         items2.push(classify(db, t, card2, owner2, live, data));
       }
-      for ([n, c] of items(entries(cards))) {
+      for ([n, c] of items(entries2(cards))) {
         if (!has(known, n) && !has(CLOSED, get(c, "status"))) {
           items2.push({ item: n, status: "review", reason: "仅原生事项，核实原聊天，不重复建单" });
         }
@@ -15002,7 +15192,7 @@ function transition(args) {
           need(
             any(
               (function* () {
-                for (const j of items(values(at(t, "jobs")))) {
+                for (const j of items(values2(at(t, "jobs")))) {
                   yield get(j, "ref");
                 }
               })()
@@ -15014,7 +15204,7 @@ function transition(args) {
           need(
             !equal(sig, at(rec, "signature")) && !nonempty(get(t, "checkStop")) && all(
               (function* () {
-                for (const j of items(values(at(t, "jobs")))) {
+                for (const j of items(values2(at(t, "jobs")))) {
                   yield get(j, "ref");
                 }
               })()

@@ -1,5 +1,6 @@
 import { ensure, processStamp, fileDigest, Path } from './runtime'
 import type { RuntimeObservation } from './followup'
+import type { TrackedJob } from '../engine/health'
 
 interface Artifact extends RuntimeObservation {
   pid: number
@@ -13,22 +14,16 @@ interface RestartResult {
   role: string
   state: string
 }
-interface Job {
-  role: string
+interface Job extends TrackedJob {
   ref: string
-  chat?: string
   environmentMode?: string
   resources: string[]
   restartCase?: string
-  restartFor?: string
   restartRef?: string
-  restartReady?: boolean
   restartResult?: RestartResult
   before?: Artifact | (RuntimeObservation & { artifact?: never })
-  after?: unknown
-  receipt?: unknown
 }
-type LinkedJob = Pick<Job, 'role' | 'restartFor'>
+type LinkedJob = Pick<Job, 'role' | 'restartFor' | 'resources'>
 export type { Job as RestartJob }
 interface Request {
   stage: string
