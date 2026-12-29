@@ -595,7 +595,8 @@ function executable(option, env2) {
 }
 function argsFor(args) {
   const at2 = args.indexOf("--environment");
-  if (at2 >= 0 && (args[at2 + 1] !== "local" || at2 !== args.lastIndexOf("--environment")) || args.some((arg) => /^--(?:environment=|pairing-code(?:=|$))/.test(arg))) throw new CliError({ message: "只能使用当前实例的本机环境。" });
+  if (at2 >= 0 && (args[at2 + 1] !== "local" || at2 !== args.lastIndexOf("--environment")) || args.some((arg) => /^--(?:environment=|pairing-code(?:=|$))/.test(arg)))
+    throw new CliError({ message: "只能使用当前实例的本机环境。" });
   return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
 }
 function result(status3, stdout, parse4) {
@@ -608,7 +609,9 @@ function result(status3, stdout, parse4) {
   }
   if (doc?.ok === false) {
     const code = doc.error?.code;
-    throw new CliError({ code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0 });
+    throw new CliError({
+      code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0
+    });
   }
   if (status3 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
     throw uncertain();

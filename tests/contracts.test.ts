@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { catalog, check } from '../library'
+import { skillGuide } from '../src/ui/guides'
+import { setLanguage, tr } from '../src/ui/i18n'
 import { actInput, eventInput, testInput } from '../scheduler/inputs'
 import { parse } from '../scheduler/runtime'
 import { join } from 'node:path'
@@ -38,6 +40,23 @@ describe('CLI inputs', () => {
 })
 it('ships one valid Skill per catalog entry and documents its plugin entry and build commands', () => {
   expect(readdirSync('skills').sort()).toEqual(Object.keys(catalog).sort())
+  expect(Object.keys(skillGuide).sort()).toEqual(Object.keys(catalog).sort())
+  try {
+    setLanguage('en')
+    for (const key of [
+      '任务看板',
+      '运行工作台',
+      '组织架构',
+      '岗位配置',
+      '流程编排',
+      '能力中心',
+      '资源中心',
+      '效能分析',
+    ])
+      expect(tr(key)).not.toBe(key)
+  } finally {
+    setLanguage('zh')
+  }
   for (const name of Object.keys(catalog)) check(name, readFileSync(join('skills', name, 'SKILL.md'), 'utf8'))
   const manifest = JSON.parse(readFileSync('orca-plugin.json', 'utf8'))
   const readme = readFileSync('README.md', 'utf8')

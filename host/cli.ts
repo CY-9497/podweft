@@ -6,7 +6,7 @@ import { CliError } from '../scheduler/collections'
 import type { Cli, Row } from '../engine/store'
 
 const windows = process.platform === 'win32'
-const key = (file: string) => windows ? normalize(file).toLowerCase() : normalize(file)
+const key = (file: string) => (windows ? normalize(file).toLowerCase() : normalize(file))
 const unavailable = () => new CliError({ message: '请核对当前实例的 Orca CLI 路径与安装状态。' })
 const uncertain = () => new CliError({ message: '无法确认本次命令的执行结果。' })
 
@@ -24,7 +24,8 @@ function executable(option: string | null, env: NodeJS.ProcessEnv) {
     throw new CliError({ message: '请使用当前 Orca 实例指定的 CLI。' })
   let file = option || pinned
   if (!file) {
-    const resources = env.ORCA_APP_RESOURCES_PATH || (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+    const resources =
+      env.ORCA_APP_RESOURCES_PATH || (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
     if (resources) file = join(resources, 'bin', windows ? 'orca.exe' : 'orca')
     else if (windows && !env.ORCA_DEV_REPO_ROOT) {
       const local = env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
@@ -34,7 +35,9 @@ function executable(option: string | null, env: NodeJS.ProcessEnv) {
   if (!file || !isAbsolute(file) || (windows && !/^[a-z]:[\\/].*\.exe$/i.test(file))) throw unavailable()
   try {
     if (statSync(file).isFile()) return file
-  } catch { /* Never forward filesystem errors to the panel. */ }
+  } catch {
+    /* Never forward filesystem errors to the panel. */
+  }
   throw unavailable()
 }
 
@@ -42,8 +45,9 @@ function argsFor(args: string[]) {
   const at = args.indexOf('--environment')
   if (
     (at >= 0 && (args[at + 1] !== 'local' || at !== args.lastIndexOf('--environment'))) ||
-    args.some(arg => /^--(?:environment=|pairing-code(?:=|$))/.test(arg))
-  ) throw new CliError({ message: '只能使用当前实例的本机环境。' })
+    args.some((arg) => /^--(?:environment=|pairing-code(?:=|$))/.test(arg))
+  )
+    throw new CliError({ message: '只能使用当前实例的本机环境。' })
   return at < 0 ? [...args, '--environment', 'local', '--json'] : [...args, '--json']
 }
 
@@ -58,9 +62,17 @@ function result(status: number | null, stdout: string, parse: Parser): Row {
   }
   if (doc?.ok === false) {
     const code = doc.error?.code
-    throw new CliError({ code: typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined })
+    throw new CliError({
+      code: typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined,
+    })
   }
-  if (status !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== 'object' || Array.isArray(doc.result))
+  if (
+    status !== 0 ||
+    doc?.ok !== true ||
+    !doc.result ||
+    typeof doc.result !== 'object' ||
+    Array.isArray(doc.result)
+  )
     throw uncertain()
   return doc.result
 }
@@ -92,7 +104,9 @@ export function createOrcaCli(): Cli {
         const status = !error ? 0 : !error.killed && typeof error.code === 'number' ? error.code : null
         resolve({ status, stdout })
       })
-    }).catch(() => { throw uncertain() })
+    }).catch(() => {
+      throw uncertain()
+    })
     return result(response.status, response.stdout, JSON.parse)
   }
 }

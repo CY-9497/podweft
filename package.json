@@ -12,6 +12,8 @@
     "build:check": "node tools/build.mjs --check",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.panel.json",
     "test": "vitest run",
+    "status-events": "node tools/status-events.mjs",
+    "preview": "node tools/preview.mjs",
     "test:panel": "node tests/panel.mjs",
     "check": "npm run typecheck && npm run build:check && npm test"
   },

@@ -22,7 +22,10 @@ function host() {
   vi.stubEnv('ORCA_APP_RESOURCES_PATH', resources)
   vi.stubEnv('ORCA_USER_DATA_PATH', join(home, 'private profile'))
   vi.stubEnv('LOCALAPPDATA', home)
-  fake.spawnSync.mockReturnValue({ status: 0, stdout: '\uFEFF{"ok":true,"result":{"id":137555555555555555}}' })
+  fake.spawnSync.mockReturnValue({
+    status: 0,
+    stdout: '\uFEFF{"ok":true,"result":{"id":137555555555555555}}',
+  })
   return { home, resources, cli: executable(join(resources, 'bin', bin)) }
 }
 
@@ -48,7 +51,7 @@ it('uses explicit and session CLI selections before resources, rejecting conflic
   orca(pinned, 'bot', 'list')
   vi.stubEnv('ORCA_CLI_COMMAND', pinned)
   orca(null, 'bot', 'list')
-  expect(fake.spawnSync.mock.calls.map(c => c[0])).toEqual([pinned, pinned])
+  expect(fake.spawnSync.mock.calls.map((c) => c[0])).toEqual([pinned, pinned])
   expect(() => orca(cli, 'agent', 'send')).toThrow(/指定/)
   expect(fake.spawnSync).toHaveBeenCalledTimes(2)
 })
@@ -66,13 +69,16 @@ it('never searches PATH or switches to another installed instance for a broken s
   expect(fake.spawnSync).not.toHaveBeenCalled()
 })
 
-it.runIf(process.platform === 'win32')('uses the per-user Windows install when no instance identifies its executable', () => {
-  const { home } = host()
-  vi.stubEnv('ORCA_APP_RESOURCES_PATH', undefined)
-  const fallback = executable(join(home, 'Programs', 'orca', 'resources', 'bin', bin))
-  orca(null, 'plugin', 'list')
-  expect(fake.spawnSync.mock.calls[0][0]).toBe(fallback)
-})
+it.runIf(process.platform === 'win32')(
+  'uses the per-user Windows install when no instance identifies its executable',
+  () => {
+    const { home } = host()
+    vi.stubEnv('ORCA_APP_RESOURCES_PATH', undefined)
+    const fallback = executable(join(home, 'Programs', 'orca', 'resources', 'bin', bin))
+    orca(null, 'plugin', 'list')
+    expect(fake.spawnSync.mock.calls[0][0]).toBe(fallback)
+  },
+)
 
 it.each([
   { status: null, stdout: '{"ok":true,"result":{}}' },
@@ -82,7 +88,7 @@ it.each([
   { status: 0, stdout: 'not JSON' },
   { status: 2, stdout: '{"ok":true,"result":{}}' },
   { error: Error('private path'), status: null, stdout: '' },
-])('does not retry or accept an uncertain send %j', response => {
+])('does not retry or accept an uncertain send %j', (response) => {
   host()
   fake.spawnSync.mockReturnValue(response)
   expect(() => orca(null, 'agent', 'send')).toThrow(CliError)
@@ -91,10 +97,16 @@ it.each([
 
 it('retains the original reported agent code but no private error output', () => {
   host()
-  fake.spawnSync.mockReturnValue({ status: 2, stdout: '{"ok":false,"error":{"code":"agent_unknown","message":"private path"}}' })
-  expect(() => orca(null, 'agent', 'show')).toThrow(expect.objectContaining({
-    code: 'agent_unknown', message: expect.not.stringContaining('private path')
-  }))
+  fake.spawnSync.mockReturnValue({
+    status: 2,
+    stdout: '{"ok":false,"error":{"code":"agent_unknown","message":"private path"}}',
+  })
+  expect(() => orca(null, 'agent', 'show')).toThrow(
+    expect.objectContaining({
+      code: 'agent_unknown',
+      message: expect.not.stringContaining('private path'),
+    }),
+  )
 })
 
 it('pins a worker to one profile, without duplicating local flags or exposing stderr', async () => {
@@ -104,7 +116,8 @@ it('pins a worker to one profile, without duplicating local flags or exposing st
   const run = createOrcaCli()
   vi.stubEnv('ORCA_USER_DATA_PATH', 'another')
   fake.execFile.mockImplementationOnce((_exe, _args, _options, done) =>
-    done(null, '\uFEFF{"ok":true,"result":{"chats":[]}}'))
+    done(null, '\uFEFF{"ok":true,"result":{"chats":[]}}'),
+  )
   await expect(run('bot', 'chats', '--environment', 'local')).resolves.toEqual({ chats: [] })
   const [exe, args, options] = fake.execFile.mock.calls[0]
   expect(exe).toBe(cli)
@@ -112,7 +125,8 @@ it('pins a worker to one profile, without duplicating local flags or exposing st
   expect(options.timeout).toBe(18000)
   expect(options.env.ORCA_USER_DATA_PATH).toBe(profile)
   fake.execFile.mockImplementationOnce((_exe, _args, _options, done) =>
-    done(Object.assign(Error('private'), { killed: true, code: 'ETIMEDOUT' }), '{"ok":true,"result":{}}'))
+    done(Object.assign(Error('private'), { killed: true, code: 'ETIMEDOUT' }), '{"ok":true,"result":{}}'),
+  )
   await expect(run('orchestration', 'send')).rejects.toThrow(CliError)
   expect(fake.execFile).toHaveBeenCalledTimes(2)
 })
@@ -142,7 +156,8 @@ it('rejects duplicate or inline flags selecting another environment', () => {
 it('rejects a nonzero worker exit even if stdout says success', async () => {
   host()
   fake.execFile.mockImplementationOnce((_exe, _args, _options, done) =>
-    done(Object.assign(Error('private'), { code: 2 }), '{"ok":true,"result":{}}'))
+    done(Object.assign(Error('private'), { code: 2 }), '{"ok":true,"result":{}}'),
+  )
   await expect(adapter.createOrcaCli()('orchestration', 'send')).rejects.toThrow(CliError)
   expect(fake.execFile).toHaveBeenCalledTimes(1)
 })
