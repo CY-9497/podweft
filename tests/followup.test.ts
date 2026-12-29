@@ -66,7 +66,7 @@ function task(): any {
 function prepare() {
   const t = task()
   apply(t, { op: 'resume', note: '条件齐备' }, [t], null)
-  const j = { ref: 'new', role: qa, chat: 'agent', before: baseline, after: baseline }
+  const j = { ref: 'new', resources: [], role: qa, chat: 'agent', before: baseline, after: baseline }
   t.jobs.qa = j
   return { t, j, event: { job: 'qa', ref: 'new', receipt: { results: { detail: output('PASS') } } } }
 }

@@ -1,6 +1,7 @@
 import { ensure, equal, nonempty } from './collections'
 import { define } from './handoff'
-import { current, kind } from './devcheck'
+import { current, kind } from './check-baseline'
+export { matchesSmoke } from './check-baseline'
 import { json, type Connection } from './runtime'
 import { randomUUID } from 'node:crypto'
 
@@ -135,29 +136,6 @@ export function repairDefinition(t: Plan, history: any[]) {
   define(updated, { cases })
   requireCoverage(updated)
   return { updated, restored, origin: last.event }
-}
-// A smoke test attests to the developer path, never individual QA cases.
-// Match its original baseline, then compare an independently recorded amendment.
-export function matchesSmoke(t: any): boolean {
-  const proof = t.smoke
-  if (!proof) return false
-  const expected = current(t)
-  if (equal(proof.baseline, expected)) return true
-  const a = t.caseRestoration
-  if (
-    proof.via !== 'ui' ||
-    !a?.smokeRef ||
-    !a.restored.every((id: string) => t.cases?.[id]?.via === 'api') ||
-    proof.ref !== a.smokeRef ||
-    kind(t) !== proof.via ||
-    a.version !== t.version ||
-    !equal(a.cases, t.cases)
-  )
-    return false
-  return equal(proof.baseline, {
-    ...expected,
-    cases: expected.cases.filter((k: string) => !a.restored.includes(k)),
-  })
 }
 export function recoverCases(db: Connection, item: number, rev: number, apply = false) {
   const row = db.execute('SELECT data FROM tickets WHERE id=?', [item]).fetchone()

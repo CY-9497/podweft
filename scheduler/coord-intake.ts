@@ -1,0 +1,283 @@
+import { isDeepStrictEqual } from 'node:util'
+import { encodeLedger } from '../engine/codec'
+import { CLOSED } from '../engine/queue-policy'
+import * as approval from './review-policy'
+import { ensure, Exit, int } from './collections'
+import { cli, mail, type Card, type Chat, type Executable } from './coord-host'
+import {
+  claim,
+  hasProjects,
+  intake,
+  prepare,
+  routes,
+  update,
+  withLedger,
+  type Intake,
+  type IntakeInput,
+  type Planning,
+} from './coord-ledger'
+import * as environments from './environments'
+import * as evolution from './evolution'
+import { names, val } from './fields'
+import { mutate } from './mutation'
+import * as projects from './projects'
+import * as policy from './routing_policy'
+import type { Connection } from './runtime'
+import { dump } from './task-helpers'
+
+export function resolveNew(db: Connection, chat: string, x: IntakeInput) {
+  return projects.resolve(db, chat, { intent: 'new', projectId: x.projectId ?? null })
+}
+
+export function intake_options(x: IntakeInput): Planning {
+  if (Object.hasOwn(x, 'topic')) policy.safe(x.topic, 96)
+  const fields = [
+    'environment',
+    'topic',
+    'relatedItem',
+    'independentRequired',
+    'mode',
+    'scopeReason',
+  ] as const
+  return Object.fromEntries(fields.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]))
+}
+function planning(x: IntakeInput): Planning {
+  return { ...approval.options(x), ...policy.options(x), ...intake_options(x) }
+}
+
+// Reserve delivery before contacting Orca. A missing acknowledgement must not cause a second send.
+function decision(
+  db: Connection,
+  id: string,
+  x: IntakeInput,
+  chat: string,
+  live: ReadonlySet<string> | null,
+) {
+  if (!hasProjects(db)) return null
+  const target = resolveNew(db, chat, x)
+  if ('clarify' in target) return target
+  policy.route(x)
+  if (x.environment) environments.select(db, target.projectId, x.environment)
+  const prior: evolution.Continuation | null = projects.get(db, 'follow:' + id)
+  if (prior) return { duplicate: true, check: prior }
+  if (projects.get(db, 'intake:' + id)) return { duplicate: true, check: intake(db, id) }
+  const follow = evolution.decide(db, target.projectId, x, live, chat)
+  if (!follow || !('continueItem' in follow) || follow.action === 'here') return follow
+  if (!live?.has(follow.coordinatorChat)) return { checkRelated: [follow] }
+  if (x.source === 'user') projects.focus(db, chat, follow.continueItem, 'user')
+  projects.put(db, 'follow:' + id, { ...follow, delivery: 'verify' })
+  return follow
+}
+export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlySet<string> | null = null) {
+  const title = val(x, 'title', 120),
+    brief = val(x, 'brief', 6000),
+    id = val(x, 'intakeId', 120)
+  if (x.workType === 'maintenance') ensure(!x.nonProject, 'Git 维护须指定已登记项目')
+  const follow = x.nonProject ? null : withLedger((db) => decision(db, id, x, me.id, live))
+  if (!follow) return start_new(exe, me, x)
+  if ('link' in follow) return start_new(exe, me, { ...x, relatedItem: follow.link })
+  if (!('continueItem' in follow) || follow.action === 'here') return follow
+  const fields = ['materials', 'environment', 'workType', 'size', 'hasUI', 'independentRequired'] as const
+  const delta = Object.fromEntries(fields.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]))
+  const note = brief + (Object.keys(delta).length ? '\n本轮参数 ' + dump(delta) : '')
+  const body =
+    '[RD-CONTINUE] 原事项 #' +
+    follow.continueItem +
+    ' v' +
+    follow.version +
+    '。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执。\n' +
+    note
+  const receipt = mail(exe, follow.coordinatorChat, title, body)
+  withLedger((db) =>
+    projects.put(db, 'follow:' + id, { ...follow, delivery: 'sent', sentRef: receipt.messageId ?? null }),
+  )
+  return { ...follow, sent: true, receipt }
+}
+
+function reserve(db: Connection, me: Chat, x: IntakeInput, id: string, title: string) {
+  const target = hasProjects(db) && !x.nonProject ? resolveNew(db, me.id, x) : null
+  if (target && 'clarify' in target) return target
+  const projectId = target?.projectId
+  approval.policy(x)
+  policy.route(x)
+  if (x.mode === 'report') val(x, 'scopeReason')
+  ensure(!x.smallBatch || x.exposure !== 'high', '高风险事项不参与合批')
+  if (projects.get(db, 'intake:' + id)) return { duplicate: true, check: intake(db, id) }
+  if (x.smallBatch) {
+    ensure(
+      x.smallBatch === true && projectId && (x.mode === undefined || x.mode === 'delivery'),
+      '合办须先核实项目和交付边界',
+    )
+    const mine = routes(db, me.id)
+    const pendingBatch = mine.starting
+      .filter((r) => r.smallBatch && r.projectId === projectId)
+      .map((r) => r.intakeId)
+    if (pendingBatch.length) return { pendingBatch }
+    const checkBatch = mine.routes
+      .filter((r) => r.smallBatch && r.projectId === projectId && !CLOSED.has(r.stage))
+      .map(({ item, coordinatorChat, stage }) => ({ item, coordinatorChat, stage }))
+    if (checkBatch.length) return { checkBatch }
+  }
+  if (!claim(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) }
+  const record: Intake = {
+    ...intake(db, id),
+    ...target,
+    delivery: 'verify',
+    nonProject: x.nonProject === true,
+    smallBatch: x.smallBatch === true,
+    planning: planning(x),
+  }
+  projects.put(db, 'intake:' + id, record)
+  if (projectId && x.source === 'user') projects.put(db, 'focus:' + me.id, { projectId, intakeId: id })
+  return { record }
+}
+
+function message(record: Intake, x: IntakeInput, brief: string) {
+  let body =
+    '[RD-COORD] 项目 ' +
+    (record.projectId ?? '非项目') +
+    '。 受理号 ' +
+    record.intakeId +
+    '。你是同一研发总负责人的独立需求协调者。此消息已分流，不再转派给自己。已给项目 ID 时直接按 references/actions.md 的 coord.cjs init 示例登记，不重复 resolve、mine、projects。非项目按 routing.md。仅你维护本单主卡、Run、派工和复验。按 rd-orchestrator/references/actions.md 用 rd.cjs next 和 act dispatch 给真实岗位 Bot 的独立聊天发 question，要求岗位在本聊天用普通文字记录进展和结论，禁止用临时 Worker 顶替。在卡片评论写可见的阶段结论，首句给出实际答案和未完成项。无需向入口重复报接单。用户在此直接提问时正常回答。完成后按原消息 ID 回一条带原生事项链接和具体结果的摘要，重大异常、跨单冲突或必要决策可提前上报。用户目标和边界如下。\n' +
+    brief
+  if (x.mode === 'report' && x.workType === 'verify')
+    body +=
+      '\n本单为独立测试报告。直接用 actions.md 的选测快捷方式和 act report 收尾。已指定来源和编号则不要重新编写基础 cases 或重复派单。'
+  if (record.smallBatch) body += '\n同项目小项合办，统一计划、按岗分批提交和整批验收，保留逐项清单。'
+  if (x.workType === 'maintenance')
+    body +=
+      '\n本地 Git 维护独立关联原卡。按 actions.md 维护示例 plan、workspace、dispatch、review、finish。不重开原需求，不改项目登记。'
+  if (record.planning && Object.keys(record.planning).length) {
+    body += '\n本单计划参数 ' + dump(record.planning)
+    if (x.workType !== 'maintenance') body += '。按 approval-manager 在原卡处理。'
+  }
+  return body
+}
+
+export function start_new(exe: Executable, me: Chat, x: IntakeInput) {
+  const id = val(x, 'intakeId', 120),
+    title = val(x, 'title', 120),
+    brief = val(x, 'brief', 6000)
+  const result = withLedger((db) => reserve(db, me, x, id, title))
+  if (!('record' in result) || !result.record) return result
+  const receipt = mail(exe, 'new', title, message(result.record, x, brief))
+  withLedger((db) => {
+    const record = intake(db, id)
+    record.delivery = 'sent'
+    const refs = new Set(encodeLedger(receipt).match(/\bmsg_[\p{L}\p{N}_-]+/gu))
+    if (refs.size === 1) record.sentRef = [...refs][0]
+    update(db, record)
+  })
+  return { intakeId: id, sent: true, receipt }
+}
+
+function plan(db: Connection, me: Chat, x: IntakeInput, criteria: string[]) {
+  const record = prepare(db, me, x)
+  const configured = 'planning' in record ? (record.planning ?? {}) : {}
+  const options = planning(x)
+  for (const key of Object.keys(options) as (keyof Planning)[]) {
+    ensure(
+      !Object.hasOwn(configured, key) || isDeepStrictEqual(configured[key], options[key]),
+      '入口分级和审批范围有变化，先核实原始受理',
+    )
+  }
+  const extra: Planning & Pick<IntakeInput, 'checks' | 'touches'> = { ...configured, ...options }
+  if (extra.mode === 'report') val(extra, 'scopeReason')
+  if ('projectId' in record && record.projectId) {
+    if (extra.environment) environments.select(db, record.projectId, extra.environment)
+    if (extra.relatedItem)
+      ensure(projects.tickets(db)[extra.relatedItem]?.projectId === record.projectId, '原单项目不符')
+  }
+  if (Object.hasOwn(x, 'checks')) extra.checks = x.checks
+  if (Object.hasOwn(x, 'touches')) extra.touches = x.touches
+  const smallBatch = ('smallBatch' in record && record.smallBatch) || x.smallBatch
+  policy.begin({ criteria }, { ...extra, smallBatch })
+  approval.policy({ ...extra, smallBatch })
+  if (!('duplicate' in record) && smallBatch)
+    ensure(
+      record.projectId && !extra.mode && (x.smallBatch === undefined || x.smallBatch === true),
+      '合办须先核实项目和交付边界',
+    )
+  return { record, extra }
+}
+
+function nativeItem(exe: Executable, record: Intake, x: IntakeInput, project: string, done: string): Card {
+  if (x.existing) return cli(exe, 'bot', 'item', 'show', int(x.existing)).item
+  const destination = record.requestRef ? '最初提出需求的聊天' : '当前聊天'
+  const description =
+    project + ' · ' + record.title + '\n\n进度和验收结论见本事项评论。最终答复回到' + destination + '。'
+  const result = cli(
+    exe,
+    'bot',
+    'item',
+    'add',
+    '--title',
+    record.title,
+    '--description',
+    description,
+    '--done-means',
+    done,
+    '--status',
+    'planned',
+  )
+  return result.item ?? result
+}
+
+export function init(exe: Executable, me: Chat, x: IntakeInput) {
+  const criteria = names(x, 'criteria'),
+    project = val(x, 'project'),
+    done = val(x, 'doneMeans', 3000)
+  const { priority = 'P2', mode = 'delivery' } = x
+  ensure(['P0', 'P1', 'P2', 'P3'].includes(priority), '无效优先级')
+  ensure(['delivery', 'report'].includes(mode), 'mode 仅支持 delivery 或 report')
+  if (mode === 'report') val(x, 'scopeReason')
+  const { record, extra } = withLedger((db) => plan(db, me, x, criteria))
+  if ('duplicate' in record) return record
+  const card = nativeItem(exe, record, x, project, done)
+  ensure(
+    card?.chat?.id === me.id && card.title === record.title && card.status === 'planned',
+    '请核对原生卡归属和状态，勿重建，核实后用 existing',
+  )
+  const { title, projectId, intakeId, parentChat, requestRef } = record
+  const item = card.number
+  const event = {
+    op: 'new' as const,
+    item,
+    event: 'intake-' + intakeId,
+    intakeId,
+    coordinatorChat: me.id,
+    project,
+    title,
+    priority,
+    criteria,
+    ...extra,
+    ...(projectId ? { projectId } : {}),
+    ...(record.smallBatch || x.smallBatch === true ? { smallBatch: true } : {}),
+    ...(requestRef ? { parentChat, requestRef } : {}),
+  }
+  const created = withLedger((db) => {
+    const out = mutate(db, event, me.id)
+    if (projectId && !requestRef) projects.focus(db, me.id, item, 'user')
+    else if (projectId && projects.get(db, 'focus:' + parentChat)?.intakeId === intakeId)
+      projects.focus(db, parentChat, item, 'user')
+    return out
+  })
+  if (!('rev' in created)) return created
+  const result = cli(exe, 'orchestration', 'run-create', '--objective', '#' + item + ' ' + title)
+  const run: string | { runId?: string; id?: string } = result.run ?? result
+  const id = typeof run === 'string' ? run : run.runId || run.id
+  if (typeof id !== 'string' || !id.startsWith('run_')) return { ...created, bindManually: result }
+  const out = withLedger((db) =>
+    mutate(db, { op: 'bind', item, event: 'bind-' + item, version: 1, rev: created.rev, run: id }, me.id),
+  )
+  const bound = { ...out, run: id, coordinatorChat: me.id, strategy: policy.route(extra) }
+  if (!requestRef || x.existing || me.title !== title) return bound
+  const label = ('协作 #' + item + ' · ' + title).slice(0, 80)
+  try {
+    cli(exe, 'chat', 'rename', '--session', me.id, '--name', label)
+    return { ...bound, chatLabel: label }
+  } catch (error) {
+    if (error instanceof Exit) throw error
+    return { ...bound, labelNotice: '协作标题未确认，事项已登记，无需重新建卡' }
+  }
+}

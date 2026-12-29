@@ -1,22 +1,15 @@
+import { assignment, waits } from './assignment'
+import { check_chat, key, names, val } from './fields'
+import { clear_wait } from './clear-wait'
+import { ENGINEERS, QA, SPECIALISTS } from './roles'
+import { now } from './task-helpers'
 import { overlap, slotCost } from '../engine/resource-policy'
 import { at, ensure, equal, nonempty, type Connection } from './runtime'
-import {
-  assignment,
-  check_chat,
-  clear_wait,
-  ENGINEERS,
-  key,
-  names,
-  now,
-  QA,
-  SPECIALISTS,
-  val,
-  waits,
-} from './rd'
 import * as accounts from './account_pool'
 import { requireCoverage } from './case_changes'
 import * as casebook from './casebook'
-import * as delivery from './delivery'
+import * as delivery from './delivery-resources'
+import { verify } from './delivery-workspace'
 import * as devcheck from './devcheck'
 import * as maintenance from './git_maintenance'
 import { OPS } from './handoff'
@@ -207,7 +200,7 @@ function resourceKeys(
   }
   if (creating || nonempty(request.testData)) delivery.isolate_test_data(t, request, resources)
   if (request.restartFor) {
-    delivery.verify(db, t, true)
+    verify(db, t, true)
     ensure(
       resources.every((resource) => resource.startsWith('slot:')),
       '重启协作沿用原测试环境占用，不能添加写入范围',

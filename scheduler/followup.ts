@@ -47,7 +47,7 @@ interface Ticket extends Versioned {
   checks?: Record<string, string[]>
   verification?: unknown
   cases?: Record<string, { via: string; ac: string }>
-  build?: Versioned & { head: string; environment: string; caseDesign: boolean; validation: string }
+  build?: Versioned & { head: string; environment: string; caseDesign?: boolean; validation: string }
   casePlan?: Versioned & { steps: Record<string, unknown> }
   caseReport?: Receipt
   runtimeProof?: { ref: string; candidate: string; observed: Observation }

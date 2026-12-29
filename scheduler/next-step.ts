@@ -15,22 +15,8 @@ type Step =
   | { decision: NonNullable<ReturnType<typeof decision>> }
   | Record<string, never>
 
-export function assignment(t: TransitionTask): string | null {
-  switch (t.stage) {
-    case 'test':
-      return t.tester ?? t.repair?.tester ?? '测试工程师'
-    case 'fix':
-      return t.repair?.owner ?? null
-    case 'diagnose':
-      return '架构师'
-    case 'build':
-      return t.verification?.role ?? null
-    default:
-      return null
-  }
-}
-export const waits = (t: Pick<Task, 'slotWait' | 'accountWait'>) => ({ ...t.slotWait, ...t.accountWait })
-
+import { assignment, waits } from './assignment'
+export { assignment, waits }
 // Precedence is intentional. A manual hold, an unconfirmed stop or an existing
 // assignment takes priority over suggestions. No CLI, files or wall clock here.
 export function next_step(t: Task): Step {
@@ -60,7 +46,7 @@ export function next_step(t: Task): Step {
   if (receipt) return { decision: receipt }
   if (nonempty(t.jobs) || nonempty(queue)) return {}
   const check = suggest(t)
-  if (nonempty(check)) return { devCheck: check }
+  if (check) return { devCheck: check }
   const role = assignment(t)
   if (!role) return {}
   const chat = t.chats?.[role] ?? 'new'

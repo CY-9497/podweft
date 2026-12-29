@@ -94,7 +94,7 @@ it('requires confirmed activation, freezes each new delivery, ignores report-onl
   expect(on.active).toMatchObject({ name: flow.name, team: '模拟团队' })
   expect((await set(initial.revision, false)).error).toBeTruthy()
   const second = create(2)
-  expect(status(second).workflow.tasks.map((s: Row) => s.role)).toEqual(['前端工程师', '后端工程师'])
+  expect(status(second).workflow!.tasks.map((s: Row) => s.role)).toEqual(['前端工程师', '后端工程师'])
   expect(create(3, { mode: 'report', scopeReason: '只读核查' }).workflow).toBeUndefined()
   flow.name = '后续版本'
   saved.version++
@@ -115,11 +115,11 @@ it('advances parallel stages only with matching completed handoffs, and waits fo
   recordStep(flow, { op: 'release', completed: false }, '前端工程师')
   recordStep(flow, { op: 'release', completed: true }, '后端工程师')
   recordStep(flow, { op: 'release', completed: true }, '测试工程师')
-  expect(status(t).workflow.tasks.map((s: Row) => s.label)).toEqual(['界面'])
+  expect(status(t).workflow!.tasks.map((s: Row) => s.label)).toEqual(['界面'])
   recordStep(flow, { op: 'release', completed: true }, '前端工程师')
   t.run = 'r1'
   t.stage = 'plan'
-  expect(status(t).workflow.reviewStep).toBe('workflow')
+  expect(status(t).workflow!.reviewStep).toBe('workflow')
   const db = new Connection(p.db)
   try {
     db.execute('UPDATE tickets SET data=? WHERE id=1', [JSON.stringify(t)])
@@ -139,7 +139,7 @@ it('advances parallel stages only with matching completed handoffs, and waits fo
     expect(() => update('late', { ...answer, request: r1, replyRef: 'human2' })).toThrow()
     update('accept', { ...answer, request: r2, replyRef: 'human3', choice: 'approve' })
     const done = JSON.parse(db.execute('SELECT data FROM tickets WHERE id=1').fetchone()[0])
-    expect(status(done).workflow.tasks[0].label).toBe('独立验收')
+    expect(status(done).workflow!.tasks[0].label).toBe('独立验收')
     expect(done.stage).toBe('plan')
     expect(done.verdict).toBeUndefined()
   } finally {

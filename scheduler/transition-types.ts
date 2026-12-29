@@ -45,6 +45,7 @@ interface Routing {
   accountPool?: string
 }
 export interface WaitingJob extends Wait, Placement, Routing {
+  job?: string
   role: string
 }
 interface Receipt {
@@ -161,7 +162,7 @@ export interface TransitionTask
   priorReviews?: AcceptedReviews[]
   strategy?: { exposure?: Risk; workType?: string }
   independentRequired?: boolean
-  verification?: { kind: Verification; role: string }
+  verification?: { kind: Verification; role: string; label?: string }
   cases?: Cases
   caseSource?: { copyFrom?: string; fromItem: number; module: string; feature: string }
   services?: Record<string, { stamp: bigint }>

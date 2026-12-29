@@ -1,364 +1,303 @@
-import * as R from './runtime'
-import * as approval from './approval'
-import * as environments from './environments'
-import * as projects from './projects'
-import * as rd from './rd'
-import * as routing_policy from './routing_policy'
-import * as schedule from './schedule'
+import { isDeepStrictEqual } from 'node:util'
+import { overlap } from '../engine/resource-policy'
+import { fences, unmet } from '../engine/queue-policy'
+import { waits } from './assignment'
+import { ensure, nonempty, safeText, ValueError } from './collections'
+import { lookup, select } from './environments'
+import { val, key as resourceKey } from './fields'
+import { rows } from './queries'
+import { pending, start, type Request, type Operation, type Reviewing } from './review-state'
+import { type Connection } from './runtime'
+import { casefold } from './strings'
+import { now } from './task-helpers'
+import type { TransitionEvent, TransitionTask } from './transition-types'
+export { POLICY } from './environments'
 
-export const OPS: any = ['ops-review', 'ops-take', 'ops-result', 'ops-drop']
-export const ACTS: any = {
+export const OPS = ['ops-review', 'ops-take', 'ops-result', 'ops-drop']
+export const ACTS: Record<string, Record<string, string>> = {
   jenkins: { deploy: '构建并部署', rebuild: '重新构建并部署', configure: '修改流水线' },
   k8s: { restart: '重启', deploy: '更新镜像', rollback: '回滚', scale: '调整副本', configure: '修改配置' },
 }
-export const POLICY: any = 'read-only / explicit-confirmation'
-export const FIELDS: any = ['targetEnv', 'system', 'component', 'operation', 'revision', 'change', 'impact']
-export const BASE: any = new Set<any>(['event', 'op', 'rev', 'item', 'version'])
-export function dispatch_guard(x: any): any {
-  let key: any, kind: any, labels: any, reserved: any, value: any
-  if (R.get(x, 'op') !== 'reserve') {
-    return null
-  }
+export const FIELDS = ['targetEnv', 'system', 'component', 'operation', 'revision', 'change', 'impact']
+export const BASE = new Set(['event', 'op', 'rev', 'item', 'version'])
+const reserved = new Set([
+  'jenkins',
+  'kubectl',
+  'k8s',
+  'kubernetes',
+  'kubesphere',
+  'deployment',
+  'deploy',
+  'ops',
+  'rollout',
+])
+type Action = TransitionEvent<'ops-review' | 'ops-take' | 'ops-result' | 'ops-drop'>
+type Change = TransitionEvent<'ops-review' | 'ops-take'>
+interface Grant {
+  request: string
+  target: Operation
+  version: number
+  candidate: string
+  coordinator: string
+  run: string
+  stage: string
+  approvedAt: number
+}
+type Running = Grant & { resources: string[]; takenAt: string }
+type Task = Reviewing & {
+  opsGrant?: Grant
+  opsRunning?: Running
+  lastOperation?: Running & { outcome: string; evidence: string }
+  integrationOwner?: unknown
+}
+interface Dispatch {
+  op: string
+  system?: string
+  environmentMode?: string
+  dataMode?: string
+  buildTool?: string
+  resources?: string[]
+  operation?: string
+}
+
+export function dispatch_guard(x: Dispatch) {
+  if (x.op !== 'reserve') return null
   if (
-    R.has(['jenkins', 'k8s', 'kubesphere', 'kubernetes'], R.lower(R.strip(R.str(R.get(x, 'system', '')))))
-  ) {
-    projects.require(
-      R.get(x, 'environmentMode') === 'read' && R.get(x, 'dataMode') !== 'write',
-      '岗位管理站点仅可只读核查',
+    ['jenkins', 'k8s', 'kubesphere', 'kubernetes'].includes(
+      String(x.system ?? '')
+        .trim()
+        .toLowerCase(),
     )
-  }
-  reserved = new Set<any>([
-    'jenkins',
-    'kubectl',
-    'k8s',
-    'kubernetes',
-    'kubesphere',
-    'deployment',
-    'deploy',
-    'ops',
-    'rollout',
-  ])
-  labels = [R.str(R.get(x, 'buildTool', '')), R.str(R.get(x, 'environmentMode', ''))]
-  for (key of R.items(
-    R.first(
-      () => R.get(x, 'resources', []),
-      () => [],
-    ),
-  )) {
-    ;[kind, , value] = R.partition(R.str(key), ':')
+  )
+    ensure(x.environmentMode === 'read' && x.dataMode !== 'write', '岗位管理站点仅可只读核查')
+  const labels = [String(x.buildTool ?? ''), String(x.environmentMode ?? '')]
+  for (const resource of x.resources ?? []) {
+    const raw = String(resource)
+    const split = raw.indexOf(':')
+    const kind = split === -1 ? raw : raw.slice(0, split)
     labels.push(kind)
-    if (R.has(['service', 'builder'], R.casefold(R.strip(kind)))) {
-      labels.push(R.at(R.split(value, '/'), 0))
-    }
+    if (['service', 'builder'].includes(casefold(kind.trim())))
+      labels.push(raw.slice(split + 1).split('/')[0])
   }
-  projects.require(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const a of R.items(labels)) {
-          yield R.has(reserved, R.casefold(R.strip(a)))
-        }
-      })(),
-    ) &&
-      !R.nonempty(
-        R.intersect(R.set(x), new Set<any>(['operation', 'ops', 'permit', 'deploy', 'opsApproval'])),
-      ),
+  ensure(
+    !labels.some((s) => reserved.has(casefold(s.trim()))) &&
+      !['operation', 'ops', 'permit', 'deploy', 'opsApproval'].some((k) => Object.hasOwn(x, k)),
     '岗位只读核查 Jenkins/K8s。实际变更由本单负责人在原卡逐次询问用户，使用 ops-review，不通过 reserve 授权',
   )
   return null
 }
 
-export function target(db: any, t: any, x: any): any {
-  let deployment: any, e: any, job: any, p: any, s: any, system: any
-  projects.require(
-    R.within(
-      R.set(x),
-      R.union(
-        R.union(BASE, R.set(FIELDS)),
-        R.at(x, 'op') === 'ops-take' ? new Set<any>(['request']) : R.set(),
-      ),
-    ),
-    '变更申请仅允许登记指定字段',
-  )
-  p = R.record(
-    (function* (): Generator<any> {
-      for (const k of R.items(FIELDS)) {
-        yield [k, routing_policy.safe(R.get(x, k), R.has(['change', 'impact'], k) ? 240 : 128)]
-      }
-    })(),
-  )
-  system = R.at(p, 'system')
-  projects.require(
-    R.has(ACTS, system) && R.has(R.at(ACTS, system), R.at(p, 'operation')),
+interface Site {
+  access?: string
+  mutation?: string
+  entry: string
+  jobs?: Record<string, string>
+  branchParameter?: string
+  release?: Record<string, unknown>
+  workloads?: Record<string, string>
+  cluster?: string
+  namespace?: string
+  workspace?: string
+}
+const onlyFields = (x: object, fields: string[]) =>
+  Object.keys(x).every((k) => BASE.has(k) || fields.includes(k))
+
+export function target(db: Connection, t: Pick<Task, 'projectId'>, x: Change): Operation {
+  ensure(onlyFields(x, x.op === 'ops-take' ? [...FIELDS, 'request'] : FIELDS), '变更申请仅允许登记指定字段')
+  const system = safeText(x.system, 128)
+  const operation = safeText(x.operation, 128)
+  const component = safeText(x.component, 128)
+  const targetEnv = safeText(x.targetEnv, 128)
+  const revision = safeText(x.revision, 128)
+  const change = safeText(x.change, 240)
+  const impact = safeText(x.impact, 240)
+  ensure(
+    Object.hasOwn(ACTS, system) && Object.hasOwn(ACTS[system], operation),
     '未知系统或动作，请核对变更范围',
   )
-  projects.require(R.has(['backend', 'frontend'], R.at(p, 'component')), '逐项确认目标组件')
-  e = environments.lookup(db, {
-    projectId: R.at(t, 'projectId'),
-    environment: R.at(p, 'targetEnv'),
-    system: system,
+  ensure(['backend', 'frontend'].includes(component), '逐项确认目标组件')
+  if (!t.projectId) throw new ValueError('实际环境变更需绑定项目')
+  const projectId = t.projectId
+  const env: { entry: string; systems: Record<string, Site> } = lookup(db, {
+    projectId,
+    environment: targetEnv,
+    system,
   })
-  s = R.at(R.at(e, 'systems'), system)
-  projects.require(
-    R.at(s, 'access') === 'read-only' && R.at(s, 'mutation') === 'ask-each-time',
+  const site = env.systems[system]
+  ensure(
+    site?.access === 'read-only' && site.mutation === 'ask-each-time',
     '站点配置不允许按次确认，保持只读',
   )
-  R.update(p, { projectId: R.at(t, 'projectId'), site: R.at(s, 'entry'), entry: R.at(e, 'entry') })
+  const base = {
+    projectId,
+    system,
+    operation,
+    component,
+    targetEnv,
+    revision,
+    change,
+    impact,
+    site: site.entry,
+    entry: env.entry,
+  }
   if (system === 'jenkins') {
-    job = R.get(R.get(s, 'jobs', {}), R.at(p, 'component'))
-    projects.require(
-      R.nonempty(job) &&
-        !R.nonempty(R.intersection(new Set<any>(['.', '..']), R.split(job, '/'))) &&
-        R.nonempty(R.re.fullmatch('(?:/job/[A-Za-z0-9_.-]+)+/', job)),
+    const job = site.jobs?.[component]
+    ensure(
+      job &&
+        !job.split('/').some((k) => k === '.' || k === '..') &&
+        /^(?:\/job\/[A-Za-z0-9_.-]+)+\/$/.test(job),
       '缺少已登记的 Jenkins 作业',
     )
-    projects.require(
-      R.nonempty(R.re.fullmatch('[a-fA-F0-9]{40}|[a-fA-F0-9]{64}', R.at(p, 'revision'))),
+    ensure(
+      /^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$/.test(revision),
       '使用完整目标 Git 提交或配置摘要，不用浮动分支代替版本',
     )
-    R.update(p, {
-      job: job,
-      branchParameter: R.get(s, 'branchParameter'),
-      release: R.get(R.get(s, 'release', {}), R.at(p, 'component')),
-    })
-  } else {
-    deployment = R.get(R.get(s, 'workloads', {}), R.at(p, 'component'))
-    projects.require(
-      R.nonempty(deployment) &&
-        R.all(
-          (function* (): Generator<any> {
-            for (const k of ['cluster', 'namespace', 'workspace']) {
-              yield R.get(s, k)
-            }
-          })(),
-        ),
-      '此环境没有对应工作负载，禁止推测',
-    )
-    projects.require(
-      R.nonempty(R.re.fullmatch('(?:sha256:)?[0-9a-fA-F]{64}', R.at(p, 'revision'))),
-      '使用完整目标镜像或配置摘要，重启、扩缩容用现有版本摘要',
-    )
-    R.update(p, {
-      cluster: R.at(s, 'cluster'),
-      namespace: R.at(s, 'namespace'),
-      workspace: R.at(s, 'workspace'),
-      deployment: deployment,
-    })
+    return {
+      ...base,
+      job,
+      branchParameter: site.branchParameter ?? null,
+      release: site.release?.[component] ?? null,
+    }
   }
-  return p
+  const deployment = site.workloads?.[component]
+  const { cluster, namespace, workspace } = site
+  ensure(deployment && cluster && namespace && workspace, '此环境没有对应工作负载，禁止推测')
+  ensure(
+    /^(?:sha256:)?[0-9a-fA-F]{64}$/.test(revision),
+    '使用完整目标镜像或配置摘要，重启、扩缩容用现有版本摘要',
+  )
+  return { ...base, cluster, namespace, workspace, deployment }
 }
 
-export function ask(db: any, t: any, x: any): any {
-  let a: any, dest: any, p: any
+function ready(t: Task, data: readonly TransitionTask[]) {
+  return !unmet(t, new Map(data.map((row) => [row.item, row]))).length
+}
 
-  projects.require(
-    R.nonempty(R.get(t, 'projectId')) &&
-      R.nonempty(R.get(t, 'coordinatorChat')) &&
-      R.nonempty(R.get(t, 'run')) &&
-      R.get(t, 'mode') === 'delivery' &&
-      R.has(['plan', 'build', 'fix', 'test'], R.at(t, 'stage')) &&
-      !R.nonempty(R.get(t, 'changeDraft')) &&
-      !R.nonempty(R.get(t, 'recoveryLimit')) &&
-      !R.nonempty(R.get(t, 'verification')) &&
-      !R.nonempty(approval.pending(t)) &&
-      !R.nonempty(schedule.prerequisites(t, rd.rows(db))),
+export function ask(db: Connection, t: Task, x: TransitionEvent<'ops-review'>) {
+  ensure(
+    t.projectId &&
+      t.coordinatorChat &&
+      t.run &&
+      t.mode === 'delivery' &&
+      ['plan', 'build', 'fix', 'test'].includes(t.stage) &&
+      ![t.changeDraft, t.recoveryLimit, t.verification, pending(t)].some(nonempty) &&
+      ready(t, rows(db)),
     '实际环境变更需绑定交付事项、项目和协调人，先处理依赖、待审事项及单岗验证',
   )
-  projects.require(
-    !R.nonempty(R.get(t, 'opsGrant')) && !R.nonempty(R.get(t, 'opsRunning')),
-    '已有本次授权或未核实的操作，先对账',
-  )
-  p = target(db, t, x)
-  dest = R.first(
-    () => R.get(p, 'job'),
-    () =>
-      R.join(
-        '/',
-        (function* (): Generator<any> {
-          for (const k of ['workspace', 'cluster', 'namespace', 'deployment']) {
-            yield R.at(p, k)
-          }
-        })(),
-      ),
-  )
-  a = {
-    artifact:
-      R.str(R.at(p, 'projectId')) +
-      ' · ' +
-      R.str(R.at(p, 'targetEnv')) +
-      ' · ' +
-      R.str(R.at(p, 'entry')) +
-      ' · ' +
-      R.str(R.at(p, 'site')) +
-      ' · ' +
-      R.str(dest) +
-      ' · ' +
-      R.str(R.at(p, 'revision')),
-    note:
-      R.str(R.at(R.at(ACTS, R.at(p, 'system')), R.at(p, 'operation'))) +
-      ' · ' +
-      R.str(R.at(p, 'component')) +
-      ' · ' +
-      R.str(R.at(p, 'change')) +
-      '。影响为 ' +
-      R.str(R.at(p, 'impact')) +
-      '。仅本次，重试需重问。',
-  }
-  approval.start(t, a, 'operations', {
+  ensure(!busy(t), '已有本次授权或未核实的操作，先对账')
+  const p = target(db, t, x)
+  const dest = p.job || [p.workspace, p.cluster, p.namespace, p.deployment].join('/')
+  const artifact = [p.projectId, p.targetEnv, p.entry, p.site, dest, p.revision].join(' · ')
+  const note =
+    [ACTS[p.system][p.operation], p.component, p.change].join(' · ') +
+    '。影响为 ' +
+    p.impact +
+    '。仅本次，重试需重问。'
+  return start(t, { artifact, note }, 'operations', {
     target: p,
-    coordinator: R.at(t, 'coordinatorChat'),
-    run: R.at(t, 'run'),
-    candidate: R.get(t, 'candidate', ''),
+    coordinator: t.coordinatorChat,
+    run: t.run,
+    candidate: t.candidate ?? '',
   })
-  return null
 }
 
-export function decided(t: any, a: any, choice: any): any {
-  projects.require(
-    R.equal(R.at(t, 'coordinatorChat'), R.at(a, 'coordinator')) && R.equal(R.at(t, 'run'), R.at(a, 'run')),
-    '负责人或 Run 变化，重新确认',
-  )
+export function decided(t: Task, a: Request, choice: string) {
+  if (!a.coordinator || a.coordinator !== t.coordinatorChat || !a.run || a.run !== t.run)
+    throw new ValueError('负责人或 Run 变化，重新确认')
   if (choice === 'approve') {
-    t['opsGrant'] = {
-      request: R.at(a, 'id'),
-      target: R.at(a, 'target'),
-      version: R.at(a, 'version'),
-      candidate: R.at(a, 'candidate'),
-      coordinator: R.at(a, 'coordinator'),
-      run: R.at(a, 'run'),
-      stage: R.at(a, 'prior'),
-      approvedAt: R.time.time(),
+    if (!a.target || a.candidate == null) throw new ValueError('目标、版本或执行现场变化，禁止沿用批准')
+    t.opsGrant = {
+      request: a.id,
+      target: a.target,
+      version: a.version,
+      candidate: a.candidate,
+      coordinator: a.coordinator,
+      run: a.run,
+      stage: a.prior,
+      approvedAt: Date.now() / 1000,
     }
-    t['next'] = '本次变更获准。核对现场后用 ops-take 一次，未执行不能报成功'
-  } else {
-    t['next'] = '本次不更新环境，保留原需求。若需调整范围须重问'
-  }
+    t.next = '本次变更获准。核对现场后用 ops-take 一次，未执行不能报成功'
+  } else t.next = '本次不更新环境，保留原需求。若需调整范围须重问'
   return null
 }
 
-export function busy(t: any): any {
-  return R.first(
-    () => R.get(t, 'opsRunning'),
-    () => R.get(t, 'opsGrant'),
-  )
+export function busy(t: { stage?: string; opsRunning?: unknown; opsGrant?: unknown }) {
+  return nonempty(t.opsRunning) ? t.opsRunning : t.opsGrant
 }
 
-export function apply(db: any, t: any, x: any, data: any): any {
-  let active: any, grant: any, op: any, other: any, p: any, request: any, services: any
+export function locks(db: Connection, p: Operation) {
+  const cfg: { services: string[] } = select(db, p.projectId, p.targetEnv)
+  return ['env/' + p.targetEnv, ...cfg.services].map((v) => resourceKey('service:' + v))
+}
 
-  op = R.at(x, 'op')
-  if (op === 'ops-review') {
+// Reading the target again also checks for changed site or workload bindings.
+// Consume the grant exactly once and keep locks until a matching result.
+export function apply(db: Connection | null, t: Task, x: Action, data: readonly Task[]): null {
+  if (x.op === 'ops-review') {
+    if (!db) throw new ValueError('请先核实环境登记')
     return ask(db, t, x)
   }
-  request = rd.val(x, 'request')
-  if (op === 'ops-result') {
-    projects.require(
-      R.within(R.set(x), R.union(BASE, new Set<any>(['request', 'outcome', 'note']))) &&
-        R.equal(R.get(R.get(t, 'opsRunning', {}), 'request'), request),
-      '仅本次已取用操作可核对结果',
-    )
-    projects.require(
-      R.has(['succeeded', 'failed', 'not-started'], R.get(x, 'outcome')),
-      '结果未知请先只读核对，禁止重发',
-    )
-    t['next'] = routing_policy.safe(R.get(x, 'note'))
-    t['lastOperation'] = { ...R.pop(t, 'opsRunning'), outcome: R.at(x, 'outcome'), evidence: R.at(t, 'next') }
+  const request = val(x, 'request')
+  if (x.op === 'ops-result') {
+    const running = t.opsRunning
+    if (!onlyFields(x, ['request', 'outcome', 'note']) || running?.request !== request)
+      throw new ValueError('仅本次已取用操作可核对结果')
+    ensure(['succeeded', 'failed', 'not-started'].includes(x.outcome), '结果未知请先只读核对，禁止重发')
+    t.next = safeText(x.note)
+    t.lastOperation = { ...running, outcome: x.outcome, evidence: t.next }
+    delete t.opsRunning
     return null
   }
-  grant = R.get(t, 'opsGrant')
-  projects.require(
-    R.nonempty(grant) && R.equal(R.at(grant, 'request'), request),
-    '未获本次明确确认、请求失效或已取用，请先核对原卡',
-  )
-  if (op === 'ops-drop') {
-    projects.require(R.within(R.set(x), R.union(BASE, new Set<any>(['request', 'note']))), '仅记录放弃原因')
-    t['next'] = routing_policy.safe(R.get(x, 'note'))
-    R.pop(t, 'opsGrant')
+  const grant = t.opsGrant
+  if (!grant || grant.request !== request)
+    throw new ValueError('未获本次明确确认、请求失效或已取用，请先核对原卡')
+  if (x.op === 'ops-drop') {
+    ensure(onlyFields(x, ['request', 'note']), '仅记录放弃原因')
+    t.next = safeText(x.note)
+    delete t.opsGrant
     return null
   }
-  p = target(db, t, x)
-  projects.require(
-    R.equal(R.at(grant, 'target'), p) &&
-      R.all(
-        (function* (): Generator<any> {
-          for (const k of ['version', 'run', 'stage', 'candidate']) {
-            yield R.equal(R.at(grant, k), R.get(t, k))
-          }
-        })(),
-      ) &&
-      R.equal(R.at(grant, 'coordinator'), R.at(t, 'coordinatorChat')) &&
-      !R.nonempty(R.get(t, 'jobs')) &&
-      !R.nonempty(rd.waits(t)) &&
-      !R.nonempty(R.get(t, 'checkStop')) &&
-      !R.nonempty(schedule.prerequisites(t, data)),
+  if (!db) throw new ValueError('请先核实环境登记')
+  const p = target(db, t, x)
+  ensure(
+    isDeepStrictEqual(grant.target, p) &&
+      grant.version === t.version &&
+      grant.run === t.run &&
+      grant.stage === t.stage &&
+      grant.candidate === t.candidate &&
+      grant.coordinator === t.coordinatorChat &&
+      ![t.jobs, waits(t), t.checkStop].some(nonempty) &&
+      ready(t, data),
     '目标、版本或执行现场变化，禁止沿用批准',
   )
-  projects.require(
-    0 <= R.subtract(R.time.time(), R.at(grant, 'approvedAt')) &&
-      R.subtract(R.time.time(), R.at(grant, 'approvedAt')) <= 900,
-    '本次确认超过 15 分钟，放弃后重新询问',
-  )
-  services = locks(db, p)
-  for (other of R.items(data)) {
-    active = R.plus(
-      Array.from(
-        (function* (): Generator<any> {
-          for (const j of R.items(R.values(R.get(other, 'jobs', {})))) {
-            yield R.at(j, 'resources')
-          }
-        })(),
-      ),
-      schedule.fences([other]),
-    )
-    if (R.nonempty(R.get(other, 'opsRunning'))) {
-      active.push(R.at(R.at(other, 'opsRunning'), 'resources'))
-    }
-    projects.require(
-      !R.any(
-        (function* (): Generator<any> {
-          for (const a of R.items(services)) {
-            for (const group of R.items(active)) {
-              for (const b of R.items(group)) {
-                yield rd.overlap(a, b)
-              }
-            }
-          }
-        })(),
-      ),
+  const age = Date.now() / 1000 - grant.approvedAt
+  ensure(age >= 0 && age <= 900, '本次确认超过 15 分钟，放弃后重新询问')
+  const services = locks(db, p)
+  for (const other of data) {
+    const active = [...Object.values(other.jobs ?? {}).map((j) => j.resources), ...fences([other])]
+    if (other.opsRunning && nonempty(other.opsRunning)) active.push(other.opsRunning.resources)
+    ensure(
+      active.every((group) => group && !group.some((r) => services.some((s) => overlap(s, r)))),
       '目标环境正在使用，先等待释放',
     )
   }
-  t['opsRunning'] = { ...R.pop(t, 'opsGrant'), resources: services, takenAt: rd.now() }
-  t['next'] = '仅本单负责人可按已确认范围执行一次，结果未知先对账，不重发'
+  t.opsRunning = { ...grant, resources: services, takenAt: now() }
+  delete t.opsGrant
+  t.next = '仅本单负责人可按已确认范围执行一次，结果未知先对账，不重发'
   return null
 }
 
-export function locks(db: any, p: any): any {
-  let cfg: any
-
-  cfg = environments.select(db, R.at(p, 'projectId'), R.at(p, 'targetEnv'))
-  return Array.from(
-    (function* (): Generator<any> {
-      for (const v of ['env/' + R.at(p, 'targetEnv'), ...R.items(R.at(cfg, 'services'))]) {
-        yield rd.key('service:' + v)
-      }
-    })(),
-  )
-}
-
-export function guard(t: any, x: any): any {
-  let ok: any
+export function guard(t: Task, x: Dispatch) {
   dispatch_guard(x)
-  if (R.nonempty(busy(t))) {
-    ok = R.nonempty(R.get(t, 'opsRunning'))
-      ? new Set<any>(['sync', 'note', 'ops-result'])
-      : new Set<any>(['sync', 'note', 'ops-drop', 'ops-take', 'cancel'])
-    projects.require(
-      R.has(ok, R.at(x, 'op')),
+  if (busy(t)) {
+    const allowed = nonempty(t.opsRunning)
+      ? ['sync', 'note', 'ops-result']
+      : ['sync', 'note', 'ops-drop', 'ops-take', 'cancel']
+    ensure(
+      allowed.includes(x.op),
       '当前有待取用授权或执行结果待核对。未执行用 ops-drop 放弃，已取用用 ops-result 登记事实',
     )
-    if (R.at(x, 'op') === 'cancel') {
-      R.pop(t, 'opsGrant', null)
-    }
+    if (x.op === 'cancel') delete t.opsGrant
   }
   return null
 }

@@ -97,7 +97,7 @@ function recover(opt: Options) {
     return recovery.inspect_all(opt.orca, opt.action === 'notify', opt.item ? Number(opt.item) : null)
   ensure(opt.notice && opt.arg && /^[1-9]\d*$/.test(opt.arg), '需要原事项和恢复通知编号')
   ensure(!['take', 'confirm'].includes(opt.action) || opt.message, '请指定消息编号')
-  ensure(opt.action !== 'finish' || recovery.OUTCOMES.includes(opt.outcome), '恢复结果无效')
+  ensure(opt.action !== 'finish' || recovery.OUTCOMES.includes(opt.outcome ?? ''), '恢复结果无效')
   ensure(
     opt.action !== 'resolve' || ['absent', 'stopped', 'settled', 'stale'].includes(opt.proof ?? ''),
     '缺少复核结论',

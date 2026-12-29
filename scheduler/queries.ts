@@ -1,7 +1,7 @@
 import { CLOSED, unmet } from '../engine/queue-policy'
 import { Store } from '../engine/store'
 import { decodeLedger } from '../engine/codec'
-import { waits } from './next-step'
+import { waits } from './assignment'
 import type { Command, LedgerTask } from './commands'
 import { Connection, Path, joinPath, ensure, int, sys, at, json } from './runtime'
 import { val } from './fields'
@@ -10,13 +10,7 @@ import * as projects from './projects'
 import * as environments from './environments'
 import * as efficiency from './efficiency'
 
-export function rows(db: Connection): LedgerTask[] {
-  const data = new Store(db.db).all('SELECT data FROM tickets').map((r) => decodeLedger<LedgerTask>(r.data))
-  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-  return data.sort(
-    (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item,
-  )
-}
+export { readTasks as rows } from './read-tasks'
 export function statistics(data: readonly LedgerTask[], item: number | null, time: string) {
   const all = new Map(data.map((t) => [t.item, t]))
   return data
@@ -58,7 +52,9 @@ export function lookup(
       return efficiency.report(db, t)
     }
     if (opt.action === 'deliveries') return evolution.versions(db, int(opt.arg))
-    const input = json.loads(sys.stdin.read())
+    const input = json.loads<{ projectId: string } & Parameters<typeof evolution.candidates>[2]>(
+      sys.stdin.read(),
+    )
     if (opt.action === 'related')
       return evolution.candidates(db, projects.match(db, at(input, 'projectId')), input)
     return environments.lookup(db, input)

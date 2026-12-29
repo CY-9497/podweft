@@ -1,0 +1,215 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Store } from '../engine/store'
+import * as casebook from './casebook'
+import * as coord from './coord'
+import type { Chat, Executable } from './coord-host'
+import { ensure, Exit, nonempty, ValueError } from './collections'
+import { followup } from './followup'
+import * as maintenance from './git_maintenance'
+import { safe } from './routing_policy'
+import { ENGINEERS, QA, OPS, SPECIALISTS } from './roles'
+import { tempfile, type FilePath } from './runtime'
+import { readLedger } from './actions-ledger'
+import type { ActionTask, Applied, Apply, Fields } from './actions-types'
+
+export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
+  const { role, job, note } = x
+  if (!role || !SPECIALISTS.has(role)) throw new ValueError('请用在用岗位')
+  ensure(
+    !(role === QA && ['build', 'fix'].includes(t.stage) && !t.verification),
+    '独立测试先 verify 确定候选再 dispatch，未发送',
+  )
+  ensure(
+    typeof note !== 'string' || [...note].length <= 1000,
+    '派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界',
+  )
+  safe(note, 1000)
+  ensure(
+    !job || !Object.hasOwn(t.jobs, job) || !nonempty(t.jobs[job]),
+    '岗位在途，核对 next 和原消息，不重发',
+  )
+  const sent = readLedger(home, (db) =>
+    new Store(db.db).one(
+      "SELECT 1 FROM events WHERE item=? AND json_extract(data,'$.op')='attach' AND json_extract(data,'$.job')=? LIMIT 1",
+      t.item,
+      job ?? null,
+    ),
+  )
+  ensure(
+    !sent || t.handoffs?.[role]?.job === job,
+    '该 job 已派过，先核对原回执。仅新一轮复验或明确补验使用新 job。',
+  )
+  if (!Object.hasOwn(x, 'environmentMode')) {
+    if (x.restartFor) x.environmentMode = 'exclusive'
+    else if (role === OPS) x.environmentMode = 'read'
+  }
+  if (role === OPS) {
+    ensure(
+      ['build', 'fix', 'diagnose'].includes(t.stage) || x.restartFor,
+      '实施岗须先 build。已有运行信息只需复核，不必重派',
+    )
+    ensure(
+      !nonempty(x.resources) && !x.dataMode,
+      '实施岗自动关联本机资源，去掉 resources 和 dataMode，更新时指定 environmentMode=exclusive',
+    )
+  }
+}
+
+export function qa_note(t: ActionTask) {
+  if (t.stage !== 'test') {
+    return ''
+  }
+  let msg = '无需查调度脚本、数据库或全量历史。先验业务主路径，工具报错按提示修正一次仍阻塞就反馈。'
+  if (casebook.required(t)) {
+    if (t.mode === 'report' && t.strategy?.workType === 'verify') {
+      msg +=
+        '实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。'
+    }
+    msg += casebook.valid(t)
+      ? '同一候选补验复用 context.casePlan。'
+      : '仅按本轮目标和 usage 设计用例。若有 context.caseSource，已选步骤可直接沿用，只补新增编号，见 quality-gate 的用例登记示例。传 module、feature、scope（默认 impact，明确全验 full，补验 retest）、preconditions、limits、steps 后执行 node $rd test-plan <原消息ID>，成功再 observe before。原用例不可删减，独立分支使用 extra 分编号，逐项回传。' +
+        casebook.stepHelp
+  }
+  if (t.build?.validation === 'runtime') {
+    const digest = t.build?.runtimeDigest ? ';runtimeDigest=$actualDigest' : ''
+    msg +=
+      '运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。' +
+      (digest ? '每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。' : '') +
+      "PowerShell 示例，后测改为 after。\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" +
+      digest +
+      '}} | ConvertTo-Json -Depth 6 -Compress | node $rd observe $ref\n'
+  }
+  return (
+    msg +
+    '仅按本次原消息关联回复，无需读脚本或登记裁决。按 cases 编号和实际渠道逐项回传 results，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，actual 和 evidence 各限500字，脱敏且不带查询串。如 {"C1":{"via":"ui","status":"PASS","actual":"实际结果","evidence":"可复核证据"}}，按实测填写。'
+  )
+}
+
+function question(t: ActionTask, x: Fields, role: string, out: Applied, subject: string) {
+  let body =
+    subject +
+    '\n' +
+    x.note +
+    '\n只执行本次范围。先用本条原消息 ID 读取 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，核对版本及资源。终态按 context-manager 关联回复并在岗位聊天写结果。服务有变更或复用时附 services，验收按 cases 回传 results。'
+  if (maintenance.active(t)) {
+    body +=
+      '\n仅限本次授权的本地 Git 维护，按 context.maintenance 使用原生 Git。禁止改代码、推送和重启。保留本地修改，原回执列出新 HEAD、变更和核对结果。'
+  }
+  if (out.testData) {
+    const data = out.testData
+    body +=
+      '\n本轮测试数据前缀 ' + data.prefix + '。' + data.scope + ' 回执列出实际创建的测试对象和保留状态。'
+  }
+  if (out.testData?.copyFrom) {
+    body +=
+      '\n优先通过正常页面复制 ' +
+      out.testData.copyFrom +
+      '。确认本轮副本 ID 和源不同。旧对象不可见或不适用才新建，禁止越权。'
+  }
+  if (out.brief?.jointCheck) {
+    body +=
+      '\n本轮仅联调，复用服务，按 context.jointCheck 实测。登记 observe 前后观测，回传 smokeStatus、evidence，不交 results、不改代码或服务。'
+  } else if (ENGINEERS.has(role) && ['build', 'fix'].includes(t.stage) && !maintenance.active(t)) {
+    if (out.brief?.regressionRequired) {
+      body = body + '\n公共逻辑变更，回传 regression，覆盖新行为和既有调用。'
+    }
+    body +=
+      '\n若有项目特有操作，终态附 usage 操作说明（按业务需要展开，长内容按场景分段）：入口、前置条件、最小配置、节点出口或交互要点。省略常规控件，不给测试结论。'
+  }
+  if (x.accountPool || out.account) {
+    body +=
+      '\n账号仅用当前派工已分配的身份。遵循 resource-manager 登录规范，禁止打印账号池、原始填充返回值或凭据。终态附 accountStatus，确认注销 logged-out、未登录 unused、未知 unknown、在线未执行 online。'
+  }
+  if (role === QA) {
+    body += '\n' + qa_note(t)
+    const gaps = x.fullRetest ? undefined : followup(t)
+    if (gaps)
+      body +=
+        '\n本轮仅补验 ' +
+        gaps.pending.join('、') +
+        '。沿用已登记计划，不重复 test-plan。按 context.followup 核对运行版本，仅提交缺项 results，既有通过项由系统合并。'
+    if (x.accountCount === 2)
+      body += '\n仅使用本轮成对分配的两个专用测试身份，分别用独立浏览器正常登录，全部注销后才报 logged-out。'
+    if (x.restartCase)
+      body +=
+        '\n重启用例 ' +
+        x.restartCase +
+        ' 最后执行。before/after 均填同一 artifact、同一版本说明和各自真实 PID。准备好旧执行后先用原 ref 提交 checkpoint，含 restartReady=true，再向原负责人发阶段回执申请重启。暂停环境操作，负责人选岗，收到续验消息后在原派工继续。不得等外部会话。'
+    if (t.stage === 'test') {
+      if (gaps)
+        body +=
+          '\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。'
+      body +=
+        '\n先看 context.usage 和 caseSource。先跑最短可观察路径；副本就绪、首条结果、卡住时用原 ref 记 checkpoint。两次失败换方式仍受阻或五分钟无进展时报告具体障碍，保留现场，继续其他可验项。'
+    }
+  }
+  if (x.restartFor) {
+    body +=
+      '\n使用 context.localRestart 复核被测本机进程和产物。仅重启该组件，保持启动参数，查业务就绪；不能重新构建、修改配置、操作账号或更新远端。回复原负责人并提交 services、action=restarted 及实际 pid、head、health、state。异常回报，不重复重启。'
+  } else if (role === OPS) {
+    body +=
+      '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。'
+  }
+
+  return body
+}
+function newChat(exe: Executable, role: string, subject: string) {
+  const listing: { bot?: string; chats?: Chat[] } = coord.cli(exe, 'bot', 'chats', '--bot', role)
+  const prefix = new RegExp('^' + coord.MANAGER + '\\s*[:：]\\s*')
+  const found =
+    listing.chats?.filter((r) => !r.closed && !r.home && (r.title || '').replace(prefix, '') === subject) ??
+    []
+  ensure(listing.bot === role && found.length === 1 && found[0].id, '核对新会话标题')
+  return found[0].id
+}
+
+// A send is irreversible. A missing receipt or a failed attach can only be reconciled by the caller.
+export function dispatch(
+  exe: Executable,
+  t: ActionTask,
+  x: Fields & { event: string },
+  out: Applied,
+  apply: Apply,
+) {
+  const { route } = out
+  if (route?.kind !== 'bot' || route.type !== 'question') throw new ValueError('只处理在用岗位 Bot')
+  const { role, job } = x
+  if (!role || !job) throw new ValueError('核实本次派工岗位和 job')
+  const subject = ['#' + t.item, role, x.event.slice(-10), t.title.slice(0, 22)].join(' · ')
+  const body = question(t, x, role, out, subject)
+  const folder = tempfile.TemporaryDirectory({ prefix: 'rd-question-' })
+  let ref: string | undefined
+  try {
+    const file = join(folder.value, 'body.txt')
+    writeFileSync(file, body, { mode: 0o600 })
+    ref = coord.cli(
+      exe,
+      'orchestration',
+      'send',
+      '--run',
+      t.run,
+      '--type',
+      'question',
+      '--to',
+      route.to,
+      '--chat',
+      route.chat,
+      '--subject',
+      subject,
+      '--body-file',
+      file,
+    ).messageId
+  } finally {
+    folder.finish()
+  }
+  if (!ref) return { pending: '核实原消息后 attach，勿重发', subject }
+  try {
+    const chat = route.chat === 'new' ? newChat(exe, role, subject) : route.chat
+    const latest = apply('attach', { job, ref, chat }, out.rev)
+    return { ref, chat, tab: latest.tab ?? null, attached: true }
+  } catch (error) {
+    if (error instanceof Exit) throw error
+    return { ref, subject, pending: '已送达，核对本单绑定。未绑定只补 attach，勿重发' }
+  }
+}

@@ -1,0 +1,332 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { withDb } from '../engine/store'
+import { insert, sample, sandbox } from './fixture'
+
+const orca = vi.hoisted(() => vi.fn<(exe: string | null, args: string[]) => object>())
+vi.mock('../host/cli', () => ({ runOrcaSync: orca }))
+afterEach(() => {
+  vi.restoreAllMocks()
+  orca.mockReset()
+})
+
+const entry = { id: randomUUID(), home: true, self: true }
+const request = { intakeId: '验收-1', title: '新需求', brief: '用户目标', nonProject: true }
+const owner = { id: randomUUID(), home: false, title: request.title }
+const init = { ...request, project: '非项目', criteria: ['A'], doneMeans: '可用', requestRef: 'msg_open' }
+const card = {
+  number: 10,
+  title: request.title,
+  status: 'planned',
+  version: 3,
+  chat: owner,
+  updatedAt: Date.now(),
+  owner: { botId: 'lead' },
+}
+
+async function scenario() {
+  const p = sandbox()
+  // HOME is captured at import time. Fail before using the router if it isn't the fixture.
+  vi.resetModules()
+  const { Path, sys } = await import('../scheduler/runtime')
+  vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
+  const coord = await import('../scheduler/coord')
+  expect(String(coord.HOME)).toBe(p.base)
+  const stdin = vi.spyOn(sys.stdin, 'read')
+  const run = (action: string, input: object) => {
+    stdin.mockReturnValue(JSON.stringify(input))
+    return coord.main({ action, orca: 'fake' })
+  }
+  const config = (name: string) =>
+    withDb(p.db, (db) => {
+      const row = db.one('SELECT data FROM config WHERE name=?', name)
+      return row && (JSON.parse(row.data) as unknown)
+    })
+  const messages: { text: string; path: string; chat: string; subject: string }[] = []
+  const log = (args: string[]) => {
+    const arg = (flag: string) => args[args.indexOf(flag) + 1]
+    const path = arg('--body-file')
+    messages.push({ text: readFileSync(path, 'utf8'), path, chat: arg('--chat'), subject: arg('--subject') })
+  }
+  const configure = () =>
+    writeFileSync(
+      join(p.base, 'projects.json'),
+      JSON.stringify({ projects: { demo: { name: '项目', root: p.home } } }),
+    )
+  orca.mockImplementation(() => {
+    throw Error('Unexpected Orca command')
+  })
+  return { coord, p, config, log, messages, run, configure }
+}
+
+it('claims before sending, binds the original receipt and run, and never recreates a routed item', async () => {
+  const { coord, p, config, log, messages } = await scenario()
+  orca.mockImplementationOnce((_exe, args) => {
+    expect(args.slice(0, 6)).toEqual([
+      'orchestration',
+      'send',
+      '--type',
+      'handoff',
+      '--to',
+      'bot:研发总负责人',
+    ])
+    expect(config('intake:验收-1')).toMatchObject({ delivery: 'verify', parentChat: entry.id })
+    withDb(p.db, () => {}, 'write')
+    log(args)
+    return { messageId: 'msg_open', receipt: { id: 'msg_open' } }
+  })
+  expect(coord.start('fake', entry, request)).toMatchObject({ sent: true })
+  expect(messages[0]).toMatchObject({
+    chat: 'new',
+    subject: request.title,
+    text: expect.stringContaining('[RD-COORD]'),
+  })
+  expect(existsSync(messages[0].path)).toBe(false)
+  expect(coord.start('fake', entry, request)).toMatchObject({
+    duplicate: true,
+    check: { delivery: 'sent', sentRef: 'msg_open' },
+  })
+  expect(() => coord.init('fake', owner, { ...init, requestRef: 'msg_other' })).toThrow(/原交接消息不符/)
+  expect(config('intake:验收-1')).not.toHaveProperty('coordinatorChat')
+  orca
+    .mockReturnValueOnce({ item: card })
+    .mockReturnValueOnce({ run: { id: 'run_10' } })
+    .mockReturnValueOnce({})
+  expect(coord.init('fake', owner, init)).toMatchObject({
+    item: 10,
+    run: 'run_10',
+    chatLabel: '协作 #10 · 新需求',
+    rev: 2,
+  })
+  expect(coord.init('fake', owner, init)).toEqual({ duplicate: true, item: 10, coordinatorChat: owner.id })
+  expect(orca).toHaveBeenCalledTimes(4)
+  expect(withDb(p.db, (db) => db.tickets())).toMatchObject([
+    { item: 10, requestRef: 'msg_open', coordinatorChat: owner.id, parentChat: entry.id, run: 'run_10' },
+  ])
+})
+
+it('keeps an uncertain send visible for verification, removes its body file and blocks a replay', async () => {
+  const { coord, log, messages } = await scenario()
+  orca.mockImplementationOnce((_exe, args) => {
+    log(args)
+    throw Error('unknown result')
+  })
+  expect(() => coord.start('fake', entry, request)).toThrow('unknown result')
+  expect(existsSync(messages[0].path)).toBe(false)
+  expect(coord.start('fake', entry, request)).toMatchObject({
+    duplicate: true,
+    check: { delivery: 'verify' },
+  })
+  expect(orca).toHaveBeenCalledOnce()
+})
+
+it('resolves an existing item, sends only to its active coordinator and records the continuation receipt', async () => {
+  const { p, coord, configure, log, messages, config } = await scenario()
+  configure()
+  insert(p, sample(8, { projectId: 'demo', coordinatorChat: owner.id }))
+  const follow = {
+    ...request,
+    nonProject: false,
+    projectId: 'demo',
+    relatedItem: 8,
+    relation: 'continue',
+    source: 'user',
+    workType: 'amend',
+  }
+  expect(coord.start('fake', entry, follow, new Set())).toEqual({ recover: 8, stage: 'build' })
+  expect(coord.start('fake', owner, follow, new Set([owner.id]))).toMatchObject({
+    action: 'here',
+    continueItem: 8,
+  })
+  orca.mockImplementationOnce((_exe, args) => {
+    expect(config('follow:验收-1')).toMatchObject({ delivery: 'verify' })
+    log(args)
+    return { messageId: 'msg_follow' }
+  })
+  const start = () => coord.start('fake', entry, follow, new Set([owner.id]))
+  expect(start()).toMatchObject({ sent: true, continueItem: 8, action: 'follow' })
+  expect(start()).toMatchObject({ duplicate: true, check: { delivery: 'sent', sentRef: 'msg_follow' } })
+  expect(messages[0]).toMatchObject({
+    chat: owner.id,
+    text: expect.stringContaining('[RD-CONTINUE] 原事项 #8 v1'),
+  })
+  expect(config('focus:' + entry.id)).toMatchObject({ item: 8, projectId: 'demo' })
+  expect(orca).toHaveBeenCalledOnce()
+})
+
+it('filters mine by entry, hides bound intakes, caps closed routes and counts all occupied jobs', async () => {
+  const { p, run } = await scenario()
+  writeFileSync(join(p.base, 'projects.json'), JSON.stringify({ policy: { summaryLimit: 1 } }))
+  const route = { parentChat: entry.id, coordinatorChat: owner.id }
+  insert(
+    p,
+    sample(8, {
+      ...route,
+      intakeId: 'bound',
+      jobs: { dev: { role: '前端工程师' } },
+      slotWait: { qa: { resources: [] } },
+    }),
+    sample(7, { ...route, stage: 'canceled' }),
+    sample(9, { ...route, stage: 'done' }),
+    sample(4, { coordinatorChat: randomUUID(), jobs: { other: { role: '后端工程师' } } }),
+  )
+  withDb(
+    p.db,
+    (db) => {
+      for (const id of ['bound', 'pending']) db.put('intake:' + id, { intakeId: id, parentChat: entry.id })
+      db.put('intake:other', { intakeId: 'other', parentChat: randomUUID() })
+    },
+    'write',
+  )
+  orca.mockReturnValueOnce({ chats: [entry, owner] })
+  expect(run('mine', {})).toMatchObject({
+    routes: [{ item: 8, active: 1, waiting: ['qa'] }, { item: 9 }],
+    starting: [{ intakeId: 'pending' }],
+    occupied: 2,
+    moreClosed: { count: 1, full: 'rd.cjs routes' },
+  })
+})
+
+it('transfers only a stopped coordinator with matching card and run, keeping history and native mirror', async () => {
+  const { p, run } = await scenario()
+  const previous = randomUUID()
+  insert(
+    p,
+    sample(10, { title: request.title, coordinatorChat: previous, entryChat: previous, run: 'run_10' }),
+  )
+  const input = {
+    item: 10,
+    previous,
+    stopped: true,
+    rev: 1,
+    nativeVersion: 3,
+    run: 'run_10',
+    runVerified: true,
+    event: 'take',
+  }
+  const current = { ...owner, self: true }
+  const recover = (closed: boolean, version = 3) => {
+    orca
+      .mockReturnValueOnce({ chats: [current, { id: previous, closed }] })
+      .mockReturnValueOnce({ item: { ...card, version } })
+    return run('recover', input)
+  }
+  expect(() => recover(false)).toThrow(/原协调者仍可用/)
+  expect(() => recover(true, 4)).toThrow(/版本不符/)
+  expect(recover(true)).toMatchObject({ item: 10, rev: 2 })
+  withDb(p.db, (db) => {
+    expect(db.tickets()).toMatchObject([
+      {
+        item: 10,
+        coordinatorHistory: [previous],
+        coordinatorChat: owner.id,
+        entryChat: owner.id,
+        run: 'run_10',
+      },
+    ])
+    expect(db.all('SELECT token FROM events')).toEqual([{ token: 'take' }])
+    expect(db.one("SELECT version,json_extract(data,'$.chat') AS chat FROM native WHERE id=10")).toEqual({
+      version: 3,
+      chat: owner.id,
+    })
+  })
+})
+
+it('requires the exact active job chat and verifies its item number before attaching a new receipt', async () => {
+  const { coord } = await scenario()
+  const role = '测试工程师',
+    chat = randomUUID()
+  const task = { item: 10, jobs: { qa: { role, target: 'new' } } }
+  const attach = () =>
+    coord.preflight('fake', task, { op: 'attach', chat: 'orca_session_id:' + chat, job: 'qa', ref: 'msg_1' })
+  orca
+    .mockReturnValueOnce({ bot: role, chats: [{ id: chat, title: '#11 其他任务' }] })
+    .mockReturnValueOnce({ bot: role, chats: [{ id: chat, title: '研发总负责人：执行 #10 任务' }] })
+  expect(attach).toThrow(/本单编号/)
+  expect(attach()).toEqual([role, chat])
+})
+
+it('ignores similar titles on earlier native pages and rejects a repeated cursor', async () => {
+  const { coord } = await scenario()
+  const task = { item: 10, coordinatorChat: owner.id }
+  const page = { botName: coord.MANAGER, botId: 'lead', items: [{ ...card, number: 9 }], nextCursor: 'next' }
+  orca.mockReturnValueOnce(page).mockReturnValueOnce({ ...page, items: [card] })
+  expect(coord.manager_item('fake', task, true)).toEqual(card)
+  expect(orca.mock.calls[1][1].slice(-3)).toEqual(['--all', '--cursor', 'next'])
+  orca.mockReturnValue(page)
+  expect(() => coord.manager_item('fake', task)).toThrow(/游标重复/)
+})
+
+it('preserves batch order and independent outcomes without choosing an ambiguous message reference', async () => {
+  const { p, configure, run, config } = await scenario()
+  configure()
+  withDb(p.db, (db) => db.put('focus:' + entry.id, { projectId: 'demo' }), 'write')
+  orca.mockReturnValueOnce({ chats: [entry] }).mockReturnValueOnce({ messageId: 'msg_a', prior: 'msg_b' })
+  const shared = { ...request, nonProject: false, source: 'user', relation: 'independent' }
+  expect(run('open', [{ ...shared, intakeId: 'bad id' }, shared, shared])).toMatchObject([
+    { error: expect.stringContaining('受理号') },
+    { sent: true },
+    { duplicate: true, check: { projectId: 'demo' } },
+  ])
+  expect(config('intake:验收-1')).not.toHaveProperty('sentRef')
+  expect(config('focus:' + entry.id)).toBeNull()
+  expect(orca).toHaveBeenCalledTimes(2)
+})
+
+it('rejects a changed intake plan, resumes on the existing card and reports an unconfirmed run', async () => {
+  const { coord, p, config } = await scenario()
+  orca.mockReturnValueOnce({ messageId: 'msg_open' })
+  coord.start('fake', entry, { ...request, size: 'S', hasUI: false })
+  expect(() => coord.init('fake', owner, { ...init, size: 'L' })).toThrow('入口分级')
+  expect(config('intake:验收-1')).not.toHaveProperty('coordinatorChat')
+  orca.mockReturnValueOnce({ item: { ...card, chat: entry } })
+  expect(() => coord.init('fake', owner, init)).toThrow('请核对原生卡归属')
+  expect(coord.init('fake', owner, init)).toMatchObject({
+    duplicate: true,
+    check: { coordinatorChat: owner.id },
+  })
+  orca.mockReturnValueOnce({ item: card }).mockReturnValueOnce({ id: 'unconfirmed' })
+  expect(coord.init('fake', owner, { ...init, existing: 10 })).toMatchObject({
+    item: 10,
+    bindManually: { id: 'unconfirmed' },
+  })
+  expect(orca.mock.calls[2][1]).toEqual(['bot', 'item', 'show', '10'])
+  expect(withDb(p.db, (db) => db.tickets())).toMatchObject([{ item: 10, run: '' }])
+})
+
+it('rechecks the live destination and queue revision before notifying a waiting job', async () => {
+  const { p, coord, log, messages } = await scenario()
+  insert(p, sample(8, { coordinatorChat: owner.id, slotWait: { qa: { resources: [] } } }))
+  const target = { coordinatorChat: owner.id, item: 8, version: 1, job: 'qa' }
+  orca
+    .mockReturnValueOnce({ chats: [entry] })
+    .mockReturnValueOnce({ chats: [entry, owner] })
+    .mockReturnValueOnce({ chats: [entry, owner] })
+    .mockImplementationOnce((_exe, args) => {
+      withDb(p.db, () => {}, 'write')
+      log(args)
+      return { messageId: 'msg_ready' }
+    })
+  expect(() => coord.signal('fake', target)).toThrow('目标聊天不在线')
+  expect(coord.signal('fake', { ...target, version: 2 })).toBe('已变化，无需唤醒')
+  expect(coord.signal('fake', target)).toBe('已通知')
+  expect(messages).toMatchObject([
+    { chat: owner.id, text: expect.stringContaining('[RD-READY] #8 v1 的 qa') },
+  ])
+})
+
+it('requires confirmed absence and a live recipient before resetting an uncertain wake', async () => {
+  const { p, run, config } = await scenario()
+  withDb(
+    p.db,
+    (db) => db.put('wake:one', { id: 'one', status: 'verify', target: { coordinatorChat: owner.id } }),
+    'write',
+  )
+  orca.mockReturnValue({ chats: [entry, owner] })
+  expect(() => run('review', { id: 'one' })).toThrow('请先核实')
+  expect(config('wake:one')).toMatchObject({ status: 'verify' })
+  expect(run('review', { id: 'one', confirmedAbsent: true })).toEqual({ pending: 'one' })
+  expect(config('wake:one')).toMatchObject({ status: 'pending' })
+})

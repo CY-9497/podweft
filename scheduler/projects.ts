@@ -1,321 +1,166 @@
 import * as R from './runtime'
-import * as environments from './environments'
-
+import { Store } from '../engine/store'
+import { config, match, home, select, registry } from './registry'
+import type { LedgerTask } from './commands'
+export { config, match, home, registry }
 export const require = R.ensure
-export function home(db: any): any {
-  return R.Path(R.at(db.execute('PRAGMA database_list').fetchone(), 2)).parent
-}
 
-export function config(db: any, file: any = 'projects'): any {
-  let path: any
-  path = R.joinPath(home(db), file + '.json')
-  return R.nonempty(path.is_file()) ? R.json.loads(path.read_text({ encoding: 'utf-8-sig' })) : {}
+interface Identity {
+  item?: number
+  version?: number
+  projectId?: string
+  intakeId?: string
 }
-
-export function get(db: any, key: any, _default: any = null): any {
-  let r: any
-  r = db.execute('SELECT data FROM config WHERE name=?', [key]).fetchone()
-  return R.nonempty(r) ? R.json.loads(R.at(r, 0)) : _default
+export function get<T = Identity>(db: R.Connection, key: string): T | null
+export function get<T>(db: R.Connection, key: string, fallback: T): T
+export function get<T>(db: R.Connection, key: string, fallback: T | null = null) {
+  const row = new Store(db.db).one('SELECT data FROM config WHERE name=?', key)
+  return row ? R.parse<T>(row.data) : fallback
 }
-
-export function put(db: any, key: any, value: any): any {
+export function put(db: R.Connection, key: string, value: unknown) {
   db.execute('INSERT OR REPLACE INTO config VALUES(?,?)', [key, R.json.dumps(value, { ensure_ascii: false })])
   return null
 }
-
-export function tickets(db: any): any {
-  return R.record(
-    (function* (): Generator<any> {
-      for (const [n, v] of R.items(db.execute('SELECT id,data FROM tickets'))) {
-        yield [n, R.json.loads(v)]
-      }
-    })(),
+export function tickets<T = LedgerTask>(db: R.Connection): Record<number, T> {
+  return Object.fromEntries(
+    new Store(db.db).all('SELECT id,data FROM tickets').map(({ id, data }) => [id, R.parse<T>(data)]),
   )
 }
-
-export function match(db: any, name: any): any {
-  let candidates: any, ids: any
-  function norm(s: any): any {
-    return R.casefold(R.re.sub('\\s+', '', R.rstrip(R.replace(s, '\\', '/'), '/')))
-  }
-
-  candidates = R.get(config(db), 'projects', {})
-  if (R.has(candidates, name)) {
-    return name
-  }
-  ids = Array.from(
-    (function* (): Generator<any> {
-      for (const [k, p] of R.items(R.entries(candidates))) {
-        if (
-          !R.has(
-            new Set<any>(
-              (function* (): Generator<any> {
-                for (const z of [R.at(p, 'name'), R.at(p, 'root'), ...R.items(R.get(p, 'aliases', []))]) {
-                  yield norm(z)
-                }
-              })(),
-            ),
-            norm(name),
-          )
-        )
-          continue
-        yield k
-      }
-    })(),
-  )
-  R.ensure(R.len(ids) === 1, '请明确项目或使用登记的完整目录')
-  return R.at(ids, 0)
-}
-
-export function registry(db: any, pid: any): any {
-  let env: any, p: any
-  p = R.at(R.at(config(db), 'projects'), pid)
-  env = R.get(R.get(config(db, 'environments'), 'environments', {}), R.at(p, 'environment'))
-  R.ensure(R.nonempty(env) && R.get(env, 'mode') === 'single', '未登记单实例环境')
-  R.ensure(!R.equal(R.at(p, 'personalBranch'), R.at(p, 'integrationBranch')), '个人分支和公共分支必须分开')
-  R.ensure(R.nonempty(R.re.fullmatch('[a-zA-Z0-9_.-]+', pid)) && !R.has(['.', '..'], pid), '项目 ID 无效')
-  return { ...p, id: pid, runtime: env }
-}
-
-export function bind(db: any, chat: any, key: any): any {
-  let pid: any
-  R.ensure(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const t of R.items(R.values(tickets(db)))) {
-          yield R.equal(R.get(t, 'coordinatorChat'), chat)
-        }
-      })(),
-    ),
-    '需求协调会话不能改为项目入口',
-  )
-  R.ensure(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const [v] of R.items(db.execute("SELECT data FROM config WHERE name LIKE 'intake:%'"))) {
-          yield R.equal(R.get(R.json.loads(v), 'coordinatorChat'), chat)
-        }
-      })(),
-    ),
-    '此会话正在受理需求',
-  )
-  pid = R.nonempty(key) ? match(db, key) : null
-  put(db, 'entry:' + chat, pid)
+export function bind(db: R.Connection, chat: string, key: unknown) {
+  require(!Object.values(tickets(db)).some((t) => t.coordinatorChat === chat), '需求协调会话不能改为项目入口')
+  const records = new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'")
+  require(!records.some(
+    (r) => R.parse<{ coordinatorChat?: string }>(r.data).coordinatorChat === chat,
+  ), '此会话正在受理需求')
+  const projectId = R.nonempty(key) ? match(db, key) : null
+  put(db, 'entry:' + chat, projectId)
   put(db, 'focus:' + chat, null)
-  return { projectId: pid }
+  return { projectId }
 }
-
-export function focus(db: any, chat: any, n: any, source: any): any {
-  let t: any
-  R.ensure(source === 'user', '只有用户明确指向的消息才改变焦点')
-  t = R.at(tickets(db), R.int(n))
-  R.ensure(R.nonempty(R.get(t, 'projectId')), '未绑定项目的历史单须先核实')
-  R.ensure(R.has([null, R.at(t, 'projectId')], get(db, 'entry:' + chat)), '不能改变项目专属入口的归属')
-  put(db, 'focus:' + chat, {
-    item: R.at(t, 'item'),
-    version: R.at(t, 'version'),
-    projectId: R.at(t, 'projectId'),
-  })
+export function focus(db: R.Connection, chat: string, n: unknown, source: unknown) {
+  require(source === 'user', '只有用户明确指向的消息才改变焦点')
+  const t = tickets(db)[R.int(n)]
+  require(t?.projectId, '未绑定项目的历史单须先核实')
+  const fixed = get<string>(db, 'entry:' + chat)
+  require(fixed === null || fixed === t.projectId, '不能改变项目专属入口的归属')
+  put(db, 'focus:' + chat, { item: t.item, version: t.version, projectId: t.projectId })
   return { focus: n }
 }
 
-export function resolve(db: any, chat: any, x: any): any {
-  let candidates: any,
-    f: any,
-    fixed: any,
-    intent: any,
-    matches: any,
-    n: any,
-    options: any,
-    own: any,
-    pid: any,
-    ref: any,
-    t: any,
-    ts: any
-  ts = tickets(db)
-  own = R.next(
-    (function* (): Generator<any> {
-      for (const t of R.items(R.values(ts))) {
-        if (!R.equal(R.get(t, 'coordinatorChat'), chat)) continue
-        yield t
-      }
-    })(),
-    {},
+type Request = {
+  item?: number | string
+  intent?: string
+  projectId?: string | null
+  ref?: string
+  version?: number
+}
+type Choice = { item: number; projectId: string; title: string }
+type Clarify = { clarify: true; choices: Choice[] }
+type Resolved =
+  | Clarify
+  | { ignore: true }
+  | { projectId: string }
+  | {
+      item: number
+      projectId: string | null
+      coordinatorChat: string | null
+      stage?: string
+      version: number
+    }
+  | { pending: string; projectId?: string }
+export function resolve(
+  db: R.Connection,
+  chat: string,
+  x: Request & { intent: 'new' },
+): { projectId: string } | Clarify
+export function resolve(db: R.Connection, chat: string, x: Request): Resolved
+export function resolve(db: R.Connection, chat: string, x: Request): Resolved {
+  const byId = tickets(db),
+    all = Object.values(byId),
+    own = all.find((t) => t.coordinatorChat === chat)
+  const fixed = get<string>(db, 'entry:' + chat),
+    f = get<Identity>(db, 'focus:' + chat) ?? {}
+  const choices = all.flatMap((t) =>
+    t.projectId &&
+    (!fixed || t.projectId === fixed) &&
+    !['done', 'canceled'].includes(t.stage) &&
+    ([t.entryChat, t.coordinatorChat, t.parentChat].includes(chat) || t.item === f.item)
+      ? [{ item: t.item, projectId: t.projectId, title: t.title }]
+      : [],
   )
-  fixed = get(db, 'entry:' + chat)
-  f = R.first(
-    () => get(db, 'focus:' + chat),
-    () => ({}),
-  )
-  options = {
-    clarify: true,
-    choices: Array.from(
-      (function* (): Generator<any> {
-        for (const [n, t] of R.items(R.entries(ts))) {
-          if (
-            !(
-              R.nonempty(R.get(t, 'projectId')) &&
-              (!R.nonempty(fixed) || R.equal(R.get(t, 'projectId'), fixed)) &&
-              !R.has(['done', 'canceled'], R.at(t, 'stage')) &&
-              (R.has([R.get(t, 'entryChat'), R.get(t, 'coordinatorChat'), R.get(t, 'parentChat')], chat) ||
-                R.equal(n, R.get(f, 'item')))
-            )
-          )
-            continue
-          yield { item: n, projectId: R.get(t, 'projectId'), title: R.at(t, 'title') }
-        }
-      })(),
-    ),
-  }
-  intent = R.get(x, 'intent', 'follow')
-  R.ensure(R.has(['follow', 'new', 'event', 'query'], intent), '意图无效')
+  const options: Clarify = { clarify: true, choices }
+  const intent = x.intent === undefined ? 'follow' : x.intent
+  require(['follow', 'new', 'event', 'query'].includes(intent), '意图无效')
+  let pid: string | null
   try {
-    pid = R.nonempty(R.get(x, 'projectId')) ? match(db, R.at(x, 'projectId')) : null
-  } catch (_caught: any) {
-    if (_caught instanceof R.Exit) throw _caught
+    pid = x.projectId ? match(db, x.projectId) : null
+  } catch (e) {
+    if (e instanceof R.Exit) throw e
     return options
   }
-  if (R.nonempty(pid) && R.nonempty(fixed) && !R.equal(pid, fixed)) {
-    return options
-  }
+  if (pid && fixed && pid !== fixed) return options
   if (intent === 'event') {
-    ref = R.get(x, 'ref')
-    matches = Array.from(
-      (function* (): Generator<any> {
-        for (const [n, t] of R.items(R.entries(ts))) {
-          if (
-            !(
-              R.nonempty(ref) &&
-              (R.equal(ref, R.get(t, 'requestRef')) ||
-                R.equal(ref, R.get(t, 'run')) ||
-                R.any(
-                  (function* (): Generator<any> {
-                    for (const j of R.items(R.values(R.at(t, 'jobs')))) {
-                      yield R.equal(ref, R.get(j, 'ref'))
-                    }
-                  })(),
-                ))
-            )
-          )
-            continue
-          yield n
-        }
-      })(),
+    // Object keys are strings. Compare canonical ledger numbers instead so a
+    // valid numeric event can only select its own task, irrespective of focus.
+    const hits = all.filter(
+      (t) =>
+        x.ref &&
+        (t.requestRef === x.ref || t.run === x.ref || Object.values(t.jobs).some((j) => j.ref === x.ref)),
     )
+    const t = hits[0]
     if (
-      R.len(matches) !== 1 ||
-      (R.nonempty(R.get(x, 'item')) && !R.equal(R.at(x, 'item'), R.at(matches, 0)))
-    ) {
+      hits.length !== 1 ||
+      (x.item && String(t.item) !== String(x.item)) ||
+      (pid && pid !== t.projectId) ||
+      (fixed && fixed !== t.projectId) ||
+      (x.version && x.version !== t.version)
+    )
       return { ignore: true }
-    }
-    t = R.at(ts, R.at(matches, 0))
-    if (
-      (R.nonempty(pid) && !R.equal(pid, R.get(t, 'projectId'))) ||
-      (R.nonempty(R.get(x, 'version')) && !R.equal(R.at(x, 'version'), R.at(t, 'version')))
-    ) {
-      return { ignore: true }
-    }
     return {
-      item: R.at(t, 'item'),
-      projectId: R.get(t, 'projectId'),
-      coordinatorChat: R.get(t, 'coordinatorChat'),
-      version: R.at(t, 'version'),
+      item: t.item,
+      projectId: t.projectId ?? null,
+      coordinatorChat: t.coordinatorChat ?? null,
+      version: t.version,
     }
   }
   if (intent === 'new') {
-    pid = R.first(
-      () => pid,
-      () => fixed,
-      () => R.get(f, 'projectId'),
-      () => R.get(own, 'projectId'),
-    )
-    return R.nonempty(pid) ? { projectId: pid } : options
+    const projectId = pid || fixed || f.projectId || own?.projectId
+    return projectId ? { projectId } : options
   }
-  n = R.first(
-    () => R.get(x, 'item'),
-    () => R.get(f, 'item'),
-    () => R.get(own, 'item'),
+  let item = x.item ? Number(x.item) : f.item || own?.item
+  if (x.item && (!Number.isSafeInteger(item) || String(item) !== String(x.item))) return options
+  if (pid && !x.item && (!item || byId[item]?.projectId !== pid))
+    item = own?.projectId === pid ? own.item : undefined
+  if (f.intakeId && !x.item && (!pid || f.projectId === pid))
+    return { pending: f.intakeId, projectId: f.projectId }
+  if (!item) {
+    const matches = choices.filter((c) => {
+      const t = byId[c.item]
+      return (!pid || c.projectId === pid) && (t.parentChat === chat || t.entryChat === chat)
+    })
+    if (matches.length !== 1) return options
+    item = matches[0].item
+  }
+  const t = byId[item]
+  if (
+    !t?.projectId ||
+    (t.stage === 'canceled' && intent === 'follow') ||
+    ((pid || fixed) && (pid || fixed) !== t.projectId)
   )
-  if (
-    R.nonempty(pid) &&
-    !R.nonempty(R.get(x, 'item')) &&
-    !R.equal(R.get(R.get(ts, n, {}), 'projectId'), pid)
-  ) {
-    n = R.equal(R.get(own, 'projectId'), pid) ? R.get(own, 'item') : null
-  }
-  if (
-    R.nonempty(R.get(f, 'intakeId')) &&
-    !R.nonempty(R.get(x, 'item')) &&
-    (!R.nonempty(pid) || R.equal(R.get(f, 'projectId'), pid))
-  ) {
-    return { pending: R.at(f, 'intakeId'), projectId: R.at(f, 'projectId') }
-  }
-  if (!R.nonempty(n)) {
-    candidates = Array.from(
-      (function* (): Generator<any> {
-        for (const a of R.items(R.at(options, 'choices'))) {
-          if (
-            !(
-              (!R.nonempty(pid) || R.equal(R.at(a, 'projectId'), pid)) &&
-              R.has(
-                [
-                  R.get(R.at(ts, R.at(a, 'item')), 'parentChat'),
-                  R.get(R.at(ts, R.at(a, 'item')), 'entryChat'),
-                ],
-                chat,
-              )
-            )
-          )
-            continue
-          yield R.at(a, 'item')
-        }
-      })(),
-    )
-    if (R.len(candidates) !== 1) {
-      return options
-    }
-    n = R.at(candidates, 0)
-  }
-  t = R.get(ts, n, {})
-  if (R.get(t, 'stage') === 'canceled' && intent === 'follow') {
     return options
-  }
-  if (
-    !R.nonempty(R.get(t, 'projectId')) ||
-    !R.has(
-      [null, R.get(t, 'projectId')],
-      R.first(
-        () => pid,
-        () => fixed,
-      ),
-    )
-  ) {
-    return options
-  }
-  if (
-    !R.nonempty(R.get(x, 'item')) &&
-    R.nonempty(f) &&
-    R.equal(n, R.get(f, 'item')) &&
-    !R.equal(R.at(t, 'version'), R.get(f, 'version')) &&
-    !R.equal(R.get(own, 'item'), n)
-  ) {
-    return options
-  }
+  if (!x.item && item === f.item && t.version !== f.version && own?.item !== item) return options
   return {
-    item: n,
-    projectId: R.at(t, 'projectId'),
-    stage: R.at(t, 'stage'),
-    version: R.at(t, 'version'),
+    item: t.item,
+    projectId: t.projectId,
+    stage: t.stage,
+    version: t.version,
     coordinatorChat: R.at(t, 'coordinatorChat'),
   }
 }
-
 export const digest = R.fileDigest
-export function guides(root: any): any {
-  let files: any, folder: any, name: any, names: any, scripts: any, team: any
-  root = R.Path(root)
-  scripts = R.at(R.Path(R.entryFile).resolve().parents, 1)
-  names = [
+export function guides(root: string | R.FilePath) {
+  const skill = R.Path(R.entryFile).resolve().parents[1]
+  const team = [
     'rd-orchestrator',
     'requirement-manager',
     'quality-gate',
@@ -323,15 +168,8 @@ export function guides(root: any): any {
     'task-recovery',
     'context-manager',
     'resource-manager',
-  ]
-  team = Array.from(
-    (function* (): Generator<any> {
-      for (const k of R.items(names)) {
-        yield R.joinPath(R.joinPath(scripts.parent, k), 'SKILL.md')
-      }
-    })(),
-  )
-  for (name of [
+  ].map((k) => R.joinPath(skill.parent, k + '/SKILL.md'))
+  for (const k of [
     'prototype-design',
     'architecture-design',
     'implementation-plan',
@@ -340,105 +178,48 @@ export function guides(root: any): any {
     'environment-diagnosis',
     'fault-diagnosis',
     'project-onboarding',
-  ]) {
-    R.extend(team, R.joinPath(scripts.parent, name).rglob('*.md'))
-  }
-  team = R.plus(
-    team,
-    R.plus(
-      R.list(R.joinPath(scripts, 'references').glob('*.md')),
-      R.list(R.joinPath(scripts, 'scripts').glob('*.cjs')),
-    ),
-  )
-  files = [R.joinPath(root, 'AGENTS.md'), R.joinPath(root, 'wiki/index.md')]
-  for (folder of ['.agents/skills', '.zcode/skills']) {
-    R.extend(files, R.joinPath(root, folder).glob('*/SKILL.md'))
-  }
-  files = R.sorted(
-    [
-      (function* (): Generator<any> {
-        for (const p of R.items(files)) {
-          if (!R.nonempty(p.is_file())) continue
-          yield p
-        }
-      })(),
-    ],
-    {},
-  )
-  return {
-    team: digest(
-      R.sorted(
-        [
-          (function* (): Generator<any> {
-            for (const p of R.items(team)) {
-              if (!R.nonempty(p.is_file())) continue
-              yield p
-            }
-          })(),
-        ],
-        {},
-      ),
-    ),
-    project: digest(files),
-    files: R.list(R.map(R.str, files)),
-  }
+  ])
+    team.push(...R.joinPath(skill.parent, k).rglob('*.md'))
+  team.push(...R.joinPath(skill, 'references').glob('*.md'), ...R.joinPath(skill, 'scripts').glob('*.cjs'))
+  const files = [R.joinPath(root, 'AGENTS.md'), R.joinPath(root, 'wiki/index.md')]
+  for (const k of ['.agents/skills', '.zcode/skills']) files.push(...R.joinPath(root, k).glob('*/SKILL.md'))
+  const present = (list: R.FilePath[]) => list.filter((f) => f.is_file()).sort()
+  const sources = present(files)
+  return { team: digest(present(team)), project: digest(sources), files: sources.map(String) }
 }
-
-export function assign(db: any, t: any, x: any, data: any): any {
-  let env: any, p: any, parent: any, pid: any, runtime: any
-  if (R.nonempty(R.get(t, 'parentChat'))) {
-    parent = R.next(
-      (function* (): Generator<any> {
-        for (const a of R.items(data)) {
-          if (!R.equal(R.get(a, 'coordinatorChat'), R.at(t, 'parentChat'))) continue
-          yield a
-        }
-      })(),
-      {},
-    )
-    t['entryChat'] = R.get(parent, 'entryChat', R.at(t, 'parentChat'))
-  } else if (R.nonempty(R.get(t, 'coordinatorChat'))) {
-    t['entryChat'] = R.at(t, 'coordinatorChat')
-  }
-  if (!R.nonempty(R.get(x, 'projectId'))) {
-    return null
-  }
-  pid = match(db, R.at(x, 'projectId'))
-  R.ensure(R.equal(match(db, R.at(x, 'project')), pid), '项目与项目编号冲突')
-  p = registry(db, pid)
-
-  env = R.first(
-    () => R.get(x, 'environment'),
-    () => R.at(p, 'environment'),
-  )
-  runtime = environments.select(db, pid, env)
-  R.update(p, { environment: env, runtime: runtime })
-  R.update(t, {
+export function assign(
+  db: R.Connection,
+  t: LedgerTask,
+  x: { projectId?: string; project?: string; environment?: string },
+  data: readonly LedgerTask[],
+) {
+  if (t.parentChat)
+    t.entryChat = data.find((a) => a.coordinatorChat === t.parentChat)?.entryChat ?? t.parentChat
+  else if (t.coordinatorChat) t.entryChat = t.coordinatorChat
+  if (!x.projectId) return null
+  const pid = match(db, x.projectId)
+  require(match(db, x.project) === pid, '项目与项目编号冲突')
+  const p = registry(db, pid),
+    environment = x.environment || p.environment
+  const runtime = select(db, pid, environment)
+  Object.assign(t, {
     projectId: pid,
-    environment: env,
-    project: R.at(p, 'name'),
-    policyHash: fingerprint(p),
-    skillVersion: guides(R.at(p, 'root')),
-    dataScope: R.str(pid) + '/item-' + R.str(R.at(t, 'item')),
+    environment,
+    project: p.name,
+    policyHash: fingerprint({ ...p, environment, runtime }),
+    skillVersion: guides(p.root),
+    dataScope: pid + '/item-' + t.item,
     attemptCount: 0,
   })
   return null
 }
-
-export function fingerprint(p: any): any {
+export function fingerprint(p: unknown) {
   return R.hashlib.sha256(R.encode(R.json.dumps(p, { sort_keys: true }))).hexdigest()
 }
-
-export function bound(db: any, t: any): any {
-  let p: any
-
-  p = registry(db, R.at(t, 'projectId'))
-  if (R.nonempty(R.get(t, 'environment'))) {
-    R.update(p, {
-      environment: R.at(t, 'environment'),
-      runtime: environments.select(db, R.at(t, 'projectId'), R.at(t, 'environment')),
-    })
-  }
-  R.ensure(R.equal(R.at(t, 'policyHash'), fingerprint(p)), '项目配置变化，先核实原工作区和分支策略')
+export function bound(db: R.Connection | null, t: { projectId?: string; environment?: string }) {
+  const id: string = R.at(t, 'projectId')
+  const p = registry(db, id)
+  if (t.environment) Object.assign(p, { environment: t.environment, runtime: select(db, id, t.environment) })
+  require(R.at(t, 'policyHash') === fingerprint(p), '项目配置变化，先核实原工作区和分支策略')
   return p
 }

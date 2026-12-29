@@ -1,37 +1,38 @@
-import * as R from './runtime'
-import * as coord from './coord'
-import * as ledger from './ledger'
-import * as projects from './projects'
-import * as rd from './rd'
-import * as schedule from './schedule'
+import { isDeepStrictEqual } from 'node:util'
+import { Store } from '../engine/store'
+import { CLOSED, HOLD } from '../engine/queue-policy'
+import { waits } from './assignment'
+import { CliError, Exit, nonempty, ValueError } from './collections'
+import * as coord from './coord-host'
+import type { LedgerTask } from './commands'
+import { import_native } from './native-cards'
+import { tickets } from './projects'
+import { rows as readTasks } from './queries'
+import { Connection, joinPath, transaction, type FilePath } from './runtime'
+import { available, native, notifications, policy } from './schedule'
+import { now, dump } from './task-helpers'
+import { apply as applyTransition } from './transition'
+import type { DispatchJob, TransitionEvent } from './transition-types'
 
-export function readonly(t: any, j: any): any {
-  let resources: any
-  resources = R.get(j, 'resources', [])
-  return R.chain(
-    () => R.get(R.get(t, 'workspace', {}), 'mode') === 'read',
-    () => resources,
-    () =>
-      R.all(
-        (function* (): Generator<any> {
-          for (const r of R.items(resources)) {
-            yield R.startswith(r, ['slot:', 'service-read:'])
-          }
-        })(),
-      ),
-    () =>
-      !R.any(
-        (function* (): Generator<any> {
-          for (const k of ['accountPool', 'account', 'parentRef', 'taskId', 'buildTool', 'before', 'after']) {
-            yield R.get(j, k)
-          }
-        })(),
-      ),
-    () => R.has([null, 'read'], R.get(j, 'environmentMode')),
-    () => R.has([null, 'read'], R.get(j, 'dataMode')),
+const exclusiveFields = [
+  'accountPool',
+  'account',
+  'parentRef',
+  'taskId',
+  'buildTool',
+  'before',
+  'after',
+] as const
+export function readonly(t: { workspace?: { mode?: string } }, j: Partial<DispatchJob>) {
+  return (
+    t.workspace?.mode === 'read' &&
+    !!j.resources?.length &&
+    j.resources.every((resource) => resource.startsWith('slot:') || resource.startsWith('service-read:')) &&
+    !exclusiveFields.some((field) => nonempty(j[field])) &&
+    (j.environmentMode == null || j.environmentMode === 'read') &&
+    (j.dataMode == null || j.dataMode === 'read')
   )
 }
-
 // Match the platform no-answer response to the original question, not a subject or keyword.
 interface Message {
   id: string
@@ -80,7 +81,7 @@ export function receipt(
         m.type !== 'status' ||
         m.from_handle !== dest ||
         ![source, 'run:' + t.run].includes(m.to_handle) ||
-        R.nonempty(m.payload) ||
+        nonempty(m.payload) ||
         !(m.sequence > sent[0].sequence && m.sequence <= markers[0].sequence),
     )
   )
@@ -88,235 +89,176 @@ export function receipt(
   return markers[0].id
 }
 
-export function probe(exe: any, t: any, j: any): any {
-  let box: any, call: any, card: any, page: any, reply: any
-
-  call = (...a: any[]) => coord.cli(exe, ...R.items(a))
-  box = call('orchestration', 'inbox', '--run', R.at(t, 'run'), '--full', '--limit', 100)
-  reply = receipt(t, j, R.at(box, 'messages'))
-  if (!R.nonempty(reply)) {
-    return null
-  }
-  if (!R.nonempty(readonly(t, j))) {
-    return { inspect: '有写入或身份等资源，保留占用' }
-  }
-  page = call('bot', 'chats', '--bot', R.at(j, 'role'), '--all')
-  if (!R.equal(R.get(page, 'bot'), R.at(j, 'role')) || R.nonempty(R.get(page, 'truncated'))) {
-    return null
-  }
-  if (
-    R.any(
-      (function* (): Generator<any> {
-        for (const x of R.items(R.at(page, 'chats'))) {
-          yield R.chain(
-            () => R.equal(R.at(x, 'id'), R.at(j, 'chat')),
-            () => !R.nonempty(R.get(x, 'closed')),
-          )
-        }
-      })(),
-    )
-  ) {
-    return { inspect: '聊天仍可用，核实后由原协调者处理' }
-  }
-  try {
-    call('agent', 'show', 'orca_session_id:' + R.at(j, 'chat'))
-    return { inspect: '仍能定位会话，请核查执行状态' }
-  } catch (_caught: any) {
-    if (_caught instanceof R.Exit) throw _caught
-    if (!(_caught instanceof R.CliError)) throw _caught
-    const e = _caught
-    if (e.code !== 'agent_unknown') {
-      throw _caught
-    }
-  }
-  card = coord.manager_item(exe, t, true)
-  if (R.equal(R.at(card, 'title'), R.at(t, 'title'))) {
-    return { card: card, reply: reply }
-  }
-  return null
+interface Proof {
+  card: coord.Card
+  reply: string
 }
-
-export function retire(db: any, expected: any, key: any, proof: any): any {
-  let before: any, card: any, closed: any, ev: any, j: any, note: any, t: any, ts: any
-
-  t = R.get(projects.tickets(db), R.at(expected, 'item'))
-  if (
-    !R.equal(t, expected) ||
-    R.has(R.union(rd.CLOSED, rd.HOLD), R.at(t, 'stage')) ||
-    R.nonempty(R.get(t, 'approval'))
-  ) {
-    return false
+export function probe(
+  exe: coord.Executable,
+  t: LedgerTask,
+  j: DispatchJob,
+): Proof | { inspect: string } | null {
+  const box: { messages?: Message[] } = coord.cli(
+    exe,
+    'orchestration',
+    'inbox',
+    '--run',
+    t.run,
+    '--full',
+    '--limit',
+    100,
+  )
+  if (!Array.isArray(box.messages)) throw new ValueError('缺少字段 messages')
+  const reply = receipt(t, j, box.messages)
+  if (!reply) return null
+  if (!readonly(t, j)) return { inspect: '有写入或身份等资源，保留占用' }
+  const page: { bot?: string; truncated?: boolean; chats?: coord.Chat[] } = coord.cli(
+    exe,
+    'bot',
+    'chats',
+    '--bot',
+    j.role,
+    '--all',
+  )
+  if (page.bot !== j.role || page.truncated) return null
+  if (!Array.isArray(page.chats)) throw new ValueError('缺少字段 chats')
+  if (page.chats.some((row) => row.id === j.chat && !row.closed))
+    return { inspect: '聊天仍可用，核实后由原协调者处理' }
+  try {
+    coord.cli(exe, 'agent', 'show', 'orca_session_id:' + j.chat)
+    return { inspect: '仍能定位会话，请核查执行状态' }
+  } catch (error) {
+    if (!(error instanceof CliError) || error.code !== 'agent_unknown') throw error
   }
-  j = R.at(R.at(t, 'jobs'), key)
-  if (!R.nonempty(readonly(t, j)) || !R.nonempty(R.get(j, 'chat')) || !R.nonempty(R.get(j, 'ref'))) {
-    return false
-  }
+  const card = coord.manager_item(exe, t, true)
+  return card.title === t.title ? { card, reply } : null
+}
+export function retire(db: Connection, expected: LedgerTask, key: string, proof: Proof) {
+  const t = tickets(db)[expected.item]
   if (
-    R.any(
-      (function* (): Generator<any> {
-        for (const group of [
-          R.at(t, 'jobs'),
-          rd.waits(t),
-          R.get(t, 'handoffs', {}),
-          R.get(t, 'checkStop', {}),
-        ]) {
-          for (const x of R.items(R.values(group))) {
-            yield R.equal(R.get(x, 'parentRef'), R.at(j, 'ref'))
-          }
-        }
-      })(),
+    !t ||
+    !isDeepStrictEqual(t, expected) ||
+    CLOSED.has(t.stage) ||
+    HOLD.has(t.stage) ||
+    nonempty(t.approval)
+  )
+    return false
+  const j = t.jobs[key]
+  if (!j || !readonly(t, j) || !j.chat || !j.ref) return false
+  const queued = waits(t)
+  const groups = [t.jobs, queued, t.handoffs ?? {}, t.checkStop ?? {}]
+  if (
+    groups.some((group) =>
+      Object.values<{ parentRef?: string }>(group).some((child) => child.parentRef === j.ref),
     )
-  ) {
+  )
     return false
-  }
-  card = R.at(proof, 'card')
-  if (R.at(card, 'version') < R.get(schedule.native(db, R.at(t, 'item')), 'nativeVersion', 0)) {
+  const { card, reply } = proof
+  if (card.version < (native(db, t.item).nativeVersion ?? 0)) return false
+  const closed = card.status === 'done' || card.status === 'canceled'
+  if (closed && (Object.keys(t.jobs).length > 1 || [queued, t.checkStop, t.handoffs].some(nonempty)))
     return false
-  }
-  closed = R.has(rd.CLOSED, R.at(card, 'status'))
-  if (
-    R.nonempty(closed) &&
-    (R.len(R.at(t, 'jobs')) > 1 ||
-      R.nonempty(rd.waits(t)) ||
-      R.nonempty(R.get(t, 'checkStop')) ||
-      R.nonempty(R.get(t, 'handoffs')))
-  ) {
-    return false
-  }
-  before = rd.available(db, rd.rows(db))
-  rd.import_native(db, { botId: R.at(R.at(card, 'owner'), 'botId'), items: [card] })
-  note = '原岗位本轮无答复且会话已失效。只读名额已释放，未交付。'
-  ts = rd.now()
-  ev = {
+  const before = available(db, readTasks(db))
+  import_native(db, { botId: card.owner?.botId, items: [card] })
+  const note = '原岗位本轮无答复且会话已失效。只读名额已释放，未交付。'
+  const ts = now()
+  const event: TransitionEvent<'release'> & { externalClosure?: string; event: string } = {
     op: 'release',
     job: key,
-    item: R.at(t, 'item'),
-    rev: R.at(t, 'rev'),
-    version: R.at(t, 'version'),
-    ref: R.at(j, 'ref'),
-    event: 'orphan-' + R.at(proof, 'reply'),
+    item: t.item,
+    rev: t.rev,
+    version: t.version,
+    ref: j.ref,
+    event: 'orphan-' + reply,
     confirmed: true,
     completed: false,
-    note: note,
+    note,
     source: 'scheduler',
-    replyRef: R.at(proof, 'reply'),
+    replyRef: reply,
   }
-  rd.apply(t, ev, rd.rows(db), db)
-  t['rev'] = R.at(t, 'rev') + 1
-  R.update(t, { updated: ts, nativeVersion: R.at(card, 'version') })
-  if (R.nonempty(closed)) {
-    R.pop(t, 'checkStop', null)
-    R.update(t, {
-      stage: R.at(card, 'status'),
-      synced: R.at(t, 'rev'),
-      owner: '研发总负责人',
-      externalClosure: true,
-      next: '原生事项已结束。本轮缺少交付证据，未判通过。',
-    })
-    ev['externalClosure'] = R.at(card, 'status')
-  } else {
-    t['next'] = note + '原负责人核实检查点后按 checked 接续。'
-  }
-  db.execute('UPDATE tickets SET data=? WHERE id=?', [rd.dump(t), R.at(t, 'item')])
-  db.execute('INSERT INTO events VALUES(?,?,?,?)', [R.at(ev, 'event'), R.at(t, 'item'), ts, rd.dump(ev)])
-  schedule.notifications(db, before, rd.available(db, rd.rows(db)))
+  applyTransition(t, event, readTasks(db), db)
+  t.rev++
+  t.updated = ts
+  t.nativeVersion = card.version
+  if (closed) {
+    delete t.checkStop
+    t.stage = card.status === 'done' ? 'done' : 'canceled'
+    t.synced = t.rev
+    t.owner = coord.MANAGER
+    t.externalClosure = true
+    t.next = '原生事项已结束。本轮缺少交付证据，未判通过。'
+    event.externalClosure = card.status
+  } else t.next = note + '原负责人核实检查点后按 checked 接续。'
+  const store = new Store(db.db)
+  store.run('UPDATE tickets SET data=? WHERE id=?', dump(t), t.item)
+  store.run('INSERT INTO events VALUES(?,?,?,?)', event.event, t.item, ts, dump(event))
+  notifications(db, before, available(db, readTasks(db)))
   return true
 }
 
+function snapshot(home: FilePath, pressure: boolean) {
+  const db = new Connection(joinPath(home, 'state.sqlite'), { readOnly: true })
+  try {
+    const rows = Object.values(tickets(db))
+    if (pressure && rows.reduce((n, t) => n + Object.keys(t.jobs).length, 0) < policy(db).maxExecutors)
+      return []
+    return rows
+  } finally {
+    db.finish(false)
+  }
+}
+
+function release(home: FilePath, t: LedgerTask, key: string, proof: Proof) {
+  const db = transaction(home)
+  let success = false
+  try {
+    const released = retire(db, t, key, proof)
+    success = true
+    return released
+  } finally {
+    db.finish(success)
+  }
+}
+
+interface Inspection {
+  item: number
+  job: string
+  inspect?: string
+  released?: boolean
+  eligible?: boolean
+  native?: string
+}
 // Orca I/O happens outside SQLite write transactions. Unknowns never free a slot.
 export function inspect(
-  home: any,
-  exe: any = null,
-  apply: any = false,
-  only: any = null,
-  pressure: any = false,
-): any {
-  let db: any, info: any, j: any, key: any, out: any, proof: any, rows: any, t: any
-
-  out = []
-  {
-    const _scope = R.scope(
-      R.closing(R.sqlite3.connect(R.joinPath(home, 'state.sqlite').as_uri() + '?mode=ro', { uri: true })),
-    )
-    db = _scope.value
-    let _success = true
-    try {
-      rows = projects.tickets(db)
-      if (
-        R.nonempty(pressure) &&
-        R.sum(
-          (function* (): Generator<any> {
-            for (const t of R.items(R.values(rows))) {
-              yield R.len(R.at(t, 'jobs'))
-            }
-          })(),
-        ) < R.at(schedule.policy(db), 'maxExecutors')
-      ) {
-        return []
-      }
-    } catch (error) {
-      _success = false
-      throw error
-    } finally {
-      _scope.finish(_success)
-    }
-  }
-  for (t of R.items(R.values(rows))) {
-    if (R.nonempty(only) && !R.equal(only, R.at(t, 'item'))) {
-      continue
-    }
-    for ([key, j] of R.items(R.entries(R.at(t, 'jobs')))) {
-      if (
-        !R.nonempty(R.get(j, 'ref')) ||
-        !R.nonempty(R.get(j, 'chat')) ||
-        !R.nonempty(R.get(t, 'coordinatorChat'))
-      ) {
-        continue
-      }
-      info = { item: R.at(t, 'item'), job: key }
+  home: FilePath,
+  exe: coord.Executable = null,
+  apply = false,
+  only: number | null = null,
+  pressure = false,
+) {
+  const out: Inspection[] = []
+  for (const t of snapshot(home, pressure)) {
+    if ((only && only !== t.item) || !t.coordinatorChat) continue
+    for (const [key, j] of Object.entries(t.jobs)) {
+      if (!j.ref || !j.chat) continue
+      const info: Inspection = { item: t.item, job: key }
       try {
-        if (
-          R.nonempty(pressure) &&
-          R.total_seconds(
-            R.subtract(
-              R.datetime.datetime.now(R.datetime.timezone.utc),
-              R.datetime.datetime.fromisoformat(
-                R.first(
-                  () => R.get(j, 'progressAt'),
-                  () => R.at(j, 'since'),
-                ),
-              ),
-            ),
-          ) < 300
-        ) {
-          continue
+        if (pressure) {
+          const start = Date.parse(j.progressAt || j.since || '')
+          if (!Number.isFinite(start)) throw new ValueError('日期格式不正确')
+          if (Date.now() - start < 300000) continue
         }
-        proof = probe(exe, t, j)
-        if (!R.nonempty(proof)) {
-          continue
+        const proof = probe(exe, t, j)
+        if (!proof) continue
+        if ('inspect' in proof) info.inspect = proof.inspect
+        else if (apply) info.released = release(home, t, key, proof)
+        else {
+          info.eligible = true
+          info.native = proof.card.status
         }
-        if (R.nonempty(R.get(proof, 'inspect'))) {
-          info['inspect'] = R.at(proof, 'inspect')
-        } else if (R.nonempty(apply)) {
-          {
-            const _scope = R.scope(ledger.transaction(home))
-            db = _scope.value
-            let _success = true
-            try {
-              info['released'] = retire(db, t, key, proof)
-            } catch (error) {
-              _success = false
-              throw error
-            } finally {
-              _scope.finish(_success)
-            }
-          }
-        } else {
-          R.update(info, { eligible: true, native: R.at(R.at(proof, 'card'), 'status') })
-        }
-      } catch (_caught: any) {
-        if (_caught instanceof R.Exit) throw _caught
-        info['inspect'] = '证据不足，保留原占用'
+      } catch (error) {
+        if (error instanceof Exit) throw error
+        info.inspect = '证据不足，保留原占用'
       }
       out.push(info)
     }
