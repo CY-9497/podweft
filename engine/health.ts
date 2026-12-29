@@ -1,3 +1,4 @@
+import type { Ticket } from './store'
 export interface Notice {
   kind: 'results' | 'restart'
   state: 'pending' | 'unknown' | 'notified' | 'delivered'
@@ -92,11 +93,62 @@ export function health(t: Work) {
   if (t.stage === 'blocked') rows.push({ role: '研发总负责人', code: 'blocked' })
   return rows
 }
-export function pendingNotice(t: Work): PendingNotice | undefined {
+// Persist the intent in the same transaction as the result. A new job or a
+// changed identity invalidates the intent, even if a human reuses a job name.
+export function noticeTarget(t: Ticket, job: string, kind: Notice['kind'], ref: string): Notice | undefined {
+  const j: TrackedJob | undefined = t.jobs?.[job]
+  const lead = t.coordinatorChat
+  if (
+    !lead ||
+    !t.run ||
+    !t.version ||
+    t.stage !== 'test' ||
+    j?.role !== '测试工程师' ||
+    !j.chat ||
+    j.chat === lead ||
+    t.chats?.[j.role] !== j.chat ||
+    !j.ref ||
+    !/^msg_[\w-]+$/.test(j.ref)
+  )
+    return
+  const qa = kind === 'results'
+  if (
+    qa
+      ? !j.receipt?.results || j.ref !== ref
+      : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref
+  )
+    return
+  return {
+    kind,
+    ref,
+    question: j.ref,
+    from: qa ? j.chat : lead,
+    to: qa ? lead : j.chat,
+    version: t.version,
+    run: t.run,
+    candidate: t.candidate,
+    state: 'pending',
+  }
+}
+export function matchesNotice(a: Notice, b: Notice) {
+  return (
+    a.kind === b.kind &&
+    a.question === b.question &&
+    a.ref === b.ref &&
+    a.from === b.from &&
+    a.to === b.to &&
+    a.version === b.version &&
+    a.run === b.run &&
+    a.candidate === b.candidate
+  )
+}
+export function pendingNotice(t: Ticket): PendingNotice | undefined {
   if (t.stage !== 'test') return
   for (const [job, entry] of Object.entries(t.jobs ?? {})) {
-    const notice = entry.notice
-    if (notice?.state === 'pending')
+    const notice: Notice | undefined = entry.notice
+    if (notice?.state !== 'pending') continue
+    const current = noticeTarget(t, job, notice.kind, notice.ref)
+    if (current && matchesNotice(notice, current))
       return {
         action: 'resume-notice',
         job,

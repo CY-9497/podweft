@@ -1,5 +1,5 @@
 import { decodeLedger, encodeLedger } from '../engine/codec'
-import { summarize, type Notice, type TrackedJob } from '../engine/health'
+import { summarize, type Notice, noticeTarget as target, matchesNotice as match } from '../engine/health'
 import { withDb, uid, type Ticket } from '../engine/store'
 import { mirror } from '../engine/queue'
 import { permits } from '../engine/queue-policy'
@@ -60,43 +60,6 @@ export function inspectNotification(file: string, item: number, job: string, mai
   )
 }
 
-// Persist the intent in the same transaction as the result. A new job or a
-// changed identity invalidates the intent, even if a human reuses a job name.
-function target(t: Ticket, job: string, kind: Kind, ref: string): Notice | undefined {
-  const j: TrackedJob | undefined = t.jobs?.[job]
-  const lead = t.coordinatorChat
-  if (
-    !lead ||
-    !t.run ||
-    !t.version ||
-    t.stage !== 'test' ||
-    j?.role !== '测试工程师' ||
-    !j.chat ||
-    j.chat === lead ||
-    t.chats?.[j.role] !== j.chat ||
-    !j.ref ||
-    !/^msg_[\w-]+$/.test(j.ref)
-  )
-    return
-  const qa = kind === 'results'
-  if (
-    qa
-      ? !j.receipt?.results || j.ref !== ref
-      : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref
-  )
-    return
-  return {
-    kind,
-    ref,
-    question: j.ref,
-    from: qa ? j.chat : lead,
-    to: qa ? lead : j.chat,
-    version: t.version,
-    run: t.run,
-    candidate: t.candidate,
-    state: 'pending',
-  }
-}
 export function prepareNotice(t: Ticket, job: string, kind: Kind, ref: string) {
   const next = target(t, job, kind, ref)
   if (!next) return
@@ -116,18 +79,6 @@ export function prepareNotice(t: Ticket, job: string, kind: Kind, ref: string) {
   )
     next.replyTo = j.notice.messageId
   j.notice = { ...next, marker: ' [pw-' + uid() + ']' }
-}
-function match(a: Notice, b: Notice) {
-  return (
-    a.kind === b.kind &&
-    a.question === b.question &&
-    a.ref === b.ref &&
-    a.from === b.from &&
-    a.to === b.to &&
-    a.version === b.version &&
-    a.run === b.run &&
-    a.candidate === b.candidate
-  )
 }
 export function deliverNotice(
   file: string,

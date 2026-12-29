@@ -112,6 +112,7 @@ function replay() {
     title: c.title,
     language,
     history: c.history,
+    pendingNotice: c.pendingNotice,
     health: c.health,
     workflow: c.workflow,
     date: dt,

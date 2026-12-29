@@ -295,10 +295,18 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
   if (!cards.length) return null
   const card = cards[0]
   const t = tickets.get(card.item)!
-  const status = card.closed ? [] : health(t)
+  // Native holds and closures can arrive ahead of the coordinator's mirror.
+  const active =
+    !card.closed &&
+    card.stage === 'test' &&
+    (!card.native || ['working', 'in-progress', 'in_progress'].includes(card.native))
+  const pending = active ? pendingNotice(t) : undefined
+  const status = card.closed ? [] : health(t).filter((row) => row.code !== 'pending' || pending)
   if (status.length) Object.assign(card, { health: status })
-  const pending = pendingNotice(t)
-  if (pending) Object.assign(card, { pendingNotice: pending })
+  if (pending) {
+    const { action, job, role } = pending
+    Object.assign(card, { pendingNotice: { action, job, role } })
+  }
   const flow = workflowNext(t.workflow)
   if (flow)
     Object.assign(card, {

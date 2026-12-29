@@ -5,9 +5,9 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __export = (target3, all2) => {
+var __export = (target2, all2) => {
   for (var name in all2)
-    __defProp(target3, name, { get: all2[name], enumerable: true });
+    __defProp(target2, name, { get: all2[name], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -17,12 +17,12 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target3) => (target3 = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+var __toESM = (mod, isNodeMode, target2) => (target2 = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
   // If the importer is in node compatibility mode or this is not an ESM
   // file that has been converted to a CommonJS file using a Babel-
   // compatible transform (i.e. "__esModule" has not been set), then set
   // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target3, "default", { value: mod, enumerable: true }) : target3,
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target2, "default", { value: mod, enumerable: true }) : target2,
   mod
 ));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
@@ -133,7 +133,7 @@ function planQueue({ tickets: tickets2, projects, native: native2, now: now2, he
     slots -= cost;
     grants.push([{ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat }, account]);
   }
-  const ready2 = grants.map(([target3]) => target3);
+  const ready2 = grants.map(([target2]) => target2);
   const seen = /* @__PURE__ */ new Set();
   candidates2.sort(
     (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
@@ -273,6 +273,44 @@ function health(t) {
   if (!jobs.length && t.lastStep?.completed) rows2.push({ role: t.lastStep.role, code: "reviewed" });
   if (t.stage === "blocked") rows2.push({ role: "研发总负责人", code: "blocked" });
   return rows2;
+}
+function noticeTarget(t, job, kind2, ref) {
+  const j = t.jobs?.[job];
+  const lead = t.coordinatorChat;
+  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
+    return;
+  const qa3 = kind2 === "results";
+  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
+    return;
+  return {
+    kind: kind2,
+    ref,
+    question: j.ref,
+    from: qa3 ? j.chat : lead,
+    to: qa3 ? lead : j.chat,
+    version: t.version,
+    run: t.run,
+    candidate: t.candidate,
+    state: "pending"
+  };
+}
+function matchesNotice(a, b) {
+  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
+}
+function pendingNotice(t) {
+  if (t.stage !== "test") return;
+  for (const [job, entry] of Object.entries(t.jobs ?? {})) {
+    const notice = entry.notice;
+    if (notice?.state !== "pending") continue;
+    const current2 = noticeTarget(t, job, notice.kind, notice.ref);
+    if (current2 && matchesNotice(notice, current2))
+      return {
+        action: "resume-notice",
+        job,
+        ref: notice.ref,
+        role: notice.kind === "restart" ? "研发总负责人" : "测试工程师"
+      };
+  }
 }
 
 // scheduler/collections.ts
@@ -2397,12 +2435,12 @@ function reset2(t, x, next_batch = false) {
   return null;
 }
 function extend2(t, x, queued2) {
-  let ac, target3;
-  target3 = nonempty(queued2) ? setdefault(t, "nextPolicy", nonempty(get(t, "intakeId")) ? { checks: {} } : {}) : t;
-  configure2(target3, x, at(x, "criteria"));
-  if (has(target3, "checks")) {
+  let ac, target2;
+  target2 = nonempty(queued2) ? setdefault(t, "nextPolicy", nonempty(get(t, "intakeId")) ? { checks: {} } : {}) : t;
+  configure2(target2, x, at(x, "criteria"));
+  if (has(target2, "checks")) {
     for (ac of items(nonempty(queued2) ? at(t, "nextBatch") : at(t, "criteria"))) {
-      setdefault(at(target3, "checks"), ac, ["result"]);
+      setdefault(at(target2, "checks"), ac, ["result"]);
     }
   }
   return null;
@@ -3152,7 +3190,7 @@ function reader(path2) {
   return sqlite3.connect(path2, { readOnly: true });
 }
 function get_card(db, owner2, t) {
-  let actor, at2, chat, event2, row, status3, target3, title, updated, version2;
+  let actor, at2, chat, event2, row, status3, target2, title, updated, version2;
   row = db.execute(
     "SELECT i.status,i.version,i.updated_at,i.title,i.chat_id,e.id,e.created_at,\n                        json_extract(e.actor,'$.kind'),json_extract(e.data,'$.to')\n                 FROM items i JOIN item_events e ON e.id=(\n                     SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status')\n                 WHERE i.owner_bot_id=? AND i.number=?",
     [owner2, at(t, "item")]
@@ -3161,7 +3199,7 @@ function get_card(db, owner2, t) {
     return null;
   }
   ;
-  [status3, version2, updated, title, chat, event2, at2, actor, target3] = at(row, 0);
+  [status3, version2, updated, title, chat, event2, at2, actor, target2] = at(row, 0);
   if (!nonempty(chat) || !equal(chat, get(t, "coordinatorChat")) || !equal(title, at(t, "title"))) {
     return null;
   }
@@ -3177,7 +3215,7 @@ function get_card(db, owner2, t) {
     at: at2,
     manual: chain(
       () => actor === "owner",
-      () => equal(status3, target3)
+      () => equal(status3, target2)
     )
   };
 }
@@ -3748,7 +3786,7 @@ function verify_chat(exe, role, chat, item = null) {
   return null;
 }
 function preflight(exe, t, ev) {
-  let bots, chat, job, matches, retry2, role, target3;
+  let bots, chat, job, matches, retry2, role, target2;
   if (at(ev, "op") === "reserve") {
     role = val(ev, "role");
     if (role === "Worker") {
@@ -3769,13 +3807,13 @@ function preflight(exe, t, ev) {
       "请先核实本机唯一可用的岗位 Bot"
     );
     retry2 = get(get(t, "handoffs", {}), role, {});
-    target3 = first(
+    target2 = first(
       () => get(ev, "chat"),
       () => get(retry2, "chat"),
       () => get(get(t, "chats", {}), role)
     );
-    if (nonempty(target3) && target3 !== "new") {
-      verify_chat(exe, role, str(UUID(removeprefix(target3, "orca_session_id:"))));
+    if (nonempty(target2) && target2 !== "new") {
+      verify_chat(exe, role, str(UUID(removeprefix(target2, "orca_session_id:"))));
     }
   } else if (at(ev, "op") === "attach") {
     job = get(at(t, "jobs"), val(ev, "job"));
@@ -4019,7 +4057,7 @@ function mail(exe, chat, title, body, kind2 = "handoff") {
   return null;
 }
 function start(exe, me, x, live = null) {
-  let body, chat, db, delta2, follow, k, link2, match3, note, old, pid, receipt2, title;
+  let body, chat, db, delta2, follow, k, link2, match2, note, old, pid, receipt2, title;
   link2 = {};
   follow = null;
   val(x, "title", 120);
@@ -4036,11 +4074,11 @@ function start(exe, me, x, live = null) {
       let _success = true;
       try {
         if (nonempty(get(config(db), "projects"))) {
-          match3 = resolve4(db, chat, { intent: "new", projectId: get(x, "projectId") });
-          if (nonempty(get(match3, "clarify"))) {
-            return match3;
+          match2 = resolve4(db, chat, { intent: "new", projectId: get(x, "projectId") });
+          if (nonempty(get(match2, "clarify"))) {
+            return match2;
           }
-          pid = at(match3, "projectId");
+          pid = at(match2, "projectId");
           route(x);
           if (nonempty(get(x, "environment"))) {
             select(db, pid, at(x, "environment"));
@@ -6326,7 +6364,7 @@ function carry(db, t) {
   return {};
 }
 function decide(db, pid, x, live, caller) {
-  let choices, exact, n, t, target3;
+  let choices, exact, n, t, target2;
   require2(
     has([null, "continue", "independent", "linked"], get(x, "relation")),
     "关系须为 continue、independent 或 linked"
@@ -6373,8 +6411,8 @@ function decide(db, pid, x, live, caller) {
     nonempty(t) && equal(get(t, "projectId"), pid) && nonempty(pid),
     "核实关联单及项目"
   );
-  target3 = get(t, "coordinatorChat");
-  if (get(x, "relation") === "linked" || at(t, "stage") === "canceled" || live !== null && !has(live, target3)) {
+  target2 = get(t, "coordinatorChat");
+  if (get(x, "relation") === "linked" || at(t, "stage") === "canceled" || live !== null && !has(live, target2)) {
     if (!has(["done", "canceled"], at(t, "stage")) && get(x, "relation") !== "linked") {
       return { recover: n, stage: at(t, "stage") };
     }
@@ -6386,15 +6424,15 @@ function decide(db, pid, x, live, caller) {
   if (has(["paused", "blocked", "decision"], at(t, "stage")) || nonempty(get(t, "approval")) || nonempty(get(t, "checkStop")) || nonempty(get(t, "recoveryLimit"))) {
     return { hold: n, stage: at(t, "stage") };
   }
-  if (!nonempty(target3)) {
+  if (!nonempty(target2)) {
     return { checkRelated: [{ item: n, stage: at(t, "stage") }] };
   }
   return {
     continueItem: n,
-    coordinatorChat: target3,
+    coordinatorChat: target2,
     version: at(t, "version"),
     stage: at(t, "stage"),
-    action: equal(caller, target3) ? "here" : at(t, "stage") === "done" ? "reopen" : "follow"
+    action: equal(caller, target2) ? "here" : at(t, "stage") === "done" ? "reopen" : "follow"
   };
 }
 function reopen(t, x) {
@@ -6582,7 +6620,7 @@ function selected(db, t, request2) {
   };
 }
 function reuse_info(t, original, request2) {
-  let info, match3, name, report2, same_env, saved;
+  let info, match2, name, report2, same_env, saved;
   same_env = equal(get(original, "environment"), get(t, "environment"));
   info = {};
   if (nonempty(same_env)) {
@@ -6618,9 +6656,9 @@ function reuse_info(t, original, request2) {
   report2 = at(original, "caseReport");
   saved = get(report2, "fixture", {});
   if (!nonempty(saved)) {
-    match3 = re.fullmatch("QA(\\d+)-V(\\d+)-[0-9a-f]{12}-[\\w.-]+", name);
+    match2 = re.fullmatch("QA(\\d+)-V(\\d+)-[0-9a-f]{12}-[\\w.-]+", name);
     require2(
-      nonempty(match3) && equal(int(at(match3, 1)), at(original, "item")) && equal(int(at(match3, 2)), at(original, "version")) && any(
+      nonempty(match2) && equal(int(at(match2, 1)), at(original, "item")) && equal(int(at(match2, 2)), at(original, "version")) && any(
         (function* () {
           for (const r of items(values(at(report2, "results")))) {
             yield chain(
@@ -8461,7 +8499,7 @@ function isolate_test_data(t, x, resources) {
   return null;
 }
 function resource_keys(db, t, x, resources) {
-  let a, aliases, env2, expected, files, gateway, host, i, joint2, k, kind2, p, part2, path2, port, prefix, runtime_only, scope3, sep2, target3, v;
+  let a, aliases, env2, expected, files, gateway, host, i, joint2, k, kind2, p, part2, path2, port, prefix, runtime_only, scope3, sep2, target2, v;
   if (!nonempty(get(t, "projectId"))) {
     return resources;
   }
@@ -8620,9 +8658,9 @@ function resource_keys(db, t, x, resources) {
     );
     gateway = get(at(p, "runtime"), "nginx");
     if (nonempty(gateway)) {
-      target3 = "nginx/" + gateway;
-      if (!has(resources, key2("service:" + target3))) {
-        resources.push(key2("service-read:" + target3));
+      target2 = "nginx/" + gateway;
+      if (!has(resources, key2("service:" + target2))) {
+        resources.push(key2("service-read:" + target2));
       }
     }
   }
@@ -9957,13 +9995,13 @@ var GOAL = re.compile(
   "(?i)(?:^|\\s)(?:clean|test|verify|package|install|compile|build|typecheck)(?:\\s|$)"
 );
 function build_key(cmd) {
-  let args, binding, match3, tool;
+  let args, binding, match2, tool;
   if (!isKind(cmd, "str")) {
     return null;
   }
-  for (match3 of items(BUILD.finditer(cmd))) {
-    tool = removesuffix(removesuffix(lower(at(match3, "tool")), ".cmd"), ".bat");
-    args = strip(strip(at(match3, "args")), `'"`);
+  for (match2 of items(BUILD.finditer(cmd))) {
+    tool = removesuffix(removesuffix(lower(at(match2, "tool")), ".cmd"), ".bat");
+    args = strip(strip(at(match2, "args")), `'"`);
     args = strip(re.sub("\\s+(?:\\d|\\*|&{1,2})$", "", args), `'" `);
     if (!nonempty(GOAL.search(args))) {
       continue;
@@ -9973,7 +10011,7 @@ function build_key(cmd) {
       if (!nonempty(
         re.search(
           "(?i)\\$" + binding + "\\s*=[^;\\r\\n]*\\bmvnw?(?:\\.cmd)?\\b",
-          cmd.slice(0, match3.start())
+          cmd.slice(0, match2.start())
         )
       )) {
         continue;
@@ -10282,8 +10320,8 @@ function inspectNotification(file, item, job, mail2) {
       const t = decodeLedger(row.data);
       const n = t.jobs?.[job]?.notice;
       if (!n || n.state === "delivered" || n.state === "pending") return false;
-      const current2 = target2(t, job, n.kind, n.ref);
-      if (!current2 || !match2(n, current2) || !permits(t, mirror(db, item))) return false;
+      const current2 = noticeTarget(t, job, n.kind, n.ref);
+      if (!current2 || !matchesNotice(n, current2) || !permits(t, mirror(db, item))) return false;
       const answers = mail2.filter(
         (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
       );
@@ -10300,37 +10338,14 @@ function inspectNotification(file, item, job, mail2) {
     "write"
   );
 }
-function target2(t, job, kind2, ref) {
-  const j = t.jobs?.[job];
-  const lead = t.coordinatorChat;
-  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
-    return;
-  const qa3 = kind2 === "results";
-  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
-    return;
-  return {
-    kind: kind2,
-    ref,
-    question: j.ref,
-    from: qa3 ? j.chat : lead,
-    to: qa3 ? lead : j.chat,
-    version: t.version,
-    run: t.run,
-    candidate: t.candidate,
-    state: "pending"
-  };
-}
 function prepareNotice(t, job, kind2, ref) {
-  const next2 = target2(t, job, kind2, ref);
+  const next2 = noticeTarget(t, job, kind2, ref);
   if (!next2) return;
   const j = t.jobs[job];
   if (j.notice?.ref === ref && j.notice.kind === kind2) return;
   if (kind2 === "results" && j.notice?.kind === "restart" && j.notice?.messageId && j.notice?.ref === j.restartResult?.ref && j.notice?.question === next2.question && j.notice.to === next2.from && j.notice.from === next2.to && j.notice.run === next2.run && j.notice.version === next2.version && j.notice.candidate === next2.candidate)
     next2.replyTo = j.notice.messageId;
   j.notice = { ...next2, marker: " [pw-" + uid() + "]" };
-}
-function match2(a, b) {
-  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
 }
 function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
   let live;
@@ -10341,10 +10356,10 @@ function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
         const row = db.one("SELECT data FROM tickets WHERE id=?", item);
         if (!row) return;
         const t = decodeLedger(row.data);
-        const now2 = target2(t, job, kind2, ref);
+        const now2 = noticeTarget(t, job, kind2, ref);
         const n = t.jobs?.[job]?.notice;
         const card2 = mirror(db, item);
-        if (!now2 || now2.from !== actor || !n || !match2(n, now2) || !permits(t, card2)) return;
+        if (!now2 || now2.from !== actor || !n || !matchesNotice(n, now2) || !permits(t, card2)) return;
         if (live && (live.number !== t.item || live.title !== t.title || live.chat?.id !== t.coordinatorChat || !Number.isSafeInteger(live.version) || live.version < Math.max(1, card2?.nativeVersion ?? 0, t.nativeVersion ?? 0) || !["in-progress", "in_progress", "working"].includes(live.status)))
           return;
         if (n.state !== (ack ? "unknown" : "pending")) return { state: n.state };
@@ -11856,8 +11871,8 @@ function cleanRegex(source2) {
   const end = source2.endsWith("$") ? source2.length - 1 : source2.length;
   return source2.slice(start3, end);
 }
-function assignProp(target3, prop, value) {
-  Object.defineProperty(target3, prop, {
+function assignProp(target2, prop, value) {
+  Object.defineProperty(target2, prop, {
     value,
     writable: true,
     enumerable: true,
@@ -12149,10 +12164,10 @@ function $constructor(name, initializer2, proto, params) {
       let up = own2;
       while (up && up !== ctorProto)
         up = Object.getPrototypeOf(up);
-      const target3 = up ?? own2;
-      if (!initialized.has(target3)) {
-        initialized.add(target3);
-        members(target3, protoMembers);
+      const target2 = up ?? own2;
+      if (!initialized.has(target2)) {
+        initialized.add(target2);
+        members(target2, protoMembers);
       }
     }
     const proto2 = _.prototype;
@@ -13438,15 +13453,15 @@ function fresh2(x, ts) {
   };
 }
 function save_proof(t, job, completed) {
-  let stage, target3;
+  let stage, target2;
   if (nonempty(get(job, "jointCheck")) || nonempty(get(job, "parentRef")) || !equal(at(job, "role"), assignment(t)) || at(t, "stage") === "build") {
     return null;
   }
   stage = at(t, "stage");
-  target3 = stage === "test" ? t : at(t, "repair");
-  pop(target3, stage + "Ref", null);
+  target2 = stage === "test" ? t : at(t, "repair");
+  pop(target2, stage + "Ref", null);
   if (nonempty(completed)) {
-    target3[stage + "Ref"] = at(job, "ref");
+    target2[stage + "Ref"] = at(job, "ref");
   }
   return null;
 }
@@ -14405,7 +14420,7 @@ function dispatch_context(db, ref) {
   return out;
 }
 function execute(opt) {
-  let active2, actor, alerts, before, board, counter, current2, data, db, e, ev, event2, event_result, fields2, home2, j, job, k, latest, live_card, match3, me, mine, other, out, prior, raw, ready2, reclaimed, recorded, ref, req, roles, signal2, t, tab, ticket, ts, w;
+  let active2, actor, alerts, before, board, counter, current2, data, db, e, ev, event2, event_result, fields2, home2, j, job, k, latest, live_card, match2, me, mine, other, out, prior, raw, ready2, reclaimed, recorded, ref, req, roles, signal2, t, tab, ticket, ts, w;
   if (has(["strategy", "compare"], opt.action)) {
     req = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
     print(dump(opt.action === "strategy" ? preview2(req) : compare2(req)));
@@ -14736,9 +14751,9 @@ function execute(opt) {
           })()
         );
       } else if (has(["show", "handover"], opt.action)) {
-        match3 = db.execute("SELECT data FROM tickets WHERE id=?", [int(opt.arg)]).fetchone();
-        need(nonempty(match3), "事项未登记");
-        out = json.loads(at(match3, 0));
+        match2 = db.execute("SELECT data FROM tickets WHERE id=?", [int(opt.arg)]).fetchone();
+        need(nonempty(match2), "事项未登记");
+        out = json.loads(at(match2, 0));
         prior = carry(db, out);
         if (opt.action === "handover") {
           out = handover(out);
@@ -15153,19 +15168,9 @@ function status2(t) {
     if (!n.awaiting && !n.nextAction && !t.approval && receiptDecision.action === "review")
       hint = receiptDecision.reason;
   }
-  const pendingNotice = Object.entries(t.jobs).find(
-    ([, job2]) => job2.notice?.state === "pending"
-  );
-  if (pendingNotice && t.stage === "test") {
-    const [job2, j] = pendingNotice;
-    n.pendingNotice = {
-      action: "resume-notice",
-      job: job2,
-      ref: j.notice.ref,
-      role: j.notice.kind === "restart" ? "研发总负责人" : "测试工程师"
-    };
-  }
-  const healthRows = health(t);
+  const recoveryNotice = pendingNotice(t);
+  if (recoveryNotice) n.pendingNotice = recoveryNotice;
+  const healthRows = health(t).filter((row) => row.code !== "pending" || recoveryNotice);
   if (healthRows.length) n.health = healthRows;
   const assist = readyTarget(t);
   if (assist) {

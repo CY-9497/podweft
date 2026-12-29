@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { it, expect, vi } from 'vitest'
 import { sample, sandbox, insert } from './fixture'
 import { withDb } from '../engine/store'
@@ -75,6 +76,42 @@ it('exposes a pending original-chat recovery action without exposing message tex
   expect(card).not.toHaveProperty('notice')
   expect(card).not.toHaveProperty('body')
 })
+it('offers recovery only on an active native item and restores it on resume', () => {
+  const { p, t } = fake()
+  withDb(
+    p.db,
+    (db) => {
+      db.run("INSERT INTO config VALUES ('bot','lead')")
+      db.run(
+        'INSERT INTO native VALUES(8,?,1)',
+        JSON.stringify({ status: 'in-progress', title: t.title, chat: 'lead1' }),
+      )
+    },
+    'write',
+  )
+  const file = join(p.cache, 'bot-items.sqlite')
+  withDb(
+    file,
+    (db) =>
+      db.db.exec(
+        "CREATE TABLE items(owner_bot_id,number,status,version,updated_at);INSERT INTO items VALUES('lead',8,'working',2,1798416000000)",
+      ),
+    'create',
+  )
+  for (const status of ['paused', 'needs_you', 'waiting', 'planned', 'done', 'canceled']) {
+    withDb(file, (db) => db.run('UPDATE items SET status=?,version=version+1', status), 'write')
+    for (const view of ['run', 'detail'] as const) {
+      const result = readCards(p, view, 8)
+      expect(result, status).not.toHaveProperty('pendingNotice')
+      expect(JSON.stringify(result)).not.toContain('"code":"pending"')
+    }
+  }
+  withDb(file, (db) => db.run("UPDATE items SET status='in_progress', version=version+1"), 'write')
+  expect(readCards(p, 'run', 8)).toMatchObject({ pendingNotice: { role: qa } })
+  expect(status(t)).toMatchObject({ pendingNotice: { job: 'qa', ref: 'msg_target', role: qa } })
+  expect(JSON.stringify(readCards(p, 'run', 8))).not.toContain('msg_target')
+})
+
 it('never replays an uncertain delivery or an old result after a change of chat', () => {
   const { deliver, p } = fake()
   const send = vi.fn(() => {
@@ -101,6 +138,7 @@ it('never replays an uncertain delivery or an old result after a change of chat'
       'write',
     )
     expect(changed.deliver(send).state).toBe('stale')
+    expect(readCards(changed.p, 'run', 8)).not.toHaveProperty('pendingNotice')
   }
   expect(send).toHaveBeenCalledTimes(1)
 })
@@ -135,7 +173,7 @@ it('recovers only a pending notification from the authenticated original sender 
   const { p } = fake(true)
   const card = { number: 8, title: 'test', chat: { id: 'lead1' }, status: 'in-progress', version: 1 }
   const send = vi.spyOn(coord, 'cli').mockReturnValue({ messageId: 'msg_continue' })
-  const me = vi.spyOn(coord, 'identity').mockReturnValue([{ id: 'lead2' }])
+  const me = vi.spyOn(coord, 'identity').mockReturnValue([{ id: 'lead2', home: false }, new Set(['lead2'])])
   vi.spyOn(coord, 'manager_item').mockReturnValue(card)
   vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
   const resume = () =>
@@ -144,7 +182,7 @@ it('recovers only a pending notification from the authenticated original sender 
     })
   try {
     expect(() => resume()).toThrow(/原会话/)
-    me.mockReturnValue([{ id: 'lead1' }])
+    me.mockReturnValue([{ id: 'lead1', home: false }, new Set(['lead1'])])
     expect(resume().continuation.state).toBe('notified')
     expect(() => resume()).toThrow(/未发送/)
     expect(send).toHaveBeenCalledOnce()

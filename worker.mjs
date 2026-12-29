@@ -1011,11 +1011,36 @@ function health(t) {
   if (t.stage === "blocked") rows.push({ role: "研发总负责人", code: "blocked" });
   return rows;
 }
+function noticeTarget(t, job, kind, ref) {
+  const j = t.jobs?.[job];
+  const lead = t.coordinatorChat;
+  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
+    return;
+  const qa = kind === "results";
+  if (qa ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
+    return;
+  return {
+    kind,
+    ref,
+    question: j.ref,
+    from: qa ? j.chat : lead,
+    to: qa ? lead : j.chat,
+    version: t.version,
+    run: t.run,
+    candidate: t.candidate,
+    state: "pending"
+  };
+}
+function matchesNotice(a, b) {
+  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
+}
 function pendingNotice(t) {
   if (t.stage !== "test") return;
   for (const [job, entry] of Object.entries(t.jobs ?? {})) {
     const notice = entry.notice;
-    if (notice?.state === "pending")
+    if (notice?.state !== "pending") continue;
+    const current2 = noticeTarget(t, job, notice.kind, notice.ref);
+    if (current2 && matchesNotice(notice, current2))
       return {
         action: "resume-notice",
         job,
@@ -1823,10 +1848,14 @@ function readCards(p, op, item) {
   if (!cards.length) return null;
   const card = cards[0];
   const t = tickets.get(card.item);
-  const status = card.closed ? [] : health(t);
+  const active = !card.closed && card.stage === "test" && (!card.native || ["working", "in-progress", "in_progress"].includes(card.native));
+  const pending2 = active ? pendingNotice(t) : void 0;
+  const status = card.closed ? [] : health(t).filter((row) => row.code !== "pending" || pending2);
   if (status.length) Object.assign(card, { health: status });
-  const pending2 = pendingNotice(t);
-  if (pending2) Object.assign(card, { pendingNotice: pending2 });
+  if (pending2) {
+    const { action, job, role } = pending2;
+    Object.assign(card, { pendingNotice: { action, job, role } });
+  }
   const flow = workflowNext(t.workflow);
   if (flow)
     Object.assign(card, {

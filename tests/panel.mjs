@@ -1,4 +1,5 @@
 // End-to-end panel checks. The worker only sees a disposable home and fake Bot list.
+import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright-core'
 import { start, deactivate } from '../worker.mjs'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
@@ -116,6 +117,48 @@ try {
   await el('#drawer[open]').waitFor()
   await page.mouse.click(1, 2)
   await el('#drawer').waitFor({ state: 'hidden' })
+  const db = new DatabaseSync(paths.db)
+  try {
+    const task = JSON.parse(db.prepare('SELECT data FROM tickets WHERE id=1').get().data)
+    const notice = {
+      kind: 'results',
+      state: 'pending',
+      ref: 'msg_qa',
+      question: 'msg_qa',
+      from: 'qa1',
+      to: task.coordinatorChat,
+      run: 'r1',
+      candidate: 'v1',
+      version: 1,
+    }
+    Object.assign(task, {
+      stage: 'test',
+      run: 'r1',
+      candidate: 'v1',
+      chats: { 测试工程师: 'qa1' },
+      jobs: {
+        qa: {
+          role: '测试工程师',
+          ref: 'msg_qa',
+          chat: 'qa1',
+          notice,
+          receipt: { results: { A: { status: 'PASS' } } },
+        },
+      },
+    })
+    const save = db.prepare('UPDATE tickets SET data=? WHERE id=1')
+    save.run(JSON.stringify(task))
+    await click('refresh')
+    await page.getByText(/仅从原会话续发/).waitFor()
+    assert.doesNotMatch(await el('.handoffStatus').innerText(), /msg_qa/)
+    notice.state = 'unknown'
+    save.run(JSON.stringify(task))
+    await click('refresh')
+    await el('[data-health="unknown"]').waitFor()
+    assert.doesNotMatch(await el('.handoffStatus').innerText(), /仅从原会话续发/)
+  } finally {
+    db.close()
+  }
   await go(2)
   await el('#orgDesign .scene').waitFor()
   assert.match(await el('#orgDesign').innerText(), /8 个岗位/)

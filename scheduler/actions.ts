@@ -1,4 +1,4 @@
-import { health } from '../engine/health'
+import { health, pendingNotice } from '../engine/health'
 import { workflowNext } from '../engine/workflow'
 import { inspectNotification, deliverNotice } from './notices'
 import type { Notice } from '../engine/health'
@@ -350,19 +350,9 @@ export function status(t: any): any {
     if (!n.awaiting && !n.nextAction && !t.approval && receiptDecision.action === 'review')
       hint = receiptDecision.reason
   }
-  const pendingNotice = Object.entries(t.jobs as Record<string, { notice?: Notice }>).find(
-    ([, job]) => job.notice?.state === 'pending',
-  )
-  if (pendingNotice && t.stage === 'test') {
-    const [job, j] = pendingNotice
-    n.pendingNotice = {
-      action: 'resume-notice',
-      job,
-      ref: j.notice!.ref,
-      role: j.notice!.kind === 'restart' ? '研发总负责人' : '测试工程师',
-    }
-  }
-  const healthRows = health(t)
+  const recoveryNotice = pendingNotice(t)
+  if (recoveryNotice) n.pendingNotice = recoveryNotice
+  const healthRows = health(t).filter((row) => row.code !== 'pending' || recoveryNotice)
   if (healthRows.length) n.health = healthRows
   const assist = restart.readyTarget(t)
   if (assist) {
