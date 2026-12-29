@@ -45,7 +45,9 @@ export interface Mutation {
   queued?: boolean
   ready?: number[]
   wake?: Destination[]
-  approval?: { id: string; step: string; summary: string }
+  approval?: NonNullable<TransitionTask['approval']>
+  scopeUpdate?: { criteria: string[]; affected: string[]; impact: string }
+  batch?: { criteria: string[]; nextBatch: string[]; passed: number }
   resumeJob?: string
   workflow?: ReturnType<typeof workflowNext>
   account?: string

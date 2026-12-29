@@ -8,21 +8,14 @@ import { import_native } from './native-cards'
 import { waits } from './assignment'
 import * as projects from './projects'
 import { rows } from './queries'
-import { type Connection, transaction } from './runtime'
+import type { Connection } from './runtime'
+import { withLedger as transaction } from './ledger'
 import { available } from './schedule'
 import { dump, now } from './task-helpers'
 import type { Planning as RoutingOptions } from './routing-strategy'
 
 export function withLedger<T>(work: (db: Connection) => T): T {
-  const db = transaction(HOME)
-  let success = false
-  try {
-    const result = work(db)
-    success = true
-    return result
-  } finally {
-    db.finish(success)
-  }
+  return transaction(HOME, true, work)
 }
 
 export interface Planning extends RoutingOptions {

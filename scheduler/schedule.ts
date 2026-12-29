@@ -12,7 +12,8 @@ import { dump } from './task-helpers'
 import { readTasks } from './read-tasks'
 import { waits } from './assignment'
 import { equal, ensure, at, nonempty, ValueError } from './collections'
-import { time, transaction, type FilePath, type Connection } from './runtime'
+import { time, type FilePath, type Connection } from './runtime'
+import { withLedger } from './ledger'
 import type { WaitingJob, TransitionTask, TransitionEvent } from './transition-types'
 export { fences } from '../engine/queue-policy'
 export { available, plan }
@@ -117,20 +118,9 @@ export function notifications(
   return recordNotifications(new Store(db.db), before, after, local)
 }
 
-function update<T>(home: FilePath, work: (db: Connection) => T) {
-  const db = transaction(home)
-  let ok = false
-  try {
-    const result = work(db)
-    ok = true
-    return result
-  } finally {
-    db.finish(ok)
-  }
-}
 // Claim before leaving SQLite. An ambiguous host response must never trigger a second send.
 export function deliver(home: FilePath, exe: string | null, dest: Destination) {
-  const record = update(home, (db) => {
+  const record = withLedger(home, true, (db) => {
     const record = pending(db).find((r) => r.status === 'pending' && equal(r.target, dest))
     if (!record) return
     record.status = 'verify'
@@ -139,7 +129,7 @@ export function deliver(home: FilePath, exe: string | null, dest: Destination) {
   })
   if (!record) return '已由其他事件处理'
   const answer = signal(exe, dest, (db) => available(db, readTasks(db)))
-  update(home, (db) => {
+  withLedger(home, true, (db) => {
     const key = 'wake:' + record.id
     if (get(db, key)) put(db, key, { ...record, status: 'sent' })
   })

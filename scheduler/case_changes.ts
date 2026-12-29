@@ -11,7 +11,10 @@ interface Plan {
   criteria: string[]
   cases?: Cases
   affected?: string[]
-  [key: string]: any
+  checks?: Record<string, string[]>
+  verification?: unknown
+  integration?: string
+  build?: { validation?: string }
 }
 const invalidChannels = new Set(['mock', 'source'])
 export function inspectCoverage(t: Plan) {
@@ -66,7 +69,48 @@ export function validate(t: Plan, p: Plan) {
 export function install(t: Plan, p: Plan) {
   if (p.cases) define(t, { cases: p.cases })
 }
-export function repairDefinition(t: Plan, history: any[]) {
+interface Changed {
+  version: number
+  criteria: string[]
+  prior: string[]
+  affected: string[]
+}
+interface ArchivedPlan extends Plan {
+  item: number
+  version: number
+  rev: number
+  stage: string
+  updated: string
+  next: string
+  jobs?: unknown
+  handoffs?: unknown
+  checkStop?: unknown
+  slotWait?: unknown
+  accountWait?: unknown
+  opsRunning?: unknown
+  workspaceWait?: unknown
+  candidate?: string
+  casePlan?: unknown
+  caseReport?: unknown
+  approval?: unknown
+  changeDraft?: unknown
+  changes?: Changed[]
+  smoke?: import('./check-baseline').Smoke
+  lastSmoke?: { ref: string; status: string }
+  caseRestoration?: { version: number; cases?: Cases }
+}
+interface EvidenceRow {
+  event: string
+  op: string
+  item: number
+  version: number
+  rev: number
+  reviewed?: boolean
+  risk?: string
+  required?: boolean
+  cases?: Cases
+}
+export function repairDefinition(t: ArchivedPlan, history: EvidenceRow[]) {
   const change = t.changes?.at(-1)
   ensure(
     !t.candidate &&
@@ -90,6 +134,7 @@ export function repairDefinition(t: Plan, history: any[]) {
       equal(change.prior, t.criteria),
     '未找到对应版本的原始变更',
   )
+  if (!change) throw new Error('未找到对应版本的原始变更')
   const matches = history.filter(
     (e) =>
       e.op === 'change' &&
@@ -99,10 +144,16 @@ export function repairDefinition(t: Plan, history: any[]) {
       e.risk === 'low' &&
       !e.required &&
       e.cases &&
-      ['origin', 'criteria', 'affected', 'note', 'impact'].every((k) => equal(e[k], change[k])),
+      ['origin', 'criteria', 'affected', 'note', 'impact'].every((k) =>
+        equal(Reflect.get(e, k), Reflect.get(change, k)),
+      ),
   )
   const last = matches.at(-1)
-  ensure(last && matches.every((e) => equal(e.cases, last.cases)), '变更未核实或同版本有冲突，不能自动恢复')
+  if (!last?.cases) throw new Error('变更未核实或同版本有冲突，不能自动恢复')
+  ensure(
+    matches.every((e) => equal(e.cases, last.cases)),
+    '变更未核实或同版本有冲突，不能自动恢复',
+  )
   const prior = history
     .filter(
       (e) =>
@@ -113,7 +164,8 @@ export function repairDefinition(t: Plan, history: any[]) {
         e.rev < last.rev,
     )
     .at(-1)
-  ensure(prior && equal(Object.keys(prior.cases).sort(), Object.keys(last.cases).sort()), '原用例集合不一致')
+  if (!prior?.cases) throw new Error('原用例集合不一致')
+  ensure(equal(Object.keys(prior.cases).sort(), Object.keys(last.cases).sort()), '原用例集合不一致')
   const restored: string[] = [],
     cases: Cases = structuredClone(t.cases || {})
   for (const [id, c] of Object.entries(last.cases as Cases)) {
@@ -132,7 +184,7 @@ export function repairDefinition(t: Plan, history: any[]) {
     cases[id] = c
   }
   ensure(Object.keys(cases).length === Object.keys(last.cases).length, '范围已有新增内容')
-  const updated: Plan = { ...t, cases }
+  const updated: ArchivedPlan = { ...t, cases }
   define(updated, { cases })
   requireCoverage(updated)
   return { updated, restored, origin: last.event }
@@ -140,7 +192,7 @@ export function repairDefinition(t: Plan, history: any[]) {
 export function recoverCases(db: Connection, item: number, rev: number, apply = false) {
   const row = db.execute('SELECT data FROM tickets WHERE id=?', [item]).fetchone()
   ensure(row, '原事项不存在')
-  const t = json.loads<Plan>(row[0])
+  const t = json.loads<ArchivedPlan>(row[0])
   if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
     return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length }
   ensure(t.rev === rev, '事项版本变化，请重新读取')
@@ -149,7 +201,7 @@ export function recoverCases(db: Connection, item: number, rev: number, apply = 
       item,
       t.version - 1,
     ])
-    .map((r: any) => json.loads(r[0]))
+    .map((r: [string]) => json.loads<EvidenceRow>(r[0]))
   const { updated, restored, origin } = repairDefinition(t, events)
   ensure(restored.length, '没有需要修复的定义')
   const saved = t.smoke

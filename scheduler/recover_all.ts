@@ -22,7 +22,7 @@ import {
   type NoticeStatus,
   type RecoveryCard,
 } from './recovery-inspection'
-import { withLedger } from './recovery-ledger'
+import { withLedger } from './ledger'
 import { now, dump } from './task-helpers'
 
 export { PREFIX, check_owner, classify, discover, disposition, inventory, signature }

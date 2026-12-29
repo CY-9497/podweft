@@ -14,11 +14,9 @@ import { rows, reference } from './queries'
 import { ensure } from './collections'
 import { workflowNext } from '../engine/workflow'
 // Run only after the owning chat has reconciled a closed native card.
-export function close_tree(db: any, t: any): any {
-  let evt: any, n: any, native: any
-
-  n = R.at(t, 'item')
-  native = schedule.native(db, n)
+export function close_tree(db: R.Connection, t: import('./commands').LedgerTask) {
+  const n = t.item,
+    native = schedule.native(db, n)
   ensure(
     R.nonempty(delivery.pending_tree(t)) &&
       R.equal(R.get(t, 'synced'), R.at(t, 'rev')) &&
@@ -29,7 +27,7 @@ export function close_tree(db: any, t: any): any {
     '需核对原生结单记录，暂不回收',
   )
   delivery.handle(db, t, { op: 'cleanup', confirmed: true }, rows(db))
-  evt = {
+  const evt = {
     op: 'auto-cleanup',
     item: n,
     version: R.at(t, 'version'),
@@ -42,7 +40,8 @@ export function close_tree(db: any, t: any): any {
 }
 
 export function dispatch_context(db: R.Connection, ref: string) {
-  let baseline, out, runtime, upstream
+  const project = (source: object, keys: string[]): Record<string, unknown> =>
+    Object.fromEntries(keys.filter((k) => Object.hasOwn(source, k)).map((k) => [k, Reflect.get(source, k)]))
   const [t, id] = reference(
     db,
     ref,
@@ -56,52 +55,41 @@ export function dispatch_context(db: R.Connection, ref: string) {
   if (R.nonempty(R.get(t, 'projectId'))) {
     delivery.verify(db, t)
   }
-  out = R.record(
-    (function* (): Generator<any> {
-      for (const k of [
-        'item',
-        'version',
-        'run',
-        'projectId',
-        'project',
-        'workspace',
-        'environment',
-        'dataScope',
-        'candidate',
-        'skillVersion',
-        'verification',
-        'criteria',
-      ]) {
-        if (!R.has(t, k)) continue
-        yield [k, R.at(t, k)]
-      }
-    })(),
-  )
-  if (R.nonempty(R.get(t, 'projectId'))) {
-    runtime = R.at(projects.bound(db, t), 'runtime')
-    out['runtime'] = R.record(
-      (function* (): Generator<any> {
-        for (const k of ['entry', 'services', 'nginx', 'localAI', 'fallback', 'mode', 'upstream', 'note']) {
-          if (!R.has(runtime, k)) continue
-          yield [k, R.at(runtime, k)]
-        }
-      })(),
-    )
-    if (R.nonempty(R.get(runtime, 'systems'))) {
-      R.at(out, 'runtime')['systems'] = R.list(R.at(runtime, 'systems'))
-    }
-    upstream = R.get(R.get(projects.config(db, 'environments'), 'upstreams', {}), R.at(t, 'environment'))
-    if (R.nonempty(upstream)) {
-      R.at(out, 'runtime')['upstream'] = upstream
-    }
+  const out: Record<string, unknown> & { workspace?: object; skillVersion?: object } = project(t, [
+    'item',
+    'version',
+    'run',
+    'projectId',
+    'project',
+    'workspace',
+    'environment',
+    'dataScope',
+    'candidate',
+    'skillVersion',
+    'verification',
+    'criteria',
+  ])
+  if (t.projectId) {
+    const { runtime } = projects.bound(db, t)
+    const info = project(runtime, [
+      'entry',
+      'services',
+      'nginx',
+      'localAI',
+      'fallback',
+      'mode',
+      'upstream',
+      'note',
+    ])
+    if (R.nonempty(runtime.systems)) info.systems = Object.keys(runtime.systems!)
+    const upstream = projects.config(db, 'environments').upstreams?.[R.at(t, 'environment')]
+    if (R.nonempty(upstream)) info.upstream = upstream
+    out.runtime = info
   }
-  R.update(out, { role: R.at(j, 'role'), resources: R.at(j, 'resources') })
-  if (R.nonempty(R.get(j, 'testData'))) {
-    out['testData'] = R.at(j, 'testData')
-  }
-  if (R.nonempty(R.get(j, 'chat'))) {
-    out['chat'] = R.at(j, 'chat')
-  }
+  out.role = j.role
+  out.resources = R.at(j, 'resources')
+  if (R.nonempty(j.testData)) out.testData = j.testData
+  if (j.chat) out.chat = j.chat
   policy.compact(t, j, out)
   if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
     const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role)
@@ -120,7 +108,8 @@ export function dispatch_context(db: R.Connection, ref: string) {
     if (pending) out.followup = pending
     if (j.restartCase && pending?.baseline?.pid) {
       const pinned = t.smoke?.observed?.components?.find(
-        (c: any) => c.pid === pending.baseline?.pid && c.stamp === t.caseReport?.observed?.stamp,
+        (c: import('./followup').RuntimeObservation) =>
+          c.pid === pending.baseline?.pid && c.stamp === t.caseReport?.observed?.stamp,
       )
       if (pinned?.artifact) out.restartArtifact = pinned.artifact
     }
@@ -146,7 +135,7 @@ export function dispatch_context(db: R.Connection, ref: string) {
       out['runtimeDigest'] = R.at(R.at(t, 'build'), 'runtimeDigest')
     }
   }
-  baseline = evolution.carry(db, t)
+  const baseline = evolution.carry(db, t)
   if (R.nonempty(baseline) && !R.equal(R.at(j, 'role'), QA)) {
     out['priorDelivery'] = baseline
   }

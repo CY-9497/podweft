@@ -108,7 +108,7 @@ it('registers case evidence before replying via the CLI and does not send twice 
     return { messageId: 'msg_receipt' }
   })
   try {
-    const opts = { action: 'test-results', arg: j.ref, sandbox: null, orca: null }
+    const opts = { action: 'test-results' as const, arg: j.ref, sandbox: null, orca: null }
     const registered = execute(opts)
     expect(registered).toMatchObject({ registered: true, continuation: { state: 'notified' } })
     expect(execute(opts)).toMatchObject({
