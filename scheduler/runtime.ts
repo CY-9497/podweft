@@ -1,3 +1,4 @@
+import { decodeLedger, encodeLedger } from '../engine/codec'
 import { DatabaseSync } from 'node:sqlite'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
@@ -81,33 +82,8 @@ export function fileDigest(paths: any[]) {
   }
   return hash.digest('hex')
 }
-// Preserve 64-bit Windows process creation timestamps in the existing SQLite JSON.
-export function parse(raw: string) {
-  return JSON.parse(raw, ((_k: string, v: any, context: Data) =>
-    typeof v === 'number' &&
-    Number.isInteger(v) &&
-    !Number.isSafeInteger(v) &&
-    /^-?\d+$/.test(context?.source)
-      ? BigInt(context.source)
-      : v) as any)
-}
-function stringify(value: any, options: Data = {}): string {
-  if (value == null) return 'null'
-  if (typeof value === 'bigint') return value.toString()
-  if (value instanceof FilePath) return stringify(value.toString(), options)
-  if (Array.isArray(value) || value instanceof Set)
-    return '[' + [...value].map((x) => stringify(x, options)).join(', ') + ']'
-  if (typeof value === 'object') {
-    const keys = Object.keys(value)
-    if (options.sort_keys) keys.sort()
-    return '{' + keys.map((k) => stringify(k, options) + ': ' + stringify(value[k], options)).join(', ') + '}'
-  }
-  const encoded = JSON.stringify(value)
-  return options.ensure_ascii === false
-    ? encoded
-    : encoded.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
-}
-export const json = { loads: parse, dumps: stringify, load: (stream: Data) => parse(stream.read()) }
+export const parse = <T = Data>(raw: string) => decodeLedger<T>(raw)
+export const json = { loads: parse, dumps: encodeLedger, load: (stream: Data) => parse(stream.read()) }
 export function readUnique(raw: string) {
   const doc = parse(raw),
     stack: Set<string>[] = []
@@ -139,6 +115,7 @@ export class FilePath {
   toString() {
     return this.value
   }
+  toJSON() { return this.value }
   valueOf() {
     return this.value
   }

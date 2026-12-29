@@ -533,6 +533,32 @@ import { watch, existsSync as existsSync5 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join9 } from "node:path";
 
+// engine/codec.ts
+function decodeLedger(raw) {
+  return JSON.parse(raw, (_key, value, ctx) => {
+    const literal = ctx?.source;
+    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal && /^-?\d+$/.test(literal) ? BigInt(literal) : value;
+  });
+}
+function encodeLedger(value, options2 = {}) {
+  const encode = (v) => {
+    if (v == null) return "null";
+    if (typeof v === "bigint") return v.toString();
+    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode).join(", ") + "]";
+    if (typeof v === "object") {
+      if ("toJSON" in v && typeof v.toJSON === "function") return encode(v.toJSON());
+      const record = v;
+      const keys = Object.keys(record);
+      if (options2.sort_keys) keys.sort();
+      return "{" + keys.map((k) => encode(k) + ": " + encode(record[k])).join(", ") + "}";
+    }
+    const encoded = JSON.stringify(v);
+    return options2.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  };
+  return encode(value);
+}
+var canonicalJson = (value) => encodeLedger(value, { sort_keys: true });
+
 // engine/store.ts
 import { DatabaseSync } from "node:sqlite";
 import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
@@ -581,15 +607,6 @@ function writeFileAtomic(path, data) {
     if (existsSync(tmp)) unlinkSync(tmp);
   }
 }
-function canonicalJson(value) {
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(", ") + "]";
-  if (value !== null && typeof value === "object")
-    return "{" + Object.keys(value).sort().map((k) => canonicalJson(k) + ": " + canonicalJson(value[k])).join(", ") + "}";
-  return JSON.stringify(value).replace(
-    /[^\x20-\x7e]/g,
-    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
-  );
-}
 var Store = class {
   constructor(db) {
     this.db = db;
@@ -611,7 +628,7 @@ var Store = class {
     return new Set(this.all("PRAGMA table_info(" + table + ")").map((r) => r.name));
   }
   tickets() {
-    return this.all("SELECT data FROM tickets").map((r) => JSON.parse(r.data));
+    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
   }
   put(key, value) {
     this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key, JSON.stringify(value));
@@ -2472,7 +2489,7 @@ function reconcile(p) {
           synced: t.rev + 1,
           owner: LEAD
         });
-        db.run("UPDATE tickets SET data=? WHERE id=?", JSON.stringify(t), t.item);
+        db.run("UPDATE tickets SET data=? WHERE id=?", encodeLedger(t, { ensure_ascii: false }), t.item);
         db.run(
           "INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)",
           token,

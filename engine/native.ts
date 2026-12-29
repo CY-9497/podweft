@@ -1,3 +1,4 @@
+import { encodeLedger } from './codec'
 import { existsSync, readFileSync, realpathSync, lstatSync } from 'node:fs'
 import { join, resolve, relative, isAbsolute } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -243,7 +244,7 @@ function reconcile(p: Paths) {
           synced: t.rev + 1,
           owner: LEAD,
         })
-        db.run('UPDATE tickets SET data=? WHERE id=?', JSON.stringify(t), t.item)
+        db.run('UPDATE tickets SET data=? WHERE id=?', encodeLedger(t, { ensure_ascii: false }), t.item)
         db.run(
           'INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)',
           token,

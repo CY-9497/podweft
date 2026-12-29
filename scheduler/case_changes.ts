@@ -162,9 +162,9 @@ export function matchesSmoke(t: any): boolean {
 export function recoverCases(db: Connection, item: number, rev: number, apply = false) {
   const row = db.execute('SELECT data FROM tickets WHERE id=?', [item]).fetchone()
   ensure(row, '原事项不存在')
-  const t = json.loads(row[0])
+  const t = json.loads<Plan>(row[0])
   if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
-    return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases).length }
+    return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length }
   ensure(t.rev === rev, '事项版本变化，请重新读取')
   const events = db
     .execute("SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid", [

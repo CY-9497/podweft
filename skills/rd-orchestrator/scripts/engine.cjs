@@ -34,6 +34,31 @@ __export(cli_exports, {
 });
 module.exports = __toCommonJS(cli_exports);
 
+// engine/codec.ts
+function decodeLedger(raw) {
+  return JSON.parse(raw, (_key, value, ctx) => {
+    const literal = ctx?.source;
+    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal && /^-?\d+$/.test(literal) ? BigInt(literal) : value;
+  });
+}
+function encodeLedger(value, options4 = {}) {
+  const encode2 = (v) => {
+    if (v == null) return "null";
+    if (typeof v === "bigint") return v.toString();
+    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
+    if (typeof v === "object") {
+      if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
+      const record7 = v;
+      const keys = Object.keys(record7);
+      if (options4.sort_keys) keys.sort();
+      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record7[k])).join(", ") + "}";
+    }
+    const encoded = JSON.stringify(v);
+    return options4.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  };
+  return encode2(value);
+}
+
 // scheduler/runtime.ts
 var import_node_sqlite = require("node:sqlite");
 var fs = __toESM(require("node:fs"), 1);
@@ -434,24 +459,8 @@ function fileDigest(paths) {
   }
   return hash.digest("hex");
 }
-function parse2(raw) {
-  return JSON.parse(raw, ((_k, v, context) => typeof v === "number" && Number.isInteger(v) && !Number.isSafeInteger(v) && /^-?\d+$/.test(context?.source) ? BigInt(context.source) : v));
-}
-function stringify(value, options4 = {}) {
-  if (value == null) return "null";
-  if (typeof value === "bigint") return value.toString();
-  if (value instanceof FilePath) return stringify(value.toString(), options4);
-  if (Array.isArray(value) || value instanceof Set)
-    return "[" + [...value].map((x) => stringify(x, options4)).join(", ") + "]";
-  if (typeof value === "object") {
-    const keys = Object.keys(value);
-    if (options4.sort_keys) keys.sort();
-    return "{" + keys.map((k) => stringify(k, options4) + ": " + stringify(value[k], options4)).join(", ") + "}";
-  }
-  const encoded = JSON.stringify(value);
-  return options4.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-}
-var json = { loads: parse2, dumps: stringify, load: (stream2) => parse2(stream2.read()) };
+var parse2 = (raw) => decodeLedger(raw);
+var json = { loads: parse2, dumps: encodeLedger, load: (stream2) => parse2(stream2.read()) };
 function readUnique(raw) {
   const doc = parse2(raw), stack = [];
   for (const m of raw.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
@@ -479,6 +488,9 @@ var FilePath = class {
     this.value = String(raw).replaceAll("/", path.sep);
   }
   toString() {
+    return this.value;
+  }
+  toJSON() {
     return this.value;
   }
   valueOf() {
@@ -6680,7 +6692,7 @@ function holders(t, data, root) {
   return Array.from(
     (function* () {
       for (const o of items(data)) {
-        if (!(!equal(at(o, "item"), at(t, "item")) && get(get(o, "workspace", {}), "mode") !== "runtime" && (nonempty(get(o, "integrationOwner")) || equal(get(get(o, "workspace", {}), "path"), str(root)) && !nonempty(get(at(o, "workspace"), "removed"))) && (!has(/* @__PURE__ */ new Set(["done", "canceled"]), at(o, "stage")) || nonempty(get(o, "jobs")) || nonempty(get(o, "checkStop"))) && equal(get(o, "projectId"), at(t, "projectId"))))
+        if (!(!equal(at(o, "item"), at(t, "item")) && get(get(o, "workspace", {}), "mode") !== "runtime" && (nonempty(get(o, "integrationOwner")) || equal(get(get(o, "workspace", {}), "path"), str(root.resolve())) && !nonempty(get(at(o, "workspace"), "removed"))) && (!has(/* @__PURE__ */ new Set(["done", "canceled"]), at(o, "stage")) || nonempty(get(o, "jobs")) || nonempty(get(o, "checkStop"))) && equal(get(o, "projectId"), at(t, "projectId"))))
           continue;
         yield at(o, "item");
       }
@@ -8223,7 +8235,7 @@ function recoverCases(db, item, rev, apply3 = false) {
   ensure(row, "原事项不存在");
   const t = json.loads(row[0]);
   if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
-    return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases).length };
+    return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length };
   ensure(t.rev === rev, "事项版本变化，请重新读取");
   const events = db.execute("SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid", [
     item,

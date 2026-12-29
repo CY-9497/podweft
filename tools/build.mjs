@@ -1,8 +1,9 @@
 import { build } from 'esbuild'
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { relative } from 'node:path'
 const root = fileURLToPath(new URL('../', import.meta.url))
+const check = process.argv.includes('--check')
 const buildOptions = {
   absWorkingDir: root,
   charset: 'utf8',
@@ -46,6 +47,11 @@ const scheduler = await build({
 for (const file of [...worker.outputFiles, ...panel.outputFiles, ...scheduler.outputFiles]) {
   const old = await readFile(file.path).catch(() => null)
   if (old?.equals(file.contents)) continue
+  if (check) {
+    console.error('构建产物与源码不同，请运行 npm run build', relative(root, file.path))
+    process.exitCode = 1
+    continue
+  }
   await writeFile(file.path + '.tmp', file.contents)
   await rename(file.path + '.tmp', file.path)
 }

@@ -1,3 +1,5 @@
+import { decodeLedger } from './codec'
+export { canonicalJson } from './codec'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -77,23 +79,6 @@ export function writeFileAtomic(path: string, data: Buffer | string) {
     if (existsSync(tmp)) unlinkSync(tmp)
   }
 }
-// Matches the canonical JSON used for existing workspace policy fingerprints.
-export function canonicalJson(value: any): string {
-  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(', ') + ']'
-  if (value !== null && typeof value === 'object')
-    return (
-      '{' +
-      Object.keys(value)
-        .sort()
-        .map((k) => canonicalJson(k) + ': ' + canonicalJson(value[k]))
-        .join(', ') +
-      '}'
-    )
-  return JSON.stringify(value).replace(
-    /[^\x20-\x7e]/g,
-    (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
-  )
-}
 export class Store {
   constructor(readonly db: DatabaseSync) {}
   all(sql: string, ...args: SQLInputValue[]): Row[] {
@@ -112,7 +97,7 @@ export class Store {
     return new Set(this.all('PRAGMA table_info(' + table + ')').map((r) => r.name))
   }
   tickets(): Ticket[] {
-    return this.all('SELECT data FROM tickets').map((r) => JSON.parse(r.data))
+    return this.all('SELECT data FROM tickets').map((r) => decodeLedger<Ticket>(r.data))
   }
   put(key: string, value: unknown) {
     this.run('INSERT OR REPLACE INTO config(name,data) VALUES(?,?)', key, JSON.stringify(value))

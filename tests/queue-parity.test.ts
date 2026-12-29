@@ -1,0 +1,98 @@
+import { expect, it } from 'vitest'
+import { join, sep } from 'node:path'
+import { writeFileSync } from 'node:fs'
+import { sandbox, sample, insert } from './fixture'
+import { available } from '../engine/queue'
+import { withDb, type Ticket } from '../engine/store'
+import { resources, config, bytes } from '../engine/config'
+import { Connection } from '../scheduler/runtime'
+import { available as cliReady, rows } from '../scheduler/rd'
+import { plan } from '../scheduler/schedule'
+
+function setup(extra: Partial<Ticket>[] = []) {
+  const p = sandbox(),
+    root = join(p.home, '开发 工作区')
+  const tickets = extra.map((e, i) =>
+    sample(i + 1, { priority: 'P1', projectId: 'demo', coordinatorChat: 'c' + i, ...e }),
+  )
+  insert(p, ...tickets)
+  const configure = (path = root + sep) =>
+    writeFileSync(
+      join(p.base, 'projects.json'),
+      JSON.stringify({ projects: { demo: { root: path } }, policy: { maxExecutors: 1 } }),
+    )
+  configure()
+  const check = () => {
+    const view = withDb(p.db, (db) => available(db, config(bytes(p)), resources(db)))
+    const cli = new Connection(p.db)
+    try {
+      expect(cliReady(cli, rows(cli))).toEqual(view)
+      return view.map((d) => [d.item, d.job])
+    } finally {
+      cli.finish(false)
+    }
+  }
+  return { p, tickets, root, configure, check }
+}
+it('keeps a busy Windows workspace fenced regardless of trailing separators', () => {
+  const { p, root, configure, check } = setup([{}, { workspaceWait: { mode: 'write' } }])
+  withDb(
+    p.db,
+    (db) =>
+      db.run(
+        "UPDATE tickets SET data=json_set(data,'$.workspace',json(?)) WHERE id=1",
+        JSON.stringify({ path: root, mode: 'write' }),
+      ),
+    'write',
+  )
+  for (const path of [root, root + sep, root.replaceAll('\\', '/') + '/']) {
+    configure(path)
+    expect(check()).toEqual([])
+  }
+})
+it('uses a stable tie break, respects manual holds and versioned dependencies', () => {
+  const w = { resources: ['service:local/dev'], since: 1 }
+  const { p, check } = setup([
+    { stage: 'done' },
+    { dependsOn: [1], dependencyVersions: { 1: 1 }, slotWait: { z: w, a: w } },
+    { slotWait: { m: w } },
+  ])
+  expect(check()).toEqual([[2, 'a']])
+  withDb(
+    p.db,
+    (db) => db.run("UPDATE tickets SET data=json_set(data,'$.externalClosure',1) WHERE id=1"),
+    'write',
+  )
+  expect(check()).toEqual([[3, 'm']])
+  withDb(
+    p.db,
+    (db) =>
+      db.run('INSERT INTO native VALUES(?,?,1)', 3, JSON.stringify({ title: 'Sample', status: 'paused' })),
+    'write',
+  )
+  expect(check()).toEqual([])
+})
+it('never allocates half of a pair and does not mutate live tickets during preview', () => {
+  const pool = 'https://demo.invalid'
+  const { p, tickets, check } = setup([
+    { accountWait: { qa: { resources: [], pool, accountCount: 2, since: 1 } } },
+    { slotWait: { dev: { resources: [], since: 3 } } },
+  ])
+  const accounts = (users: string[]) =>
+    writeFileSync(
+      join(p.base, 'account-pools.json'),
+      JSON.stringify({ authDomain: 'local', pools: { [pool]: users.map((u) => u + '/fixture') } }),
+    )
+  accounts(['one'])
+  expect(check()).toEqual([[2, 'dev']])
+  accounts(['one', 'two'])
+  expect(check()).toEqual([[1, 'qa']])
+  const db = new Connection(p.db),
+    before = JSON.stringify(tickets)
+  try {
+    expect(plan(db, tickets)[0][1]).toHaveLength(2)
+    expect(JSON.stringify(tickets)).toBe(before)
+  } finally {
+    db.finish(false)
+  }
+})

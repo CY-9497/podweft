@@ -125,7 +125,19 @@ function scenario(status: string = 'done', actor = 'owner', busy = false) {
 }
 it('completes only an idle matching primary lease and directs one notification to the waiting child', async () => {
   const { p, mock, sent, next } = scenario()
+  // FILETIME doesn't fit in a JS number. A panel-only edit must leave the evidence intact.
+  withDb(
+    p.db,
+    (db) =>
+      db.run(
+        `UPDATE tickets SET data=json_set(data,'$.services',json('{"app":{"stamp":134123456789012347}}')) WHERE id=1`,
+      ),
+    'write',
+  )
   expect(await nativeEvent(p, mock)).toMatchObject({ released: [1], held: [], notified: ['sent'] })
+  expect(withDb(p.db, (db) => db.one('SELECT data FROM tickets WHERE id=1')?.data)).toContain(
+    '134123456789012347',
+  )
   expect((await nativeEvent(p, mock)).released).toEqual([])
   expect(sent).toHaveLength(1)
   expect(sent[0][2]).toBe('orca_session_id:' + next)

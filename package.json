@@ -9,10 +9,11 @@
   },
   "scripts": {
     "build": "node tools/build.mjs",
+    "build:check": "node tools/build.mjs --check",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.panel.json",
     "test": "vitest run",
     "test:panel": "node tests/panel.mjs",
-    "check": "npm run typecheck && npm run build && npm test"
+    "check": "npm run typecheck && npm run build:check && npm test"
   },
   "dependencies": {
     "vue": "^3.5.21"

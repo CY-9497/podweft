@@ -133,7 +133,7 @@ export function holders(t: any, data: any, root: any): any {
             !R.equal(R.at(o, 'item'), R.at(t, 'item')) &&
             R.get(R.get(o, 'workspace', {}), 'mode') !== 'runtime' &&
             (R.nonempty(R.get(o, 'integrationOwner')) ||
-              (R.equal(R.get(R.get(o, 'workspace', {}), 'path'), R.str(root)) &&
+              (R.equal(R.get(R.get(o, 'workspace', {}), 'path'), R.str(root.resolve())) &&
                 !R.nonempty(R.get(R.at(o, 'workspace'), 'removed')))) &&
             (!R.has(new Set<any>(['done', 'canceled']), R.at(o, 'stage')) ||
               R.nonempty(R.get(o, 'jobs')) ||
