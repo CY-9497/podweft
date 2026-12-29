@@ -1,3 +1,5 @@
+import {rows,statistics,lookup,reference} from './queries'
+import type {LedgerTask,LedgerEvent,Command,Mutation,MutationResult} from './commands'
 import { prepareNotice, deliverNotice } from './notices'
 import { HOLD, CLOSED } from '../engine/queue-policy'
 import type { QueueTicket } from '../engine/model'
@@ -12,7 +14,6 @@ import * as case_changes from './case_changes'
 import * as casebook from './casebook'
 import * as coord from './coord'
 import * as delivery from './delivery'
-import * as devcheck from './devcheck'
 import * as efficiency from './efficiency'
 import * as environments from './environments'
 import * as evolution from './evolution'
@@ -31,8 +32,8 @@ import { bindWorkflow, recordStep, pinStep, completePinned, workflowNext } from 
 import { Store } from '../engine/store'
 import { eventInput, testInput } from './inputs'
 
-export const ROOT: any = R.at(R.Path(R.entryFile).resolve().parents, 1)
-export const PHASES: any = {
+export const ROOT = R.Path(R.entryFile).resolve().parents[1]
+export const PHASES: Record<string,string> = {
   integrate: '待集成',
   queued: '排队',
   plan: '方案',
@@ -48,154 +49,16 @@ export const PHASES: any = {
   canceled: '取消',
 }
 export { HOLD, CLOSED }
-export const ENGINEERS: any = new Set<any>(['前端工程师', '后端工程师'])
-export const QA: any = '测试工程师'
-export const SPECIALISTS: any = R.union(
-  ENGINEERS,
-  new Set<any>([QA, work_receipt.OPS, '需求分析师', '架构师', '文档工程师']),
-)
+export const ENGINEERS = new Set<string>(['前端工程师', '后端工程师'])
+export const QA = '测试工程师'
+export const SPECIALISTS = new Set<string>([...ENGINEERS, QA, work_receipt.OPS, '需求分析师', '架构师', '文档工程师'])
 export const need = R.ensure
-export function val(x: any, k: any, n: any = 200): any {
-  let v: any
-  if (k === 'note' && n === 200) {
-    n = 1000
-  }
-  v = R.get(x, k)
-  need(
-    R.isKind(v, 'str') && 0 < R.len(R.strip(v)) && R.within(R.len(R.strip(v)), n),
-    R.str(k) + ' 必填，最多 ' + R.str(n) + ' 字',
-  )
-  return R.strip(v)
-}
-
-export function names(x: any, k: any): any {
-  let entries: any, out: any
-  entries = R.get(x, k)
-  need(
-    R.isKind(entries, 'list') &&
-      R.nonempty(entries) &&
-      R.all(
-        (function* (): Generator<any> {
-          for (const a of R.items(entries)) {
-            yield R.chain(
-              () => R.isKind(a, 'str'),
-              () => R.strip(a),
-            )
-          }
-        })(),
-      ),
-    R.str(k) + ' 需要非空字符串数组',
-  )
-  out = Array.from(
-    (function* (): Generator<any> {
-      for (const a of R.items(entries)) {
-        yield R.strip(a)
-      }
-    })(),
-  )
-  need(R.equal(R.len(R.set(out)), R.len(out)), R.str(k) + ' 存在重复项')
-  return out
-}
-
-export function now(): any {
-  return R.dt.datetime.now(R.dt.timezone.utc).isoformat({ timespec: 'seconds' })
-}
-
-export function dump(x: any): any {
-  return R.json.dumps(x, { ensure_ascii: false, sort_keys: true })
-}
-
-export function key(k: any): any {
-  let host: any, kind: any, part: any, path: any, port: any, s: any
-  s = R.casefold(R.rstrip(R.replace(R.strip(k), '\\', '/'), '/'))
-  need(
-    R.has(s, ':') && !R.has(R.split(s, '/'), '..') && R.nonempty(R.strip(R.at(R.split(s, ':', 1), 1))),
-    '资源须含类型和稳定标识',
-  )
-  if (R.nonempty(R.startswith(s, ['service:', 'service-read:']))) {
-    ;[kind, part] = R.split(s, ':', 1)
-    ;[host, , port] = R.partition(part, '/')
-    if (R.has(['localhost', '127.0.0.1', '[::1]', '::1'], host)) {
-      s = R.plus(kind + ':localhost/', port)
-    }
-  }
-  if (R.nonempty(R.startswith(s, 'account:'))) {
-    need(
-      R.len(R.split(s.slice(8), '/')) === 2 &&
-        R.all(
-          (function* (): Generator<any> {
-            for (const z of R.items(R.split(s.slice(8), '/'))) {
-              yield R.strip(z)
-            }
-          })(),
-        ),
-      '请使用认证域和稳定账号代号',
-    )
-  }
-  if (R.nonempty(R.startswith(s, 'file:'))) {
-    path = R.Path(s.slice(5))
-    need(R.nonempty(path.is_absolute()), 'file 资源请用实际绝对路径，不能用相对名称或临时别名')
-    s = 'file:' + R.casefold(R.rstrip(path.resolve().as_posix(), '/'))
-  }
-  return s
-}
-
-export { overlap }
-
-export function check_chat(t: any, role: any, chat: any, allrows: any, current: any): any {
-  chat = R.str(R.UUID(R.removeprefix(chat, 'orca_session_id:')))
-  need(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const o of R.items(allrows)) {
-          yield R.has([R.get(o, 'coordinatorChat'), R.get(o, 'parentChat'), R.get(o, 'entryChat')], chat)
-        }
-      })(),
-    ),
-    '负责人聊天不能用作专业执行聊天',
-  )
-  need(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const o of R.items(allrows)) {
-          if (!!R.equal(R.at(o, 'item'), R.at(t, 'item'))) continue
-          yield R.has(R.get(o, 'usedChats', []), chat)
-        }
-      })(),
-    ),
-    '其他需求已使用此聊天，核实收件人，禁止继续派发',
-  )
-  need(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const o of R.items(allrows)) {
-          for (const j of R.items(R.values(R.at(o, 'jobs')))) {
-            if (!(j !== current)) continue
-            yield R.first(
-              () => R.equal(R.get(j, 'chat'), chat),
-              () => R.equal(R.get(j, 'target'), chat),
-            )
-          }
-        }
-      })(),
-    ),
-    '此聊天仍有在途派工',
-  )
-  need(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const [k, v] of R.items(R.entries(R.get(t, 'chats', {})))) {
-          yield R.chain(
-            () => !R.equal(k, role),
-            () => R.equal(v, chat),
-          )
-        }
-      })(),
-    ),
-    '不同角色不能共用聊天',
-  )
-  return chat
-}
+import {val,names,register_route} from './fields'
+import {assignment,next_step,waits} from './next-step'
+export {check_chat,key} from './fields'
+export {val,names,register_route,assignment,next_step,waits,overlap}
+export const now=()=>new Date().toISOString().replace(/\.\d{3}Z$/,'+00:00')
+export const dump=(x:unknown)=>R.json.dumps(x,{ ensure_ascii: false, sort_keys: true })
 
 export function card(t: any): any {
   let label: any, people: any, phase: any, state: any, status: any
@@ -303,126 +166,6 @@ export function fresh(x: any, ts: any): any {
   }
 }
 
-export function assignment(t: any): any {
-  let r: any, step: any
-  step = R.at(t, 'stage')
-  r = R.get(t, 'repair', {})
-  if (step === 'test') {
-    return R.get(t, 'tester', R.get(r, 'tester', '测试工程师'))
-  }
-  if (step === 'fix') {
-    return R.get(r, 'owner')
-  }
-  if (step === 'diagnose') {
-    return '架构师'
-  }
-  if (step === 'build') {
-    return R.get(R.get(t, 'verification', {}), 'role')
-  }
-  return null
-}
-
-export function next_step(t: any): any {
-  let attention: any, check: any, h: any, name: any, proof: any, r: any, review: any, role: any, step: any
-  step = R.at(t, 'stage')
-  r = R.get(t, 'repair', {})
-  role = assignment(t)
-  if (R.nonempty(R.get(t, 'checkStop')) && !R.has(R.union(HOLD, CLOSED), step)) {
-    return { awaiting: 'check-stop' }
-  }
-  if (R.nonempty(delivery.pending_tree(t))) {
-    return { nextAction: 'cleanup' }
-  }
-  if (!R.has(CLOSED, step)) {
-    review = approval.intent(t)
-    if (R.nonempty(review)) {
-      return review
-    }
-  }
-  if (R.has(R.union(HOLD, CLOSED), step)) {
-    return {}
-  }
-  if (R.nonempty(R.get(t, 'workspaceWait'))) {
-    return { awaiting: 'workspace' }
-  }
-  attention = Array.from(
-    (function* (): Generator<any> {
-      for (const [k, j] of R.items(R.entries(R.at(t, 'jobs')))) {
-        if (!R.nonempty(R.get(j, 'attention'))) continue
-        yield k
-      }
-    })(),
-  )
-  if (R.nonempty(attention)) {
-    return { awaiting: 'inspect-worker', inspect: attention }
-  }
-  if (R.nonempty(R.get(t, 'recoveryLimit'))) {
-    return { awaiting: 'decision' }
-  }
-  if (R.nonempty(ops_guard.busy(t))) {
-    return {
-      awaiting: R.nonempty(R.get(t, 'opsRunning')) ? 'ops-result' : 'ops-take',
-      request: R.at(ops_guard.busy(t), 'request'),
-    }
-  }
-  if (step === 'escalate') {
-    return { awaiting: 'ruling' }
-  }
-  for ([name, h] of R.items(R.entries(R.get(t, 'handoffs', {})))) {
-    if (
-      !R.has(waits(t), R.at(h, 'job')) &&
-      !R.any(
-        (function* (): Generator<any> {
-          for (const j of R.items(R.values(R.at(t, 'jobs')))) {
-            yield R.equal(R.at(j, 'role'), name)
-          }
-        })(),
-      )
-    ) {
-      return { dispatch: { ...h, step: 'recover' } }
-    }
-  }
-  if (R.nonempty(R.at(t, 'jobs')) || R.nonempty(waits(t))) {
-    return {}
-  }
-  check = devcheck.suggest(t)
-  if (R.nonempty(check)) {
-    return { devCheck: check }
-  }
-  if (!R.nonempty(role)) {
-    return {}
-  }
-  if (R.has(['build', 'fix'], step) && R.nonempty(devcheck.unfinished(t))) {
-    return {
-      dispatch: {
-        role: role,
-        chat: R.get(R.get(t, 'chats', {}), role, 'new'),
-        failed: devcheck.unfinished(t),
-        step: step,
-      },
-    }
-  }
-  proof =
-    step === 'test'
-      ? R.get(t, 'testRef')
-      : step === 'build'
-        ? R.get(t, 'inlineProof')
-        : R.get(r, step + 'Ref')
-  if (R.nonempty(proof)) {
-    return {
-      awaiting: R.at({ test: 'verdict', fix: 'candidate', diagnose: 'route', build: 'candidate' }, step),
-    }
-  }
-  return {
-    dispatch: {
-      role: role,
-      chat: R.get(R.get(t, 'chats', {}), role, 'new'),
-      failed: R.get(r, 'failed', []),
-      step: step,
-    },
-  }
-}
-
 export function save_proof(t: any, job: any, completed: any): any {
   let stage: any, target: any
   if (
@@ -496,10 +239,6 @@ export function route_failure(t: any, x: any): any {
     R.update(t, { stage: 'fix', rounds: R.at(t, 'rounds') + 1, owner: owner, next: val(x, 'note') })
   }
   return null
-}
-
-export function waits(t: any): any {
-  return { ...R.get(t, 'slotWait', {}), ...R.get(t, 'accountWait', {}) }
 }
 
 export function clear_wait(t: any, job: any): any {
@@ -651,166 +390,31 @@ export function advance_batch(t: any): any {
 
 export { apply }
 
-export function rows(db: any): any {
-  return R.sorted(
-    [
-      (function* (): Generator<any> {
-        for (const r of R.items(db.execute('SELECT data FROM tickets'))) {
-          yield R.json.loads(R.at(r, 0))
-        }
-      })(),
-    ],
-    { key: (t: any) => [R.at(t, 'priority'), R.at(t, 'created'), R.at(t, 'item')] },
-  )
-}
+export {rows}
+const privateFields=new Set(['username','password','passwd','secret','authorization','cookie','token','apikey','credential','credentials','storagestate'])
 
-export function register_route(t: any, x: any, data: any): any {
-  let chat: any, k: any, parent: any, ref: any
-  chat = R.str(R.UUID(val(x, 'coordinatorChat')))
-  need(
-    !R.any(
-      (function* (): Generator<any> {
-        for (const o of R.items(data)) {
-          yield R.first(
-            () => R.equal(R.get(o, 'coordinatorChat'), chat),
-            () => R.has(R.get(o, 'usedChats', []), chat),
-          )
-        }
-      })(),
-    ),
-    '协调聊天已用于其他需求或专业派工',
-  )
-  t['coordinatorChat'] = chat
-  if (R.has(x, 'parentChat') || R.has(x, 'requestRef')) {
-    parent = R.str(R.UUID(val(x, 'parentChat')))
-    ref = val(x, 'requestRef')
-    need(
-      !R.equal(parent, chat) &&
-        !R.any(
-          (function* (): Generator<any> {
-            for (const o of R.items(data)) {
-              yield R.has(R.get(o, 'usedChats', []), parent)
-            }
-          })(),
-        ),
-      '无效入口聊天',
-    )
-    need(
-      !R.any(
-        (function* (): Generator<any> {
-          for (const o of R.items(data)) {
-            yield R.equal(R.get(o, 'requestRef'), ref)
-          }
-        })(),
-      ),
-      '原消息已有归属，不可重复受理',
-    )
-    R.update(t, { parentChat: parent, requestRef: ref })
+export function mutate(db:R.Connection, x:LedgerEvent, actor:string|null=null, observed_ref:string|null=null):MutationResult {
+  need(R.isKind(x,'dict'),'只接受单个事件对象')
+  need(!Object.keys(x).some(k=>privateFields.has(R.casefold(k))),'事件禁止携带登录资料')
+  const token=val(x,'event'), {op,item}=x
+  need(val(x,'op')===op,'操作名称包含首尾空白')
+  need(Number.isSafeInteger(item) && item>0,'item 必须是本机正整数事项编号')
+  const old = db.execute('SELECT data FROM events WHERE token=?',[token]).fetchone()
+  if(old){
+    const previous=R.json.loads<LedgerEvent>(old[0])
+    if(op==='escalation' && previous.op===op)previous.rev=x.rev
+    need(R.equal(previous,x),'事件号已被另一条操作使用')
+    return {duplicate:true,item}
   }
-  if (R.has(x, 'intakeId')) {
-    k = val(x, 'intakeId')
-    need(
-      !R.any(
-        (function* (): Generator<any> {
-          for (const o of R.items(data)) {
-            yield R.equal(R.get(o, 'intakeId'), k)
-          }
-        })(),
-      ),
-      '受理号已经关联其他事项',
-    )
-    t['intakeId'] = k
-  }
-  return null
-}
-
-export function mutate(db: any, x: any, actor: any = null, observed_ref: any = null): any {
-  let actual: any,
-    before: any,
-    changes_queue: any,
-    current: any,
-    data: any,
-    item: any,
-    j: any,
-    job: any,
-    observed: any,
-    old: any,
-    op: any,
-    p: any,
-    previous: any,
-    ready: any,
-    rec: any,
-    record: any,
-    ref: any,
-    resubmit: any,
-    result: any,
-    saved: any,
-    signal: any,
-    t: any,
-    token: any,
-    tracked: any,
-    ts: any,
-    v: any,
-    w: any
-  need(R.isKind(x, 'dict'), '只接受单个事件对象')
-  need(
-    R.all(
-      (function* (): Generator<any> {
-        for (const k of R.items(x)) {
-          yield R.chain(
-            () => R.isKind(k, 'str'),
-            () =>
-              !R.has(
-                new Set<any>([
-                  'username',
-                  'password',
-                  'passwd',
-                  'secret',
-                  'authorization',
-                  'cookie',
-                  'token',
-                  'apikey',
-                  'credential',
-                  'credentials',
-                  'storagestate',
-                ]),
-                R.casefold(k),
-              ),
-          )
-        }
-      })(),
-    ),
-    '事件禁止携带登录资料',
-  )
-  token = val(x, 'event')
-  op = val(x, 'op')
-  item = R.get(x, 'item')
-  need(R.isKind(item, 'int') && item > 0, 'item 必须是本机正整数事项编号')
-  old = db.execute('SELECT data FROM events WHERE token=?', [token]).fetchone()
-  if (R.nonempty(old)) {
-    previous = R.json.loads(R.at(old, 0))
-    if (op === 'escalation' && R.equal(R.get(previous, 'op'), op)) {
-      previous['rev'] = R.get(x, 'rev')
-    }
-    need(R.equal(previous, x), '事件号已被另一条操作使用')
-    return { duplicate: true, item: item }
-  }
-  data = rows(db)
-  t = R.next(
-    (function* (): Generator<any> {
-      for (const r of R.items(data)) {
-        if (!R.equal(R.at(r, 'item'), item)) continue
-        yield r
-      }
-    })(),
-    null,
-  )
-  ts = now()
-  changes_queue = !R.has(new Set<any>(['checkpoint', 'sync', 'attach', 'note', 'observe']), op)
-  before = R.nonempty(changes_queue) ? available(db, data) : []
+  const data=rows(db),ts=now()
+  let t=data.find(row=>row.item===item)
+  const changes_queue=!['checkpoint','sync','attach','note','observe'].includes(op)
+  const before=changes_queue?available(db,data):[]
+  let actual, current, j, job, observed,p,ready,rec,record,ref,resubmit,saved,signal,tracked,v,w
   if (op === 'new') {
     need(!R.nonempty(t), '已登记，禁止重复建单')
-    t = fresh(x, ts)
+    const created:LedgerTask=fresh(x,ts)
+    t=created
     policy.begin(t, x)
     bindWorkflow(new Store(db.db), t)
     if (
@@ -849,6 +453,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
       '事项不存在或已变更，先重读 show，再判断回执归属',
     )
   }
+  if(!t)throw new R.ValueError('事项不存在')
   if (R.has(ops_guard.OPS, op)) {
     need(
       R.nonempty(R.get(t, 'coordinatorChat')) && R.equal(actor, R.at(t, 'coordinatorChat')),
@@ -977,7 +582,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
     ) ||
     (op === 'verdict' && R.get(x, 'result') === 'PASS')
   ) {
-    rec = schedule.native(db, item)
+    const rec = schedule.native(db, item)
     resubmit = R.chain(
       () => op === 'repair-review',
       () => R.get(rec, 'status') === 'needs-you',
@@ -1092,7 +697,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
   if (op === 'test-results') {
     need(R.nonempty(schedule.allowed(db, t)), '原卡已暂停，先核实')
     casebook.submit_results(t, x, actor)
-    prepareNotice(t, x.job, 'results', x.ref)
+    prepareNotice(t, val(x,'job'), 'results', val(x,'ref'))
   } else if (op === 'test-plan') {
     casebook.submit(db, t, x, actor)
   } else if (op === 'reconcile-report') {
@@ -1109,7 +714,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
     t['skillVersion'] = projects.guides(R.at(projects.bound(db, t), 'root'))
     t['next'] = val(x, 'note')
   } else if (
-    R.has(['workspace', 'commit', 'integrate', 'observe', 'cleanup', 'adopt', 'reconcile-branch'], op)
+    op==='workspace'||op==='commit'||op==='integrate'||op==='observe'||op==='cleanup'||op==='adopt'||op==='reconcile-branch'
   ) {
     need(R.nonempty(R.get(t, 'projectId')) && R.nonempty(R.get(t, 'run')), '缺少项目绑定或 Run')
     delivery.handle(db, t, x, data)
@@ -1220,7 +825,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
   }
   if (t.workflow) {
     if (op === 'reserve' && t.jobs[x.job.trim()]) pinStep(t.workflow, t.jobs[x.job.trim()])
-    if (tracked) completePinned(t.workflow, x, tracked)
+    if (tracked && (op==='release'||op==='checked')) completePinned(t.workflow, x, tracked)
     if (op === 'plan' || op === 'verdict') recordStep(t.workflow, x)
   }
   task_graph.record(t, x, tracked)
@@ -1234,7 +839,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
   }
   db.execute('INSERT OR REPLACE INTO tickets VALUES(?,?)', [item, dump(t)])
   db.execute('INSERT INTO events VALUES(?,?,?,?)', [token, item, ts, dump(x)])
-  result = {
+  const result: Mutation = {
     item: item,
     version: R.at(t, 'version'),
     rev: R.at(t, 'rev'),
@@ -1566,25 +1171,10 @@ export function close_tree(db: any, t: any): any {
   return true
 }
 
-export function dispatch_context(db: any, ref: any): any {
-  let baseline: any, hits: any, j: any, out: any, runtime: any, t: any, upstream: any
-  hits = Array.from(
-    (function* (): Generator<any> {
-      for (const [t, j] of R.items(
-        db.execute(
-          "SELECT t.data,j.value FROM tickets AS t, json_each(t.data,'$.jobs') AS j\n           WHERE json_extract(j.value,'$.ref')=? LIMIT 2",
-          [ref],
-        ),
-      )) {
-        yield [R.json.loads(t), R.json.loads(j)]
-      }
-    })(),
-  )
-  need(
-    R.len(hits) === 1,
-    '未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。',
-  )
-  ;[t, j] = R.at(hits, 0)
+export function dispatch_context(db: R.Connection, ref: string) {
+  let baseline, out, runtime, upstream
+  const [t,id]=reference(db,ref,'未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。')
+  const j=t.jobs[id]
   need(
     R.nonempty(schedule.allowed(db, t)) && !R.has(R.union(CLOSED, HOLD), R.at(t, 'stage')),
     '任务暂停或已结束',
@@ -1689,7 +1279,7 @@ export function dispatch_context(db: any, ref: any): any {
   return out
 }
 
-export function execute(opt: any): any {
+export function execute(opt:Command) {
   let active: any,
     actor: any,
     alerts: any,
@@ -1704,7 +1294,6 @@ export function execute(opt: any): any {
     event: any,
     event_result: any,
     fields: any,
-    hits: any,
     home: any,
     j: any,
     job: any,
@@ -1712,13 +1301,11 @@ export function execute(opt: any): any {
     latest: any,
     live_card: any,
     match: any,
-    matches: any,
     me: any,
     mine: any,
     other: any,
     out: any,
     prior: any,
-    query: any,
     raw: any,
     ready: any,
     reclaimed: any,
@@ -1742,58 +1329,8 @@ export function execute(opt: any): any {
     () => R.joinPath(R.Path.home(), '.orca-rd'),
   )
   home.mkdir({ parents: true, exist_ok: true })
-  if (opt.action === 'context') {
-    {
-      const _scope = R.scope(
-        R.contextlib.closing(
-          R.sqlite3.connect(R.joinPath(home, 'state.sqlite').as_uri() + '?mode=ro', { uri: true }),
-        ),
-      )
-      db = _scope.value
-      let _success = true
-      try {
-        db.execute('BEGIN')
-        R.print(dump(dispatch_context(db, val({ ref: opt.arg }, 'ref'))))
-      } catch (error) {
-        _success = false
-        throw error
-      } finally {
-        _scope.finish(_success)
-      }
-    }
-    return null
-  }
-  if (R.has(['deliveries', 'related', 'environment', 'efficiency'], opt.action)) {
-    {
-      const _scope = R.scope(
-        R.contextlib.closing(
-          R.sqlite3.connect(R.joinPath(home, 'state.sqlite').as_uri() + '?mode=ro', { uri: true }),
-        ),
-      )
-      db = _scope.value
-      let _success = true
-      try {
-        if (opt.action === 'efficiency') {
-          need(!R.nonempty(opt.sandbox), '真实用量诊断不读模拟会话')
-          t = R.get(projects.tickets(db), R.int(opt.arg))
-          need(R.nonempty(t), '找不到该事项')
-          out = efficiency.report(db, t)
-        } else if (opt.action === 'deliveries') {
-          out = evolution.versions(db, R.int(opt.arg))
-        } else if (opt.action === 'related') {
-          query = R.json.loads(R.lstrip(R.sys.stdin.read(), '﻿'))
-          out = evolution.candidates(db, projects.match(db, R.at(query, 'projectId')), query)
-        } else {
-          out = environments.lookup(db, R.json.loads(R.lstrip(R.sys.stdin.read(), '﻿')))
-        }
-        R.print(dump(out))
-      } catch (error) {
-        _success = false
-        throw error
-      } finally {
-        _scope.finish(_success)
-      }
-    }
+  if(['context','deliveries','related','environment','efficiency'].includes(opt.action)){
+    R.print(dump(lookup(opt,home,dispatch_context)))
     return null
   }
   board = R.joinPath(home, 'rd-board.html')
@@ -1831,18 +1368,7 @@ export function execute(opt: any): any {
         } else {
           need(R.equal(R.set(event), new Set<any>(['runtime', 'point'])), '只接受本轮 runtime 和 point')
         }
-        hits = Array.from(
-          (function* (): Generator<any> {
-            for (const t of R.items(rows(db))) {
-              for (const [k, j] of R.items(R.entries(R.at(t, 'jobs')))) {
-                if (!R.equal(R.at(j, 'ref'), ref)) continue
-                yield [t, k]
-              }
-            }
-          })(),
-        )
-        need(R.len(hits) === 1, '请核实本次派工已绑定且仍在执行')
-        ;[ticket, job] = R.at(hits, 0)
+        ;[ticket,job]=reference(db,ref,'请核实本次派工已绑定且仍在执行')
         if (!R.nonempty(opt.sandbox)) {
           if (R.has(['commit', 'test-plan', 'test-results'], opt.action)) {
             j = R.at(R.at(ticket, 'jobs'), job)
@@ -2035,8 +1561,16 @@ export function execute(opt: any): any {
           rev: R.at(t, 'rev'),
         }
         if (opt.action === 'test-results') {
-          out = mutate(db, e, actor)
-          out = { item: R.at(t, 'item'), rev: R.at(out, 'rev'), registered: true }
+          const previous=t.jobs?.[job]
+          const sameReceipt = previous?.ref===ref && previous.chat===actor && previous.role===QA &&
+            t.stage==='test' && t.chats?.[QA]===actor && t.coordinatorChat===ticket.coordinatorChat &&
+            previous.notice?.kind==='results' && previous.notice.ref===ref &&
+            previous.notice.version===t.version && previous.notice.candidate===t.candidate &&
+            previous.notice.run===t.run && R.equal(previous.receipt,e.receipt)
+          // A lost response may cause the tester to submit the same report
+          // again. The existing notice owns delivery and the original revision.
+          const result = sameReceipt ? t : mutate(db,e,actor)
+          out = { item: t.item, rev: R.at(result,'rev'), registered:true }
         } else if (opt.action === 'test-plan') {
           out = mutate(db, e, actor)
           recorded = R.at(projects.tickets(db), R.at(t, 'item'))
@@ -2069,43 +1603,10 @@ export function execute(opt: any): any {
           }
         }
       } else if (opt.action === 'stats') {
-        out = []
-        for (t of R.items(rows(db))) {
-          if (R.nonempty(opt.arg) && !R.equal(R.int(opt.arg), R.at(t, 'item'))) {
-            continue
-          }
-          out.push({
-            item: R.at(t, 'item'),
-            projectId: R.get(t, 'projectId'),
-            stage: R.at(t, 'stage'),
-            attempts: R.get(t, 'attemptCount', 0),
-            rounds: R.at(t, 'rounds'),
-            waiting: R.list(waits(t)),
-            waitingFor: schedule.prerequisites(t, rows(db)),
-            elapsedSeconds: R.int(
-              R.total_seconds(
-                R.subtract(
-                  R.dt.datetime.fromisoformat(R.has(CLOSED, R.at(t, 'stage')) ? R.at(t, 'updated') : now()),
-                  R.dt.datetime.fromisoformat(R.at(t, 'created')),
-                ),
-              ),
-            ),
-          })
-        }
+        out=statistics(rows(db),opt.arg?R.int(opt.arg):null,now())
       } else if (opt.action === 'checkpoint') {
         ref = val({ ref: opt.arg }, 'ref')
-        matches = Array.from(
-          (function* (): Generator<any> {
-            for (const t of R.items(rows(db))) {
-              for (const [k, j] of R.items(R.entries(R.at(t, 'jobs')))) {
-                if (!R.equal(R.at(j, 'ref'), ref)) continue
-                yield [t, k]
-              }
-            }
-          })(),
-        )
-        need(R.len(matches) === 1, '仅允许当前在途派工更新自己的检查点')
-        ;[t, k] = R.at(matches, 0)
+        ;[t,k]=reference(db,ref,'仅允许当前在途派工更新自己的检查点')
         fields = R.json.loads(R.lstrip(R.sys.stdin.read(), '﻿'))
         need(
           R.isKind(fields, 'dict') &&

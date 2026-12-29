@@ -1,3 +1,4 @@
+import type {TransitionEvent} from '../scheduler/transition-types'
 import { it, expect, afterEach } from 'vitest'
 import { start, deactivate } from '../worker.js'
 import { sandbox } from './fixture'
@@ -122,16 +123,16 @@ it('advances parallel stages only with matching completed handoffs, and waits fo
   const db = new Connection(p.db)
   try {
     db.execute('UPDATE tickets SET data=? WHERE id=1', [JSON.stringify(t)])
-    const update = (event: string, x: Row) => {
+    const update = (event: string, x: Omit<TransitionEvent<'review'>,'note'>|Omit<TransitionEvent<'answer'>,'note'>) => {
       const { version, rev } = JSON.parse(db.execute('SELECT data FROM tickets WHERE id=1').fetchone()[0])
       return mutate(db, { event, item: 1, version, rev, note: '测试确认', ...x })
     }
-    const ask = { op: 'review', step: 'workflow', artifact: '交付物' }
-    const answer = { op: 'answer', replyRef: 'human1', choice: 'revise', verified: true }
-    const r1 = update('ask1', ask).approval.id
+    const ask = { op: 'review', step: 'workflow', artifact: '交付物' } as const
+    const answer = { op: 'answer', replyRef: 'human1', choice: 'revise', verified: true } as const
+    const r1 = update('ask1', ask).approval!.id
     expect(() => update('unverified', { ...answer, verified: false, request: r1 })).toThrow()
     update('revise', { ...answer, request: r1 })
-    const r2 = update('ask2', ask).approval.id
+    const r2 = update('ask2', ask).approval!.id
     expect(() => update('late', { ...answer, request: r1, replyRef: 'human2' })).toThrow()
     update('accept', { ...answer, request: r2, replyRef: 'human3', choice: 'approve' })
     const done = JSON.parse(db.execute('SELECT data FROM tickets WHERE id=1').fetchone()[0])

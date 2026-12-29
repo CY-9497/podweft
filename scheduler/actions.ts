@@ -1,4 +1,4 @@
-import { decision, health } from '../engine/health'
+import { health } from '../engine/health'
 import { workflowNext } from '../engine/workflow'
 import { inspectNotification, deliverNotice } from './notices'
 import type { Notice } from '../engine/health'
@@ -324,7 +324,7 @@ export function status(t: any): any {
       }
     }
   }
-  const receiptDecision = decision(t)
+  const receiptDecision = n.decision
   const workflow = workflowNext(t.workflow)
   if (workflow) {
     n.workflow = workflow

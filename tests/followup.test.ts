@@ -109,8 +109,10 @@ it('registers case evidence before replying via the CLI and does not send twice 
   })
   try {
     const opts = { action: 'test-results', arg: j.ref, sandbox: null, orca: null }
-    expect(execute(opts)).toMatchObject({ registered: true, continuation: { state: 'notified' } })
-    expect(execute(opts)).toMatchObject({ registered: true, continuation: { state: 'notified' } })
+    const registered=execute(opts)
+    expect(registered).toMatchObject({ registered: true, continuation: { state: 'notified' } })
+    expect(execute(opts)).toMatchObject({ registered: true, rev:registered.rev, continuation: { state: 'notified' } })
+    expect(withDb(p.db,db=>db.one('SELECT count(*) AS n FROM events')?.n)).toBe(1)
     expect(sent).toHaveLength(1)
     expect(sent[0].slice(0, 4)).toEqual(['orchestration', 'reply', '--id', j.ref])
   } finally {

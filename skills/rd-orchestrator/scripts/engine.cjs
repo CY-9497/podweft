@@ -34,190 +34,6 @@ __export(cli_exports, {
 });
 module.exports = __toCommonJS(cli_exports);
 
-// engine/codec.ts
-function decodeLedger(raw) {
-  return JSON.parse(raw, (_key, value, ctx) => {
-    const literal2 = ctx?.source;
-    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal2 && /^-?\d+$/.test(literal2) ? BigInt(literal2) : value;
-  });
-}
-function encodeLedger(value, options5 = {}) {
-  const encode3 = (v) => {
-    if (v == null) return "null";
-    if (typeof v === "bigint") return v.toString();
-    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode3).join(", ") + "]";
-    if (typeof v === "object") {
-      if ("toJSON" in v && typeof v.toJSON === "function") return encode3(v.toJSON());
-      const record8 = v;
-      const keys = Object.keys(record8);
-      if (options5.sort_keys) keys.sort();
-      return "{" + keys.map((k) => encode3(k) + ": " + encode3(record8[k])).join(", ") + "}";
-    }
-    const encoded = JSON.stringify(v);
-    return options5.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-  };
-  return encode3(value);
-}
-
-// engine/health.ts
-function linked(t, job) {
-  return [t.jobs, t.slotWait, t.checkStop, t.handoffs].some(
-    (bag) => Object.values(bag ?? {}).some((child) => child.restartFor === job)
-  );
-}
-function summarize(j) {
-  const values3 = Object.values(j.receipt?.results ?? {});
-  const count3 = (s) => values3.filter((row) => row?.status === s).length;
-  return {
-    passed: count3("PASS"),
-    failed: count3("FAIL"),
-    blocked: count3("BLOCKED"),
-    untested: count3("UNTESTED")
-  };
-}
-function decision(t) {
-  if (t.stage !== "test") return;
-  const pair = Object.entries(t.jobs ?? {}).find(([, job2]) => job2.receipt?.results);
-  if (!pair) return;
-  const [job, j] = pair;
-  return {
-    action: t.mode === "report" && Object.keys(t.jobs ?? {}).length === 1 && !summarize(j).untested ? "report" : "review",
-    job,
-    role: j.role,
-    reason: "实测已登记，先核实原岗位已停止操作，再复核原回执",
-    summary: summarize(j)
-  };
-}
-function health(t) {
-  const jobs = Object.entries(t.jobs ?? {});
-  const rows2 = jobs.map(([id, j]) => {
-    const role = j.role;
-    if (!role) return;
-    if (j.attention) return { role, code: "attention" };
-    if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after))
-      return { role, code: j.notice.state };
-    if (j.receipt) return { role, code: "registered" };
-    if (!j.ref && j.target) return { role, code: "unbound" };
-    if (j.restartReady && !j.after && !linked(t, id))
-      return { role, code: j.restartResult ? "unknown" : "restart" };
-  }).filter((r) => !!r);
-  if (!jobs.length && t.lastStep?.completed) rows2.push({ role: t.lastStep.role, code: "reviewed" });
-  if (t.stage === "blocked") rows2.push({ role: "研发总负责人", code: "blocked" });
-  return rows2;
-}
-
-// engine/store.ts
-var import_node_sqlite = require("node:sqlite");
-var import_node_crypto = require("node:crypto");
-var import_node_fs = require("node:fs");
-var entries = (v) => Object.entries(v || {});
-var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
-var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
-var Store = class {
-  constructor(db) {
-    this.db = db;
-  }
-  db;
-  all(sql, ...args) {
-    return this.db.prepare(sql).all(...args);
-  }
-  one(sql, ...args) {
-    return this.db.prepare(sql).get(...args);
-  }
-  run(sql, ...args) {
-    return this.db.prepare(sql).run(...args);
-  }
-  has(table2) {
-    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table2);
-  }
-  columns(table2) {
-    return new Set(this.all("PRAGMA table_info(" + table2 + ")").map((r) => r.name));
-  }
-  tickets() {
-    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
-  }
-  put(key5, value) {
-    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key5, JSON.stringify(value));
-  }
-};
-function withDb(path2, work, mode = "read") {
-  if (mode !== "create" && !(0, import_node_fs.existsSync)(path2)) throw Error("台账不存在");
-  const ro = mode === "read";
-  const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
-  try {
-    con.exec(
-      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
-    );
-    const result3 = work(new Store(con));
-    if (result3 instanceof Promise) throw Error("Database transactions must be synchronous");
-    con.exec("COMMIT");
-    return result3;
-  } finally {
-    con.close();
-  }
-}
-
-// engine/config.ts
-var Invalid = class extends Error {
-};
-function requireValid(cond, reason) {
-  if (!cond) throw new Invalid(reason);
-}
-var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
-var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
-var slot = (site, user) => digest(site + "\0" + fold(user));
-var identity = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
-function cleanUrl(s) {
-  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
-  try {
-    const u = new URL(s);
-    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
-  } catch {
-    return "";
-  }
-}
-function canonical(name) {
-  requireValid(typeof name === "string", "账号池名称无效");
-  if (!name.includes("://")) {
-    const list2 = name.split("/");
-    requireValid(list2.length === 5 && list2.every((v) => part.test(v)), "账号池代号无效");
-    return name;
-  }
-  requireValid(
-    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
-    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
-  );
-  return new URL(name).origin;
-}
-function inventory(doc) {
-  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
-  requireValid(
-    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
-    "请检查 pools 或 authDomain 配置"
-  );
-  for (const [raw, items2] of entries(doc.pools)) {
-    const site = canonical(raw), web = site.includes("://"), prefix = site.split("/")[0];
-    requireValid(!sites.has(site) && Array.isArray(items2), "站点或分组重复，或账号池格式异常");
-    requireValid(web ? !!domain : domain !== prefix, "请检查资源池的统一认证域");
-    const ids = items2.map((pair) => {
-      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
-      if (!web) {
-        requireValid(part.test(pair), "账号代号无效");
-        return "account:" + prefix + "/" + pair;
-      }
-      const i = pair.indexOf("/"), user = pair.slice(0, i);
-      requireValid(
-        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
-        "登录资料格式异常，未保存"
-      );
-      return identity(domain, user);
-    });
-    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
-    sites.set(site, ids);
-  }
-  return sites;
-}
-
 // engine/queue-policy.ts
 var import_node_path = require("node:path");
 
@@ -336,29 +152,128 @@ function planQueue({ tickets: tickets2, projects, native: native2, now: now2, he
   return { grants, ready: ready2 };
 }
 
-// engine/queue.ts
-function mirror(db, id) {
-  if (!db.has("native")) return;
-  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+// engine/codec.ts
+function decodeLedger(raw) {
+  return JSON.parse(raw, (_key, value, ctx) => {
+    const literal2 = ctx?.source;
+    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal2 && /^-?\d+$/.test(literal2) ? BigInt(literal2) : value;
+  });
 }
-function queueSnapshot(db, tickets2, request2) {
-  const native2 = /* @__PURE__ */ new Map();
-  let needsPool = !!request2?.[2].pool;
-  for (const t of tickets2) {
-    if (!queued(t) && t.item !== request2?.[0]) continue;
-    const card2 = mirror(db, t.item);
-    if (card2) native2.set(t.item, card2);
-    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
-  }
-  return { native: native2, needsPool };
+function encodeLedger(value, options5 = {}) {
+  const encode3 = (v) => {
+    if (v == null) return "null";
+    if (typeof v === "bigint") return v.toString();
+    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode3).join(", ") + "]";
+    if (typeof v === "object") {
+      if ("toJSON" in v && typeof v.toJSON === "function") return encode3(v.toJSON());
+      const record8 = v;
+      const keys = Object.keys(record8);
+      if (options5.sort_keys) keys.sort();
+      return "{" + keys.map((k) => encode3(k) + ": " + encode3(record8[k])).join(", ") + "}";
+    }
+    const encoded = JSON.stringify(v);
+    return options5.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+  };
+  return encode3(value);
 }
 
-// host/cli.ts
-var import_node_child_process = require("node:child_process");
-var import_node_fs2 = require("node:fs");
-var import_node_os = require("node:os");
-var import_node_path2 = require("node:path");
+// engine/store.ts
+var import_node_sqlite = require("node:sqlite");
+var import_node_crypto = require("node:crypto");
+var import_node_fs = require("node:fs");
+var entries = (v) => Object.entries(v || {});
+var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
+var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
+var Store = class {
+  constructor(db) {
+    this.db = db;
+  }
+  db;
+  all(sql, ...args) {
+    return this.db.prepare(sql).all(...args);
+  }
+  one(sql, ...args) {
+    return this.db.prepare(sql).get(...args);
+  }
+  run(sql, ...args) {
+    return this.db.prepare(sql).run(...args);
+  }
+  has(table2) {
+    return !!this.one("SELECT 1 FROM sqlite_master WHERE name=?", table2);
+  }
+  columns(table2) {
+    return new Set(this.all("PRAGMA table_info(" + table2 + ")").map((r) => r.name));
+  }
+  tickets() {
+    return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
+  }
+  put(key5, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key5, JSON.stringify(value));
+  }
+};
+function withDb(path2, work, mode = "read") {
+  if (mode !== "create" && !(0, import_node_fs.existsSync)(path2)) throw Error("台账不存在");
+  const ro = mode === "read";
+  const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
+  try {
+    con.exec(
+      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
+    );
+    const result3 = work(new Store(con));
+    if (result3 instanceof Promise) throw Error("Database transactions must be synchronous");
+    con.exec("COMMIT");
+    return result3;
+  } finally {
+    con.close();
+  }
+}
+
+// engine/health.ts
+function linked(t, job) {
+  return [t.jobs, t.slotWait, t.checkStop, t.handoffs].some(
+    (bag) => Object.values(bag ?? {}).some((child) => child.restartFor === job)
+  );
+}
+function summarize(j) {
+  const values3 = Object.values(j.receipt?.results ?? {});
+  const count3 = (s) => values3.filter((row) => row?.status === s).length;
+  return {
+    passed: count3("PASS"),
+    failed: count3("FAIL"),
+    blocked: count3("BLOCKED"),
+    untested: count3("UNTESTED")
+  };
+}
+function decision(t) {
+  if (t.stage !== "test") return;
+  const pair = Object.entries(t.jobs ?? {}).find(([, job2]) => job2.receipt?.results);
+  if (!pair) return;
+  const [job, j] = pair;
+  return {
+    action: t.mode === "report" && Object.keys(t.jobs ?? {}).length === 1 && !summarize(j).untested ? "report" : "review",
+    job,
+    role: j.role,
+    reason: "实测已登记，先核实原岗位已停止操作，再复核原回执",
+    summary: summarize(j)
+  };
+}
+function health(t) {
+  const jobs = Object.entries(t.jobs ?? {});
+  const rows2 = jobs.map(([id, j]) => {
+    const role = j.role;
+    if (!role) return;
+    if (j.attention) return { role, code: "attention" };
+    if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after))
+      return { role, code: j.notice.state };
+    if (j.receipt) return { role, code: "registered" };
+    if (!j.ref && j.target) return { role, code: "unbound" };
+    if (j.restartReady && !j.after && !linked(t, id))
+      return { role, code: j.restartResult ? "unknown" : "restart" };
+  }).filter((r) => !!r);
+  if (!jobs.length && t.lastStep?.completed) rows2.push({ role: t.lastStep.role, code: "reviewed" });
+  if (t.stage === "blocked") rows2.push({ role: "研发总负责人", code: "blocked" });
+  return rows2;
+}
 
 // scheduler/collections.ts
 var import_node_util = require("node:util");
@@ -435,7 +350,7 @@ var items = (v) => v != null && typeof v[Symbol.iterator] === "function" ? v : O
 var list = (v = []) => Array.from(items(v));
 var set = (v = []) => new Set(items(v));
 var entries2 = (v) => Object.entries(v);
-var values2 = (v) => Object.values(v);
+var values = (v) => Object.values(v);
 var record = (pairs) => Object.fromEntries(pairs);
 var unique = (v) => Array.from(set(v));
 var iter = items;
@@ -572,6 +487,10 @@ function TopologicalSorter(graph) {
 }
 
 // host/cli.ts
+var import_node_child_process = require("node:child_process");
+var import_node_fs2 = require("node:fs");
+var import_node_os = require("node:os");
+var import_node_path2 = require("node:path");
 var windows = process.platform === "win32";
 var key = (file) => windows ? (0, import_node_path2.normalize)(file).toLowerCase() : (0, import_node_path2.normalize)(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
@@ -1075,269 +994,71 @@ function processStamp(pid) {
   return processStamps([pid]).get(pid) ?? null;
 }
 
-// scheduler/restart.ts
-var qa = "测试工程师";
-var maintainers = ["实施运维工程师", "前端工程师", "后端工程师"];
-function markReady(t, j) {
-  ensure(
-    t.stage === "test" && j.role === qa && j.environmentMode === "exclusive" && j.restartCase && j.before?.digest && j.before?.stamp && j.chat && j.ref && !j.after && !j.receipt && !j.restartResult,
-    "先在原测试派工记录本机产物与运行进程，只在准备好重启时交接"
-  );
-  j.restartReady = true;
-}
-function assertFree(t, job) {
-  ensure(!linked(t, job), "原测试岗须等待重启执行人交付或核实停止，不能提前释放或登记后测");
-}
-function assign(t, x) {
-  const q = t.jobs[x.restartFor];
-  ensure(
-    t.stage === "test" && t.mode === "delivery" && t.build?.candidate === t.candidate && t.build.version === t.version && t.build.head === t.workspace?.head && t.build.environment === t.environment && t.coordinatorChat && q?.role === qa && q.restartReady && q.ref && q.chat && q.restartCase && q.before?.artifact && q.before.digest && q.before.pid && q.before.stamp && q.environmentMode === "exclusive" && !q.after && !q.receipt && !q.restartResult,
-    "重启须关联同一事项下已就绪的测试 job 和已核实的运行基线"
-  );
-  ensure(
-    maintainers.includes(x.role) && x.environmentMode === "exclusive" && !x.resources && !x.buildTool && !x.accountPool && !x.system && !x.dataMode && !x.testData && !x.parentRef && !x.jointCheck,
-    "只允许负责人指定原开发岗或实施运维岗执行本机同产物重启，不得附加资源、远程操作或构建"
-  );
-  ensure(
-    x.role === maintainers[0] || t.chats?.[x.role] && t.chats[x.role] === x.chat,
-    "仅可交原开发岗或实施运维岗"
-  );
-  for (const bag of [t.jobs, t.slotWait, t.checkStop, t.handoffs]) {
-    for (const [k, v] of Object.entries(bag || {})) {
-      if (v.restartFor === x.restartFor)
-        ensure(k === x.job && v.role === x.role && !t.jobs[k], "已有重启派工，先核实原回执");
-    }
-  }
-  ensure(
-    q.resources.some((k) => k.startsWith("service:")),
-    "原验收没有服务独占权"
-  );
-  return q;
-}
-function currentTarget(t, j) {
-  const q = j.restartFor ? t.jobs[j.restartFor] : void 0;
-  ensure(
-    q?.restartReady && q.before?.artifact && q.ref === j.restartRef && !q.after && !q.restartResult,
-    "原测试任务已变化，请先核对"
-  );
-  if (!q?.before?.artifact) throw new Error("缺少重启前观测");
-  return { ...q, before: q.before, source: q };
-}
-function pinned(t, j) {
-  const q = currentTarget(t, j);
-  const { artifact, digest: digest3, pid, stamp } = q.before;
-  ensure(
-    processStamp(pid) === stamp && fileDigest([Path(artifact)]) === digest3,
-    "交接后进程或产物已变化，核对是否已重启，禁止再次执行"
-  );
-  return {
-    case: q.restartCase,
-    artifact,
-    pid,
-    only: "原进程相同启动参数的本机同产物重启，不改代码、配置或远端，不重打包。回传 services 并核实新进程与业务就绪状态。"
-  };
-}
-function readyTarget(t) {
-  for (const [job, q] of Object.entries(t.jobs || {})) {
-    if (q.restartReady && q.role === qa && !q.after && !q.receipt && !linked(t, job)) {
-      if (q.restartResult)
-        return {
-          job,
-          ref: q.ref,
-          chat: q.chat,
-          action: "核实唤醒结果，原测试会话续验，不得重派或再次重启",
-          result: q.restartResult
-        };
-      return {
-        job,
-        ref: q.ref,
-        case: q.restartCase,
-        action: "负责人选实施运维岗或原开发岗。用 dispatch 传 restartFor 等于本测试 job，environmentMode=exclusive。原测试岗继续持有环境和账号。"
-      };
-    }
-  }
-}
-function complete(t, j, x) {
-  const parent = currentTarget(t, j);
-  const rows2 = Object.values(x.services || {});
-  ensure(rows2.length === 1, "仅交本轮指定服务的重启结果");
-  const row = rows2[0];
-  if (!x.completed || row.action === "failed") return;
-  const started = t.services?.[Object.keys(x.services)[0]]?.stamp;
-  ensure(
-    row.action === "restarted" && row.pid && ["ready", "degraded"].includes(row.state) && started !== void 0 && started > parent.before.stamp && processStamp(row.pid) === started,
-    "需要新的进程、实际健康状态和重启依据"
-  );
-  ensure(
-    processStamp(parent.before.pid) !== parent.before.stamp && fileDigest([Path(parent.before.artifact)]) === parent.before.digest,
-    "旧进程仍运行或产物已变化，不能通知继续实测"
-  );
-  parent.source.restartResult = { ref: j.ref, pid: row.pid, role: j.role, state: row.state };
-}
-function notify(t, job, ref, send2, marker = "") {
-  const q = t.jobs?.[job];
-  if (t.stage !== "test" || !ref || !q?.chat || !q.ref || q.after || q.role !== qa || q.restartResult?.ref !== ref || !t.run || q.chat !== t.chats?.[qa])
-    return;
-  const subject = "#" + t.item + " · 原测试派工续验 · " + job;
-  const body = "同一产物重启已回执，当前 PID " + q.restartResult.pid + "，状态 " + q.restartResult.state + "。核对进程与实际业务就绪后继续原 job " + job + "、ref " + q.ref + "，验证重启现象、observe after、清理、提交 test-results，终态回到原需求负责人。勿新建派工、重复重启。";
-  try {
-    const sent = send2(
-      "orchestration",
-      "send",
-      "--run",
-      t.run,
-      "--type",
-      "question",
-      "--to",
-      "bot:" + qa,
-      "--chat",
-      q.chat,
-      "--subject",
-      subject,
-      "--body",
-      body + marker
-    );
-    if (sent?.messageId) return { job, delivered: true, messageId: sent.messageId };
-  } catch {
-  }
-  return {
-    job,
-    pending: true,
-    subject,
-    note: "重启回执已保存，核对原测试会话消息。仅补缺失通知，不重启不重派"
-  };
-}
+// engine/labels.ts
+var LEAD = "研发总负责人";
 
-// scheduler/notices.ts
-function inspectNotification(file, item, job, mail2) {
-  return withDb(
-    file,
-    (db) => {
-      const row = db.one("SELECT data FROM tickets WHERE id=?", item);
-      if (!row) return false;
-      const t = decodeLedger(row.data);
-      const n = t.jobs?.[job]?.notice;
-      if (!n || n.state === "delivered" || n.state === "pending") return false;
-      const current2 = target(t, job, n.kind, n.ref);
-      if (!current2 || !match(n, current2) || !permits(t, mirror(db, item))) return false;
-      const answers = mail2.filter(
-        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
-      );
-      if (answers.length !== 1) return false;
-      n.state = "delivered";
-      n.messageId = answers[0].id;
-      db.run(
-        "UPDATE tickets SET data=? WHERE id=?",
-        encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
-        item
-      );
-      return true;
-    },
-    "write"
-  );
+// engine/workflow.ts
+var activeKey = "podweft:workflow";
+function settings(db) {
+  const row = db.one("SELECT data FROM config WHERE name=?", activeKey);
+  return row ? JSON.parse(row.data) : { revision: "0", active: null };
 }
-function target(t, job, kind2, ref) {
-  const j = t.jobs?.[job];
-  const lead = t.coordinatorChat;
-  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
-    return;
-  const qa3 = kind2 === "results";
-  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
-    return;
+function bindWorkflow(db, t) {
+  if (t.mode !== "delivery" || !["delivery", "amend"].includes(t.strategy?.workType ?? "delivery")) return;
+  const { active: active2 } = settings(db);
+  if (active2) t.workflow = { ...active2, current: 0, completed: [] };
+}
+function workflowNext(flow) {
+  if (!flow || !Array.isArray(flow.stages) || !Array.isArray(flow.completed)) return;
+  const group = flow.stages[flow.current] ?? [];
+  const tasks = group.filter((_, idx) => !flow.completed.includes(idx));
+  const human = tasks.some((n) => n.kind === 1) && tasks.every((n) => n.kind === 1);
   return {
-    kind: kind2,
-    ref,
-    question: j.ref,
-    from: qa3 ? j.chat : lead,
-    to: qa3 ? lead : j.chat,
-    version: t.version,
-    run: t.run,
-    candidate: t.candidate,
-    state: "pending"
+    team: flow.team,
+    name: flow.name,
+    revision: flow.revision,
+    index: flow.current,
+    total: flow.stages.length,
+    step: tasks.map((t) => t.label).join(" / "),
+    tasks,
+    ...human ? { reviewStep: "workflow" } : {}
   };
 }
-function prepareNotice(t, job, kind2, ref) {
-  const next2 = target(t, job, kind2, ref);
-  if (!next2) return;
-  const j = t.jobs[job];
-  if (j.notice?.ref === ref && j.notice.kind === kind2) return;
-  if (kind2 === "results" && j.notice?.kind === "restart" && j.notice?.messageId && j.notice?.ref === j.restartResult?.ref && j.notice?.question === next2.question && j.notice.to === next2.from && j.notice.from === next2.to && j.notice.run === next2.run && j.notice.version === next2.version && j.notice.candidate === next2.candidate)
-    next2.replyTo = j.notice.messageId;
-  j.notice = { ...next2, marker: " [pw-" + uid() + "]" };
+function pinStep(flow, job) {
+  if (!flow || job.restartFor || job.parentRef || !workflowNext(flow)?.tasks.some((s) => s.kind !== 1 && s.role === job.role))
+    return;
+  job.flowStage = flow.current;
+  job.flowRevision = flow.revision;
 }
-function match(a, b) {
-  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
+function completePinned(flow, event2, job) {
+  if (!flow || job.flowStage !== flow.current || job.flowRevision !== flow.revision || job.restartFor || job.parentRef)
+    return;
+  recordStep(flow, event2, job.role);
 }
-function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
-  let live;
-  function change(ack) {
-    return withDb(
-      file,
-      (db) => {
-        const row = db.one("SELECT data FROM tickets WHERE id=?", item);
-        if (!row) return;
-        const t = decodeLedger(row.data);
-        const now2 = target(t, job, kind2, ref);
-        const n = t.jobs?.[job]?.notice;
-        const card2 = mirror(db, item);
-        if (!now2 || now2.from !== actor || !n || !match(n, now2) || !permits(t, card2)) return;
-        if (live && (live.number !== t.item || live.title !== t.title || live.chat?.id !== t.coordinatorChat || !Number.isSafeInteger(live.version) || live.version < Math.max(1, card2?.nativeVersion ?? 0, t.nativeVersion ?? 0) || !["in-progress", "in_progress", "working"].includes(live.status)))
-          return;
-        if (n.state !== (ack ? "unknown" : "pending")) return { state: n.state };
-        n.state = ack ? "notified" : "unknown";
-        if (ack) n.messageId = ack;
-        db.run(
-          "UPDATE tickets SET data=? WHERE id=?",
-          encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
-          item
-        );
-        return { state: n.state, t };
-      },
-      "write"
-    );
+function recordStep(flow, event2, role) {
+  if (!flow) return;
+  const group = flow.stages[flow.current];
+  if (!group) return;
+  const idx = group.findIndex((n, i) => {
+    if (flow.completed.includes(i)) return false;
+    if (n.kind === 1) return event2.op === "answer" && event2.choice === "approve";
+    if (n.role === LEAD) return event2.op === "plan" || event2.op === "verdict" && event2.result === "PASS";
+    if (event2.smokeStatus && event2.smokeStatus !== "PASS") return false;
+    const outcomes = Object.values(event2.results ?? {});
+    if (n.kind === 2 && !outcomes.length || outcomes.some((r) => r.status !== "PASS")) return false;
+    return (event2.op === "release" || event2.op === "checked") && event2.completed === true && n.role === role;
+  });
+  if (idx === -1) return;
+  flow.completed.push(idx);
+  if (flow.completed.length === group.length) {
+    flow.current++;
+    flow.completed = [];
   }
-  try {
-    if (readCard) {
-      const prior = withDb(file, (db) => db.one("SELECT data FROM tickets WHERE id=?", item));
-      if (!prior) return { state: "stale" };
-      try {
-        live = readCard(decodeLedger(prior.data));
-      } catch {
-        return { state: "pending", note: "待核对原生事项，保留未发送通知。" };
-      }
-      if (!live) return { state: "pending" };
-    }
-    const claim3 = change();
-    if (!claim3) return { state: "stale", note: "结果已保存，任务或会话已变化，核对原事项。" };
-    if (!claim3.t) return { state: claim3.state };
-    const t = claim3.t;
-    const notice = t.jobs[job].notice;
-    let id;
-    if (kind2 === "results") {
-      const c = summarize(t.jobs[job]);
-      const body = "#" + item + " 实测结果已登记。PASS " + c.passed + "，FAIL " + c.failed + "，BLOCKED " + c.blocked + "，UNTESTED " + c.untested + "。请用 next 核对原派工、逐项结果和退出状态，确认操作结束后按原流程处理。";
-      id = send2(
-        "orchestration",
-        "reply",
-        "--id",
-        notice.replyTo ?? ref,
-        "--run",
-        t.run,
-        "--body",
-        body + (notice.marker ?? "")
-      )?.messageId;
-    } else {
-      id = notify(t, job, ref, send2, notice.marker)?.messageId;
-    }
-    if (typeof id === "string" && id && change(id)?.state === "notified") return { state: "notified" };
-  } catch {
-  }
-  return { state: "unknown", note: "原结果已保存，请核对原会话收件记录，勿重复回复、重派或重启。" };
 }
 
 // scheduler/followup.ts
 var import_node_crypto3 = require("node:crypto");
-var qa2 = "测试工程师";
+var qa = "测试工程师";
 var signature = (t) => (0, import_node_crypto3.createHash)("sha256").update(
   json.dumps(
     {
@@ -1355,7 +1076,7 @@ var signature = (t) => (0, import_node_crypto3.createHash)("sha256").update(
 ).digest("hex");
 function applicable(t) {
   const r = t.caseReport, plan3 = t.casePlan, b = t.build;
-  if (!plan3 || !r?.ref || !r.file || !t.candidate || !b?.caseDesign || b.validation !== "runtime" || t.verification || !["test", "blocked"].includes(t.stage) || r.role !== qa2 || t.tester !== qa2 || ![r, plan3, b].every((v) => v?.candidate === t.candidate && v.version === t.version) || b.head !== t.workspace?.head || b.environment !== t.environment || !equal(Object.keys(plan3.steps || {}).sort(), Object.keys(t.cases || {}).sort()) || r.scopeHash && r.scopeHash !== signature(t))
+  if (!plan3 || !r?.ref || !r.file || !t.candidate || !b?.caseDesign || b.validation !== "runtime" || t.verification || !["test", "blocked"].includes(t.stage) || r.role !== qa || t.tester !== qa || ![r, plan3, b].every((v) => v?.candidate === t.candidate && v.version === t.version) || b.head !== t.workspace?.head || b.environment !== t.environment || !equal(Object.keys(plan3.steps || {}).sort(), Object.keys(t.cases || {}).sort()) || r.scopeHash && r.scopeHash !== signature(t))
     return false;
   if (t.testRef === r.ref) return true;
   return !t.testRef && t.assessment?.result === "BLOCKED" && t.assessment.testRef === r.ref && t.assessment.version === t.version && t.assessment.candidate === t.candidate && t.runtimeProof?.ref === r.ref && t.runtimeProof.candidate === t.candidate && equal(t.runtimeProof.observed, r.observed) && !!r.observed;
@@ -1384,7 +1105,7 @@ function inherits(t, j) {
   return !j.fullRetest && t.stage === "test" && applicable(t) && !!r && j.role === r.role && !!j.before && !!j.after && observationMatches(r.observed, j.before) && validPair(j);
 }
 function canRestart(j, before, after) {
-  return !!j.restartCase && j.role === qa2 && j.environmentMode === "exclusive" && !!before?.artifact && !!before.digest && !!before.pid && !!before.stamp && !!after?.pid && !!after.stamp && before.stamp < after.stamp && equal({ ...before, pid: after.pid, stamp: after.stamp }, after);
+  return !!j.restartCase && j.role === qa && j.environmentMode === "exclusive" && !!before?.artifact && !!before.digest && !!before.pid && !!before.stamp && !!after?.pid && !!after.stamp && before.stamp < after.stamp && equal({ ...before, pid: after.pid, stamp: after.stamp }, after);
 }
 function validPair(job) {
   return !!job.before && !!job.after && (equal(job.before, job.after) || job.restartObserved === true && canRestart(job, job.before, job.after));
@@ -1458,66 +1179,137 @@ function reconcileRounds(t, db) {
   t.rounds -= excluded.length;
 }
 
-// engine/labels.ts
-var LEAD = "研发总负责人";
-
-// engine/workflow.ts
-var activeKey = "podweft:workflow";
-function settings(db) {
-  const row = db.one("SELECT data FROM config WHERE name=?", activeKey);
-  return row ? JSON.parse(row.data) : { revision: "0", active: null };
+// scheduler/restart.ts
+var qa2 = "测试工程师";
+var maintainers = ["实施运维工程师", "前端工程师", "后端工程师"];
+function markReady(t, j) {
+  ensure(
+    t.stage === "test" && j.role === qa2 && j.environmentMode === "exclusive" && j.restartCase && j.before?.digest && j.before?.stamp && j.chat && j.ref && !j.after && !j.receipt && !j.restartResult,
+    "先在原测试派工记录本机产物与运行进程，只在准备好重启时交接"
+  );
+  j.restartReady = true;
 }
-function bindWorkflow(db, t) {
-  if (t.mode !== "delivery" || !["delivery", "amend"].includes(t.strategy?.workType ?? "delivery")) return;
-  const { active: active2 } = settings(db);
-  if (active2) t.workflow = { ...active2, current: 0, completed: [] };
+function assertFree(t, job) {
+  ensure(!linked(t, job), "原测试岗须等待重启执行人交付或核实停止，不能提前释放或登记后测");
 }
-function workflowNext(flow) {
-  if (!flow || !Array.isArray(flow.stages) || !Array.isArray(flow.completed)) return;
-  const group = flow.stages[flow.current] ?? [];
-  const tasks = group.filter((_, idx) => !flow.completed.includes(idx));
-  const human = tasks.some((n) => n.kind === 1) && tasks.every((n) => n.kind === 1);
+function assign(t, x) {
+  const q = t.jobs[x.restartFor];
+  ensure(
+    t.stage === "test" && t.mode === "delivery" && t.build?.candidate === t.candidate && t.build.version === t.version && t.build.head === t.workspace?.head && t.build.environment === t.environment && t.coordinatorChat && q?.role === qa2 && q.restartReady && q.ref && q.chat && q.restartCase && q.before?.artifact && q.before.digest && q.before.pid && q.before.stamp && q.environmentMode === "exclusive" && !q.after && !q.receipt && !q.restartResult,
+    "重启须关联同一事项下已就绪的测试 job 和已核实的运行基线"
+  );
+  ensure(
+    maintainers.includes(x.role) && x.environmentMode === "exclusive" && !x.resources && !x.buildTool && !x.accountPool && !x.system && !x.dataMode && !x.testData && !x.parentRef && !x.jointCheck,
+    "只允许负责人指定原开发岗或实施运维岗执行本机同产物重启，不得附加资源、远程操作或构建"
+  );
+  ensure(
+    x.role === maintainers[0] || t.chats?.[x.role] && t.chats[x.role] === x.chat,
+    "仅可交原开发岗或实施运维岗"
+  );
+  for (const bag of [t.jobs, t.slotWait, t.checkStop, t.handoffs]) {
+    for (const [k, v] of Object.entries(bag || {})) {
+      if (v.restartFor === x.restartFor)
+        ensure(k === x.job && v.role === x.role && !t.jobs[k], "已有重启派工，先核实原回执");
+    }
+  }
+  ensure(
+    q.resources.some((k) => k.startsWith("service:")),
+    "原验收没有服务独占权"
+  );
+  return q;
+}
+function currentTarget(t, j) {
+  const q = j.restartFor ? t.jobs[j.restartFor] : void 0;
+  ensure(
+    q?.restartReady && q.before?.artifact && q.ref === j.restartRef && !q.after && !q.restartResult,
+    "原测试任务已变化，请先核对"
+  );
+  if (!q?.before?.artifact) throw new Error("缺少重启前观测");
+  return { ...q, before: q.before, source: q };
+}
+function pinned(t, j) {
+  const q = currentTarget(t, j);
+  const { artifact, digest: digest3, pid, stamp } = q.before;
+  ensure(
+    processStamp(pid) === stamp && fileDigest([Path(artifact)]) === digest3,
+    "交接后进程或产物已变化，核对是否已重启，禁止再次执行"
+  );
   return {
-    team: flow.team,
-    name: flow.name,
-    revision: flow.revision,
-    index: flow.current,
-    total: flow.stages.length,
-    step: tasks.map((t) => t.label).join(" / "),
-    tasks,
-    ...human ? { reviewStep: "workflow" } : {}
+    case: q.restartCase,
+    artifact,
+    pid,
+    only: "原进程相同启动参数的本机同产物重启，不改代码、配置或远端，不重打包。回传 services 并核实新进程与业务就绪状态。"
   };
 }
-function pinStep(flow, job) {
-  if (!flow || job.restartFor || job.parentRef || !workflowNext(flow)?.tasks.some((s) => s.kind !== 1 && s.role === job.role))
-    return;
-  job.flowStage = flow.current;
-  job.flowRevision = flow.revision;
-}
-function completePinned(flow, event2, job) {
-  if (!flow || job.flowStage !== flow.current || job.flowRevision !== flow.revision || job.restartFor || job.parentRef)
-    return;
-  recordStep(flow, event2, job.role);
-}
-function recordStep(flow, event2, role) {
-  if (!flow) return;
-  const group = flow.stages[flow.current];
-  if (!group) return;
-  const idx = group.findIndex((n, i) => {
-    if (flow.completed.includes(i)) return false;
-    if (n.kind === 1) return event2.op === "answer" && event2.choice === "approve";
-    if (n.role === LEAD) return event2.op === "plan" || event2.op === "verdict" && event2.result === "PASS";
-    if (event2.smokeStatus && event2.smokeStatus !== "PASS") return false;
-    const outcomes = Object.values(event2.results ?? {});
-    if (n.kind === 2 && !outcomes.length || outcomes.some((r) => r.status !== "PASS")) return false;
-    return (event2.op === "release" || event2.op === "checked") && event2.completed === true && n.role === role;
-  });
-  if (idx === -1) return;
-  flow.completed.push(idx);
-  if (flow.completed.length === group.length) {
-    flow.current++;
-    flow.completed = [];
+function readyTarget(t) {
+  for (const [job, q] of Object.entries(t.jobs || {})) {
+    if (q.restartReady && q.role === qa2 && !q.after && !q.receipt && !linked(t, job)) {
+      if (q.restartResult)
+        return {
+          job,
+          ref: q.ref,
+          chat: q.chat,
+          action: "核实唤醒结果，原测试会话续验，不得重派或再次重启",
+          result: q.restartResult
+        };
+      return {
+        job,
+        ref: q.ref,
+        case: q.restartCase,
+        action: "负责人选实施运维岗或原开发岗。用 dispatch 传 restartFor 等于本测试 job，environmentMode=exclusive。原测试岗继续持有环境和账号。"
+      };
+    }
   }
+}
+function complete(t, j, x) {
+  const parent = currentTarget(t, j);
+  const rows2 = Object.values(x.services || {});
+  ensure(rows2.length === 1, "仅交本轮指定服务的重启结果");
+  const row = rows2[0];
+  if (!x.completed || row.action === "failed") return;
+  const started = t.services?.[Object.keys(x.services)[0]]?.stamp;
+  ensure(
+    row.action === "restarted" && row.pid && ["ready", "degraded"].includes(row.state) && started !== void 0 && started > parent.before.stamp && processStamp(row.pid) === started,
+    "需要新的进程、实际健康状态和重启依据"
+  );
+  ensure(
+    processStamp(parent.before.pid) !== parent.before.stamp && fileDigest([Path(parent.before.artifact)]) === parent.before.digest,
+    "旧进程仍运行或产物已变化，不能通知继续实测"
+  );
+  parent.source.restartResult = { ref: j.ref, pid: row.pid, role: j.role, state: row.state };
+}
+function notify(t, job, ref, send2, marker = "") {
+  const q = t.jobs?.[job];
+  if (t.stage !== "test" || !ref || !q?.chat || !q.ref || q.after || q.role !== qa2 || q.restartResult?.ref !== ref || !t.run || q.chat !== t.chats?.[qa2])
+    return;
+  const subject = "#" + t.item + " · 原测试派工续验 · " + job;
+  const body = "同一产物重启已回执，当前 PID " + q.restartResult.pid + "，状态 " + q.restartResult.state + "。核对进程与实际业务就绪后继续原 job " + job + "、ref " + q.ref + "，验证重启现象、observe after、清理、提交 test-results，终态回到原需求负责人。勿新建派工、重复重启。";
+  try {
+    const sent = send2(
+      "orchestration",
+      "send",
+      "--run",
+      t.run,
+      "--type",
+      "question",
+      "--to",
+      "bot:" + qa2,
+      "--chat",
+      q.chat,
+      "--subject",
+      subject,
+      "--body",
+      body + marker
+    );
+    if (sent?.messageId) return { job, delivered: true, messageId: sent.messageId };
+  } catch {
+  }
+  return {
+    job,
+    pending: true,
+    subject,
+    note: "重启回执已保存，核对原测试会话消息。仅补缺失通知，不重启不重派"
+  };
 }
 
 // scheduler/task_graph.ts
@@ -1554,7 +1346,7 @@ function reset(t, nodes) {
   require2(
     all(
       (function* () {
-        for (const n of items(values2(graph))) {
+        for (const n of items(values(graph))) {
           for (const a of items(at(n, "after"))) {
             yield has(graph, a);
           }
@@ -1610,7 +1402,7 @@ function reset(t, nodes) {
       max(
         [
           (function* () {
-            for (const n of items(values2(graph))) {
+            for (const n of items(values(graph))) {
               if (!has(at(n, "after"), k)) continue;
               yield at(n, "remaining");
             }
@@ -1693,7 +1485,7 @@ function preview(t) {
   [ready2, done, missing, waiting] = [[], [], [], {}];
   roles = set(
     (function* () {
-      for (const v of items(values2(held))) {
+      for (const v of items(values(held))) {
         yield at(v, "role");
       }
     })()
@@ -1775,7 +1567,7 @@ function configure(t, x) {
   require2(
     kind2 !== "api" || !any(
       (function* () {
-        for (const c of items(values2(get(t, "cases", {})))) {
+        for (const c of items(values(get(t, "cases", {})))) {
           yield at(c, "via") === "ui";
         }
       })()
@@ -1787,7 +1579,7 @@ function configure(t, x) {
     require2(
       !any(
         (function* () {
-          for (const c of items(values2(get(t, "cases", {})))) {
+          for (const c of items(values(get(t, "cases", {})))) {
             yield has(["ui", "api"], at(c, "via"));
           }
         })()
@@ -1802,7 +1594,7 @@ function kind(t) {
   let via;
   via = new Set(
     (function* () {
-      for (const c of items(values2(get(t, "cases", {})))) {
+      for (const c of items(values(get(t, "cases", {})))) {
         yield at(c, "via");
       }
     })()
@@ -1897,7 +1689,7 @@ function transfer_self(t) {
   results = get(get(t, "caseReport", {}), "results", {});
   if (any(
     (function* () {
-      for (const v2 of items(values2(results))) {
+      for (const v2 of items(values(results))) {
         yield at(v2, "status") !== "PASS";
       }
     })()
@@ -2038,7 +1830,7 @@ function prepare(t, x, prior) {
   return null;
 }
 function record3(t, j, x) {
-  let evidence, field, merged2, prev, r, role, rows2, status3;
+  let evidence, field2, merged2, prev, r, role, rows2, status3;
   role = at(j, "role");
   if (get(x, "navigation") !== null) {
     require2(
@@ -2049,7 +1841,7 @@ function record3(t, j, x) {
   }
   if (nonempty(get(x, "services")) && any(
     (function* () {
-      for (const v of items(values2(at(x, "services")))) {
+      for (const v of items(values(at(x, "services")))) {
         if (!isKind(v, "dict")) continue;
         yield first(
           () => has(["started", "restarted", "hot", "failed", "stopped"], get(v, "action")),
@@ -2088,7 +1880,7 @@ function record3(t, j, x) {
         !any(
           (function* () {
             for (const r2 of items(
-              values2(
+              values(
                 first(
                   () => get(x, "services"),
                   () => ({})
@@ -2137,8 +1929,8 @@ function record3(t, j, x) {
         isKind(r, "dict") && equal(set(r), /* @__PURE__ */ new Set(["scenario", "expect", "actual", "status"])) && has(["PASS", "FAIL", "BLOCKED"], at(r, "status")),
         "逐项填 scenario、expect、actual、status"
       );
-      for (field of ["scenario", "expect", "actual"]) {
-        safe(at(r, field), 400);
+      for (field2 of ["scenario", "expect", "actual"]) {
+        safe(at(r, field2), 400);
       }
     }
     require2(
@@ -2164,7 +1956,7 @@ function record3(t, j, x) {
         }
       })()
     );
-    at(t, "regressions")[role] = list(values2(merged2));
+    at(t, "regressions")[role] = list(values(merged2));
   }
   if (nonempty(unfinished(t))) {
     pop(t, "inlineProof", null);
@@ -2193,7 +1985,7 @@ function record3(t, j, x) {
 function unfinished(t) {
   return Array.from(
     (function* () {
-      for (const rows2 of items(values2(get(t, "regressions", {})))) {
+      for (const rows2 of items(values(get(t, "regressions", {})))) {
         for (const r of items(rows2)) {
           if (!(at(r, "status") !== "PASS")) continue;
           yield at(r, "scenario");
@@ -2210,7 +2002,7 @@ function candidate(t, x) {
     () => get(t, "intakeId"),
     () => any(
       (function* () {
-        for (const c of items(values2(get(t, "cases", {})))) {
+        for (const c of items(values(get(t, "cases", {})))) {
           yield has(["ui", "api"], at(c, "via"));
         }
       })()
@@ -2225,7 +2017,7 @@ function candidate(t, x) {
       require2(get(x, "validation", "runtime") === "source", "纯源码任务需明确 source");
     } else if (get(x, "validation", "runtime") === "runtime" || nonempty(get(t, "integration")) || any(
       (function* () {
-        for (const c of items(values2(get(t, "cases", {})))) {
+        for (const c of items(values(get(t, "cases", {})))) {
           yield has(["ui", "api"], at(c, "via"));
         }
       })()
@@ -2523,12 +2315,12 @@ function begin(t, x) {
   return null;
 }
 function reset2(t, x, next_batch = false) {
-  let field, follow, key5, name;
+  let field2, follow, key5, name;
   pop(t, "caseReport", null);
   pop(t, "casePlan", null);
   pop(t, "caseSource", null);
   pop(t, "usage", null);
-  for (field of [
+  for (field2 of [
     "integration",
     "sourceReason",
     "developers",
@@ -2538,7 +2330,7 @@ function reset2(t, x, next_batch = false) {
     "regressions",
     "navigation"
   ]) {
-    pop(t, field, null);
+    pop(t, field2, null);
   }
   if (nonempty(next_batch)) {
     pop(t, "cases", null);
@@ -2849,7 +2641,7 @@ function brief2(t, j) {
         for (const k of items(ids)) {
           if (!(has(failed, k) || any(
             (function* () {
-              for (const g of items(values2(joint(t)))) {
+              for (const g of items(values(joint(t)))) {
                 yield chain(
                   () => has(g, k),
                   () => intersect(set(g), set(failed))
@@ -2924,11 +2716,11 @@ function assess(t, x) {
       isKind(entries3, "dict") && nonempty(entries3) && within(set(entries3), /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"])),
       "验收维度不正确"
     );
-    for (v of items(values2(entries3))) {
+    for (v of items(values(entries3))) {
       safe(v, 500);
     }
   }
-  for (v of items(values2(union2))) {
+  for (v of items(values(union2))) {
     safe(v, 500);
   }
   if (outcome2 === "PASS") {
@@ -3032,8 +2824,2336 @@ function compare2(x) {
   require2(len(scores) === 2, "请给两个不同的方案");
   return {
     scores,
-    preferred: len(set(values2(scores))) > 1 ? max([scores], { key: (key5) => get(scores, key5) }) : null
+    preferred: len(set(values(scores))) > 1 ? max([scores], { key: (key5) => get(scores, key5) }) : null
   };
+}
+
+// engine/config.ts
+var Invalid = class extends Error {
+};
+function requireValid(cond, reason) {
+  if (!cond) throw new Invalid(reason);
+}
+var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
+var slot = (site, user) => digest(site + "\0" + fold(user));
+var identity = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
+function cleanUrl(s) {
+  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
+  try {
+    const u = new URL(s);
+    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
+  } catch {
+    return "";
+  }
+}
+function canonical(name) {
+  requireValid(typeof name === "string", "账号池名称无效");
+  if (!name.includes("://")) {
+    const list2 = name.split("/");
+    requireValid(list2.length === 5 && list2.every((v) => part.test(v)), "账号池代号无效");
+    return name;
+  }
+  requireValid(
+    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
+    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
+  );
+  return new URL(name).origin;
+}
+function inventory(doc) {
+  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
+  requireValid(
+    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
+    "请检查 pools 或 authDomain 配置"
+  );
+  for (const [raw, items2] of entries(doc.pools)) {
+    const site = canonical(raw), web = site.includes("://"), prefix = site.split("/")[0];
+    requireValid(!sites.has(site) && Array.isArray(items2), "站点或分组重复，或账号池格式异常");
+    requireValid(web ? !!domain : domain !== prefix, "请检查资源池的统一认证域");
+    const ids = items2.map((pair) => {
+      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
+      if (!web) {
+        requireValid(part.test(pair), "账号代号无效");
+        return "account:" + prefix + "/" + pair;
+      }
+      const i = pair.indexOf("/"), user = pair.slice(0, i);
+      requireValid(
+        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
+        "登录资料格式异常，未保存"
+      );
+      return identity(domain, user);
+    });
+    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
+    sites.set(site, ids);
+  }
+  return sites;
+}
+
+// engine/queue.ts
+function mirror(db, id) {
+  if (!db.has("native")) return;
+  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
+  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+}
+function queueSnapshot(db, tickets2, request2) {
+  const native2 = /* @__PURE__ */ new Map();
+  let needsPool = !!request2?.[2].pool;
+  for (const t of tickets2) {
+    if (!queued(t) && t.item !== request2?.[0]) continue;
+    const card2 = mirror(db, t.item);
+    if (card2) native2.set(t.item, card2);
+    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
+  }
+  return { native: native2, needsPool };
+}
+
+// scheduler/account_pool.ts
+function canonical2(name) {
+  try {
+    return canonical(name);
+  } catch (e) {
+    throw new ValueError(e instanceof Invalid ? e.message : "账号池名称无效");
+  }
+}
+function load(db, requested) {
+  const path2 = joinPath(
+    Path(db.execute("PRAGMA database_list").fetchone()[2]).parent,
+    "account-pools.json"
+  );
+  if (!path2.exists()) return [{}, null];
+  try {
+    const doc = readUnique(path2.read_text({ encoding: "utf-8-sig" }));
+    if (!doc || !isKind(doc.pools, "dict")) throw new Invalid("请检查 pools 或 authDomain 配置");
+    const sites = inventory(doc);
+    let selected2 = null;
+    if (requested) {
+      const [site, alias] = requested;
+      const index2 = sites.get(site)?.indexOf(alias) ?? -1;
+      if (index2 !== -1 && site.includes("://")) {
+        const key5 = Object.keys(doc.pools).find((k) => canonical(k) === site);
+        const pair = doc.pools[key5][index2];
+        const split2 = pair.indexOf("/");
+        selected2 = { origin: site, user: pair.slice(0, split2), password: pair.slice(split2 + 1) };
+      }
+    }
+    return [Object.fromEntries(sites), selected2];
+  } catch (e) {
+    throw new ValueError(e instanceof Invalid ? e.message : "请核对 account-pools.json 格式和可读性");
+  }
+}
+var inventory2 = (db) => load(db)[0];
+function holds(db) {
+  return record(
+    (function* () {
+      for (const [k, v] of items(
+        db.execute("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'")
+      )) {
+        yield [removeprefix(k, "hold:"), json.loads(v)];
+      }
+    })()
+  );
+}
+function clear2(db, account, event2) {
+  if (!nonempty(startswith(account, "account:"))) {
+    throw new ValueError("需给出原账号资源键");
+  }
+  if (!nonempty(event2) || !equal(get(get(holds(db), account, {}), "event"), event2)) {
+    throw new ValueError("待核实记录已变更，请重新核实");
+  }
+  db.execute("DELETE FROM config WHERE name=?", ["hold:" + account]);
+  return null;
+}
+function busy(data) {
+  return record(
+    (function* () {
+      for (const t of items(data)) {
+        for (const [k, j] of items(entries2(at(t, "jobs")))) {
+          for (const a of items(at(j, "resources"))) {
+            if (!nonempty(startswith(a, "account:"))) continue;
+            yield [a, { item: at(t, "item"), job: k }];
+          }
+        }
+      }
+    })()
+  );
+}
+function direct(db, resources) {
+  let a, blocked, domains, keys, managed, pools;
+  keys = Array.from(
+    (function* () {
+      for (const a2 of items(resources)) {
+        if (!nonempty(startswith(a2, "account:"))) continue;
+        yield a2;
+      }
+    })()
+  );
+  if (!nonempty(keys)) {
+    return null;
+  }
+  blocked = holds(db);
+  pools = inventory2(db);
+  managed = new Set(
+    (function* () {
+      for (const ids of items(values(pools))) {
+        for (const a2 of items(ids)) {
+          yield a2;
+        }
+      }
+    })()
+  );
+  domains = new Set(
+    (function* () {
+      for (const [k, ids] of items(entries2(pools))) {
+        if (!has(k, "://")) continue;
+        for (const a2 of items(ids)) {
+          yield at(split(a2, "/"), 0);
+        }
+      }
+    })()
+  );
+  for (a of items(keys)) {
+    if (has(blocked, a)) {
+      throw new ValueError("账号待核实，不可直接使用");
+    }
+    if (has(managed, a) || has(domains, at(split(a, "/"), 0))) {
+      throw new ValueError("池内身份请按权限范围使用 accountPool 申请");
+    }
+  }
+  return null;
+}
+function allocate(db, data, name) {
+  let pools, unavailable2;
+  pools = inventory2(db);
+  if (!nonempty(get(pools, name))) {
+    throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
+  }
+  unavailable2 = union(set(busy(data)), set(holds(db)));
+  return next(
+    (function* () {
+      for (const a of items(at(pools, name))) {
+        if (!!has(unavailable2, a)) continue;
+        yield a;
+      }
+    })(),
+    null
+  );
+}
+function release(db, t, job, x) {
+  let a, keys, status3;
+  keys = Array.from(
+    (function* () {
+      for (const a2 of items(at(job, "resources"))) {
+        if (!nonempty(startswith(a2, "account:"))) continue;
+        yield a2;
+      }
+    })()
+  );
+  if (!nonempty(keys)) {
+    return null;
+  }
+  status3 = get(x, "accountStatus", nonempty(at(job, "ref")) ? "unknown" : "unused");
+  if (!has(["unused", "logged-out", "online", "unknown"], status3)) {
+    throw new ValueError("需说明本次账号退出情况");
+  }
+  if (status3 === "online" && (nonempty(get(x, "completed")) || !nonempty(get(job, "ref")))) {
+    throw new ValueError("登录冲突不能当成交付");
+  }
+  if (has(["unknown", "online"], status3)) {
+    for (a of items(keys)) {
+      db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [
+        "hold:" + a,
+        json.dumps({ event: at(x, "event"), item: at(t, "item"), reason: status3 })
+      ]);
+    }
+  }
+  if (status3 === "online" && nonempty(get(job, "accountPool"))) {
+    wait(
+      t,
+      strip(at(x, "job")),
+      at(job, "accountPool"),
+      at(job, "role"),
+      Array.from(
+        (function* () {
+          for (const a2 of items(at(job, "resources"))) {
+            if (!!has(keys, a2)) continue;
+            yield a2;
+          }
+        })()
+      )
+    );
+  }
+  return null;
+}
+function wait(t, job, pool, role, resources) {
+  setdefault(t, "accountWait", {})[job] = { pool, role, resources };
+  t["next"] = "等待匹配的测试账号，释放或核实后重查";
+  return null;
+}
+function clear_wait(t, job) {
+  pop(get(t, "accountWait", {}), job, null);
+  if (!nonempty(get(t, "accountWait"))) {
+    pop(t, "accountWait", null);
+  }
+  return null;
+}
+function ready(db, data) {
+  if (!data.some((t) => t.accountWait && Object.keys(t.accountWait).length)) return [];
+  const byId = new Map(data.map((t) => [t.item, t]));
+  return [
+    ...new Set(
+      plan2(db, data).filter(([dest]) => byId.get(dest.item)?.accountWait?.[dest.job]).map(([dest]) => dest.item)
+    )
+  ];
+}
+function status(db, data) {
+  let a, accounts, keys, pending4, pools, taken;
+  pools = inventory2(db);
+  pending4 = holds(db);
+  taken = busy(data);
+  keys = union(
+    union(set(pending4), set(taken)),
+    new Set(
+      (function* () {
+        for (const ids of items(values(pools))) {
+          for (const a2 of items(ids)) {
+            yield a2;
+          }
+        }
+      })()
+    )
+  );
+  accounts = {};
+  for (a of items(sorted([keys], {}))) {
+    accounts[a] = has(taken, a) ? { state: "busy", ...at(taken, a) } : has(pending4, a) ? { state: "verify", hold: at(pending4, a) } : { state: "free" };
+  }
+  return {
+    pools,
+    accounts,
+    ready: ready(db, data),
+    waiting: Array.from(
+      (function* () {
+        for (const t of items(data)) {
+          if (!nonempty(get(t, "accountWait"))) continue;
+          yield at(t, "item");
+        }
+      })()
+    )
+  };
+}
+
+// scheduler/ledger.ts
+var transaction2 = transaction;
+
+// scheduler/manual_state.ts
+function source() {
+  return Path(orcaProfile());
+}
+function reader(path2) {
+  return sqlite3.connect(path2, { readOnly: true });
+}
+function get_card(db, owner2, t) {
+  let actor, at2, chat, event2, row, status3, target3, title, updated, version2;
+  row = db.execute(
+    "SELECT i.status,i.version,i.updated_at,i.title,i.chat_id,e.id,e.created_at,\n                        json_extract(e.actor,'$.kind'),json_extract(e.data,'$.to')\n                 FROM items i JOIN item_events e ON e.id=(\n                     SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status')\n                 WHERE i.owner_bot_id=? AND i.number=?",
+    [owner2, at(t, "item")]
+  ).fetchall();
+  if (len(row) !== 1) {
+    return null;
+  }
+  ;
+  [status3, version2, updated, title, chat, event2, at2, actor, target3] = at(row, 0);
+  if (!nonempty(chat) || !equal(chat, get(t, "coordinatorChat")) || !equal(title, at(t, "title"))) {
+    return null;
+  }
+  return {
+    status: status3,
+    version: version2,
+    updatedAt: updated,
+    title,
+    chat: { id: chat },
+    owner: { botId: owner2 },
+    number: at(t, "item"),
+    event: event2,
+    at: at2,
+    manual: chain(
+      () => actor === "owner",
+      () => equal(status3, target3)
+    )
+  };
+}
+function idle(root, t) {
+  let chat, chats, row, sessions;
+  chats = union(
+    union(set(get(t, "usedChats", [])), set(values(get(t, "chats", {})))),
+    /* @__PURE__ */ new Set([at(t, "coordinatorChat")])
+  );
+  {
+    const _scope = scope(reader(joinPath(root, "agent-session-domain.db")));
+    sessions = _scope.value;
+    let _success = true;
+    try {
+      for (chat of items(chats)) {
+        row = sessions.execute(
+          "SELECT json_extract(record_json,'$.lastTurn.state') FROM agent_session_records WHERE session_id=?",
+          [chat]
+        ).fetchone();
+        if (!nonempty(row) || at(row, 0) !== "settled") {
+          return false;
+        }
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  return true;
+}
+function baseline(db, t) {
+  let actual, files, head, key5, old, root, w;
+  w = at(t, "workspace");
+  root = Path(at(bound(db, t), "root")).resolve({ strict: true });
+  if (!equal(Path(at(w, "path")).resolve({ strict: true }), root)) {
+    throw new ValueError("workspace");
+  }
+  head = verify_root(root, at(w, "branch"), joinPath(root, ".git").resolve({ strict: true }));
+  if (!equal(head, at(w, "head")) || nonempty(git2(root, "diff", "--cached", "--name-only"))) {
+    throw new ValueError("head or index changed");
+  }
+  old = get(w, "preserved", {});
+  files = changed_files(root, head);
+  if (!equal(files, set(old))) {
+    throw new ValueError("unaccounted edits");
+  }
+  actual = file_states(root, files);
+  key5 = hashlib.sha256(encode(json.dumps([at(t, "item"), at(t, "rev"), head, actual], { sort_keys: true }))).hexdigest();
+  return [equal(actual, old), key5];
+}
+function metadata_ok(t, card2, mirror2) {
+  if (!nonempty(card2) || !nonempty(at(card2, "manual")) || !has(["done", "canceled", "planned", "paused"], at(card2, "status"))) {
+    return false;
+  }
+  if (has(["planned", "paused"], at(card2, "status")) && (at(t, "stage") === "paused" || !nonempty(get(t, "startedNative")))) {
+    return false;
+  }
+  if (at(card2, "version") < max([get(t, "nativeVersion", 0), get(mirror2, "nativeVersion", 0)], {})) {
+    return false;
+  }
+  return chain(
+    () => equal(get(mirror2, "title"), at(t, "title")),
+    () => equal(get(mirror2, "chat"), at(t, "coordinatorChat")),
+    () => at(card2, "at") >= dt.datetime.fromisoformat(at(t, "created")).timestamp() * 1e3
+  );
+}
+function eligible2(t) {
+  let w;
+  w = first(
+    () => get(t, "workspace"),
+    () => ({})
+  );
+  return chain(
+    () => get(w, "kind") === "primary",
+    () => has(["write", "read"], get(w, "mode")),
+    () => !nonempty(get(w, "removed")),
+    () => get(t, "coordinatorChat"),
+    () => !has(["done", "canceled"], get(t, "stage")),
+    () => !nonempty(get(t, "externalClosure"))
+  );
+}
+function safe2(db, t, root, review2) {
+  let stamp, unchanged;
+  if (any(
+    (function* () {
+      for (const k of [
+        "jobs",
+        "checkStop",
+        "handoffs",
+        "opsRunning",
+        "opsGrant",
+        "opsApproval",
+        "integrationOwner",
+        "temporary",
+        "recoveryLimit",
+        "approval",
+        "changeDraft"
+      ]) {
+        yield get(t, k);
+      }
+    })()
+  )) {
+    return false;
+  }
+  if (!nonempty(idle(root, t))) {
+    return false;
+  }
+  ;
+  [unchanged, stamp] = baseline(db, t);
+  return first(
+    () => unchanged,
+    () => equal(review2, stamp)
+  );
+}
+function sync(home2, root = null, only = null, project = null, review2 = null, local = null) {
+  let after, allowed2, audit, before, candidates2, card2, cards, db, expected, key5, n, owner2, pause, record8, result3, status3, t, token;
+  root = first(
+    () => root,
+    () => source()
+  );
+  result3 = { released: [], held: [], wake: [] };
+  if (!nonempty(joinPath(root, "bot-items.sqlite").is_file()) || !nonempty(joinPath(home2, "state.sqlite").is_file())) {
+    return result3;
+  }
+  {
+    const _scope = scope(reader(joinPath(home2, "state.sqlite")));
+    db = _scope.value;
+    let _success = true;
+    try {
+      {
+        const _scope2 = scope(reader(joinPath(root, "bot-items.sqlite")));
+        cards = _scope2.value;
+        let _success2 = true;
+        try {
+          owner2 = db.execute("SELECT data FROM config WHERE name='bot'").fetchone();
+          if (!nonempty(owner2)) {
+            return result3;
+          }
+          owner2 = at(owner2, 0);
+          candidates2 = [];
+          for (t of items(rows(db))) {
+            if (!nonempty(eligible2(t)) || nonempty(only) && !equal(at(t, "item"), only) || nonempty(project) && !equal(get(t, "projectId"), project)) {
+              continue;
+            }
+            card2 = get_card(cards, owner2, t);
+            if (!nonempty(metadata_ok(t, card2, native(db, at(t, "item"))))) {
+              continue;
+            }
+            candidates2.push([t, card2]);
+          }
+          if (!nonempty(candidates2)) {
+            return result3;
+          }
+        } catch (error) {
+          _success2 = false;
+          throw error;
+        } finally {
+          _scope2.finish(_success2);
+        }
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  {
+    const _scope = scope(transaction2(home2));
+    db = _scope.value;
+    let _success = true;
+    try {
+      {
+        const _scope2 = scope(reader(joinPath(root, "bot-items.sqlite")));
+        cards = _scope2.value;
+        let _success2 = true;
+        try {
+          if (!equal(at(db.execute("SELECT data FROM config WHERE name='bot'").fetchone(), 0), owner2)) {
+            return result3;
+          }
+          before = available(db, rows(db));
+          for ([expected, record8] of items(candidates2)) {
+            n = at(expected, "item");
+            t = get(tickets(db), n);
+            if (!nonempty(t) || !equal(t, expected)) {
+              continue;
+            }
+            card2 = get_card(cards, owner2, t);
+            if (!equal(card2, record8) || !nonempty(metadata_ok(t, card2, native(db, n)))) {
+              continue;
+            }
+            try {
+              allowed2 = safe2(db, t, root, equal(only, n) ? review2 : null);
+            } catch (_caught) {
+              if (_caught instanceof Exit) throw _caught;
+              allowed2 = false;
+            }
+            if (!nonempty(allowed2)) {
+              at(result3, "held").push(n);
+              if (get(native(db, n), "nativeVersion", 0) < at(card2, "version")) {
+                import_native(db, { botId: owner2, items: [card2] });
+              }
+              continue;
+            }
+            if (!equal(get_card(cards, owner2, t), card2)) {
+              continue;
+            }
+            status3 = at(card2, "status");
+            pause = has(["planned", "paused"], status3);
+            token = "manual-state-" + str(n) + "-" + str(at(card2, "event"));
+            if (nonempty(db.execute("SELECT 1 FROM events WHERE token=?", [token]).fetchone())) {
+              continue;
+            }
+            import_native(db, { botId: owner2, items: [card2] });
+            audit = {
+              op: "manual-state",
+              event: token,
+              item: n,
+              version: at(t, "version"),
+              rev: at(t, "rev"),
+              nativeVersion: at(card2, "version"),
+              nativeEvent: at(card2, "event"),
+              prior: at(t, "stage"),
+              status: status3,
+              source: "owner",
+              head: at(at(t, "workspace"), "head"),
+              reviewed: bool(
+                chain(
+                  () => equal(only, n),
+                  () => review2
+                )
+              )
+            };
+            for (key5 of ["slotWait", "accountWait", "waitingGrant", "workspaceWait"]) {
+              pop(t, key5, null);
+            }
+            if (nonempty(pause)) {
+              t["pausedWorkspace"] = pop(t, "workspace");
+              update(t, {
+                stage: "paused",
+                previous: "plan",
+                next: "用户已暂停，恢复后重新核对基线并申请工作区"
+              });
+            } else {
+              update(t, {
+                stage: status3,
+                externalClosure: true,
+                next: "原生事项由用户结束，保留代码与历史，未判验收通过"
+              });
+              audit["externalClosure"] = status3;
+            }
+            update(t, {
+              updated: dt.datetime.fromtimestamp(Number(at(card2, "updatedAt")) / 1e3, dt.timezone.utc).isoformat(),
+              nativeVersion: at(card2, "version"),
+              rev: at(t, "rev") + 1,
+              owner: "研发总负责人"
+            });
+            t["synced"] = at(t, "rev");
+            db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), n]);
+            db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, n, now(), dump(audit)]);
+            at(result3, "released").push(n);
+          }
+          if (nonempty(at(result3, "released"))) {
+            after = available(db, rows(db));
+            result3["wake"] = notifications(db, before, after, local);
+          }
+        } catch (error) {
+          _success2 = false;
+          throw error;
+        } finally {
+          _scope2.finish(_success2);
+        }
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  return result3;
+}
+function check(home2, root = null, only = null, project = null, review2 = null, local = null) {
+  try {
+    return sync(home2, root, only, project, review2, local);
+  } catch (_caught) {
+    if (_caught instanceof Exit) throw _caught;
+    return { held: [], released: [], wake: [], unavailable: true };
+  }
+  return null;
+}
+
+// scheduler/turn_cleanup.ts
+function readonly(t, j) {
+  let resources;
+  resources = get(j, "resources", []);
+  return chain(
+    () => get(get(t, "workspace", {}), "mode") === "read",
+    () => resources,
+    () => all(
+      (function* () {
+        for (const r of items(resources)) {
+          yield startswith(r, ["slot:", "service-read:"]);
+        }
+      })()
+    ),
+    () => !any(
+      (function* () {
+        for (const k of ["accountPool", "account", "parentRef", "taskId", "buildTool", "before", "after"]) {
+          yield get(j, k);
+        }
+      })()
+    ),
+    () => has([null, "read"], get(j, "environmentMode")),
+    () => has([null, "read"], get(j, "dataMode"))
+  );
+}
+function receipt(t, j, mail2) {
+  if (!j.ref || !j.chat || !t.coordinatorChat || !t.run) return null;
+  const source2 = "orca_session_id:" + t.coordinatorChat, dest = "orca_session_id:" + j.chat;
+  const sent = mail2.filter(
+    (m) => m.id === j.ref && m.run_id === t.run && m.type === "question" && m.from_handle === source2 && m.to_handle === dest
+  );
+  if (sent.length !== 1) return null;
+  const replies = mail2.filter((m) => m.thread_id === j.ref && m.id !== j.ref);
+  const text2 = j.role + " ended its turn without answering your question, so do it yourself or tell your owner that " + j.role + " couldn't take it.";
+  const markers = replies.filter((m) => m.body === text2);
+  if (markers.length !== 1 || !markers[0].delivered_at || replies.some(
+    (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || nonempty(m.payload) || !(m.sequence > sent[0].sequence && m.sequence <= markers[0].sequence)
+  ))
+    return null;
+  return markers[0].id;
+}
+function probe(exe, t, j) {
+  let box, call, card2, page, reply;
+  call = (...a) => cli(exe, ...items(a));
+  box = call("orchestration", "inbox", "--run", at(t, "run"), "--full", "--limit", 100);
+  reply = receipt(t, j, at(box, "messages"));
+  if (!nonempty(reply)) {
+    return null;
+  }
+  if (!nonempty(readonly(t, j))) {
+    return { inspect: "有写入或身份等资源，保留占用" };
+  }
+  page = call("bot", "chats", "--bot", at(j, "role"), "--all");
+  if (!equal(get(page, "bot"), at(j, "role")) || nonempty(get(page, "truncated"))) {
+    return null;
+  }
+  if (any(
+    (function* () {
+      for (const x of items(at(page, "chats"))) {
+        yield chain(
+          () => equal(at(x, "id"), at(j, "chat")),
+          () => !nonempty(get(x, "closed"))
+        );
+      }
+    })()
+  )) {
+    return { inspect: "聊天仍可用，核实后由原协调者处理" };
+  }
+  try {
+    call("agent", "show", "orca_session_id:" + at(j, "chat"));
+    return { inspect: "仍能定位会话，请核查执行状态" };
+  } catch (_caught) {
+    if (_caught instanceof Exit) throw _caught;
+    if (!(_caught instanceof CliError)) throw _caught;
+    const e = _caught;
+    if (e.code !== "agent_unknown") {
+      throw _caught;
+    }
+  }
+  card2 = manager_item(exe, t, true);
+  if (equal(at(card2, "title"), at(t, "title"))) {
+    return { card: card2, reply };
+  }
+  return null;
+}
+function retire(db, expected, key5, proof2) {
+  let before, card2, closed, ev, j, note, t, ts;
+  t = get(tickets(db), at(expected, "item"));
+  if (!equal(t, expected) || has(union(CLOSED, HOLD), at(t, "stage")) || nonempty(get(t, "approval"))) {
+    return false;
+  }
+  j = at(at(t, "jobs"), key5);
+  if (!nonempty(readonly(t, j)) || !nonempty(get(j, "chat")) || !nonempty(get(j, "ref"))) {
+    return false;
+  }
+  if (any(
+    (function* () {
+      for (const group of [
+        at(t, "jobs"),
+        waits(t),
+        get(t, "handoffs", {}),
+        get(t, "checkStop", {})
+      ]) {
+        for (const x of items(values(group))) {
+          yield equal(get(x, "parentRef"), at(j, "ref"));
+        }
+      }
+    })()
+  )) {
+    return false;
+  }
+  card2 = at(proof2, "card");
+  if (at(card2, "version") < get(native(db, at(t, "item")), "nativeVersion", 0)) {
+    return false;
+  }
+  closed = has(CLOSED, at(card2, "status"));
+  if (nonempty(closed) && (len(at(t, "jobs")) > 1 || nonempty(waits(t)) || nonempty(get(t, "checkStop")) || nonempty(get(t, "handoffs")))) {
+    return false;
+  }
+  before = available(db, rows(db));
+  import_native(db, { botId: at(at(card2, "owner"), "botId"), items: [card2] });
+  note = "原岗位本轮无答复且会话已失效。只读名额已释放，未交付。";
+  ts = now();
+  ev = {
+    op: "release",
+    job: key5,
+    item: at(t, "item"),
+    rev: at(t, "rev"),
+    version: at(t, "version"),
+    ref: at(j, "ref"),
+    event: "orphan-" + at(proof2, "reply"),
+    confirmed: true,
+    completed: false,
+    note,
+    source: "scheduler",
+    replyRef: at(proof2, "reply")
+  };
+  apply(t, ev, rows(db), db);
+  t["rev"] = at(t, "rev") + 1;
+  update(t, { updated: ts, nativeVersion: at(card2, "version") });
+  if (nonempty(closed)) {
+    pop(t, "checkStop", null);
+    update(t, {
+      stage: at(card2, "status"),
+      synced: at(t, "rev"),
+      owner: "研发总负责人",
+      externalClosure: true,
+      next: "原生事项已结束。本轮缺少交付证据，未判通过。"
+    });
+    ev["externalClosure"] = at(card2, "status");
+  } else {
+    t["next"] = note + "原负责人核实检查点后按 checked 接续。";
+  }
+  db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), at(t, "item")]);
+  db.execute("INSERT INTO events VALUES(?,?,?,?)", [at(ev, "event"), at(t, "item"), ts, dump(ev)]);
+  notifications(db, before, available(db, rows(db)));
+  return true;
+}
+function inspect(home2, exe = null, apply3 = false, only = null, pressure = false) {
+  let db, info, j, key5, out, proof2, rows2, t;
+  out = [];
+  {
+    const _scope = scope(
+      closing(sqlite3.connect(joinPath(home2, "state.sqlite").as_uri() + "?mode=ro", { uri: true }))
+    );
+    db = _scope.value;
+    let _success = true;
+    try {
+      rows2 = tickets(db);
+      if (nonempty(pressure) && sum(
+        (function* () {
+          for (const t2 of items(values(rows2))) {
+            yield len(at(t2, "jobs"));
+          }
+        })()
+      ) < at(policy2(db), "maxExecutors")) {
+        return [];
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  for (t of items(values(rows2))) {
+    if (nonempty(only) && !equal(only, at(t, "item"))) {
+      continue;
+    }
+    for ([key5, j] of items(entries2(at(t, "jobs")))) {
+      if (!nonempty(get(j, "ref")) || !nonempty(get(j, "chat")) || !nonempty(get(t, "coordinatorChat"))) {
+        continue;
+      }
+      info = { item: at(t, "item"), job: key5 };
+      try {
+        if (nonempty(pressure) && total_seconds(
+          subtract(
+            datetime.datetime.now(datetime.timezone.utc),
+            datetime.datetime.fromisoformat(
+              first(
+                () => get(j, "progressAt"),
+                () => at(j, "since")
+              )
+            )
+          )
+        ) < 300) {
+          continue;
+        }
+        proof2 = probe(exe, t, j);
+        if (!nonempty(proof2)) {
+          continue;
+        }
+        if (nonempty(get(proof2, "inspect"))) {
+          info["inspect"] = at(proof2, "inspect");
+        } else if (nonempty(apply3)) {
+          {
+            const _scope = scope(transaction2(home2));
+            db = _scope.value;
+            let _success = true;
+            try {
+              info["released"] = retire(db, t, key5, proof2);
+            } catch (error) {
+              _success = false;
+              throw error;
+            } finally {
+              _scope.finish(_success);
+            }
+          }
+        } else {
+          update(info, { eligible: true, native: at(at(proof2, "card"), "status") });
+        }
+      } catch (_caught) {
+        if (_caught instanceof Exit) throw _caught;
+        info["inspect"] = "证据不足，保留原占用";
+      }
+      out.push(info);
+    }
+  }
+  return out;
+}
+
+// scheduler/coord.ts
+var HOME = joinPath(Path.home(), ".orca-rd");
+var MANAGER = "研发总负责人";
+var cli = orca;
+function verify_chat(exe, role, chat, item = null) {
+  let found, label, matches, tag;
+  found = cli(exe, "bot", "chats", "--bot", role);
+  matches = Array.from(
+    (function* () {
+      for (const c of items(at(found, "chats"))) {
+        if (!(equal(at(c, "id"), chat) && !nonempty(get(c, "home")) && !nonempty(get(c, "closed"))))
+          continue;
+        yield c;
+      }
+    })()
+  );
+  need(
+    equal(get(found, "bot"), role) && len(matches) === 1,
+    "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送"
+  );
+  if (item !== null) {
+    label = first(
+      () => get(at(matches, 0), "title"),
+      () => ""
+    );
+    label = re.sub("^" + re.escape(MANAGER) + "\\s*[:：]\\s*", "", label);
+    tag = re.match("^(?:执行\\s*)?#(\\d+)\\b", label);
+    need(
+      nonempty(tag) && equal(int(at(tag, 1)), item),
+      "首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发"
+    );
+  }
+  return null;
+}
+function preflight(exe, t, ev) {
+  let bots, chat, job, matches, retry2, role, target3;
+  if (at(ev, "op") === "reserve") {
+    role = val(ev, "role");
+    if (role === "Worker") {
+      return null;
+    }
+    need(has(SPECIALISTS, role), "仅向团队在用岗位派工，评审和裁决由本单负责人负责");
+    bots = at(cli(exe, "bot", "list"), "bots");
+    matches = Array.from(
+      (function* () {
+        for (const b of items(bots)) {
+          if (!equal(at(b, "name"), role)) continue;
+          yield b;
+        }
+      })()
+    );
+    need(
+      !equal(role, MANAGER) && len(matches) === 1 && !nonempty(get(at(matches, 0), "paused")),
+      "请先核实本机唯一可用的岗位 Bot"
+    );
+    retry2 = get(get(t, "handoffs", {}), role, {});
+    target3 = first(
+      () => get(ev, "chat"),
+      () => get(retry2, "chat"),
+      () => get(get(t, "chats", {}), role)
+    );
+    if (nonempty(target3) && target3 !== "new") {
+      verify_chat(exe, role, str(UUID(removeprefix(target3, "orca_session_id:"))));
+    }
+  } else if (at(ev, "op") === "attach") {
+    job = get(at(t, "jobs"), val(ev, "job"));
+    need(nonempty(job) && !nonempty(get(job, "ref")), "请先核实派工预留和已登记的回执");
+    if (has(job, "target")) {
+      need(nonempty(re.fullmatch("msg_[\\w-]+", val(ev, "ref"))), "需要原始 Bot 派工消息 ID");
+      chat = str(UUID(removeprefix(val(ev, "chat"), "orca_session_id:")));
+      verify_chat(exe, at(job, "role"), chat, at(job, "target") === "new" ? at(t, "item") : null);
+      return [at(job, "role"), chat];
+    }
+  }
+  return null;
+}
+function open_tab(exe, role, chat) {
+  let result3;
+  result3 = { role, chat, opened: false };
+  try {
+    cli(exe, "bot", "chats", "open", chat, "--bot", role);
+    result3["opened"] = true;
+  } catch (_caught) {
+    if (_caught instanceof Exit) throw _caught;
+    result3["notice"] = "派工已登记，标签显示待核实。仅用 bot chats open 恢复显示，禁止重发任务";
+  }
+  return result3;
+}
+function manager_item(exe, t, include_closed = false) {
+  let args, cursor, matches, owner2, page, seen;
+  args = ["bot", "item", "list", "--bot", MANAGER, "--chat", at(t, "coordinatorChat"), "--limit", 100];
+  if (nonempty(include_closed)) {
+    args.push("--all");
+  }
+  owner2 = cursor = null;
+  seen = set();
+  while (nonempty(true)) {
+    page = cli(exe, ...items(args), ...items(nonempty(cursor) ? ["--cursor", cursor] : []));
+    need(
+      equal(get(page, "botName"), MANAGER) && nonempty(get(page, "botId")) && has([null, at(page, "botId")], owner2),
+      "未能核实原生主卡负责人"
+    );
+    owner2 = at(page, "botId");
+    matches = Array.from(
+      (function* () {
+        for (const c of items(at(page, "items"))) {
+          if (!equal(at(c, "number"), at(t, "item"))) continue;
+          yield c;
+        }
+      })()
+    );
+    if (nonempty(matches)) {
+      need(
+        len(matches) === 1 && equal(at(at(at(matches, 0), "owner"), "botId"), owner2) && equal(
+          get(
+            first(
+              () => get(at(matches, 0), "chat"),
+              () => ({})
+            ),
+            "id"
+          ),
+          at(t, "coordinatorChat")
+        ),
+        "原生主卡聊天或负责人不符"
+      );
+      return at(matches, 0);
+    }
+    cursor = first(
+      () => get(page, "nextCursor"),
+      () => get(page, "cursor")
+    );
+    need(
+      nonempty(cursor) && !has(seen, cursor),
+      "未找到协调聊天的在途主卡或游标重复，交由原协调者核实"
+    );
+    add(seen, cursor);
+  }
+  return null;
+}
+function identity2(exe) {
+  let chats, me;
+  chats = at(cli(exe, "bot", "chats", "--bot", MANAGER), "chats");
+  me = Array.from(
+    (function* () {
+      for (const c of items(chats)) {
+        if (!(nonempty(get(c, "self")) && !nonempty(get(c, "closed")))) continue;
+        yield c;
+      }
+    })()
+  );
+  need(len(me) === 1, "需从本机研发总负责人自己的聊天使用，不能代入其他会话");
+  return [
+    at(me, 0),
+    new Set(
+      (function* () {
+        for (const c of items(chats)) {
+          if (!!nonempty(get(c, "closed"))) continue;
+          yield at(c, "id");
+        }
+      })()
+    )
+  ];
+}
+function claim(db, k, parent, title) {
+  need(bool(re.fullmatch("[\\w.-]{1,120}", k)), "受理号只含文字、数字、点、短横或下划线");
+  return db.execute("INSERT OR IGNORE INTO config VALUES(?,?)", [
+    "intake:" + k,
+    dump({ intakeId: k, parentChat: parent, title, created: now() })
+  ]).rowcount;
+}
+function intake(db, k) {
+  let row;
+  row = db.execute("SELECT data FROM config WHERE name=?", ["intake:" + k]).fetchone();
+  need(nonempty(row), "未登记受理号");
+  return json.loads(at(row, 0));
+}
+function update2(db, a) {
+  db.execute("UPDATE config SET data=? WHERE name=?", [dump(a), "intake:" + at(a, "intakeId")]);
+  return null;
+}
+function routes(db, entry = null) {
+  let bound2, data, out, pending4;
+  data = rows(db);
+  out = Array.from(
+    (function* () {
+      for (const t of items(data)) {
+        if (!nonempty(get(t, "coordinatorChat"))) continue;
+        yield union(
+          record(
+            (function* () {
+              for (const k of [
+                "item",
+                "title",
+                "project",
+                "projectId",
+                "entryChat",
+                "dependsOn",
+                "stage",
+                "priority",
+                "version",
+                "run",
+                "coordinatorChat",
+                "parentChat",
+                "requestRef",
+                "intakeId",
+                "smallBatch",
+                "workspaceWait"
+              ]) {
+                if (!has(t, k)) continue;
+                yield [k, at(t, k)];
+              }
+            })()
+          ),
+          { active: len(at(t, "jobs")), waiting: list(waits(t)) }
+        );
+      }
+    })()
+  );
+  bound2 = new Set(
+    (function* () {
+      for (const t of items(data)) {
+        yield get(t, "intakeId");
+      }
+    })()
+  );
+  pending4 = Array.from(
+    (function* () {
+      for (const r of items(db.execute("SELECT data FROM config WHERE name LIKE 'intake:%'"))) {
+        yield json.loads(at(r, 0));
+      }
+    })()
+  );
+  function visible(r) {
+    return first(
+      () => entry === null,
+      () => has([get(r, "coordinatorChat"), get(r, "parentChat"), get(r, "entryChat")], entry)
+    );
+  }
+  return {
+    routes: Array.from(
+      (function* () {
+        for (const r of items(out)) {
+          if (!nonempty(visible(r))) continue;
+          yield r;
+        }
+      })()
+    ),
+    starting: Array.from(
+      (function* () {
+        for (const r of items(pending4)) {
+          if (!(!has(bound2, at(r, "intakeId")) && nonempty(visible(r)))) continue;
+          yield r;
+        }
+      })()
+    ),
+    ready: Array.from(
+      (function* () {
+        for (const r of items(available(db, data))) {
+          if (!nonempty(visible(r))) continue;
+          yield r;
+        }
+      })()
+    ),
+    occupied: sum(
+      (function* () {
+        for (const t of items(data)) {
+          yield len(at(t, "jobs"));
+        }
+      })()
+    )
+  };
+}
+function mail(exe, chat, title, body, kind2 = "handoff") {
+  let folder, path2;
+  {
+    const _scope = scope(tempfile.TemporaryDirectory({ prefix: "rd-message-" }));
+    folder = _scope.value;
+    let _success = true;
+    try {
+      path2 = joinPath(Path(folder), "body.txt");
+      path2.write_text(body, { encoding: "utf8" });
+      return cli(
+        exe,
+        "orchestration",
+        "send",
+        "--type",
+        kind2,
+        "--to",
+        "bot:" + MANAGER,
+        "--chat",
+        chat,
+        "--subject",
+        title,
+        "--body-file",
+        path2
+      );
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  return null;
+}
+function start(exe, me, x, live = null) {
+  let body, chat, db, delta2, follow, k, link2, match3, note, old, pid, receipt2, title;
+  link2 = {};
+  follow = null;
+  val(x, "title", 120);
+  val(x, "brief", 6e3);
+  chat = at(me, "id");
+  k = val(x, "intakeId", 120);
+  if (get(x, "workType") === "maintenance") {
+    need(!nonempty(get(x, "nonProject")), "Git 维护须指定已登记项目");
+  }
+  if (!nonempty(get(x, "nonProject"))) {
+    {
+      const _scope = scope(transaction2(HOME));
+      db = _scope.value;
+      let _success = true;
+      try {
+        if (nonempty(get(config(db), "projects"))) {
+          match3 = resolve4(db, chat, { intent: "new", projectId: get(x, "projectId") });
+          if (nonempty(get(match3, "clarify"))) {
+            return match3;
+          }
+          pid = at(match3, "projectId");
+          route(x);
+          if (nonempty(get(x, "environment"))) {
+            select(db, pid, at(x, "environment"));
+          }
+          old = get2(db, "follow:" + k);
+          if (nonempty(old)) {
+            return { duplicate: true, check: old };
+          }
+          if (nonempty(get2(db, "intake:" + k))) {
+            return { duplicate: true, check: intake(db, k) };
+          }
+          follow = decide(db, pid, x, live, chat);
+          if (nonempty(follow) && has(follow, "link")) {
+            link2["relatedItem"] = at(follow, "link");
+            follow = null;
+          }
+          if (nonempty(follow)) {
+            if (!has(follow, "continueItem") || at(follow, "action") === "here") {
+              return follow;
+            }
+            if (live === null || !has(live, at(follow, "coordinatorChat"))) {
+              return { checkRelated: [follow] };
+            }
+            if (get(x, "source") === "user") {
+              focus(db, chat, at(follow, "continueItem"), "user");
+            }
+            put(db, "follow:" + k, { ...follow, delivery: "verify" });
+          }
+        }
+      } catch (error) {
+        _success = false;
+        throw error;
+      } finally {
+        _scope.finish(_success);
+      }
+    }
+  }
+  if (nonempty(follow)) {
+    title = val(x, "title", 120);
+    note = val(x, "brief", 6e3);
+    delta2 = record(
+      (function* () {
+        for (const k2 of ["materials", "environment", "workType", "size", "hasUI", "independentRequired"]) {
+          if (!has(x, k2)) continue;
+          yield [k2, at(x, k2)];
+        }
+      })()
+    );
+    if (nonempty(delta2)) {
+      note = plus(note, "\n本轮参数 " + dump(delta2));
+    }
+    body = "[RD-CONTINUE] 原事项 #" + str(at(follow, "continueItem")) + " v" + str(at(follow, "version")) + "。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执。\n" + note;
+    receipt2 = mail(exe, at(follow, "coordinatorChat"), title, body);
+    {
+      const _scope = scope(transaction2(HOME));
+      db = _scope.value;
+      let _success = true;
+      try {
+        put(db, "follow:" + k, { ...follow, delivery: "sent", sentRef: get(receipt2, "messageId") });
+      } catch (error) {
+        _success = false;
+        throw error;
+      } finally {
+        _scope.finish(_success);
+      }
+    }
+    return { ...follow, sent: true, receipt: receipt2 };
+  }
+  return start_new(exe, me, { ...x, ...link2 });
+}
+function start_new(exe, me, x) {
+  let a, binding, brief4, db, ids, k, mine, msg, pending4, pid, receipt2, record8, same, title;
+  k = val(x, "intakeId", 120);
+  title = val(x, "title", 120);
+  brief4 = val(x, "brief", 6e3);
+  {
+    const _scope = scope(transaction2(HOME));
+    db = _scope.value;
+    let _success = true;
+    try {
+      binding = {};
+      if (nonempty(get(config(db), "projects")) && !nonempty(get(x, "nonProject"))) {
+        binding = resolve4(db, at(me, "id"), { intent: "new", projectId: get(x, "projectId") });
+        if (nonempty(get(binding, "clarify"))) {
+          return binding;
+        }
+      }
+      policy(x);
+      route(x);
+      if (get(x, "mode") === "report") {
+        val(x, "scopeReason");
+      }
+      need(
+        !(nonempty(get(x, "smallBatch")) && get(x, "exposure") === "high"),
+        "高风险事项不参与合批"
+      );
+      if (nonempty(get2(db, "intake:" + k))) {
+        return { duplicate: true, check: intake(db, k) };
+      }
+      if (nonempty(get(x, "smallBatch"))) {
+        need(
+          at(x, "smallBatch") === true && nonempty(get(binding, "projectId")) && get(x, "mode", "delivery") === "delivery",
+          "合办须先核实项目和交付边界"
+        );
+        mine = routes(db, at(me, "id"));
+        pending4 = Array.from(
+          (function* () {
+            for (const a2 of items(at(mine, "starting"))) {
+              if (!(nonempty(get(a2, "smallBatch")) && equal(get(a2, "projectId"), at(binding, "projectId"))))
+                continue;
+              yield at(a2, "intakeId");
+            }
+          })()
+        );
+        if (nonempty(pending4)) {
+          return { pendingBatch: pending4 };
+        }
+        same = Array.from(
+          (function* () {
+            for (const a2 of items(at(mine, "routes"))) {
+              if (!(nonempty(get(a2, "smallBatch")) && equal(get(a2, "projectId"), at(binding, "projectId")) && !has(CLOSED, at(a2, "stage"))))
+                continue;
+              yield a2;
+            }
+          })()
+        );
+        if (nonempty(same)) {
+          return {
+            checkBatch: Array.from(
+              (function* () {
+                for (const a2 of items(same)) {
+                  yield {
+                    item: at(a2, "item"),
+                    coordinatorChat: at(a2, "coordinatorChat"),
+                    stage: at(a2, "stage")
+                  };
+                }
+              })()
+            )
+          };
+        }
+      }
+      if (!nonempty(claim(db, k, at(me, "id"), title))) {
+        return { duplicate: true, check: intake(db, k) };
+      }
+      record8 = intake(db, k);
+      update(record8, binding, {
+        delivery: "verify",
+        nonProject: get(x, "nonProject") === true,
+        smallBatch: get(x, "smallBatch") === true
+      });
+      record8["planning"] = union(union(options3(x), options2(x)), intake_options(x));
+      put(db, "intake:" + k, record8);
+      if (nonempty(get(binding, "projectId")) && get(x, "source") === "user") {
+        put(db, "focus:" + at(me, "id"), { projectId: at(binding, "projectId"), intakeId: k });
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  pid = get(binding, "projectId", "非项目");
+  msg = "[RD-COORD] 项目 " + str(pid) + "。 受理号 " + str(k) + "。你是同一研发总负责人的独立需求协调者。此消息已分流，不再转派给自己。已给项目 ID 时直接按 references/actions.md 的 coord.cjs init 示例登记，不重复 resolve、mine、projects。非项目按 routing.md。仅你维护本单主卡、Run、派工和复验。按 rd-orchestrator/references/actions.md 用 rd.cjs next 和 act dispatch 给真实岗位 Bot 的独立聊天发 question，要求岗位在本聊天用普通文字记录进展和结论，禁止用临时 Worker 顶替。在卡片评论写可见的阶段结论，首句给出实际答案和未完成项。无需向入口重复报接单。用户在此直接提问时正常回答。完成后按原消息 ID 回一条带原生事项链接和具体结果的摘要，重大异常、跨单冲突或必要决策可提前上报。用户目标和边界如下。\n" + brief4;
+  if (get(x, "mode") === "report" && get(x, "workType") === "verify") {
+    msg = msg + "\n本单为独立测试报告。直接用 actions.md 的选测快捷方式和 act report 收尾。已指定来源和编号则不要重新编写基础 cases 或重复派单。";
+  }
+  if (nonempty(get(record8, "smallBatch"))) {
+    msg = msg + "\n同项目小项合办，统一计划、按岗分批提交和整批验收，保留逐项清单。";
+  }
+  if (get(x, "workType") === "maintenance") {
+    msg = msg + "\n本地 Git 维护独立关联原卡。按 actions.md 维护示例 plan、workspace、dispatch、review、finish。不重开原需求，不改项目登记。";
+  }
+  if (nonempty(at(record8, "planning"))) {
+    msg = plus(msg, "\n本单计划参数 " + dump(at(record8, "planning")));
+    if (get(x, "workType") !== "maintenance") {
+      msg = msg + "。按 approval-manager 在原卡处理。";
+    }
+  }
+  receipt2 = mail(exe, "new", title, msg);
+  {
+    const _scope = scope(transaction2(HOME));
+    db = _scope.value;
+    let _success = true;
+    try {
+      a = intake(db, k);
+      a["delivery"] = "sent";
+      ids = set(re.findall("\\bmsg_[\\w-]+", json.dumps(receipt2)));
+      if (len(ids) === 1) {
+        a["sentRef"] = pop(ids);
+      }
+      update2(db, a);
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  return { intakeId: k, sent: true, receipt: receipt2 };
+}
+function prepare2(db, me, x) {
+  let a, chat, data, k, old, pid, raw, record8, ref, _require, title;
+  chat = at(me, "id");
+  need(!nonempty(at(me, "home")), "Home 只受理和汇总，请用 open 分流");
+  k = val(x, "intakeId", 120);
+  title = val(x, "title", 120);
+  ref = get(x, "requestRef");
+  data = rows(db);
+  old = next(
+    (function* () {
+      for (const t of items(data)) {
+        if (!(equal(get(t, "intakeId"), k) || equal(get(t, "coordinatorChat"), chat))) continue;
+        yield t;
+      }
+    })(),
+    null
+  );
+  if (nonempty(old)) {
+    return { duplicate: true, item: at(old, "item"), coordinatorChat: at(old, "coordinatorChat") };
+  }
+  _require = need;
+  _require(!nonempty(get2(db, "entry:" + chat)), "项目入口只用 open");
+  if (!nonempty(ref)) {
+    claim(db, k, chat, title);
+  }
+  a = intake(db, k);
+  if (nonempty(get(a, "sentRef"))) {
+    _require(equal(ref, at(a, "sentRef")), "原交接消息不符");
+  }
+  if (nonempty(get(config(db), "projects")) && !(nonempty(get(a, "nonProject")) || !nonempty(ref) && get(x, "nonProject") === true)) {
+    pid = match(
+      db,
+      first(
+        () => get(x, "projectId"),
+        () => get(a, "projectId"),
+        () => at(x, "project")
+      )
+    );
+    _require(!nonempty(get(a, "projectId")) || equal(at(a, "projectId"), pid), "上游项目与本次不一致");
+    _require(equal(match(db, at(x, "project")), pid), "项目名不一致");
+    registry(db, pid);
+    a["projectId"] = pid;
+  }
+  need(equal(at(a, "title"), title), "请沿用受理标题");
+  if (nonempty(ref)) {
+    need(
+      nonempty(re.fullmatch("msg_[\\w-]+", ref)) && !equal(at(a, "parentChat"), chat),
+      "需要原始协调消息 ID"
+    );
+    need(!nonempty(get(a, "requestRef")) || equal(ref, at(a, "requestRef")), "原消息不一致");
+  } else {
+    need(equal(at(a, "parentChat"), chat), "该需求应在单独的接收会话中受理");
+  }
+  for ([raw] of items(db.execute("SELECT data FROM config WHERE name LIKE 'intake:%'"))) {
+    record8 = json.loads(raw);
+    need(
+      equal(at(record8, "intakeId"), k) || !equal(get(record8, "coordinatorChat"), chat) && (!nonempty(ref) || !equal(get(record8, "requestRef"), ref)),
+      "另有受理记录，先查 routes"
+    );
+  }
+  need(
+    !nonempty(get(a, "coordinatorChat")) || equal(at(a, "coordinatorChat"), chat),
+    "已由其他会话接手"
+  );
+  if (nonempty(get(a, "coordinatorChat")) && !nonempty(get(x, "existing"))) {
+    return { duplicate: true, check: a };
+  }
+  a["coordinatorChat"] = chat;
+  if (nonempty(ref)) {
+    a["requestRef"] = ref;
+  }
+  update2(db, a);
+  return a;
+}
+function intake_options(x) {
+  if (has(x, "topic")) {
+    safe(at(x, "topic"), 96);
+  }
+  return record(
+    (function* () {
+      for (const k of ["environment", "topic", "relatedItem", "independentRequired", "mode", "scopeReason"]) {
+        if (!has(x, k)) continue;
+        yield [k, at(x, k)];
+      }
+    })()
+  );
+}
+function init(exe, me, x) {
+  let a, configured, criteria, db, description, destination, done, e, extra2, field2, item, label, n, opts, out, priority, project, r, related, result3, rid, run2;
+  criteria = names(x, "criteria");
+  project = val(x, "project");
+  done = val(x, "doneMeans", 3e3);
+  priority = get(x, "priority", "P2");
+  need(has(["P0", "P1", "P2", "P3"], priority), "无效优先级");
+  extra2 = {};
+  need(has(["delivery", "report"], get(x, "mode", "delivery")), "mode 仅支持 delivery 或 report");
+  if (get(x, "mode", "delivery") === "report") {
+    extra2 = { mode: "report", scopeReason: val(x, "scopeReason") };
+  }
+  {
+    const _scope = scope(transaction2(HOME));
+    db = _scope.value;
+    let _success = true;
+    try {
+      a = prepare2(db, me, x);
+      configured = get(a, "planning", {});
+      opts = union(union(options3(x), options2(x)), intake_options(x));
+      need(
+        all(
+          (function* () {
+            for (const [k, v] of items(entries2(opts))) {
+              yield first(
+                () => !has(configured, k),
+                () => equal(v, at(configured, k))
+              );
+            }
+          })()
+        ),
+        "入口分级和审批范围有变化，先核实原始受理"
+      );
+      update(extra2, union(configured, opts));
+      if (get(extra2, "mode") === "report") {
+        val(extra2, "scopeReason");
+      }
+      if (nonempty(get(a, "projectId")) && !nonempty(get(a, "duplicate"))) {
+        if (nonempty(get(extra2, "environment"))) {
+          select(db, at(a, "projectId"), at(extra2, "environment"));
+        }
+        if (nonempty(get(extra2, "relatedItem"))) {
+          related = get(tickets(db), at(extra2, "relatedItem"));
+          need(
+            nonempty(related) && equal(get(related, "projectId"), at(a, "projectId")),
+            "原单项目不符"
+          );
+        }
+      }
+      for (field2 of ["checks", "touches"]) {
+        if (has(x, field2)) {
+          extra2[field2] = at(x, field2);
+        }
+      }
+      begin(
+        { criteria },
+        {
+          ...extra2,
+          smallBatch: first(
+            () => get(a, "smallBatch"),
+            () => get(x, "smallBatch")
+          )
+        }
+      );
+      policy({
+        ...extra2,
+        smallBatch: first(
+          () => get(a, "smallBatch"),
+          () => get(x, "smallBatch")
+        )
+      });
+      if (!nonempty(get(a, "duplicate")) && (nonempty(get(a, "smallBatch")) || nonempty(get(x, "smallBatch")))) {
+        need(
+          nonempty(get(a, "projectId")) && !nonempty(get(extra2, "mode")) && get(x, "smallBatch", true) === true,
+          "合办须先核实项目和交付边界"
+        );
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  if (nonempty(get(a, "duplicate"))) {
+    return a;
+  }
+  if (nonempty(get(x, "existing"))) {
+    item = at(cli(exe, "bot", "item", "show", int(at(x, "existing"))), "item");
+  } else {
+    destination = nonempty(get(a, "requestRef")) ? "最初提出需求的聊天" : "当前聊天";
+    description = str(project) + " · " + str(at(a, "title")) + "\n\n进度和验收结论见本事项评论。最终答复回到" + str(destination) + "。";
+    result3 = cli(
+      exe,
+      "bot",
+      "item",
+      "add",
+      "--title",
+      at(a, "title"),
+      "--description",
+      description,
+      "--done-means",
+      done,
+      "--status",
+      "planned"
+    );
+    item = get(result3, "item", result3);
+  }
+  need(
+    equal(get(get(item, "chat", {}), "id"), at(me, "id")) && equal(get(item, "title"), at(a, "title")) && get(item, "status") === "planned",
+    "请核对原生卡归属和状态，勿重建，核实后用 existing"
+  );
+  n = at(item, "number");
+  e = {
+    op: "new",
+    item: n,
+    event: "intake-" + at(a, "intakeId"),
+    intakeId: at(a, "intakeId"),
+    coordinatorChat: at(me, "id"),
+    project,
+    title: at(a, "title"),
+    priority,
+    criteria,
+    ...extra2
+  };
+  if (nonempty(get(a, "projectId"))) {
+    update(e, { projectId: at(a, "projectId") });
+  }
+  if (nonempty(get(a, "smallBatch")) || get(x, "smallBatch") === true) {
+    update(e, { smallBatch: true });
+  }
+  if (nonempty(get(a, "requestRef"))) {
+    update(e, { parentChat: at(a, "parentChat"), requestRef: at(a, "requestRef") });
+  }
+  {
+    const _scope = scope(transaction2(HOME));
+    db = _scope.value;
+    let _success = true;
+    try {
+      out = mutate(db, e, at(me, "id"));
+      if (nonempty(get(e, "projectId")) && !nonempty(get(e, "requestRef"))) {
+        focus(db, at(me, "id"), n, "user");
+      } else if (nonempty(get(e, "projectId")) && equal(
+        get(
+          first(
+            () => get2(db, "focus:" + at(a, "parentChat")),
+            () => ({})
+          ),
+          "intakeId"
+        ),
+        at(a, "intakeId")
+      )) {
+        focus(db, at(a, "parentChat"), n, "user");
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  run2 = cli(exe, "orchestration", "run-create", "--objective", "#" + str(n) + " " + at(a, "title"));
+  r = get(run2, "run", run2);
+  rid = isKind(r, "str") ? r : first(
+    () => get(r, "runId"),
+    () => get(r, "id")
+  );
+  if (!nonempty(rid) || !nonempty(startswith(str(rid), "run_"))) {
+    return { ...out, bindManually: run2 };
+  }
+  {
+    const _scope = scope(transaction2(HOME));
+    db = _scope.value;
+    let _success = true;
+    try {
+      out = mutate(
+        db,
+        { op: "bind", item: n, event: "bind-" + str(n), version: 1, rev: at(out, "rev"), run: rid },
+        at(me, "id")
+      );
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  result3 = { ...out, run: rid, coordinatorChat: at(me, "id"), strategy: route(extra2) };
+  if (nonempty(get(a, "requestRef")) && !nonempty(get(x, "existing")) && equal(get(me, "title"), at(a, "title"))) {
+    label = ("协作 #" + str(n) + " · " + str(at(a, "title"))).slice(0, 80);
+    try {
+      cli(exe, "chat", "rename", "--session", at(me, "id"), "--name", label);
+      result3["chatLabel"] = label;
+    } catch (_caught) {
+      if (_caught instanceof Exit) throw _caught;
+      result3["labelNotice"] = "协作标题未确认，事项已登记，无需重新建卡";
+    }
+  }
+  return result3;
+}
+function update_batch(exe, card2, out, ev) {
+  let batch, changed2, goal, label, msg, opts;
+  batch = at(out, "batch");
+  if (at(ev, "op") === "append") {
+    label = at(out, "placement") === "current" ? "并入本批" : "排入下一批";
+    changed2 = join2("、", names(ev, "criteria"));
+    msg = str(label) + " · " + str(changed2) + "。" + str(at(ev, "note"));
+    need(has(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
+    goal = plus(
+      rstrip(
+        first(
+          () => at(card2, "doneMeans"),
+          () => ""
+        )
+      ) + "\n新增验收项 · ",
+      changed2
+    );
+    opts = ["--done-means", goal];
+  } else {
+    msg = "上一批已通过，开始第 " + str(at(batch, "passed") + 1) + " 批。";
+    opts = [];
+  }
+  msg = plus(msg, "\n本批 · " + join2("、", at(batch, "criteria")));
+  if (nonempty(at(batch, "nextBatch"))) {
+    msg = plus(msg, "\n下一批 · " + join2("、", at(batch, "nextBatch")));
+  }
+  cli(
+    exe,
+    "bot",
+    "item",
+    "set",
+    at(out, "item"),
+    "--expected-version",
+    at(card2, "version"),
+    ...items(opts),
+    "--comment",
+    msg
+  );
+  return "已更新原卡";
+}
+function signal(exe, w) {
+  let chat, db, live, me, n;
+  n = at(w, "item");
+  chat = at(w, "coordinatorChat");
+  [me, live] = identity2(exe);
+  need(has(live, chat) && !equal(chat, at(me, "id")), "目标聊天不在线，先核实原事项");
+  {
+    const _scope = scope(transaction2(HOME));
+    db = _scope.value;
+    let _success = true;
+    try {
+      if (!has(available(db, rows(db)), w)) {
+        return "已变化，无需唤醒";
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  if (get(w, "step") === "workspace") {
+    mail(
+      exe,
+      chat,
+      "#" + str(n) + " 主工作区可重查",
+      "[RD-READY] #" + str(n) + " v" + str(at(w, "version")) + " 核实 workspaceWait 后按原 mode 重试 workspace，成功后继续，不另开树。"
+    );
+    return "已通知";
+  }
+  if (get(w, "step") === "integrate") {
+    mail(
+      exe,
+      chat,
+      "#" + str(n) + " 集成可重查",
+      "[RD-READY] #" + str(n) + " v" + str(at(w, "version")) + " 核对本单集成队列，仍符合条件才执行 integrate 和回归。无需回复通知者。"
+    );
+    return "已通知";
+  }
+  mail(
+    exe,
+    chat,
+    "#" + str(n) + " 等待资源可重查",
+    "[RD-READY] #" + str(n) + " v" + str(at(w, "version")) + " 的 " + str(at(w, "job")) + " 可重查。仅按本会话原单 show 和 coord.cjs mine 核实等待项，按原资源重新 reserve，成功才派工。已在途、已结、暂停或版本变化则忽略。这是资源通知，不建单、不反馈给通知者。"
+  );
+  return "已通知";
+}
+function transfer(db, me, live, x, card2) {
+  let n, _new, old, t;
+  n = int(at(x, "item"));
+  t = at(tickets(db), n);
+  old = get(t, "coordinatorChat");
+  _new = at(me, "id");
+  need(
+    equal(old, get(x, "previous")) && !has(live, old) && get(x, "stopped") === true && !nonempty(at(me, "home")),
+    "原协调者仍可用或未确认停止，请恢复原聊天"
+  );
+  need(
+    equal(at(card2, "number"), n) && equal(at(at(card2, "chat"), "id"), _new) && equal(at(card2, "title"), at(t, "title")) && has(["in_progress", "in-progress", "waiting", "planned"], at(card2, "status")) && equal(at(card2, "version"), at(x, "nativeVersion")),
+    "原生卡归属未转移或版本不符，禁止新建替代卡或冒领"
+  );
+  need(
+    equal(at(t, "rev"), at(x, "rev")) && equal(at(t, "run"), at(x, "run")) && get(x, "runVerified") === true && !has(CLOSED, at(t, "stage")) && !nonempty(get2(db, "entry:" + _new)),
+    "Run、协调权或版本不符"
+  );
+  need(
+    !any(
+      (function* () {
+        for (const r of items(rows(db))) {
+          yield first(
+            () => equal(_new, get(r, "coordinatorChat")),
+            () => has(get(r, "usedChats", []), _new)
+          );
+        }
+      })()
+    ),
+    "需空闲独立会话"
+  );
+  setdefault(t, "coordinatorHistory", []).push(old);
+  if (equal(get(t, "entryChat"), old)) {
+    t["entryChat"] = _new;
+  }
+  update(t, { coordinatorChat: _new, rev: at(t, "rev") + 1, updated: now() });
+  db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), n]);
+  db.execute("INSERT INTO events VALUES(?,?,?,?)", [
+    val(x, "event"),
+    n,
+    now(),
+    dump({ op: "transfer", previous: old, chat: _new })
+  ]);
+  import_native(db, { botId: at(at(card2, "owner"), "botId"), items: [card2] });
+  return { item: n, rev: at(t, "rev"), review: "核对原 Run、在途和检查点后继续" };
+}
+function main(args) {
+  let a, b, card2, chat, closed, data, db, endings, followup2, inspected, key5, limit, live, me, missing, notice, out, own2, pending4, r, result3, starters, targets, x;
+  if (args.action === "projects") {
+    const db2 = ledger(HOME);
+    try {
+      const configured = config(db2).projects ?? {};
+      return Object.keys(configured).map((id) => inspect2(registry(db2, id)));
+    } finally {
+      db2.finish(false);
+    }
+  }
+  ;
+  [me, live] = identity2(args.orca);
+  if (args.action === "here") {
+    return { chat: at(me, "id"), home: at(me, "home") };
+  }
+  if (args.action === "mine") {
+    {
+      const _scope = scope(transaction2(HOME));
+      db = _scope.value;
+      let _success = true;
+      try {
+        chat = at(me, "id");
+        result3 = routes(db, chat);
+        limit = get(policy2(db), "summaryLimit", 24);
+        closed = Array.from(
+          (function* () {
+            for (const r2 of items(at(result3, "routes"))) {
+              if (!has(CLOSED, at(r2, "stage"))) continue;
+              yield r2;
+            }
+          })()
+        );
+        result3["routes"] = plus(
+          Array.from(
+            (function* () {
+              for (const r2 of items(at(result3, "routes"))) {
+                if (!!has(CLOSED, at(r2, "stage"))) continue;
+                yield r2;
+              }
+            })()
+          ),
+          sorted([closed], { key: (r2) => -at(r2, "item") }).slice(0, limit)
+        );
+        if (len(closed) > limit) {
+          result3["moreClosed"] = { count: subtract(len(closed), limit), full: "rd.cjs routes" };
+        }
+        return {
+          ...result3,
+          chat,
+          home: at(me, "home"),
+          projectId: get2(db, "entry:" + chat),
+          focus: get2(db, "focus:" + chat)
+        };
+      } catch (error) {
+        _success = false;
+        throw error;
+      } finally {
+        _scope.finish(_success);
+      }
+    }
+  }
+  if (args.action === "reconcile") {
+    endings = check(HOME);
+    inspected = inspect(HOME, args.orca, true);
+    {
+      const _scope = scope(transaction2(HOME));
+      db = _scope.value;
+      let _success = true;
+      try {
+        pending4 = reconcile(db);
+        data = rows(db);
+        missing = Array.from(
+          (function* () {
+            for (const t of items(data)) {
+              for (const [j, v] of items(entries2(at(t, "jobs")))) {
+                if (!!nonempty(at(v, "ref"))) continue;
+                yield { item: at(t, "item"), job: j };
+              }
+            }
+          })()
+        );
+        own2 = Array.from(
+          (function* () {
+            for (const t of items(data)) {
+              if (!equal(get(t, "coordinatorChat"), at(me, "id"))) continue;
+              yield t;
+            }
+          })()
+        );
+        followup2 = Array.from(
+          (function* () {
+            for (const t of items(own2)) {
+              yield {
+                item: at(t, "item"),
+                stage: at(t, "stage"),
+                status: get(native(db, at(t, "item")), "status"),
+                needsRun: !nonempty(at(t, "run")),
+                cleanup: pending_tree(t)
+              };
+            }
+          })()
+        );
+        starters = at(routes(db, at(me, "id")), "starting");
+      } catch (error) {
+        _success = false;
+        throw error;
+      } finally {
+        _scope.finish(_success);
+      }
+    }
+    for (notice of items(pending4)) {
+      if (at(notice, "status") === "pending" && !equal(at(at(notice, "target"), "coordinatorChat"), at(me, "id"))) {
+        notice["delivery"] = deliver(HOME, args.orca, at(notice, "target"));
+      }
+    }
+    return {
+      wakes: pending4,
+      unattached: missing,
+      followup: followup2,
+      starting: starters,
+      turns: inspected,
+      manualReleased: at(endings, "released"),
+      manualHeld: at(endings, "held")
+    };
+  }
+  x = json.loads(decode(sys.stdin.bytes(), "utf-8-sig"));
+  if (args.action === "init") {
+    return init(args.orca, me, x);
+  }
+  if (has(["project", "focus", "resolve", "review"], args.action)) {
+    {
+      const _scope = scope(transaction2(HOME));
+      db = _scope.value;
+      let _success = true;
+      try {
+        if (args.action === "project") {
+          need(!nonempty(at(me, "home")) && has(x, "projectId"), "Home 保持全局，解绑显式传 null");
+          return bind(db, at(me, "id"), at(x, "projectId"));
+        }
+        if (args.action === "focus") {
+          return focus(db, at(me, "id"), at(x, "item"), at(x, "source"));
+        }
+        if (args.action === "review") {
+          key5 = "wake:" + val(x, "id");
+          r = get2(db, key5);
+          need(
+            nonempty(r) && at(r, "status") === "verify" && get(x, "confirmedAbsent") === true && has(live, at(at(r, "target"), "coordinatorChat")) && !equal(at(at(r, "target"), "coordinatorChat"), at(me, "id")),
+            "请先核实未送达及收件人"
+          );
+          r["status"] = "pending";
+          put(db, key5, r);
+          return { pending: at(r, "id") };
+        }
+        return resolve4(db, at(me, "id"), x);
+      } catch (error) {
+        _success = false;
+        throw error;
+      } finally {
+        _scope.finish(_success);
+      }
+    }
+  }
+  if (args.action === "recover") {
+    card2 = at(cli(args.orca, "bot", "item", "show", int(at(x, "item"))), "item");
+    {
+      const _scope = scope(transaction2(HOME));
+      db = _scope.value;
+      let _success = true;
+      try {
+        return transfer(db, me, live, x, card2);
+      } catch (error) {
+        _success = false;
+        throw error;
+      } finally {
+        _scope.finish(_success);
+      }
+    }
+  }
+  out = [];
+  if (isKind(x, "list") && len(x) > 1) {
+    x = Array.from(
+      (function* () {
+        for (const a2 of items(x)) {
+          yield { ...a2, source: "batch" };
+        }
+      })()
+    );
+    {
+      const _scope = scope(transaction2(HOME));
+      db = _scope.value;
+      let _success = true;
+      try {
+        targets = Array.from(
+          (function* () {
+            for (const a2 of items(x)) {
+              yield resolve4(db, at(me, "id"), { intent: "new", projectId: get(a2, "projectId") });
+            }
+          })()
+        );
+        for ([a, b] of items(zip(x, targets))) {
+          if (nonempty(get(b, "projectId"))) {
+            a["projectId"] = at(b, "projectId");
+          }
+        }
+        put(db, "focus:" + at(me, "id"), null);
+      } catch (error) {
+        _success = false;
+        throw error;
+      } finally {
+        _scope.finish(_success);
+      }
+    }
+  }
+  for (a of items(isKind(x, "list") ? x : [x])) {
+    try {
+      out.push(start(args.orca, me, a, live));
+    } catch (_caught) {
+      if (_caught instanceof Exit) throw _caught;
+      const e = _caught;
+      out.push({ error: str(e) });
+    }
+  }
+  return out;
+}
+
+// scheduler/schedule.ts
+var native = (db, n) => mirror(new Store(db.db), n) ?? {};
+var allowed = (db, t) => permits(t, native(db, t.item));
+var prerequisites = (t, data) => unmet(t, new Map(data.map((d) => [d.item, d])));
+function depend(t, x, data) {
+  let by_id, i, pending4, seen, targets;
+  targets = at(x, "items");
+  require2(
+    isKind(targets, "list") && all(
+      (function* () {
+        for (const i2 of items(targets)) {
+          yield isKind(i2, "int");
+        }
+      })()
+    ) && !nonempty(at(t, "jobs")),
+    "依赖使用事项编号数组，先结束在途工作"
+  );
+  by_id = record(
+    (function* () {
+      for (const o of items(data)) {
+        yield [at(o, "item"), o];
+      }
+    })()
+  );
+  pending4 = list(targets);
+  seen = set();
+  while (nonempty(pending4)) {
+    i = pop(pending4);
+    require2(has(by_id, i) && !equal(i, at(t, "item")), "依赖不存在或形成循环");
+    if (!has(seen, i)) {
+      add(seen, i);
+      extend(pending4, get(at(by_id, i), "dependsOn", []));
+    }
+  }
+  t["dependsOn"] = sorted([set(targets)], {});
+  t["dependencyVersions"] = record(
+    (function* () {
+      for (const i2 of items(targets)) {
+        yield [str(i2), at(at(by_id, i2), "version")];
+      }
+    })()
+  );
+  return null;
+}
+function policy2(db) {
+  return union(
+    { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30 },
+    get(config(db), "policy", {})
+  );
+}
+function snapshot(db, tickets2, request2) {
+  const { native: native2, needsPool } = queueSnapshot(new Store(db.db), tickets2, request2);
+  let inventory4 = /* @__PURE__ */ new Map();
+  if (needsPool) {
+    try {
+      inventory4 = new Map(Object.entries(inventory2(db)));
+    } catch (error) {
+      if (!(error instanceof ValueError)) throw error;
+    }
+  }
+  return planQueue({
+    tickets: tickets2,
+    native: native2,
+    request: request2,
+    inventory: inventory4,
+    projects: config(db),
+    held: holds(db),
+    now: time.time()
+  });
+}
+var plan2 = (db, tickets2, request2) => snapshot(db, tickets2, request2).grants;
+var available2 = (db, tickets2) => snapshot(db, tickets2).ready;
+function request(db, data, t, x, job, role, resources) {
+  let a, choice, host, i, k, kind2, old, part2, sep2, tail, w;
+  old = get(waits(t), job, {});
+  for ([i, a] of items(enumerate(resources))) {
+    ;
+    [kind2, part2] = split(a, ":", 1);
+    [host, sep2, tail] = partition(part2, "/");
+    if (has(["service", "service-read"], kind2) && has(get(policy2(db), "localHosts", []), host) && nonempty(sep2)) {
+      resources[i] = plus(kind2 + ":localhost/", tail);
+    }
+  }
+  w = {
+    role,
+    resources: list(resources),
+    note: val(x, "note"),
+    since: get(old, "since", time.time())
+  };
+  for (k of [
+    "jointCheck",
+    "accountCount",
+    "restartCase",
+    "restartFor",
+    "fullRetest",
+    "sharedLogic",
+    "environmentMode",
+    "chat",
+    "replacementReason",
+    "parentRef",
+    "dataMode",
+    "testData",
+    "buildTool",
+    "scope",
+    "include"
+  ]) {
+    if (has(x, k)) {
+      w[k] = at(x, k);
+    }
+  }
+  if (has(x, "accountPool")) {
+    w["pool"] = at(x, "accountPool");
+    require2(
+      !any(
+        (function* () {
+          for (const a2 of items(resources)) {
+            yield startswith(a2, "account:");
+          }
+        })()
+      ),
+      "不能重复指定身份"
+    );
+    allocate(db, data, at(w, "pool"));
+    if (w.accountCount === 2)
+      require2(
+        new Set(inventory2(db)[w.pool]).size >= 2,
+        "该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用"
+      );
+  }
+  choice = next(
+    (function* () {
+      for (const v of items(plan2(db, data, [at(t, "item"), job, w]))) {
+        if (!(equal(at(at(v, 0), "item"), at(t, "item")) && equal(at(at(v, 0), "job"), job)))
+          continue;
+        yield v;
+      }
+    })(),
+    null
+  );
+  if (!nonempty(choice)) {
+    setdefault(t, has(w, "pool") ? "accountWait" : "slotWait", {})[job] = w;
+    t["next"] = nonempty(prerequisites(t, data)) ? "等待前置事项 " + str(prerequisites(t, data)) : "等待执行名额或共享资源，释放后按原任务续派";
+    return [false, null];
+  }
+  if (nonempty(old)) {
+    t["waitingGrant"] = true;
+  }
+  return [true, at(choice, 1)];
+}
+function pending2(db) {
+  return Array.from(
+    (function* () {
+      for (const row of items(db.execute("SELECT data FROM config WHERE name LIKE 'wake:%'"))) {
+        yield json.loads(at(row, 0));
+      }
+    })()
+  );
+}
+function notifications(db, before, after, local = null) {
+  let dest, existing, record8, wake;
+  wake = [];
+  existing = pending2(db);
+  for (record8 of items(existing)) {
+    if (!has(after, at(record8, "target"))) {
+      db.execute("DELETE FROM config WHERE name=?", ["wake:" + at(record8, "id")]);
+    }
+  }
+  for (dest of items(after)) {
+    if (has(before, dest) || !nonempty(at(dest, "coordinatorChat")) || equal(at(dest, "item"), local)) {
+      continue;
+    }
+    if (any(
+      (function* () {
+        for (const r of items(existing)) {
+          yield equal(at(r, "target"), dest);
+        }
+      })()
+    )) {
+      continue;
+    }
+    record8 = { id: uuid.uuid4().hex, target: dest, status: "pending", since: time.time() };
+    put(db, "wake:" + at(record8, "id"), record8);
+    wake.push(dest);
+  }
+  return wake;
+}
+function deliver(home2, exe, dest) {
+  let answer2, db, key5, r;
+  {
+    const _scope = scope(transaction2(home2));
+    db = _scope.value;
+    let _success = true;
+    try {
+      r = next(
+        (function* () {
+          for (const r2 of items(pending2(db))) {
+            if (!(equal(at(r2, "target"), dest) && at(r2, "status") === "pending")) continue;
+            yield r2;
+          }
+        })(),
+        null
+      );
+      if (!nonempty(r)) {
+        return "已由其他事件处理";
+      }
+      r["status"] = "verify";
+      key5 = "wake:" + at(r, "id");
+      put(db, key5, r);
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  answer2 = signal(exe, dest);
+  {
+    const _scope = scope(transaction2(home2));
+    db = _scope.value;
+    let _success = true;
+    try {
+      if (nonempty(get2(db, key5))) {
+        r["status"] = "sent";
+        put(db, key5, r);
+      }
+    } catch (error) {
+      _success = false;
+      throw error;
+    } finally {
+      _scope.finish(_success);
+    }
+  }
+  return answer2;
+}
+function reconcile(db) {
+  let before, data, dst, r, t, w;
+  data = rows(db);
+  before = available(db, data);
+  for (r of items(pending2(db))) {
+    if (at(r, "status") !== "sent" || subtract(time.time(), at(r, "since")) < at(policy2(db), "offerSeconds")) {
+      continue;
+    }
+    dst = at(r, "target");
+    t = next(
+      (function* () {
+        for (const t2 of items(data)) {
+          if (!equal(at(t2, "item"), at(dst, "item"))) continue;
+          yield t2;
+        }
+      })(),
+      null
+    );
+    if (!nonempty(t)) {
+      continue;
+    }
+    w = get(waits(t), at(dst, "job"));
+    if (nonempty(w) && !nonempty(get(w, "deferred"))) {
+      update(w, { since: time.time(), deferred: true });
+      db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), at(t, "item")]);
+      r["status"] = "verify";
+      put(db, "wake:" + at(r, "id"), r);
+    }
+  }
+  notifications(db, before, available(db, data));
+  return pending2(db);
 }
 
 // scheduler/ops_guard.ts
@@ -3095,7 +5215,7 @@ function dispatch_guard(x) {
   );
   return null;
 }
-function target2(db, t, x) {
+function target(db, t, x) {
   let deployment, e, job, p, s, system;
   require2(
     within(
@@ -3174,14 +5294,14 @@ function target2(db, t, x) {
 function ask(db, t, x) {
   let a, dest, p;
   require2(
-    nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && nonempty(get(t, "run")) && get(t, "mode") === "delivery" && has(["plan", "build", "fix", "test"], at(t, "stage")) && !nonempty(get(t, "changeDraft")) && !nonempty(get(t, "recoveryLimit")) && !nonempty(get(t, "verification")) && !nonempty(pending2(t)) && !nonempty(prerequisites(t, rows(db))),
+    nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && nonempty(get(t, "run")) && get(t, "mode") === "delivery" && has(["plan", "build", "fix", "test"], at(t, "stage")) && !nonempty(get(t, "changeDraft")) && !nonempty(get(t, "recoveryLimit")) && !nonempty(get(t, "verification")) && !nonempty(pending3(t)) && !nonempty(prerequisites(t, rows(db))),
     "实际环境变更需绑定交付事项、项目和协调人，先处理依赖、待审事项及单岗验证"
   );
   require2(
     !nonempty(get(t, "opsGrant")) && !nonempty(get(t, "opsRunning")),
     "已有本次授权或未核实的操作，先对账"
   );
-  p = target2(db, t, x);
+  p = target(db, t, x);
   dest = first(
     () => get(p, "job"),
     () => join2(
@@ -3197,7 +5317,7 @@ function ask(db, t, x) {
     artifact: str(at(p, "projectId")) + " · " + str(at(p, "targetEnv")) + " · " + str(at(p, "entry")) + " · " + str(at(p, "site")) + " · " + str(dest) + " · " + str(at(p, "revision")),
     note: str(at(at(ACTS, at(p, "system")), at(p, "operation"))) + " · " + str(at(p, "component")) + " · " + str(at(p, "change")) + "。影响为 " + str(at(p, "impact")) + "。仅本次，重试需重问。"
   };
-  start(t, a, "operations", {
+  start2(t, a, "operations", {
     target: p,
     coordinator: at(t, "coordinatorChat"),
     run: at(t, "run"),
@@ -3227,13 +5347,13 @@ function decided(t, a, choice) {
   }
   return null;
 }
-function busy(t) {
+function busy2(t) {
   return first(
     () => get(t, "opsRunning"),
     () => get(t, "opsGrant")
   );
 }
-function apply(db, t, x, data) {
+function apply2(db, t, x, data) {
   let active2, grant, op, other, p, request2, services2;
   op = at(x, "op");
   if (op === "ops-review") {
@@ -3264,7 +5384,7 @@ function apply(db, t, x, data) {
     pop(t, "opsGrant");
     return null;
   }
-  p = target2(db, t, x);
+  p = target(db, t, x);
   require2(
     equal(at(grant, "target"), p) && all(
       (function* () {
@@ -3284,7 +5404,7 @@ function apply(db, t, x, data) {
     active2 = plus(
       Array.from(
         (function* () {
-          for (const j of items(values2(get(other, "jobs", {})))) {
+          for (const j of items(values(get(other, "jobs", {})))) {
             yield at(j, "resources");
           }
         })()
@@ -3327,7 +5447,7 @@ function locks(db, p) {
 function guard(t, x) {
   let ok;
   dispatch_guard(x);
-  if (nonempty(busy(t))) {
+  if (nonempty(busy2(t))) {
     ok = nonempty(get(t, "opsRunning")) ? /* @__PURE__ */ new Set(["sync", "note", "ops-result"]) : /* @__PURE__ */ new Set(["sync", "note", "ops-drop", "ops-take", "cancel"]);
     require2(
       has(ok, at(x, "op")),
@@ -3372,7 +5492,7 @@ function select(db, pid, name = null) {
 }
 function lookup(db, x) {
   let base, cfg, _default, e, ids, item, k, key5, matches, name, pid, prop, result3, source2, system;
-  pid = match2(db, at(x, "projectId"));
+  pid = match(db, at(x, "projectId"));
   cfg = config(db, "environments");
   _default = at(at(at(config(db), "projects"), pid), "environment");
   ids = Array.from(
@@ -3506,7 +5626,7 @@ function tickets(db) {
     })()
   );
 }
-function match2(db, name) {
+function match(db, name) {
   let candidates2, ids;
   function norm(s) {
     return casefold(re.sub("\\s+", "", rstrip(replace(s, "\\", "/"), "/")));
@@ -3550,7 +5670,7 @@ function bind(db, chat, key5) {
   ensure(
     !any(
       (function* () {
-        for (const t of items(values2(tickets(db)))) {
+        for (const t of items(values(tickets(db)))) {
           yield equal(get(t, "coordinatorChat"), chat);
         }
       })()
@@ -3567,7 +5687,7 @@ function bind(db, chat, key5) {
     ),
     "此会话正在受理需求"
   );
-  pid = nonempty(key5) ? match2(db, key5) : null;
+  pid = nonempty(key5) ? match(db, key5) : null;
   put(db, "entry:" + chat, pid);
   put(db, "focus:" + chat, null);
   return { projectId: pid };
@@ -3590,7 +5710,7 @@ function resolve4(db, chat, x) {
   ts = tickets(db);
   own2 = next(
     (function* () {
-      for (const t2 of items(values2(ts))) {
+      for (const t2 of items(values(ts))) {
         if (!equal(get(t2, "coordinatorChat"), chat)) continue;
         yield t2;
       }
@@ -3617,7 +5737,7 @@ function resolve4(db, chat, x) {
   intent2 = get(x, "intent", "follow");
   ensure(has(["follow", "new", "event", "query"], intent2), "意图无效");
   try {
-    pid = nonempty(get(x, "projectId")) ? match2(db, at(x, "projectId")) : null;
+    pid = nonempty(get(x, "projectId")) ? match(db, at(x, "projectId")) : null;
   } catch (_caught) {
     if (_caught instanceof Exit) throw _caught;
     return options5;
@@ -3632,7 +5752,7 @@ function resolve4(db, chat, x) {
         for (const [n2, t2] of items(entries2(ts))) {
           if (!(nonempty(ref) && (equal(ref, get(t2, "requestRef")) || equal(ref, get(t2, "run")) || any(
             (function* () {
-              for (const j of items(values2(at(t2, "jobs")))) {
+              for (const j of items(values(at(t2, "jobs")))) {
                 yield equal(ref, get(j, "ref"));
               }
             })()
@@ -3813,8 +5933,8 @@ function assign2(db, t, x, data) {
   if (!nonempty(get(x, "projectId"))) {
     return null;
   }
-  pid = match2(db, at(x, "projectId"));
-  ensure(equal(match2(db, at(x, "project")), pid), "项目与项目编号冲突");
+  pid = match(db, at(x, "projectId"));
+  ensure(equal(match(db, at(x, "project")), pid), "项目与项目编号冲突");
   p = registry(db, pid);
   env2 = first(
     () => get(x, "environment"),
@@ -3908,7 +6028,7 @@ function extra(x) {
 function references(t) {
   let parents, s;
   parents = nonempty(get(t, "relatedItem")) ? /* @__PURE__ */ new Set([at(t, "relatedItem")]) : set();
-  for (s of [get(t, "title", ""), ...items(values2(get(get(t, "strategy", {}), "materials", {})))]) {
+  for (s of [get(t, "title", ""), ...items(values(get(get(t, "strategy", {}), "materials", {})))]) {
     update(
       parents,
       (function* () {
@@ -3968,7 +6088,7 @@ function record4(db, t, x, ts, legacy = false) {
             join2(
               ", ",
               (function* () {
-                for (const v2 of items(values2(rec))) {
+                for (const v2 of items(values(rec))) {
                   yield str(v2);
                 }
               })()
@@ -4097,7 +6217,7 @@ function candidates(db, pid, x) {
   query = join2(" ", [
     title,
     get(x, "topic", ""),
-    ...items(values2(get(x, "materials", {}))),
+    ...items(values(get(x, "materials", {}))),
     get(x, "brief", "")
   ]);
   files = new Set(
@@ -4278,7 +6398,7 @@ function decide(db, pid, x, live, caller) {
   };
 }
 function reopen(t, x) {
-  let field, name, old, opts;
+  let field2, name, old, opts;
   if (has(x, "criteria")) {
     t["criteria"] = names(x, "criteria");
     for (name of ["touches", "checks", "sourceImpact", "jointReasons", "assessment", "comparison"]) {
@@ -4308,8 +6428,8 @@ function reopen(t, x) {
   if (get(t, "mode") === "delivery" && !has(x, "workType") && get(get(t, "strategy", {}), "workType") === "research") {
     t["strategy"] = route({ ...at(t, "strategy"), workType: "delivery" });
   }
-  for (field of ["externalClosure", "build", "lastStep", "waitingGrant"]) {
-    pop(t, field, null);
+  for (field2 of ["externalClosure", "build", "lastStep", "waitingGrant"]) {
+    pop(t, field2, null);
   }
   return null;
 }
@@ -4502,7 +6622,7 @@ function reuse_info(t, original, request2) {
     require2(
       nonempty(match3) && equal(int(at(match3, 1)), at(original, "item")) && equal(int(at(match3, 2)), at(original, "version")) && any(
         (function* () {
-          for (const r of items(values2(at(report2, "results")))) {
+          for (const r of items(values(at(report2, "results")))) {
             yield chain(
               () => at(r, "status") === "PASS",
               () => re.search("(?<![\\w.-])" + re.escape(name) + "(?![\\w.-])", at(r, "actual"))
@@ -4563,7 +6683,7 @@ function disposition(t, rows2) {
   require2(equal(set(rows2), set(at(t, "cases"))), "结果缺项，请核对本次范围");
   counts = Counter(
     (function* () {
-      for (const r of items(values2(rows2))) {
+      for (const r of items(values(rows2))) {
         yield at(r, "status");
       }
     })()
@@ -4705,7 +6825,7 @@ function publish(db, t, results = false) {
       }
     })()
   );
-  incomplete = subtract(subtract(len(at(t, "cases")), sum(values2(counts))), untested);
+  incomplete = subtract(subtract(len(at(t, "cases")), sum(values(counts))), untested);
   tested = plus(plus(at(counts, "PASS"), at(counts, "FAIL")), incomplete);
   run2 = joinPath(
     joinPath(joinPath(folder, "runs"), str(at(t, "item"))),
@@ -4718,7 +6838,7 @@ function publish(db, t, results = false) {
   fixture = get(report2, "fixture", {});
   reused = sum(
     (function* () {
-      for (const ref of items(values2(at(report2, "refs")))) {
+      for (const ref of items(values(at(report2, "refs")))) {
         if (!!equal(ref, at(report2, "ref"))) continue;
         yield 1;
       }
@@ -4875,7 +6995,7 @@ function submit(db, t, x, actor) {
     require2(
       isKind(at(spec, "extra"), "dict") && all(
         (function* () {
-          for (const c2 of items(values2(at(spec, "extra")))) {
+          for (const c2 of items(values(at(spec, "extra")))) {
             yield chain(
               () => isKind(c2, "dict"),
               () => !has(["mock", "source"], get(c2, "via"))
@@ -4891,7 +7011,7 @@ function submit(db, t, x, actor) {
   require2(
     all(
       (function* () {
-        for (const c2 of items(values2(cases))) {
+        for (const c2 of items(values(cases))) {
           yield !has(["source", "mock"], at(c2, "via"));
         }
       })()
@@ -4902,7 +7022,7 @@ function submit(db, t, x, actor) {
     equal(
       new Set(
         (function* () {
-          for (const c2 of items(values2(cases))) {
+          for (const c2 of items(values(cases))) {
             yield at(c2, "ac");
           }
         })()
@@ -4922,7 +7042,7 @@ function submit(db, t, x, actor) {
   }
   kinds2 = new Set(
     (function* () {
-      for (const r of items(values2(steps))) {
+      for (const r of items(values(steps))) {
         yield at(r, "kind");
       }
     })()
@@ -4979,7 +7099,7 @@ function blocked_report(t) {
     "仅核对有完整逐项结果、实测版本和报告的阻塞交付"
   );
   issues = gaps({ ...t, stage: "test", testRef: ref });
-  require2(nonempty(issues) && has(values2(issues), "BLOCKED"), "缺少与裁决一致的阻塞项");
+  require2(nonempty(issues) && has(values(issues), "BLOCKED"), "缺少与裁决一致的阻塞项");
   update(t, {
     stage: "done",
     owner: "研发总负责人",
@@ -5002,7 +7122,7 @@ function blocked_report(t) {
   pop(t, "previous", null);
   return null;
 }
-function reconcile(db, t, x, ts) {
+function reconcile2(db, t, x, ts) {
   let rec;
   rec = native(db, at(t, "item"));
   require2(
@@ -5223,7 +7343,7 @@ function complete2(db, t, x, ts) {
     !any(
       (function* () {
         for (const d of (function* () {
-          for (const o of items(values2(tickets(db)))) {
+          for (const o of items(values(tickets(db)))) {
             yield get(o, "maintenance", {});
           }
         })()) {
@@ -5255,7 +7375,7 @@ function complete2(db, t, x, ts) {
   );
   return null;
 }
-function reconcile2(db, t, x, data, ts) {
+function reconcile3(db, t, x, data, ts) {
   let bad, base, before, decisions, head, p, path2, proof2, rec;
   rec = native(db, at(t, "item"));
   require2(
@@ -5380,7 +7500,7 @@ function primary(p) {
   head = verify_root(root, at(p, "personalBranch"), common2);
   return [root, common2, head];
 }
-function inspect(p) {
+function inspect2(p) {
   let actual, head, root;
   root = Path(at(p, "root")).resolve({ strict: true });
   actual = git2(root, "branch", "--show-current");
@@ -6061,7 +8181,7 @@ function integrate(db, t, data) {
     update(t, { next: "集成后提交或工作区已变，原岗重验主路径再提交验收", candidate: "", evidence: "" });
     return null;
   }
-  apply2(t, x, data, db);
+  apply(t, x, data, db);
   candidate2(db, t, x);
   return null;
 }
@@ -6080,7 +8200,7 @@ function pending_tree(t) {
 }
 var process_using = processUsing;
 function cleanup(db, t, x) {
-  let field, head, o, other, p, path2, root, w;
+  let field2, head, o, other, p, path2, root, w;
   p = bound(db, t);
   w = first(
     () => get(t, "temporary"),
@@ -6125,13 +8245,13 @@ function cleanup(db, t, x) {
     "含子模块，保留核实"
   );
   require2(!nonempty(process_using(path2)), "临时树仍被进程引用或无法确认，保留待查");
-  for (other of items(values2(tickets(db)))) {
+  for (other of items(values(tickets(db)))) {
     if (equal(at(other, "item"), at(t, "item"))) {
       continue;
     }
-    for (field of ["workspace", "temporary"]) {
+    for (field2 of ["workspace", "temporary"]) {
       o = first(
-        () => get(other, field),
+        () => get(other, field2),
         () => ({})
       );
       require2(
@@ -6627,7 +8747,7 @@ function define(t, x) {
   for ([ac, checks] of items(entries2(get(t, "checks", {})))) {
     if (has(checks, "flow") && nonempty(get(get(t, "review", {}), "hasUI")) && any(
       (function* () {
-        for (const c2 of items(values2(at(t, "cases")))) {
+        for (const c2 of items(values(at(t, "cases")))) {
           yield equal(at(c2, "ac"), ac);
         }
       })()
@@ -6635,7 +8755,7 @@ function define(t, x) {
       require2(
         any(
           (function* () {
-            for (const c2 of items(values2(at(t, "cases")))) {
+            for (const c2 of items(values(at(t, "cases")))) {
               yield chain(
                 () => equal(at(c2, "ac"), ac),
                 () => at(c2, "via") === "ui"
@@ -6649,7 +8769,7 @@ function define(t, x) {
   }
   return null;
 }
-function prepare2(t, x) {
+function prepare3(t, x) {
   let c, key5, via;
   define(t, x);
   if (!has(x, "channels")) {
@@ -7147,7 +9267,7 @@ function policy(x) {
     accepted: {}
   };
 }
-function pending2(t) {
+function pending3(t) {
   let p;
   p = get(t, "review", {});
   return next(
@@ -7177,10 +9297,10 @@ function intent(t) {
   if (nonempty(get(t, "changeDraft")) && !nonempty(at(t, "jobs")) && !has(["paused", "blocked", "decision", "canceled", "done"], at(t, "stage"))) {
     return { awaiting: "change-review" };
   }
-  if (at(t, "stage") === "plan" && nonempty(pending2(t)) && !nonempty(at(t, "jobs")) && !nonempty(get(t, "workspaceWait"))) {
-    return { nextAction: "prepare-review", reviewStep: pending2(t) };
+  if (at(t, "stage") === "plan" && nonempty(pending3(t)) && !nonempty(at(t, "jobs")) && !nonempty(get(t, "workspaceWait"))) {
+    return { nextAction: "prepare-review", reviewStep: pending3(t) };
   }
-  if (["plan", "build", "test", "fix"].includes(t.stage) && !pending2(t) && !nonempty(t.jobs) && !t.workspaceWait && !busy(t) && workflowNext(t.workflow)?.reviewStep)
+  if (["plan", "build", "test", "fix"].includes(t.stage) && !pending3(t) && !nonempty(t.jobs) && !t.workspaceWait && !busy2(t) && workflowNext(t.workflow)?.reviewStep)
     return { nextAction: "prepare-review", reviewStep: "workflow" };
   return {};
 }
@@ -7215,8 +9335,8 @@ function guard3(t, x) {
   if (nonempty(get(t, "approval")) && op === "cancel") {
     require2(get(x, "wholeTask") === true, "需明确取消整单，审批选项使用 answer");
   }
-  if (nonempty(pending2(t)) && has(["build", "commit", "candidate", "integrate", "adopt", "reconcile-branch"], op)) {
-    throw new ValueError("先完成本单审批 · " + at(LABELS, pending2(t)));
+  if (nonempty(pending3(t)) && has(["build", "commit", "candidate", "integrate", "adopt", "reconcile-branch"], op)) {
+    throw new ValueError("先完成本单审批 · " + at(LABELS, pending3(t)));
   }
   if (nonempty(get(t, "changeDraft")) && op === "cancel") {
     require2(
@@ -7230,10 +9350,10 @@ function guard3(t, x) {
       "较大研发交付保留独立验收"
     );
   }
-  if (op === "reserve" && at(t, "stage") === "plan" && has(["prototype", "experience"], pending2(t))) {
+  if (op === "reserve" && at(t, "stage") === "plan" && has(["prototype", "experience"], pending3(t))) {
     require2(get(x, "role") !== "测试工程师", "原型由前端自检后直接提交用户确认，不派测试工程师");
   }
-  if (nonempty(pending2(t)) && op === "reserve") {
+  if (nonempty(pending3(t)) && op === "reserve") {
     require2(
       at(t, "stage") === "plan" && !(get(x, "dataMode") === "write") && !nonempty(get(x, "buildTool")) && !any(
         (function* () {
@@ -7256,7 +9376,7 @@ function guard3(t, x) {
   }
   return null;
 }
-function start(t, x, step, extra2 = null) {
+function start2(t, x, step, extra2 = null) {
   let a;
   require2(
     !nonempty(get(t, "approval")) && !nonempty(at(t, "jobs")) && !nonempty(waits(t)) && !nonempty(get(t, "checkStop")) && !nonempty(get(t, "handoffs")) && !nonempty(get(t, "workspaceWait")),
@@ -7282,16 +9402,16 @@ function review(t, x) {
   if (step === "workflow") {
     const stage = workflowNext(t.workflow);
     require2(
-      stage?.reviewStep === "workflow" && !pending2(t) && t.run && ["plan", "build", "test", "fix"].includes(t.stage),
+      stage?.reviewStep === "workflow" && !pending3(t) && t.run && ["plan", "build", "test", "fix"].includes(t.stage),
       "核对当前流程的待确认步骤和原有审批"
     );
-    return start(t, x, step, { workflowIndex: stage?.index, workflowRevision: stage?.revision });
+    return start2(t, x, step, { workflowIndex: stage?.index, workflowRevision: stage?.revision });
   }
   require2(
-    equal(step, pending2(t)) && at(t, "stage") === "plan" && nonempty(get(t, "run")),
+    equal(step, pending3(t)) && at(t, "stage") === "plan" && nonempty(get(t, "run")),
     "审批阶段不符或已确认"
   );
-  start(t, x, step);
+  start2(t, x, step);
   return null;
 }
 function delta(t, x) {
@@ -7355,7 +9475,7 @@ function delta(t, x) {
   if (!nonempty(needs_review) && !nonempty(get(draft, "required"))) {
     apply_delta(t, proposal);
   } else {
-    start(t, x, "change", { proposal });
+    start2(t, x, "change", { proposal });
   }
   return null;
 }
@@ -7396,7 +9516,7 @@ function apply_delta(t, p) {
     update(t, { stage: "build", owner: "研发总负责人" });
     pop(t, "repair", null);
   }
-  for (d of items(values2(get(t, "defects", {})))) {
+  for (d of items(values(get(t, "defects", {})))) {
     if (!has(at(t, "criteria"), at(d, "criterion")) && at(d, "state") === "open") {
       d["state"] = "scope-changed";
     }
@@ -7493,8 +9613,8 @@ function answer(t, x) {
       request: at(a, "id"),
       version: at(a, "version")
     };
-    if (nonempty(pending2(t))) {
-      t["next"] = "准备 · " + at(LABELS, pending2(t));
+    if (nonempty(pending3(t))) {
+      t["next"] = "准备 · " + at(LABELS, pending3(t));
     } else {
       t["next"] = "已核实审批，按计划推进";
     }
@@ -7568,7 +9688,7 @@ function ask2(cli2, exe, n, a, version2) {
   );
   return null;
 }
-function update2(cli2, exe, card2, out) {
+function update3(cli2, exe, card2, out) {
   let board, delta2, goal, msg, opts;
   board = at(out, "board");
   msg = at(board, "next");
@@ -7611,2321 +9731,122 @@ function update2(cli2, exe, card2, out) {
   return null;
 }
 
-// scheduler/ledger.ts
-var transaction2 = transaction;
-
-// scheduler/manual_state.ts
-function source() {
-  return Path(orcaProfile());
-}
-function reader(path2) {
-  return sqlite3.connect(path2, { readOnly: true });
-}
-function get_card(db, owner2, t) {
-  let actor, at2, chat, event2, row, status3, target3, title, updated, version2;
-  row = db.execute(
-    "SELECT i.status,i.version,i.updated_at,i.title,i.chat_id,e.id,e.created_at,\n                        json_extract(e.actor,'$.kind'),json_extract(e.data,'$.to')\n                 FROM items i JOIN item_events e ON e.id=(\n                     SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status')\n                 WHERE i.owner_bot_id=? AND i.number=?",
-    [owner2, at(t, "item")]
-  ).fetchall();
-  if (len(row) !== 1) {
-    return null;
-  }
-  ;
-  [status3, version2, updated, title, chat, event2, at2, actor, target3] = at(row, 0);
-  if (!nonempty(chat) || !equal(chat, get(t, "coordinatorChat")) || !equal(title, at(t, "title"))) {
-    return null;
-  }
-  return {
-    status: status3,
-    version: version2,
-    updatedAt: updated,
-    title,
-    chat: { id: chat },
-    owner: { botId: owner2 },
-    number: at(t, "item"),
-    event: event2,
-    at: at2,
-    manual: chain(
-      () => actor === "owner",
-      () => equal(status3, target3)
-    )
-  };
-}
-function idle(root, t) {
-  let chat, chats, row, sessions;
-  chats = union(
-    union(set(get(t, "usedChats", [])), set(values2(get(t, "chats", {})))),
-    /* @__PURE__ */ new Set([at(t, "coordinatorChat")])
-  );
-  {
-    const _scope = scope(reader(joinPath(root, "agent-session-domain.db")));
-    sessions = _scope.value;
-    let _success = true;
-    try {
-      for (chat of items(chats)) {
-        row = sessions.execute(
-          "SELECT json_extract(record_json,'$.lastTurn.state') FROM agent_session_records WHERE session_id=?",
-          [chat]
-        ).fetchone();
-        if (!nonempty(row) || at(row, 0) !== "settled") {
-          return false;
-        }
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  return true;
-}
-function baseline(db, t) {
-  let actual, files, head, key5, old, root, w;
-  w = at(t, "workspace");
-  root = Path(at(bound(db, t), "root")).resolve({ strict: true });
-  if (!equal(Path(at(w, "path")).resolve({ strict: true }), root)) {
-    throw new ValueError("workspace");
-  }
-  head = verify_root(root, at(w, "branch"), joinPath(root, ".git").resolve({ strict: true }));
-  if (!equal(head, at(w, "head")) || nonempty(git2(root, "diff", "--cached", "--name-only"))) {
-    throw new ValueError("head or index changed");
-  }
-  old = get(w, "preserved", {});
-  files = changed_files(root, head);
-  if (!equal(files, set(old))) {
-    throw new ValueError("unaccounted edits");
-  }
-  actual = file_states(root, files);
-  key5 = hashlib.sha256(encode(json.dumps([at(t, "item"), at(t, "rev"), head, actual], { sort_keys: true }))).hexdigest();
-  return [equal(actual, old), key5];
-}
-function metadata_ok(t, card2, mirror2) {
-  if (!nonempty(card2) || !nonempty(at(card2, "manual")) || !has(["done", "canceled", "planned", "paused"], at(card2, "status"))) {
-    return false;
-  }
-  if (has(["planned", "paused"], at(card2, "status")) && (at(t, "stage") === "paused" || !nonempty(get(t, "startedNative")))) {
-    return false;
-  }
-  if (at(card2, "version") < max([get(t, "nativeVersion", 0), get(mirror2, "nativeVersion", 0)], {})) {
-    return false;
-  }
-  return chain(
-    () => equal(get(mirror2, "title"), at(t, "title")),
-    () => equal(get(mirror2, "chat"), at(t, "coordinatorChat")),
-    () => at(card2, "at") >= dt.datetime.fromisoformat(at(t, "created")).timestamp() * 1e3
-  );
-}
-function eligible2(t) {
-  let w;
-  w = first(
-    () => get(t, "workspace"),
-    () => ({})
-  );
-  return chain(
-    () => get(w, "kind") === "primary",
-    () => has(["write", "read"], get(w, "mode")),
-    () => !nonempty(get(w, "removed")),
-    () => get(t, "coordinatorChat"),
-    () => !has(["done", "canceled"], get(t, "stage")),
-    () => !nonempty(get(t, "externalClosure"))
-  );
-}
-function safe2(db, t, root, review2) {
-  let stamp, unchanged;
-  if (any(
-    (function* () {
-      for (const k of [
-        "jobs",
-        "checkStop",
-        "handoffs",
-        "opsRunning",
-        "opsGrant",
-        "opsApproval",
-        "integrationOwner",
-        "temporary",
-        "recoveryLimit",
-        "approval",
-        "changeDraft"
-      ]) {
-        yield get(t, k);
-      }
-    })()
-  )) {
-    return false;
-  }
-  if (!nonempty(idle(root, t))) {
-    return false;
-  }
-  ;
-  [unchanged, stamp] = baseline(db, t);
-  return first(
-    () => unchanged,
-    () => equal(review2, stamp)
-  );
-}
-function sync(home2, root = null, only = null, project = null, review2 = null, local = null) {
-  let after, allowed2, audit, before, candidates2, card2, cards, db, expected, key5, n, owner2, pause, record8, result3, status3, t, token;
-  root = first(
-    () => root,
-    () => source()
-  );
-  result3 = { released: [], held: [], wake: [] };
-  if (!nonempty(joinPath(root, "bot-items.sqlite").is_file()) || !nonempty(joinPath(home2, "state.sqlite").is_file())) {
-    return result3;
-  }
-  {
-    const _scope = scope(reader(joinPath(home2, "state.sqlite")));
-    db = _scope.value;
-    let _success = true;
-    try {
-      {
-        const _scope2 = scope(reader(joinPath(root, "bot-items.sqlite")));
-        cards = _scope2.value;
-        let _success2 = true;
-        try {
-          owner2 = db.execute("SELECT data FROM config WHERE name='bot'").fetchone();
-          if (!nonempty(owner2)) {
-            return result3;
-          }
-          owner2 = at(owner2, 0);
-          candidates2 = [];
-          for (t of items(rows(db))) {
-            if (!nonempty(eligible2(t)) || nonempty(only) && !equal(at(t, "item"), only) || nonempty(project) && !equal(get(t, "projectId"), project)) {
-              continue;
-            }
-            card2 = get_card(cards, owner2, t);
-            if (!nonempty(metadata_ok(t, card2, native(db, at(t, "item"))))) {
-              continue;
-            }
-            candidates2.push([t, card2]);
-          }
-          if (!nonempty(candidates2)) {
-            return result3;
-          }
-        } catch (error) {
-          _success2 = false;
-          throw error;
-        } finally {
-          _scope2.finish(_success2);
-        }
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  {
-    const _scope = scope(transaction2(home2));
-    db = _scope.value;
-    let _success = true;
-    try {
-      {
-        const _scope2 = scope(reader(joinPath(root, "bot-items.sqlite")));
-        cards = _scope2.value;
-        let _success2 = true;
-        try {
-          if (!equal(at(db.execute("SELECT data FROM config WHERE name='bot'").fetchone(), 0), owner2)) {
-            return result3;
-          }
-          before = available(db, rows(db));
-          for ([expected, record8] of items(candidates2)) {
-            n = at(expected, "item");
-            t = get(tickets(db), n);
-            if (!nonempty(t) || !equal(t, expected)) {
-              continue;
-            }
-            card2 = get_card(cards, owner2, t);
-            if (!equal(card2, record8) || !nonempty(metadata_ok(t, card2, native(db, n)))) {
-              continue;
-            }
-            try {
-              allowed2 = safe2(db, t, root, equal(only, n) ? review2 : null);
-            } catch (_caught) {
-              if (_caught instanceof Exit) throw _caught;
-              allowed2 = false;
-            }
-            if (!nonempty(allowed2)) {
-              at(result3, "held").push(n);
-              if (get(native(db, n), "nativeVersion", 0) < at(card2, "version")) {
-                import_native(db, { botId: owner2, items: [card2] });
-              }
-              continue;
-            }
-            if (!equal(get_card(cards, owner2, t), card2)) {
-              continue;
-            }
-            status3 = at(card2, "status");
-            pause = has(["planned", "paused"], status3);
-            token = "manual-state-" + str(n) + "-" + str(at(card2, "event"));
-            if (nonempty(db.execute("SELECT 1 FROM events WHERE token=?", [token]).fetchone())) {
-              continue;
-            }
-            import_native(db, { botId: owner2, items: [card2] });
-            audit = {
-              op: "manual-state",
-              event: token,
-              item: n,
-              version: at(t, "version"),
-              rev: at(t, "rev"),
-              nativeVersion: at(card2, "version"),
-              nativeEvent: at(card2, "event"),
-              prior: at(t, "stage"),
-              status: status3,
-              source: "owner",
-              head: at(at(t, "workspace"), "head"),
-              reviewed: bool(
-                chain(
-                  () => equal(only, n),
-                  () => review2
-                )
-              )
-            };
-            for (key5 of ["slotWait", "accountWait", "waitingGrant", "workspaceWait"]) {
-              pop(t, key5, null);
-            }
-            if (nonempty(pause)) {
-              t["pausedWorkspace"] = pop(t, "workspace");
-              update(t, {
-                stage: "paused",
-                previous: "plan",
-                next: "用户已暂停，恢复后重新核对基线并申请工作区"
-              });
-            } else {
-              update(t, {
-                stage: status3,
-                externalClosure: true,
-                next: "原生事项由用户结束，保留代码与历史，未判验收通过"
-              });
-              audit["externalClosure"] = status3;
-            }
-            update(t, {
-              updated: dt.datetime.fromtimestamp(Number(at(card2, "updatedAt")) / 1e3, dt.timezone.utc).isoformat(),
-              nativeVersion: at(card2, "version"),
-              rev: at(t, "rev") + 1,
-              owner: "研发总负责人"
-            });
-            t["synced"] = at(t, "rev");
-            db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), n]);
-            db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, n, now(), dump(audit)]);
-            at(result3, "released").push(n);
-          }
-          if (nonempty(at(result3, "released"))) {
-            after = available(db, rows(db));
-            result3["wake"] = notifications(db, before, after, local);
-          }
-        } catch (error) {
-          _success2 = false;
-          throw error;
-        } finally {
-          _scope2.finish(_success2);
-        }
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  return result3;
-}
-function check(home2, root = null, only = null, project = null, review2 = null, local = null) {
-  try {
-    return sync(home2, root, only, project, review2, local);
-  } catch (_caught) {
-    if (_caught instanceof Exit) throw _caught;
-    return { held: [], released: [], wake: [], unavailable: true };
-  }
-  return null;
-}
-
-// scheduler/turn_cleanup.ts
-function readonly(t, j) {
-  let resources;
-  resources = get(j, "resources", []);
-  return chain(
-    () => get(get(t, "workspace", {}), "mode") === "read",
-    () => resources,
-    () => all(
-      (function* () {
-        for (const r of items(resources)) {
-          yield startswith(r, ["slot:", "service-read:"]);
-        }
-      })()
-    ),
-    () => !any(
-      (function* () {
-        for (const k of ["accountPool", "account", "parentRef", "taskId", "buildTool", "before", "after"]) {
-          yield get(j, k);
-        }
-      })()
-    ),
-    () => has([null, "read"], get(j, "environmentMode")),
-    () => has([null, "read"], get(j, "dataMode"))
-  );
-}
-function receipt(t, j, mail2) {
-  if (!j.ref || !j.chat || !t.coordinatorChat || !t.run) return null;
-  const source2 = "orca_session_id:" + t.coordinatorChat, dest = "orca_session_id:" + j.chat;
-  const sent = mail2.filter(
-    (m) => m.id === j.ref && m.run_id === t.run && m.type === "question" && m.from_handle === source2 && m.to_handle === dest
-  );
-  if (sent.length !== 1) return null;
-  const replies = mail2.filter((m) => m.thread_id === j.ref && m.id !== j.ref);
-  const text2 = j.role + " ended its turn without answering your question, so do it yourself or tell your owner that " + j.role + " couldn't take it.";
-  const markers = replies.filter((m) => m.body === text2);
-  if (markers.length !== 1 || !markers[0].delivered_at || replies.some(
-    (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || nonempty(m.payload) || !(m.sequence > sent[0].sequence && m.sequence <= markers[0].sequence)
-  ))
-    return null;
-  return markers[0].id;
-}
-function probe(exe, t, j) {
-  let box, call, card2, page, reply;
-  call = (...a) => cli(exe, ...items(a));
-  box = call("orchestration", "inbox", "--run", at(t, "run"), "--full", "--limit", 100);
-  reply = receipt(t, j, at(box, "messages"));
-  if (!nonempty(reply)) {
-    return null;
-  }
-  if (!nonempty(readonly(t, j))) {
-    return { inspect: "有写入或身份等资源，保留占用" };
-  }
-  page = call("bot", "chats", "--bot", at(j, "role"), "--all");
-  if (!equal(get(page, "bot"), at(j, "role")) || nonempty(get(page, "truncated"))) {
-    return null;
-  }
-  if (any(
-    (function* () {
-      for (const x of items(at(page, "chats"))) {
-        yield chain(
-          () => equal(at(x, "id"), at(j, "chat")),
-          () => !nonempty(get(x, "closed"))
-        );
-      }
-    })()
-  )) {
-    return { inspect: "聊天仍可用，核实后由原协调者处理" };
-  }
-  try {
-    call("agent", "show", "orca_session_id:" + at(j, "chat"));
-    return { inspect: "仍能定位会话，请核查执行状态" };
-  } catch (_caught) {
-    if (_caught instanceof Exit) throw _caught;
-    if (!(_caught instanceof CliError)) throw _caught;
-    const e = _caught;
-    if (e.code !== "agent_unknown") {
-      throw _caught;
-    }
-  }
-  card2 = manager_item(exe, t, true);
-  if (equal(at(card2, "title"), at(t, "title"))) {
-    return { card: card2, reply };
-  }
-  return null;
-}
-function retire(db, expected, key5, proof2) {
-  let before, card2, closed, ev, j, note, t, ts;
-  t = get(tickets(db), at(expected, "item"));
-  if (!equal(t, expected) || has(union(CLOSED, HOLD), at(t, "stage")) || nonempty(get(t, "approval"))) {
-    return false;
-  }
-  j = at(at(t, "jobs"), key5);
-  if (!nonempty(readonly(t, j)) || !nonempty(get(j, "chat")) || !nonempty(get(j, "ref"))) {
-    return false;
-  }
-  if (any(
-    (function* () {
-      for (const group of [
-        at(t, "jobs"),
-        waits(t),
-        get(t, "handoffs", {}),
-        get(t, "checkStop", {})
-      ]) {
-        for (const x of items(values2(group))) {
-          yield equal(get(x, "parentRef"), at(j, "ref"));
-        }
-      }
-    })()
-  )) {
-    return false;
-  }
-  card2 = at(proof2, "card");
-  if (at(card2, "version") < get(native(db, at(t, "item")), "nativeVersion", 0)) {
-    return false;
-  }
-  closed = has(CLOSED, at(card2, "status"));
-  if (nonempty(closed) && (len(at(t, "jobs")) > 1 || nonempty(waits(t)) || nonempty(get(t, "checkStop")) || nonempty(get(t, "handoffs")))) {
-    return false;
-  }
-  before = available(db, rows(db));
-  import_native(db, { botId: at(at(card2, "owner"), "botId"), items: [card2] });
-  note = "原岗位本轮无答复且会话已失效。只读名额已释放，未交付。";
-  ts = now();
-  ev = {
-    op: "release",
-    job: key5,
-    item: at(t, "item"),
-    rev: at(t, "rev"),
-    version: at(t, "version"),
-    ref: at(j, "ref"),
-    event: "orphan-" + at(proof2, "reply"),
-    confirmed: true,
-    completed: false,
-    note,
-    source: "scheduler",
-    replyRef: at(proof2, "reply")
-  };
-  apply2(t, ev, rows(db), db);
-  t["rev"] = at(t, "rev") + 1;
-  update(t, { updated: ts, nativeVersion: at(card2, "version") });
-  if (nonempty(closed)) {
-    pop(t, "checkStop", null);
-    update(t, {
-      stage: at(card2, "status"),
-      synced: at(t, "rev"),
-      owner: "研发总负责人",
-      externalClosure: true,
-      next: "原生事项已结束。本轮缺少交付证据，未判通过。"
-    });
-    ev["externalClosure"] = at(card2, "status");
-  } else {
-    t["next"] = note + "原负责人核实检查点后按 checked 接续。";
-  }
-  db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), at(t, "item")]);
-  db.execute("INSERT INTO events VALUES(?,?,?,?)", [at(ev, "event"), at(t, "item"), ts, dump(ev)]);
-  notifications(db, before, available(db, rows(db)));
-  return true;
-}
-function inspect2(home2, exe = null, apply3 = false, only = null, pressure = false) {
-  let db, info, j, key5, out, proof2, rows2, t;
-  out = [];
-  {
-    const _scope = scope(
-      closing(sqlite3.connect(joinPath(home2, "state.sqlite").as_uri() + "?mode=ro", { uri: true }))
-    );
-    db = _scope.value;
-    let _success = true;
-    try {
-      rows2 = tickets(db);
-      if (nonempty(pressure) && sum(
-        (function* () {
-          for (const t2 of items(values2(rows2))) {
-            yield len(at(t2, "jobs"));
-          }
-        })()
-      ) < at(policy2(db), "maxExecutors")) {
-        return [];
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  for (t of items(values2(rows2))) {
-    if (nonempty(only) && !equal(only, at(t, "item"))) {
-      continue;
-    }
-    for ([key5, j] of items(entries2(at(t, "jobs")))) {
-      if (!nonempty(get(j, "ref")) || !nonempty(get(j, "chat")) || !nonempty(get(t, "coordinatorChat"))) {
-        continue;
-      }
-      info = { item: at(t, "item"), job: key5 };
-      try {
-        if (nonempty(pressure) && total_seconds(
-          subtract(
-            datetime.datetime.now(datetime.timezone.utc),
-            datetime.datetime.fromisoformat(
-              first(
-                () => get(j, "progressAt"),
-                () => at(j, "since")
-              )
-            )
-          )
-        ) < 300) {
-          continue;
-        }
-        proof2 = probe(exe, t, j);
-        if (!nonempty(proof2)) {
-          continue;
-        }
-        if (nonempty(get(proof2, "inspect"))) {
-          info["inspect"] = at(proof2, "inspect");
-        } else if (nonempty(apply3)) {
-          {
-            const _scope = scope(transaction2(home2));
-            db = _scope.value;
-            let _success = true;
-            try {
-              info["released"] = retire(db, t, key5, proof2);
-            } catch (error) {
-              _success = false;
-              throw error;
-            } finally {
-              _scope.finish(_success);
-            }
-          }
-        } else {
-          update(info, { eligible: true, native: at(at(proof2, "card"), "status") });
-        }
-      } catch (_caught) {
-        if (_caught instanceof Exit) throw _caught;
-        info["inspect"] = "证据不足，保留原占用";
-      }
-      out.push(info);
-    }
-  }
-  return out;
-}
-
-// scheduler/coord.ts
-var HOME = joinPath(Path.home(), ".orca-rd");
-var MANAGER = "研发总负责人";
-var cli = orca;
-function verify_chat(exe, role, chat, item = null) {
-  let found, label, matches, tag;
-  found = cli(exe, "bot", "chats", "--bot", role);
-  matches = Array.from(
-    (function* () {
-      for (const c of items(at(found, "chats"))) {
-        if (!(equal(at(c, "id"), chat) && !nonempty(get(c, "home")) && !nonempty(get(c, "closed"))))
-          continue;
-        yield c;
-      }
-    })()
-  );
-  need(
-    equal(get(found, "bot"), role) && len(matches) === 1,
-    "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送"
-  );
-  if (item !== null) {
-    label = first(
-      () => get(at(matches, 0), "title"),
-      () => ""
-    );
-    label = re.sub("^" + re.escape(MANAGER) + "\\s*[:：]\\s*", "", label);
-    tag = re.match("^(?:执行\\s*)?#(\\d+)\\b", label);
-    need(
-      nonempty(tag) && equal(int(at(tag, 1)), item),
-      "首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发"
-    );
-  }
-  return null;
-}
-function preflight(exe, t, ev) {
-  let bots, chat, job, matches, retry2, role, target3;
-  if (at(ev, "op") === "reserve") {
-    role = val(ev, "role");
-    if (role === "Worker") {
+// scheduler/next-step.ts
+function assignment(t) {
+  switch (t.stage) {
+    case "test":
+      return t.tester ?? t.repair?.tester ?? "测试工程师";
+    case "fix":
+      return t.repair?.owner ?? null;
+    case "diagnose":
+      return "架构师";
+    case "build":
+      return t.verification?.role ?? null;
+    default:
       return null;
-    }
-    need(has(SPECIALISTS, role), "仅向团队在用岗位派工，评审和裁决由本单负责人负责");
-    bots = at(cli(exe, "bot", "list"), "bots");
-    matches = Array.from(
-      (function* () {
-        for (const b of items(bots)) {
-          if (!equal(at(b, "name"), role)) continue;
-          yield b;
-        }
-      })()
-    );
-    need(
-      !equal(role, MANAGER) && len(matches) === 1 && !nonempty(get(at(matches, 0), "paused")),
-      "请先核实本机唯一可用的岗位 Bot"
-    );
-    retry2 = get(get(t, "handoffs", {}), role, {});
-    target3 = first(
-      () => get(ev, "chat"),
-      () => get(retry2, "chat"),
-      () => get(get(t, "chats", {}), role)
-    );
-    if (nonempty(target3) && target3 !== "new") {
-      verify_chat(exe, role, str(UUID(removeprefix(target3, "orca_session_id:"))));
-    }
-  } else if (at(ev, "op") === "attach") {
-    job = get(at(t, "jobs"), val(ev, "job"));
-    need(nonempty(job) && !nonempty(get(job, "ref")), "请先核实派工预留和已登记的回执");
-    if (has(job, "target")) {
-      need(nonempty(re.fullmatch("msg_[\\w-]+", val(ev, "ref"))), "需要原始 Bot 派工消息 ID");
-      chat = str(UUID(removeprefix(val(ev, "chat"), "orca_session_id:")));
-      verify_chat(exe, at(job, "role"), chat, at(job, "target") === "new" ? at(t, "item") : null);
-      return [at(job, "role"), chat];
-    }
   }
-  return null;
 }
-function open_tab(exe, role, chat) {
-  let result3;
-  result3 = { role, chat, opened: false };
-  try {
-    cli(exe, "bot", "chats", "open", chat, "--bot", role);
-    result3["opened"] = true;
-  } catch (_caught) {
-    if (_caught instanceof Exit) throw _caught;
-    result3["notice"] = "派工已登记，标签显示待核实。仅用 bot chats open 恢复显示，禁止重发任务";
+var waits = (t) => ({ ...t.slotWait, ...t.accountWait });
+function next_step(t) {
+  const step = t.stage;
+  const closed = CLOSED.has(step), held = HOLD.has(step);
+  if (nonempty(t.checkStop) && !held && !closed) return { awaiting: "check-stop" };
+  if (nonempty(pending_tree(t))) return { nextAction: "cleanup" };
+  if (closed) return {};
+  const review2 = intent(t);
+  if (nonempty(review2)) return review2;
+  if (held) return {};
+  if (nonempty(t.workspaceWait)) return { awaiting: "workspace" };
+  const attention = Object.keys(t.jobs).filter((k) => nonempty(t.jobs[k].attention));
+  if (attention.length) return { awaiting: "inspect-worker", inspect: attention };
+  if (nonempty(t.recoveryLimit)) return { awaiting: "decision" };
+  const ops = nonempty(t.opsRunning) ? t.opsRunning : t.opsGrant;
+  if (nonempty(ops)) return { awaiting: nonempty(t.opsRunning) ? "ops-result" : "ops-take", request: at(ops, "request") };
+  if (step === "escalate") return { awaiting: "ruling" };
+  const queue = waits(t);
+  for (const [role2, job] of Object.entries(t.handoffs ?? {})) {
+    if (!Object.hasOwn(queue, at(job, "job")) && !Object.values(t.jobs).some((j) => j.role === role2))
+      return { dispatch: { ...job, step: "recover" } };
   }
-  return result3;
-}
-function manager_item(exe, t, include_closed = false) {
-  let args, cursor, matches, owner2, page, seen;
-  args = ["bot", "item", "list", "--bot", MANAGER, "--chat", at(t, "coordinatorChat"), "--limit", 100];
-  if (nonempty(include_closed)) {
-    args.push("--all");
+  const receipt2 = decision(t);
+  if (receipt2) return { decision: receipt2 };
+  if (nonempty(t.jobs) || nonempty(queue)) return {};
+  const check4 = suggest(t);
+  if (nonempty(check4)) return { devCheck: check4 };
+  const role = assignment(t);
+  if (!role) return {};
+  const chat = t.chats?.[role] ?? "new";
+  if (step === "build" || step === "fix") {
+    const failed = unfinished(t);
+    if (failed.length) return { dispatch: { role, chat, failed, step } };
   }
-  owner2 = cursor = null;
-  seen = set();
-  while (nonempty(true)) {
-    page = cli(exe, ...items(args), ...items(nonempty(cursor) ? ["--cursor", cursor] : []));
-    need(
-      equal(get(page, "botName"), MANAGER) && nonempty(get(page, "botId")) && has([null, at(page, "botId")], owner2),
-      "未能核实原生主卡负责人"
-    );
-    owner2 = at(page, "botId");
-    matches = Array.from(
-      (function* () {
-        for (const c of items(at(page, "items"))) {
-          if (!equal(at(c, "number"), at(t, "item"))) continue;
-          yield c;
-        }
-      })()
-    );
-    if (nonempty(matches)) {
-      need(
-        len(matches) === 1 && equal(at(at(at(matches, 0), "owner"), "botId"), owner2) && equal(
-          get(
-            first(
-              () => get(at(matches, 0), "chat"),
-              () => ({})
-            ),
-            "id"
-          ),
-          at(t, "coordinatorChat")
-        ),
-        "原生主卡聊天或负责人不符"
-      );
-      return at(matches, 0);
-    }
-    cursor = first(
-      () => get(page, "nextCursor"),
-      () => get(page, "cursor")
-    );
-    need(
-      nonempty(cursor) && !has(seen, cursor),
-      "未找到协调聊天的在途主卡或游标重复，交由原协调者核实"
-    );
-    add(seen, cursor);
-  }
-  return null;
-}
-function identity2(exe) {
-  let chats, me;
-  chats = at(cli(exe, "bot", "chats", "--bot", MANAGER), "chats");
-  me = Array.from(
-    (function* () {
-      for (const c of items(chats)) {
-        if (!(nonempty(get(c, "self")) && !nonempty(get(c, "closed")))) continue;
-        yield c;
-      }
-    })()
-  );
-  need(len(me) === 1, "需从本机研发总负责人自己的聊天使用，不能代入其他会话");
-  return [
-    at(me, 0),
-    new Set(
-      (function* () {
-        for (const c of items(chats)) {
-          if (!!nonempty(get(c, "closed"))) continue;
-          yield at(c, "id");
-        }
-      })()
-    )
-  ];
-}
-function claim(db, k, parent, title) {
-  need(bool(re.fullmatch("[\\w.-]{1,120}", k)), "受理号只含文字、数字、点、短横或下划线");
-  return db.execute("INSERT OR IGNORE INTO config VALUES(?,?)", [
-    "intake:" + k,
-    dump({ intakeId: k, parentChat: parent, title, created: now() })
-  ]).rowcount;
-}
-function intake(db, k) {
-  let row;
-  row = db.execute("SELECT data FROM config WHERE name=?", ["intake:" + k]).fetchone();
-  need(nonempty(row), "未登记受理号");
-  return json.loads(at(row, 0));
-}
-function update3(db, a) {
-  db.execute("UPDATE config SET data=? WHERE name=?", [dump(a), "intake:" + at(a, "intakeId")]);
-  return null;
-}
-function routes(db, entry = null) {
-  let bound2, data, out, pending4;
-  data = rows(db);
-  out = Array.from(
-    (function* () {
-      for (const t of items(data)) {
-        if (!nonempty(get(t, "coordinatorChat"))) continue;
-        yield union(
-          record(
-            (function* () {
-              for (const k of [
-                "item",
-                "title",
-                "project",
-                "projectId",
-                "entryChat",
-                "dependsOn",
-                "stage",
-                "priority",
-                "version",
-                "run",
-                "coordinatorChat",
-                "parentChat",
-                "requestRef",
-                "intakeId",
-                "smallBatch",
-                "workspaceWait"
-              ]) {
-                if (!has(t, k)) continue;
-                yield [k, at(t, k)];
-              }
-            })()
-          ),
-          { active: len(at(t, "jobs")), waiting: list(waits(t)) }
-        );
-      }
-    })()
-  );
-  bound2 = new Set(
-    (function* () {
-      for (const t of items(data)) {
-        yield get(t, "intakeId");
-      }
-    })()
-  );
-  pending4 = Array.from(
-    (function* () {
-      for (const r of items(db.execute("SELECT data FROM config WHERE name LIKE 'intake:%'"))) {
-        yield json.loads(at(r, 0));
-      }
-    })()
-  );
-  function visible(r) {
-    return first(
-      () => entry === null,
-      () => has([get(r, "coordinatorChat"), get(r, "parentChat"), get(r, "entryChat")], entry)
-    );
-  }
-  return {
-    routes: Array.from(
-      (function* () {
-        for (const r of items(out)) {
-          if (!nonempty(visible(r))) continue;
-          yield r;
-        }
-      })()
-    ),
-    starting: Array.from(
-      (function* () {
-        for (const r of items(pending4)) {
-          if (!(!has(bound2, at(r, "intakeId")) && nonempty(visible(r)))) continue;
-          yield r;
-        }
-      })()
-    ),
-    ready: Array.from(
-      (function* () {
-        for (const r of items(available(db, data))) {
-          if (!nonempty(visible(r))) continue;
-          yield r;
-        }
-      })()
-    ),
-    occupied: sum(
-      (function* () {
-        for (const t of items(data)) {
-          yield len(at(t, "jobs"));
-        }
-      })()
-    )
-  };
-}
-function mail(exe, chat, title, body, kind2 = "handoff") {
-  let folder, path2;
-  {
-    const _scope = scope(tempfile.TemporaryDirectory({ prefix: "rd-message-" }));
-    folder = _scope.value;
-    let _success = true;
-    try {
-      path2 = joinPath(Path(folder), "body.txt");
-      path2.write_text(body, { encoding: "utf8" });
-      return cli(
-        exe,
-        "orchestration",
-        "send",
-        "--type",
-        kind2,
-        "--to",
-        "bot:" + MANAGER,
-        "--chat",
-        chat,
-        "--subject",
-        title,
-        "--body-file",
-        path2
-      );
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  return null;
-}
-function start2(exe, me, x, live = null) {
-  let body, chat, db, delta2, follow, k, link2, match3, note, old, pid, receipt2, title;
-  link2 = {};
-  follow = null;
-  val(x, "title", 120);
-  val(x, "brief", 6e3);
-  chat = at(me, "id");
-  k = val(x, "intakeId", 120);
-  if (get(x, "workType") === "maintenance") {
-    need(!nonempty(get(x, "nonProject")), "Git 维护须指定已登记项目");
-  }
-  if (!nonempty(get(x, "nonProject"))) {
-    {
-      const _scope = scope(transaction2(HOME));
-      db = _scope.value;
-      let _success = true;
-      try {
-        if (nonempty(get(config(db), "projects"))) {
-          match3 = resolve4(db, chat, { intent: "new", projectId: get(x, "projectId") });
-          if (nonempty(get(match3, "clarify"))) {
-            return match3;
-          }
-          pid = at(match3, "projectId");
-          route(x);
-          if (nonempty(get(x, "environment"))) {
-            select(db, pid, at(x, "environment"));
-          }
-          old = get2(db, "follow:" + k);
-          if (nonempty(old)) {
-            return { duplicate: true, check: old };
-          }
-          if (nonempty(get2(db, "intake:" + k))) {
-            return { duplicate: true, check: intake(db, k) };
-          }
-          follow = decide(db, pid, x, live, chat);
-          if (nonempty(follow) && has(follow, "link")) {
-            link2["relatedItem"] = at(follow, "link");
-            follow = null;
-          }
-          if (nonempty(follow)) {
-            if (!has(follow, "continueItem") || at(follow, "action") === "here") {
-              return follow;
-            }
-            if (live === null || !has(live, at(follow, "coordinatorChat"))) {
-              return { checkRelated: [follow] };
-            }
-            if (get(x, "source") === "user") {
-              focus(db, chat, at(follow, "continueItem"), "user");
-            }
-            put(db, "follow:" + k, { ...follow, delivery: "verify" });
-          }
-        }
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-  }
-  if (nonempty(follow)) {
-    title = val(x, "title", 120);
-    note = val(x, "brief", 6e3);
-    delta2 = record(
-      (function* () {
-        for (const k2 of ["materials", "environment", "workType", "size", "hasUI", "independentRequired"]) {
-          if (!has(x, k2)) continue;
-          yield [k2, at(x, k2)];
-        }
-      })()
-    );
-    if (nonempty(delta2)) {
-      note = plus(note, "\n本轮参数 " + dump(delta2));
-    }
-    body = "[RD-CONTINUE] 原事项 #" + str(at(follow, "continueItem")) + " v" + str(at(follow, "version")) + "。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执。\n" + note;
-    receipt2 = mail(exe, at(follow, "coordinatorChat"), title, body);
-    {
-      const _scope = scope(transaction2(HOME));
-      db = _scope.value;
-      let _success = true;
-      try {
-        put(db, "follow:" + k, { ...follow, delivery: "sent", sentRef: get(receipt2, "messageId") });
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-    return { ...follow, sent: true, receipt: receipt2 };
-  }
-  return start_new(exe, me, { ...x, ...link2 });
-}
-function start_new(exe, me, x) {
-  let a, binding, brief4, db, ids, k, mine, msg, pending4, pid, receipt2, record8, same, title;
-  k = val(x, "intakeId", 120);
-  title = val(x, "title", 120);
-  brief4 = val(x, "brief", 6e3);
-  {
-    const _scope = scope(transaction2(HOME));
-    db = _scope.value;
-    let _success = true;
-    try {
-      binding = {};
-      if (nonempty(get(config(db), "projects")) && !nonempty(get(x, "nonProject"))) {
-        binding = resolve4(db, at(me, "id"), { intent: "new", projectId: get(x, "projectId") });
-        if (nonempty(get(binding, "clarify"))) {
-          return binding;
-        }
-      }
-      policy(x);
-      route(x);
-      if (get(x, "mode") === "report") {
-        val(x, "scopeReason");
-      }
-      need(
-        !(nonempty(get(x, "smallBatch")) && get(x, "exposure") === "high"),
-        "高风险事项不参与合批"
-      );
-      if (nonempty(get2(db, "intake:" + k))) {
-        return { duplicate: true, check: intake(db, k) };
-      }
-      if (nonempty(get(x, "smallBatch"))) {
-        need(
-          at(x, "smallBatch") === true && nonempty(get(binding, "projectId")) && get(x, "mode", "delivery") === "delivery",
-          "合办须先核实项目和交付边界"
-        );
-        mine = routes(db, at(me, "id"));
-        pending4 = Array.from(
-          (function* () {
-            for (const a2 of items(at(mine, "starting"))) {
-              if (!(nonempty(get(a2, "smallBatch")) && equal(get(a2, "projectId"), at(binding, "projectId"))))
-                continue;
-              yield at(a2, "intakeId");
-            }
-          })()
-        );
-        if (nonempty(pending4)) {
-          return { pendingBatch: pending4 };
-        }
-        same = Array.from(
-          (function* () {
-            for (const a2 of items(at(mine, "routes"))) {
-              if (!(nonempty(get(a2, "smallBatch")) && equal(get(a2, "projectId"), at(binding, "projectId")) && !has(CLOSED, at(a2, "stage"))))
-                continue;
-              yield a2;
-            }
-          })()
-        );
-        if (nonempty(same)) {
-          return {
-            checkBatch: Array.from(
-              (function* () {
-                for (const a2 of items(same)) {
-                  yield {
-                    item: at(a2, "item"),
-                    coordinatorChat: at(a2, "coordinatorChat"),
-                    stage: at(a2, "stage")
-                  };
-                }
-              })()
-            )
-          };
-        }
-      }
-      if (!nonempty(claim(db, k, at(me, "id"), title))) {
-        return { duplicate: true, check: intake(db, k) };
-      }
-      record8 = intake(db, k);
-      update(record8, binding, {
-        delivery: "verify",
-        nonProject: get(x, "nonProject") === true,
-        smallBatch: get(x, "smallBatch") === true
-      });
-      record8["planning"] = union(union(options3(x), options2(x)), intake_options(x));
-      put(db, "intake:" + k, record8);
-      if (nonempty(get(binding, "projectId")) && get(x, "source") === "user") {
-        put(db, "focus:" + at(me, "id"), { projectId: at(binding, "projectId"), intakeId: k });
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  pid = get(binding, "projectId", "非项目");
-  msg = "[RD-COORD] 项目 " + str(pid) + "。 受理号 " + str(k) + "。你是同一研发总负责人的独立需求协调者。此消息已分流，不再转派给自己。已给项目 ID 时直接按 references/actions.md 的 coord.cjs init 示例登记，不重复 resolve、mine、projects。非项目按 routing.md。仅你维护本单主卡、Run、派工和复验。按 rd-orchestrator/references/actions.md 用 rd.cjs next 和 act dispatch 给真实岗位 Bot 的独立聊天发 question，要求岗位在本聊天用普通文字记录进展和结论，禁止用临时 Worker 顶替。在卡片评论写可见的阶段结论，首句给出实际答案和未完成项。无需向入口重复报接单。用户在此直接提问时正常回答。完成后按原消息 ID 回一条带原生事项链接和具体结果的摘要，重大异常、跨单冲突或必要决策可提前上报。用户目标和边界如下。\n" + brief4;
-  if (get(x, "mode") === "report" && get(x, "workType") === "verify") {
-    msg = msg + "\n本单为独立测试报告。直接用 actions.md 的选测快捷方式和 act report 收尾。已指定来源和编号则不要重新编写基础 cases 或重复派单。";
-  }
-  if (nonempty(get(record8, "smallBatch"))) {
-    msg = msg + "\n同项目小项合办，统一计划、按岗分批提交和整批验收，保留逐项清单。";
-  }
-  if (get(x, "workType") === "maintenance") {
-    msg = msg + "\n本地 Git 维护独立关联原卡。按 actions.md 维护示例 plan、workspace、dispatch、review、finish。不重开原需求，不改项目登记。";
-  }
-  if (nonempty(at(record8, "planning"))) {
-    msg = plus(msg, "\n本单计划参数 " + dump(at(record8, "planning")));
-    if (get(x, "workType") !== "maintenance") {
-      msg = msg + "。按 approval-manager 在原卡处理。";
-    }
-  }
-  receipt2 = mail(exe, "new", title, msg);
-  {
-    const _scope = scope(transaction2(HOME));
-    db = _scope.value;
-    let _success = true;
-    try {
-      a = intake(db, k);
-      a["delivery"] = "sent";
-      ids = set(re.findall("\\bmsg_[\\w-]+", json.dumps(receipt2)));
-      if (len(ids) === 1) {
-        a["sentRef"] = pop(ids);
-      }
-      update3(db, a);
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  return { intakeId: k, sent: true, receipt: receipt2 };
-}
-function prepare3(db, me, x) {
-  let a, chat, data, k, old, pid, raw, record8, ref, _require, title;
-  chat = at(me, "id");
-  need(!nonempty(at(me, "home")), "Home 只受理和汇总，请用 open 分流");
-  k = val(x, "intakeId", 120);
-  title = val(x, "title", 120);
-  ref = get(x, "requestRef");
-  data = rows(db);
-  old = next(
-    (function* () {
-      for (const t of items(data)) {
-        if (!(equal(get(t, "intakeId"), k) || equal(get(t, "coordinatorChat"), chat))) continue;
-        yield t;
-      }
-    })(),
-    null
-  );
-  if (nonempty(old)) {
-    return { duplicate: true, item: at(old, "item"), coordinatorChat: at(old, "coordinatorChat") };
-  }
-  _require = need;
-  _require(!nonempty(get2(db, "entry:" + chat)), "项目入口只用 open");
-  if (!nonempty(ref)) {
-    claim(db, k, chat, title);
-  }
-  a = intake(db, k);
-  if (nonempty(get(a, "sentRef"))) {
-    _require(equal(ref, at(a, "sentRef")), "原交接消息不符");
-  }
-  if (nonempty(get(config(db), "projects")) && !(nonempty(get(a, "nonProject")) || !nonempty(ref) && get(x, "nonProject") === true)) {
-    pid = match2(
-      db,
-      first(
-        () => get(x, "projectId"),
-        () => get(a, "projectId"),
-        () => at(x, "project")
-      )
-    );
-    _require(!nonempty(get(a, "projectId")) || equal(at(a, "projectId"), pid), "上游项目与本次不一致");
-    _require(equal(match2(db, at(x, "project")), pid), "项目名不一致");
-    registry(db, pid);
-    a["projectId"] = pid;
-  }
-  need(equal(at(a, "title"), title), "请沿用受理标题");
-  if (nonempty(ref)) {
-    need(
-      nonempty(re.fullmatch("msg_[\\w-]+", ref)) && !equal(at(a, "parentChat"), chat),
-      "需要原始协调消息 ID"
-    );
-    need(!nonempty(get(a, "requestRef")) || equal(ref, at(a, "requestRef")), "原消息不一致");
-  } else {
-    need(equal(at(a, "parentChat"), chat), "该需求应在单独的接收会话中受理");
-  }
-  for ([raw] of items(db.execute("SELECT data FROM config WHERE name LIKE 'intake:%'"))) {
-    record8 = json.loads(raw);
-    need(
-      equal(at(record8, "intakeId"), k) || !equal(get(record8, "coordinatorChat"), chat) && (!nonempty(ref) || !equal(get(record8, "requestRef"), ref)),
-      "另有受理记录，先查 routes"
-    );
-  }
-  need(
-    !nonempty(get(a, "coordinatorChat")) || equal(at(a, "coordinatorChat"), chat),
-    "已由其他会话接手"
-  );
-  if (nonempty(get(a, "coordinatorChat")) && !nonempty(get(x, "existing"))) {
-    return { duplicate: true, check: a };
-  }
-  a["coordinatorChat"] = chat;
-  if (nonempty(ref)) {
-    a["requestRef"] = ref;
-  }
-  update3(db, a);
-  return a;
-}
-function intake_options(x) {
-  if (has(x, "topic")) {
-    safe(at(x, "topic"), 96);
-  }
-  return record(
-    (function* () {
-      for (const k of ["environment", "topic", "relatedItem", "independentRequired", "mode", "scopeReason"]) {
-        if (!has(x, k)) continue;
-        yield [k, at(x, k)];
-      }
-    })()
-  );
-}
-function init(exe, me, x) {
-  let a, configured, criteria, db, description, destination, done, e, extra2, field, item, label, n, opts, out, priority, project, r, related, result3, rid, run2;
-  criteria = names(x, "criteria");
-  project = val(x, "project");
-  done = val(x, "doneMeans", 3e3);
-  priority = get(x, "priority", "P2");
-  need(has(["P0", "P1", "P2", "P3"], priority), "无效优先级");
-  extra2 = {};
-  need(has(["delivery", "report"], get(x, "mode", "delivery")), "mode 仅支持 delivery 或 report");
-  if (get(x, "mode", "delivery") === "report") {
-    extra2 = { mode: "report", scopeReason: val(x, "scopeReason") };
-  }
-  {
-    const _scope = scope(transaction2(HOME));
-    db = _scope.value;
-    let _success = true;
-    try {
-      a = prepare3(db, me, x);
-      configured = get(a, "planning", {});
-      opts = union(union(options3(x), options2(x)), intake_options(x));
-      need(
-        all(
-          (function* () {
-            for (const [k, v] of items(entries2(opts))) {
-              yield first(
-                () => !has(configured, k),
-                () => equal(v, at(configured, k))
-              );
-            }
-          })()
-        ),
-        "入口分级和审批范围有变化，先核实原始受理"
-      );
-      update(extra2, union(configured, opts));
-      if (get(extra2, "mode") === "report") {
-        val(extra2, "scopeReason");
-      }
-      if (nonempty(get(a, "projectId")) && !nonempty(get(a, "duplicate"))) {
-        if (nonempty(get(extra2, "environment"))) {
-          select(db, at(a, "projectId"), at(extra2, "environment"));
-        }
-        if (nonempty(get(extra2, "relatedItem"))) {
-          related = get(tickets(db), at(extra2, "relatedItem"));
-          need(
-            nonempty(related) && equal(get(related, "projectId"), at(a, "projectId")),
-            "原单项目不符"
-          );
-        }
-      }
-      for (field of ["checks", "touches"]) {
-        if (has(x, field)) {
-          extra2[field] = at(x, field);
-        }
-      }
-      begin(
-        { criteria },
-        {
-          ...extra2,
-          smallBatch: first(
-            () => get(a, "smallBatch"),
-            () => get(x, "smallBatch")
-          )
-        }
-      );
-      policy({
-        ...extra2,
-        smallBatch: first(
-          () => get(a, "smallBatch"),
-          () => get(x, "smallBatch")
-        )
-      });
-      if (!nonempty(get(a, "duplicate")) && (nonempty(get(a, "smallBatch")) || nonempty(get(x, "smallBatch")))) {
-        need(
-          nonempty(get(a, "projectId")) && !nonempty(get(extra2, "mode")) && get(x, "smallBatch", true) === true,
-          "合办须先核实项目和交付边界"
-        );
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  if (nonempty(get(a, "duplicate"))) {
-    return a;
-  }
-  if (nonempty(get(x, "existing"))) {
-    item = at(cli(exe, "bot", "item", "show", int(at(x, "existing"))), "item");
-  } else {
-    destination = nonempty(get(a, "requestRef")) ? "最初提出需求的聊天" : "当前聊天";
-    description = str(project) + " · " + str(at(a, "title")) + "\n\n进度和验收结论见本事项评论。最终答复回到" + str(destination) + "。";
-    result3 = cli(
-      exe,
-      "bot",
-      "item",
-      "add",
-      "--title",
-      at(a, "title"),
-      "--description",
-      description,
-      "--done-means",
-      done,
-      "--status",
-      "planned"
-    );
-    item = get(result3, "item", result3);
-  }
-  need(
-    equal(get(get(item, "chat", {}), "id"), at(me, "id")) && equal(get(item, "title"), at(a, "title")) && get(item, "status") === "planned",
-    "请核对原生卡归属和状态，勿重建，核实后用 existing"
-  );
-  n = at(item, "number");
-  e = {
-    op: "new",
-    item: n,
-    event: "intake-" + at(a, "intakeId"),
-    intakeId: at(a, "intakeId"),
-    coordinatorChat: at(me, "id"),
-    project,
-    title: at(a, "title"),
-    priority,
-    criteria,
-    ...extra2
-  };
-  if (nonempty(get(a, "projectId"))) {
-    update(e, { projectId: at(a, "projectId") });
-  }
-  if (nonempty(get(a, "smallBatch")) || get(x, "smallBatch") === true) {
-    update(e, { smallBatch: true });
-  }
-  if (nonempty(get(a, "requestRef"))) {
-    update(e, { parentChat: at(a, "parentChat"), requestRef: at(a, "requestRef") });
-  }
-  {
-    const _scope = scope(transaction2(HOME));
-    db = _scope.value;
-    let _success = true;
-    try {
-      out = mutate(db, e, at(me, "id"));
-      if (nonempty(get(e, "projectId")) && !nonempty(get(e, "requestRef"))) {
-        focus(db, at(me, "id"), n, "user");
-      } else if (nonempty(get(e, "projectId")) && equal(
-        get(
-          first(
-            () => get2(db, "focus:" + at(a, "parentChat")),
-            () => ({})
-          ),
-          "intakeId"
-        ),
-        at(a, "intakeId")
-      )) {
-        focus(db, at(a, "parentChat"), n, "user");
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  run2 = cli(exe, "orchestration", "run-create", "--objective", "#" + str(n) + " " + at(a, "title"));
-  r = get(run2, "run", run2);
-  rid = isKind(r, "str") ? r : first(
-    () => get(r, "runId"),
-    () => get(r, "id")
-  );
-  if (!nonempty(rid) || !nonempty(startswith(str(rid), "run_"))) {
-    return { ...out, bindManually: run2 };
-  }
-  {
-    const _scope = scope(transaction2(HOME));
-    db = _scope.value;
-    let _success = true;
-    try {
-      out = mutate(
-        db,
-        { op: "bind", item: n, event: "bind-" + str(n), version: 1, rev: at(out, "rev"), run: rid },
-        at(me, "id")
-      );
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  result3 = { ...out, run: rid, coordinatorChat: at(me, "id"), strategy: route(extra2) };
-  if (nonempty(get(a, "requestRef")) && !nonempty(get(x, "existing")) && equal(get(me, "title"), at(a, "title"))) {
-    label = ("协作 #" + str(n) + " · " + str(at(a, "title"))).slice(0, 80);
-    try {
-      cli(exe, "chat", "rename", "--session", at(me, "id"), "--name", label);
-      result3["chatLabel"] = label;
-    } catch (_caught) {
-      if (_caught instanceof Exit) throw _caught;
-      result3["labelNotice"] = "协作标题未确认，事项已登记，无需重新建卡";
-    }
-  }
-  return result3;
-}
-function update_batch(exe, card2, out, ev) {
-  let batch, changed2, goal, label, msg, opts;
-  batch = at(out, "batch");
-  if (at(ev, "op") === "append") {
-    label = at(out, "placement") === "current" ? "并入本批" : "排入下一批";
-    changed2 = join2("、", names(ev, "criteria"));
-    msg = str(label) + " · " + str(changed2) + "。" + str(at(ev, "note"));
-    need(has(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
-    goal = plus(
-      rstrip(
-        first(
-          () => at(card2, "doneMeans"),
-          () => ""
-        )
-      ) + "\n新增验收项 · ",
-      changed2
-    );
-    opts = ["--done-means", goal];
-  } else {
-    msg = "上一批已通过，开始第 " + str(at(batch, "passed") + 1) + " 批。";
-    opts = [];
-  }
-  msg = plus(msg, "\n本批 · " + join2("、", at(batch, "criteria")));
-  if (nonempty(at(batch, "nextBatch"))) {
-    msg = plus(msg, "\n下一批 · " + join2("、", at(batch, "nextBatch")));
-  }
-  cli(
-    exe,
-    "bot",
-    "item",
-    "set",
-    at(out, "item"),
-    "--expected-version",
-    at(card2, "version"),
-    ...items(opts),
-    "--comment",
-    msg
-  );
-  return "已更新原卡";
-}
-function signal(exe, w) {
-  let chat, db, live, me, n;
-  n = at(w, "item");
-  chat = at(w, "coordinatorChat");
-  [me, live] = identity2(exe);
-  need(has(live, chat) && !equal(chat, at(me, "id")), "目标聊天不在线，先核实原事项");
-  {
-    const _scope = scope(transaction2(HOME));
-    db = _scope.value;
-    let _success = true;
-    try {
-      if (!has(available(db, rows(db)), w)) {
-        return "已变化，无需唤醒";
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  if (get(w, "step") === "workspace") {
-    mail(
-      exe,
-      chat,
-      "#" + str(n) + " 主工作区可重查",
-      "[RD-READY] #" + str(n) + " v" + str(at(w, "version")) + " 核实 workspaceWait 后按原 mode 重试 workspace，成功后继续，不另开树。"
-    );
-    return "已通知";
-  }
-  if (get(w, "step") === "integrate") {
-    mail(
-      exe,
-      chat,
-      "#" + str(n) + " 集成可重查",
-      "[RD-READY] #" + str(n) + " v" + str(at(w, "version")) + " 核对本单集成队列，仍符合条件才执行 integrate 和回归。无需回复通知者。"
-    );
-    return "已通知";
-  }
-  mail(
-    exe,
-    chat,
-    "#" + str(n) + " 等待资源可重查",
-    "[RD-READY] #" + str(n) + " v" + str(at(w, "version")) + " 的 " + str(at(w, "job")) + " 可重查。仅按本会话原单 show 和 coord.cjs mine 核实等待项，按原资源重新 reserve，成功才派工。已在途、已结、暂停或版本变化则忽略。这是资源通知，不建单、不反馈给通知者。"
-  );
-  return "已通知";
-}
-function transfer(db, me, live, x, card2) {
-  let n, _new, old, t;
-  n = int(at(x, "item"));
-  t = at(tickets(db), n);
-  old = get(t, "coordinatorChat");
-  _new = at(me, "id");
-  need(
-    equal(old, get(x, "previous")) && !has(live, old) && get(x, "stopped") === true && !nonempty(at(me, "home")),
-    "原协调者仍可用或未确认停止，请恢复原聊天"
-  );
-  need(
-    equal(at(card2, "number"), n) && equal(at(at(card2, "chat"), "id"), _new) && equal(at(card2, "title"), at(t, "title")) && has(["in_progress", "in-progress", "waiting", "planned"], at(card2, "status")) && equal(at(card2, "version"), at(x, "nativeVersion")),
-    "原生卡归属未转移或版本不符，禁止新建替代卡或冒领"
-  );
-  need(
-    equal(at(t, "rev"), at(x, "rev")) && equal(at(t, "run"), at(x, "run")) && get(x, "runVerified") === true && !has(CLOSED, at(t, "stage")) && !nonempty(get2(db, "entry:" + _new)),
-    "Run、协调权或版本不符"
-  );
-  need(
-    !any(
-      (function* () {
-        for (const r of items(rows(db))) {
-          yield first(
-            () => equal(_new, get(r, "coordinatorChat")),
-            () => has(get(r, "usedChats", []), _new)
-          );
-        }
-      })()
-    ),
-    "需空闲独立会话"
-  );
-  setdefault(t, "coordinatorHistory", []).push(old);
-  if (equal(get(t, "entryChat"), old)) {
-    t["entryChat"] = _new;
-  }
-  update(t, { coordinatorChat: _new, rev: at(t, "rev") + 1, updated: now() });
-  db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), n]);
-  db.execute("INSERT INTO events VALUES(?,?,?,?)", [
-    val(x, "event"),
-    n,
-    now(),
-    dump({ op: "transfer", previous: old, chat: _new })
-  ]);
-  import_native(db, { botId: at(at(card2, "owner"), "botId"), items: [card2] });
-  return { item: n, rev: at(t, "rev"), review: "核对原 Run、在途和检查点后继续" };
-}
-function main(args) {
-  let a, b, card2, chat, closed, data, db, endings, followup2, inspected, key5, limit, live, me, missing, notice, out, own2, pending4, r, result3, starters, targets, x;
-  if (args.action === "projects") {
-    const db2 = ledger(HOME);
-    try {
-      const configured = config(db2).projects ?? {};
-      return Object.keys(configured).map((id) => inspect(registry(db2, id)));
-    } finally {
-      db2.finish(false);
-    }
-  }
-  ;
-  [me, live] = identity2(args.orca);
-  if (args.action === "here") {
-    return { chat: at(me, "id"), home: at(me, "home") };
-  }
-  if (args.action === "mine") {
-    {
-      const _scope = scope(transaction2(HOME));
-      db = _scope.value;
-      let _success = true;
-      try {
-        chat = at(me, "id");
-        result3 = routes(db, chat);
-        limit = get(policy2(db), "summaryLimit", 24);
-        closed = Array.from(
-          (function* () {
-            for (const r2 of items(at(result3, "routes"))) {
-              if (!has(CLOSED, at(r2, "stage"))) continue;
-              yield r2;
-            }
-          })()
-        );
-        result3["routes"] = plus(
-          Array.from(
-            (function* () {
-              for (const r2 of items(at(result3, "routes"))) {
-                if (!!has(CLOSED, at(r2, "stage"))) continue;
-                yield r2;
-              }
-            })()
-          ),
-          sorted([closed], { key: (r2) => -at(r2, "item") }).slice(0, limit)
-        );
-        if (len(closed) > limit) {
-          result3["moreClosed"] = { count: subtract(len(closed), limit), full: "rd.cjs routes" };
-        }
-        return {
-          ...result3,
-          chat,
-          home: at(me, "home"),
-          projectId: get2(db, "entry:" + chat),
-          focus: get2(db, "focus:" + chat)
-        };
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-  }
-  if (args.action === "reconcile") {
-    endings = check(HOME);
-    inspected = inspect2(HOME, args.orca, true);
-    {
-      const _scope = scope(transaction2(HOME));
-      db = _scope.value;
-      let _success = true;
-      try {
-        pending4 = reconcile3(db);
-        data = rows(db);
-        missing = Array.from(
-          (function* () {
-            for (const t of items(data)) {
-              for (const [j, v] of items(entries2(at(t, "jobs")))) {
-                if (!!nonempty(at(v, "ref"))) continue;
-                yield { item: at(t, "item"), job: j };
-              }
-            }
-          })()
-        );
-        own2 = Array.from(
-          (function* () {
-            for (const t of items(data)) {
-              if (!equal(get(t, "coordinatorChat"), at(me, "id"))) continue;
-              yield t;
-            }
-          })()
-        );
-        followup2 = Array.from(
-          (function* () {
-            for (const t of items(own2)) {
-              yield {
-                item: at(t, "item"),
-                stage: at(t, "stage"),
-                status: get(native(db, at(t, "item")), "status"),
-                needsRun: !nonempty(at(t, "run")),
-                cleanup: pending_tree(t)
-              };
-            }
-          })()
-        );
-        starters = at(routes(db, at(me, "id")), "starting");
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-    for (notice of items(pending4)) {
-      if (at(notice, "status") === "pending" && !equal(at(at(notice, "target"), "coordinatorChat"), at(me, "id"))) {
-        notice["delivery"] = deliver(HOME, args.orca, at(notice, "target"));
-      }
-    }
-    return {
-      wakes: pending4,
-      unattached: missing,
-      followup: followup2,
-      starting: starters,
-      turns: inspected,
-      manualReleased: at(endings, "released"),
-      manualHeld: at(endings, "held")
-    };
-  }
-  x = json.loads(decode(sys.stdin.bytes(), "utf-8-sig"));
-  if (args.action === "init") {
-    return init(args.orca, me, x);
-  }
-  if (has(["project", "focus", "resolve", "review"], args.action)) {
-    {
-      const _scope = scope(transaction2(HOME));
-      db = _scope.value;
-      let _success = true;
-      try {
-        if (args.action === "project") {
-          need(!nonempty(at(me, "home")) && has(x, "projectId"), "Home 保持全局，解绑显式传 null");
-          return bind(db, at(me, "id"), at(x, "projectId"));
-        }
-        if (args.action === "focus") {
-          return focus(db, at(me, "id"), at(x, "item"), at(x, "source"));
-        }
-        if (args.action === "review") {
-          key5 = "wake:" + val(x, "id");
-          r = get2(db, key5);
-          need(
-            nonempty(r) && at(r, "status") === "verify" && get(x, "confirmedAbsent") === true && has(live, at(at(r, "target"), "coordinatorChat")) && !equal(at(at(r, "target"), "coordinatorChat"), at(me, "id")),
-            "请先核实未送达及收件人"
-          );
-          r["status"] = "pending";
-          put(db, key5, r);
-          return { pending: at(r, "id") };
-        }
-        return resolve4(db, at(me, "id"), x);
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-  }
-  if (args.action === "recover") {
-    card2 = at(cli(args.orca, "bot", "item", "show", int(at(x, "item"))), "item");
-    {
-      const _scope = scope(transaction2(HOME));
-      db = _scope.value;
-      let _success = true;
-      try {
-        return transfer(db, me, live, x, card2);
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-  }
-  out = [];
-  if (isKind(x, "list") && len(x) > 1) {
-    x = Array.from(
-      (function* () {
-        for (const a2 of items(x)) {
-          yield { ...a2, source: "batch" };
-        }
-      })()
-    );
-    {
-      const _scope = scope(transaction2(HOME));
-      db = _scope.value;
-      let _success = true;
-      try {
-        targets = Array.from(
-          (function* () {
-            for (const a2 of items(x)) {
-              yield resolve4(db, at(me, "id"), { intent: "new", projectId: get(a2, "projectId") });
-            }
-          })()
-        );
-        for ([a, b] of items(zip(x, targets))) {
-          if (nonempty(get(b, "projectId"))) {
-            a["projectId"] = at(b, "projectId");
-          }
-        }
-        put(db, "focus:" + at(me, "id"), null);
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-  }
-  for (a of items(isKind(x, "list") ? x : [x])) {
-    try {
-      out.push(start2(args.orca, me, a, live));
-    } catch (_caught) {
-      if (_caught instanceof Exit) throw _caught;
-      const e = _caught;
-      out.push({ error: str(e) });
-    }
-  }
-  return out;
+  const proof2 = step === "test" ? t.testRef : step === "build" ? t.inlineProof : step === "fix" ? t.repair?.fixRef : t.repair?.diagnoseRef;
+  if (nonempty(proof2)) return { awaiting: step === "test" ? "verdict" : step === "diagnose" ? "route" : "candidate" };
+  return { dispatch: { role, chat, failed: t.repair?.failed ?? [], step } };
 }
 
-// scheduler/schedule.ts
-var native = (db, n) => mirror(new Store(db.db), n) ?? {};
-var allowed = (db, t) => permits(t, native(db, t.item));
-var prerequisites = (t, data) => unmet(t, new Map(data.map((d) => [d.item, d])));
-function depend(t, x, data) {
-  let by_id, i, pending4, seen, targets;
-  targets = at(x, "items");
-  require2(
-    isKind(targets, "list") && all(
-      (function* () {
-        for (const i2 of items(targets)) {
-          yield isKind(i2, "int");
-        }
-      })()
-    ) && !nonempty(at(t, "jobs")),
-    "依赖使用事项编号数组，先结束在途工作"
-  );
-  by_id = record(
-    (function* () {
-      for (const o of items(data)) {
-        yield [at(o, "item"), o];
-      }
-    })()
-  );
-  pending4 = list(targets);
-  seen = set();
-  while (nonempty(pending4)) {
-    i = pop(pending4);
-    require2(has(by_id, i) && !equal(i, at(t, "item")), "依赖不存在或形成循环");
-    if (!has(seen, i)) {
-      add(seen, i);
-      extend(pending4, get(at(by_id, i), "dependsOn", []));
-    }
+// scheduler/fields.ts
+function field(input, key5) {
+  return Object.hasOwn(input, key5) ? Reflect.get(input, key5) : void 0;
+}
+function val(input, k, n = 200) {
+  const limit = k === "note" && n === 200 ? 1e3 : n;
+  const v = field(input, k);
+  if (typeof v !== "string" || !v.trim() || [...v.trim()].length > limit)
+    throw new ValueError(k + " 必填，最多 " + limit + " 字");
+  return v.trim();
+}
+function names(input, k) {
+  const list2 = field(input, k);
+  if (!Array.isArray(list2) || !list2.length || !list2.every((v) => typeof v === "string" && v.trim()))
+    throw new ValueError(k + " 需要非空字符串数组");
+  const values3 = list2.map((v) => v.trim());
+  ensure(new Set(values3).size === values3.length, k + " 存在重复项");
+  return values3;
+}
+function key2(k) {
+  const s = casefold(k.trim().replaceAll("\\", "/").replace(/\/+$/, ""));
+  const sep2 = s.indexOf(":"), kind2 = s.slice(0, sep2), part2 = s.slice(sep2 + 1);
+  ensure(sep2 !== -1 && !s.split("/").includes("..") && part2.trim(), "资源须含类型和稳定标识");
+  if (kind2 === "service" || kind2 === "service-read") {
+    const [host, ...tail] = part2.split("/");
+    if (["localhost", "127.0.0.1", "[::1]", "::1"].includes(host)) return kind2 + ":localhost/" + tail.join("/");
   }
-  t["dependsOn"] = sorted([set(targets)], {});
-  t["dependencyVersions"] = record(
-    (function* () {
-      for (const i2 of items(targets)) {
-        yield [str(i2), at(at(by_id, i2), "version")];
-      }
-    })()
-  );
+  if (kind2 === "account") {
+    const pair = part2.split("/");
+    ensure(pair.length === 2 && pair.every((s2) => s2.trim()), "请使用认证域和稳定账号代号");
+  }
+  if (kind2 === "file") {
+    const path2 = Path(part2);
+    ensure(path2.is_absolute(), "file 资源请用实际绝对路径，不能用相对名称或临时别名");
+    return "file:" + casefold(path2.resolve().as_posix().replace(/\/+$/, ""));
+  }
+  return s;
+}
+function check_chat(t, role, input, all2, current2) {
+  const chat = UUID(input.replace(/^orca_session_id:/, ""));
+  ensure(!all2.some((o) => [o.coordinatorChat, o.parentChat, o.entryChat].includes(chat)), "负责人聊天不能用作专业执行聊天");
+  ensure(!all2.some((o) => o.item !== t.item && o.usedChats?.includes(chat)), "其他需求已使用此聊天，核实收件人，禁止继续派发");
+  ensure(!all2.some((o) => Object.values(o.jobs).some((j) => j !== current2 && (j.chat === chat || j.target === chat))), "此聊天仍有在途派工");
+  ensure(!Object.entries(t.chats ?? {}).some(([k, id]) => k !== role && id === chat), "不同角色不能共用聊天");
+  return chat;
+}
+function register_route(t, x, all2) {
+  const chat = UUID(val(x, "coordinatorChat"));
+  ensure(!all2.some((o) => o.coordinatorChat === chat || o.usedChats?.includes(chat)), "协调聊天已用于其他需求或专业派工");
+  if (Object.hasOwn(x, "parentChat") || Object.hasOwn(x, "requestRef")) {
+    const parent = UUID(val(x, "parentChat")), ref = val(x, "requestRef");
+    ensure(parent !== chat && !all2.some((o) => o.usedChats?.includes(parent)), "无效入口聊天");
+    ensure(!all2.some((o) => o.requestRef === ref), "原消息已有归属，不可重复受理");
+    Object.assign(t, { parentChat: parent, requestRef: ref });
+  }
+  if (Object.hasOwn(x, "intakeId")) {
+    const id = val(x, "intakeId");
+    ensure(!all2.some((o) => o.intakeId === id), "受理号已经关联其他事项");
+    t.intakeId = id;
+  }
+  t.coordinatorChat = chat;
   return null;
-}
-function policy2(db) {
-  return union(
-    { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30 },
-    get(config(db), "policy", {})
-  );
-}
-function snapshot(db, tickets2, request2) {
-  const { native: native2, needsPool } = queueSnapshot(new Store(db.db), tickets2, request2);
-  let inventory4 = /* @__PURE__ */ new Map();
-  if (needsPool) {
-    try {
-      inventory4 = new Map(Object.entries(inventory2(db)));
-    } catch (error) {
-      if (!(error instanceof ValueError)) throw error;
-    }
-  }
-  return planQueue({
-    tickets: tickets2,
-    native: native2,
-    request: request2,
-    inventory: inventory4,
-    projects: config(db),
-    held: holds(db),
-    now: time.time()
-  });
-}
-var plan2 = (db, tickets2, request2) => snapshot(db, tickets2, request2).grants;
-var available2 = (db, tickets2) => snapshot(db, tickets2).ready;
-function request(db, data, t, x, job, role, resources) {
-  let a, choice, host, i, k, kind2, old, part2, sep2, tail, w;
-  old = get(waits(t), job, {});
-  for ([i, a] of items(enumerate(resources))) {
-    ;
-    [kind2, part2] = split(a, ":", 1);
-    [host, sep2, tail] = partition(part2, "/");
-    if (has(["service", "service-read"], kind2) && has(get(policy2(db), "localHosts", []), host) && nonempty(sep2)) {
-      resources[i] = plus(kind2 + ":localhost/", tail);
-    }
-  }
-  w = {
-    role,
-    resources: list(resources),
-    note: val(x, "note"),
-    since: get(old, "since", time.time())
-  };
-  for (k of [
-    "jointCheck",
-    "accountCount",
-    "restartCase",
-    "restartFor",
-    "fullRetest",
-    "sharedLogic",
-    "environmentMode",
-    "chat",
-    "replacementReason",
-    "parentRef",
-    "dataMode",
-    "testData",
-    "buildTool",
-    "scope",
-    "include"
-  ]) {
-    if (has(x, k)) {
-      w[k] = at(x, k);
-    }
-  }
-  if (has(x, "accountPool")) {
-    w["pool"] = at(x, "accountPool");
-    require2(
-      !any(
-        (function* () {
-          for (const a2 of items(resources)) {
-            yield startswith(a2, "account:");
-          }
-        })()
-      ),
-      "不能重复指定身份"
-    );
-    allocate(db, data, at(w, "pool"));
-    if (w.accountCount === 2)
-      require2(
-        new Set(inventory2(db)[w.pool]).size >= 2,
-        "该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用"
-      );
-  }
-  choice = next(
-    (function* () {
-      for (const v of items(plan2(db, data, [at(t, "item"), job, w]))) {
-        if (!(equal(at(at(v, 0), "item"), at(t, "item")) && equal(at(at(v, 0), "job"), job)))
-          continue;
-        yield v;
-      }
-    })(),
-    null
-  );
-  if (!nonempty(choice)) {
-    setdefault(t, has(w, "pool") ? "accountWait" : "slotWait", {})[job] = w;
-    t["next"] = nonempty(prerequisites(t, data)) ? "等待前置事项 " + str(prerequisites(t, data)) : "等待执行名额或共享资源，释放后按原任务续派";
-    return [false, null];
-  }
-  if (nonempty(old)) {
-    t["waitingGrant"] = true;
-  }
-  return [true, at(choice, 1)];
-}
-function pending3(db) {
-  return Array.from(
-    (function* () {
-      for (const row of items(db.execute("SELECT data FROM config WHERE name LIKE 'wake:%'"))) {
-        yield json.loads(at(row, 0));
-      }
-    })()
-  );
-}
-function notifications(db, before, after, local = null) {
-  let dest, existing, record8, wake;
-  wake = [];
-  existing = pending3(db);
-  for (record8 of items(existing)) {
-    if (!has(after, at(record8, "target"))) {
-      db.execute("DELETE FROM config WHERE name=?", ["wake:" + at(record8, "id")]);
-    }
-  }
-  for (dest of items(after)) {
-    if (has(before, dest) || !nonempty(at(dest, "coordinatorChat")) || equal(at(dest, "item"), local)) {
-      continue;
-    }
-    if (any(
-      (function* () {
-        for (const r of items(existing)) {
-          yield equal(at(r, "target"), dest);
-        }
-      })()
-    )) {
-      continue;
-    }
-    record8 = { id: uuid.uuid4().hex, target: dest, status: "pending", since: time.time() };
-    put(db, "wake:" + at(record8, "id"), record8);
-    wake.push(dest);
-  }
-  return wake;
-}
-function deliver(home2, exe, dest) {
-  let answer2, db, key5, r;
-  {
-    const _scope = scope(transaction2(home2));
-    db = _scope.value;
-    let _success = true;
-    try {
-      r = next(
-        (function* () {
-          for (const r2 of items(pending3(db))) {
-            if (!(equal(at(r2, "target"), dest) && at(r2, "status") === "pending")) continue;
-            yield r2;
-          }
-        })(),
-        null
-      );
-      if (!nonempty(r)) {
-        return "已由其他事件处理";
-      }
-      r["status"] = "verify";
-      key5 = "wake:" + at(r, "id");
-      put(db, key5, r);
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  answer2 = signal(exe, dest);
-  {
-    const _scope = scope(transaction2(home2));
-    db = _scope.value;
-    let _success = true;
-    try {
-      if (nonempty(get2(db, key5))) {
-        r["status"] = "sent";
-        put(db, key5, r);
-      }
-    } catch (error) {
-      _success = false;
-      throw error;
-    } finally {
-      _scope.finish(_success);
-    }
-  }
-  return answer2;
-}
-function reconcile3(db) {
-  let before, data, dst, r, t, w;
-  data = rows(db);
-  before = available(db, data);
-  for (r of items(pending3(db))) {
-    if (at(r, "status") !== "sent" || subtract(time.time(), at(r, "since")) < at(policy2(db), "offerSeconds")) {
-      continue;
-    }
-    dst = at(r, "target");
-    t = next(
-      (function* () {
-        for (const t2 of items(data)) {
-          if (!equal(at(t2, "item"), at(dst, "item"))) continue;
-          yield t2;
-        }
-      })(),
-      null
-    );
-    if (!nonempty(t)) {
-      continue;
-    }
-    w = get(waits(t), at(dst, "job"));
-    if (nonempty(w) && !nonempty(get(w, "deferred"))) {
-      update(w, { since: time.time(), deferred: true });
-      db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), at(t, "item")]);
-      r["status"] = "verify";
-      put(db, "wake:" + at(r, "id"), r);
-    }
-  }
-  notifications(db, before, available(db, data));
-  return pending3(db);
-}
-
-// scheduler/account_pool.ts
-function canonical2(name) {
-  try {
-    return canonical(name);
-  } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : "账号池名称无效");
-  }
-}
-function load(db, requested) {
-  const path2 = joinPath(
-    Path(db.execute("PRAGMA database_list").fetchone()[2]).parent,
-    "account-pools.json"
-  );
-  if (!path2.exists()) return [{}, null];
-  try {
-    const doc = readUnique(path2.read_text({ encoding: "utf-8-sig" }));
-    if (!doc || !isKind(doc.pools, "dict")) throw new Invalid("请检查 pools 或 authDomain 配置");
-    const sites = inventory(doc);
-    let selected2 = null;
-    if (requested) {
-      const [site, alias] = requested;
-      const index2 = sites.get(site)?.indexOf(alias) ?? -1;
-      if (index2 !== -1 && site.includes("://")) {
-        const key5 = Object.keys(doc.pools).find((k) => canonical(k) === site);
-        const pair = doc.pools[key5][index2];
-        const split2 = pair.indexOf("/");
-        selected2 = { origin: site, user: pair.slice(0, split2), password: pair.slice(split2 + 1) };
-      }
-    }
-    return [Object.fromEntries(sites), selected2];
-  } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : "请核对 account-pools.json 格式和可读性");
-  }
-}
-var inventory2 = (db) => load(db)[0];
-function holds(db) {
-  return record(
-    (function* () {
-      for (const [k, v] of items(
-        db.execute("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'")
-      )) {
-        yield [removeprefix(k, "hold:"), json.loads(v)];
-      }
-    })()
-  );
-}
-function clear2(db, account, event2) {
-  if (!nonempty(startswith(account, "account:"))) {
-    throw new ValueError("需给出原账号资源键");
-  }
-  if (!nonempty(event2) || !equal(get(get(holds(db), account, {}), "event"), event2)) {
-    throw new ValueError("待核实记录已变更，请重新核实");
-  }
-  db.execute("DELETE FROM config WHERE name=?", ["hold:" + account]);
-  return null;
-}
-function busy2(data) {
-  return record(
-    (function* () {
-      for (const t of items(data)) {
-        for (const [k, j] of items(entries2(at(t, "jobs")))) {
-          for (const a of items(at(j, "resources"))) {
-            if (!nonempty(startswith(a, "account:"))) continue;
-            yield [a, { item: at(t, "item"), job: k }];
-          }
-        }
-      }
-    })()
-  );
-}
-function direct(db, resources) {
-  let a, blocked, domains, keys, managed, pools;
-  keys = Array.from(
-    (function* () {
-      for (const a2 of items(resources)) {
-        if (!nonempty(startswith(a2, "account:"))) continue;
-        yield a2;
-      }
-    })()
-  );
-  if (!nonempty(keys)) {
-    return null;
-  }
-  blocked = holds(db);
-  pools = inventory2(db);
-  managed = new Set(
-    (function* () {
-      for (const ids of items(values2(pools))) {
-        for (const a2 of items(ids)) {
-          yield a2;
-        }
-      }
-    })()
-  );
-  domains = new Set(
-    (function* () {
-      for (const [k, ids] of items(entries2(pools))) {
-        if (!has(k, "://")) continue;
-        for (const a2 of items(ids)) {
-          yield at(split(a2, "/"), 0);
-        }
-      }
-    })()
-  );
-  for (a of items(keys)) {
-    if (has(blocked, a)) {
-      throw new ValueError("账号待核实，不可直接使用");
-    }
-    if (has(managed, a) || has(domains, at(split(a, "/"), 0))) {
-      throw new ValueError("池内身份请按权限范围使用 accountPool 申请");
-    }
-  }
-  return null;
-}
-function allocate(db, data, name) {
-  let pools, unavailable2;
-  pools = inventory2(db);
-  if (!nonempty(get(pools, name))) {
-    throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
-  }
-  unavailable2 = union(set(busy2(data)), set(holds(db)));
-  return next(
-    (function* () {
-      for (const a of items(at(pools, name))) {
-        if (!!has(unavailable2, a)) continue;
-        yield a;
-      }
-    })(),
-    null
-  );
-}
-function release(db, t, job, x) {
-  let a, keys, status3;
-  keys = Array.from(
-    (function* () {
-      for (const a2 of items(at(job, "resources"))) {
-        if (!nonempty(startswith(a2, "account:"))) continue;
-        yield a2;
-      }
-    })()
-  );
-  if (!nonempty(keys)) {
-    return null;
-  }
-  status3 = get(x, "accountStatus", nonempty(at(job, "ref")) ? "unknown" : "unused");
-  if (!has(["unused", "logged-out", "online", "unknown"], status3)) {
-    throw new ValueError("需说明本次账号退出情况");
-  }
-  if (status3 === "online" && (nonempty(get(x, "completed")) || !nonempty(get(job, "ref")))) {
-    throw new ValueError("登录冲突不能当成交付");
-  }
-  if (has(["unknown", "online"], status3)) {
-    for (a of items(keys)) {
-      db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [
-        "hold:" + a,
-        json.dumps({ event: at(x, "event"), item: at(t, "item"), reason: status3 })
-      ]);
-    }
-  }
-  if (status3 === "online" && nonempty(get(job, "accountPool"))) {
-    wait(
-      t,
-      strip(at(x, "job")),
-      at(job, "accountPool"),
-      at(job, "role"),
-      Array.from(
-        (function* () {
-          for (const a2 of items(at(job, "resources"))) {
-            if (!!has(keys, a2)) continue;
-            yield a2;
-          }
-        })()
-      )
-    );
-  }
-  return null;
-}
-function wait(t, job, pool, role, resources) {
-  setdefault(t, "accountWait", {})[job] = { pool, role, resources };
-  t["next"] = "等待匹配的测试账号，释放或核实后重查";
-  return null;
-}
-function clear_wait(t, job) {
-  pop(get(t, "accountWait", {}), job, null);
-  if (!nonempty(get(t, "accountWait"))) {
-    pop(t, "accountWait", null);
-  }
-  return null;
-}
-function ready(db, data) {
-  if (!data.some((t) => t.accountWait && Object.keys(t.accountWait).length)) return [];
-  const byId = new Map(data.map((t) => [t.item, t]));
-  return [
-    ...new Set(
-      plan2(db, data).filter(([dest]) => byId.get(dest.item)?.accountWait?.[dest.job]).map(([dest]) => dest.item)
-    )
-  ];
-}
-function status(db, data) {
-  let a, accounts, keys, pending4, pools, taken;
-  pools = inventory2(db);
-  pending4 = holds(db);
-  taken = busy2(data);
-  keys = union(
-    union(set(pending4), set(taken)),
-    new Set(
-      (function* () {
-        for (const ids of items(values2(pools))) {
-          for (const a2 of items(ids)) {
-            yield a2;
-          }
-        }
-      })()
-    )
-  );
-  accounts = {};
-  for (a of items(sorted([keys], {}))) {
-    accounts[a] = has(taken, a) ? { state: "busy", ...at(taken, a) } : has(pending4, a) ? { state: "verify", hold: at(pending4, a) } : { state: "free" };
-  }
-  return {
-    pools,
-    accounts,
-    ready: ready(db, data),
-    waiting: Array.from(
-      (function* () {
-        for (const t of items(data)) {
-          if (!nonempty(get(t, "accountWait"))) continue;
-          yield at(t, "item");
-        }
-      })()
-    )
-  };
-}
-
-// scheduler/action_errors.ts
-var OPS3 = [
-  "plan",
-  "workspace",
-  "reserve",
-  "build",
-  "candidate",
-  "reopen",
-  "revise",
-  "review",
-  "verdict",
-  "change",
-  "release"
-];
-function key4(t, ev, actor) {
-  if (!nonempty(t) || !nonempty(actor) || !equal(get(t, "coordinatorChat"), actor) || !equal(at(t, "rev"), get(ev, "rev"))) {
-    return null;
-  }
-  if (!has(OPS3, get(ev, "op"))) {
-    return null;
-  }
-  return plus("action-errors:" + str(at(t, "item")) + ":", at(ev, "op"));
-}
-function check2(db, t, ev, actor) {
-  let name, seen;
-  name = key4(t, ev, actor);
-  if (!nonempty(name)) {
-    return null;
-  }
-  seen = get2(db, name, {});
-  if (equal(get(seen, "rev"), at(t, "rev")) && get(seen, "count", 0) >= 2) {
-    require2(
-      nonempty(get(ev, "correction")),
-      "连续两次失败，已停止该动作。向当前会话报告原因，不改全局配置、不代审批。仅在条件确已改变后传 correction 说明变化。"
-    );
-    safe(at(ev, "correction"), 240);
-  }
-  return name;
-}
-function record6(db, name, t, error) {
-  let count3, old, reason;
-  if (!nonempty(name)) {
-    return null;
-  }
-  old = get2(db, name, {});
-  reason = hashlib.sha256(encode(str(error))).hexdigest();
-  count3 = 1;
-  if (equal(get(old, "rev"), at(t, "rev")) && equal(get(old, "reason"), reason)) {
-    count3 = at(old, "count") + 1;
-  }
-  put(db, name, { reason, rev: at(t, "rev"), count: count3 });
-  if (count3 >= 2) {
-    return "连续两次同类失败，停止重试并反馈负责人。不要读内部脚本、改项目配置或代审批。";
-  }
-  return null;
-}
-function stopped(db, t) {
-  let op, result3, row;
-  result3 = [];
-  for (op of items(OPS3)) {
-    row = get2(db, plus("action-errors:" + str(at(t, "item")) + ":", op), {});
-    if (equal(get(row, "rev"), at(t, "rev")) && get(row, "count", 0) >= 2) {
-      result3.push(op);
-    }
-  }
-  return result3;
 }
 
 // scheduler/efficiency.ts
@@ -10130,7 +10051,7 @@ function aggregate(rows2) {
   };
   matches = Array.from(
     (function* () {
-      for (const v of items(values2(costly))) {
+      for (const v of items(values(costly))) {
         if (!(len(v) >= 3 && sum(v) >= 12e4)) continue;
         yield [len(v), sum(v)];
       }
@@ -10271,7 +10192,7 @@ function report(db, t) {
   extend(
     runs,
     (function* () {
-      for (const q of items(values2(pending4))) {
+      for (const q of items(values(pending4))) {
         if (!nonempty(get(q, "ref"))) continue;
         yield q;
       }
@@ -10298,6 +10219,252 @@ function report(db, t) {
     ),
     timing: "按派工统计各类失败。batches 与 errors 对应最高级别一组，knownFailedMs 是有记录的失败调用耗时总和，不是可节省的墙钟时间。"
   };
+}
+
+// scheduler/queries.ts
+function rows(db) {
+  const data = new Store(db.db).all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
+  const compare3 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  return data.sort((a, b) => compare3(a.priority, b.priority) || compare3(a.created, b.created) || a.item - b.item);
+}
+function statistics(data, item, time3) {
+  const all2 = new Map(data.map((t) => [t.item, t]));
+  return data.filter((t) => item == null || t.item === item).map((t) => {
+    const stop = CLOSED.has(t.stage) ? t.updated : time3;
+    const elapsed = (Date.parse(stop) - Date.parse(t.created)) / 1e3;
+    ensure(Number.isFinite(elapsed), "日期格式不正确");
+    return {
+      item: t.item,
+      projectId: t.projectId ?? null,
+      stage: t.stage,
+      attempts: t.attemptCount ?? 0,
+      rounds: t.rounds,
+      waiting: Object.keys(waits(t)),
+      waitingFor: unmet(t, all2),
+      elapsedSeconds: Math.trunc(elapsed)
+    };
+  });
+}
+function lookup2(opt, home2, context) {
+  const db = new Connection(joinPath(home2, "state.sqlite").as_uri() + "?mode=ro", { uri: true });
+  try {
+    if (opt.action === "context") {
+      db.execute("BEGIN");
+      return context(db, val({ ref: opt.arg }, "ref"));
+    }
+    if (opt.action === "efficiency") {
+      ensure(!opt.sandbox, "真实用量诊断不读模拟会话");
+      const t = tickets(db)[int(opt.arg)];
+      ensure(t, "找不到该事项");
+      return report(db, t);
+    }
+    if (opt.action === "deliveries") return versions(db, int(opt.arg));
+    const input = json.loads(sys.stdin.read());
+    if (opt.action === "related") return candidates(db, match(db, at(input, "projectId")), input);
+    return lookup(db, input);
+  } finally {
+    db.finish(false);
+  }
+}
+function reference(db, ref, missing) {
+  const hits = new Store(db.db).all("SELECT t.data as ticket,j.key as job FROM tickets AS t,json_each(t.data,'$.jobs') AS j WHERE json_extract(j.value,'$.ref')=? LIMIT 2", ref);
+  ensure(hits.length === 1, missing);
+  return [decodeLedger(hits[0].ticket), hits[0].job];
+}
+
+// scheduler/notices.ts
+function inspectNotification(file, item, job, mail2) {
+  return withDb(
+    file,
+    (db) => {
+      const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+      if (!row) return false;
+      const t = decodeLedger(row.data);
+      const n = t.jobs?.[job]?.notice;
+      if (!n || n.state === "delivered" || n.state === "pending") return false;
+      const current2 = target2(t, job, n.kind, n.ref);
+      if (!current2 || !match2(n, current2) || !permits(t, mirror(db, item))) return false;
+      const answers = mail2.filter(
+        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
+      );
+      if (answers.length !== 1) return false;
+      n.state = "delivered";
+      n.messageId = answers[0].id;
+      db.run(
+        "UPDATE tickets SET data=? WHERE id=?",
+        encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
+        item
+      );
+      return true;
+    },
+    "write"
+  );
+}
+function target2(t, job, kind2, ref) {
+  const j = t.jobs?.[job];
+  const lead = t.coordinatorChat;
+  if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
+    return;
+  const qa3 = kind2 === "results";
+  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
+    return;
+  return {
+    kind: kind2,
+    ref,
+    question: j.ref,
+    from: qa3 ? j.chat : lead,
+    to: qa3 ? lead : j.chat,
+    version: t.version,
+    run: t.run,
+    candidate: t.candidate,
+    state: "pending"
+  };
+}
+function prepareNotice(t, job, kind2, ref) {
+  const next2 = target2(t, job, kind2, ref);
+  if (!next2) return;
+  const j = t.jobs[job];
+  if (j.notice?.ref === ref && j.notice.kind === kind2) return;
+  if (kind2 === "results" && j.notice?.kind === "restart" && j.notice?.messageId && j.notice?.ref === j.restartResult?.ref && j.notice?.question === next2.question && j.notice.to === next2.from && j.notice.from === next2.to && j.notice.run === next2.run && j.notice.version === next2.version && j.notice.candidate === next2.candidate)
+    next2.replyTo = j.notice.messageId;
+  j.notice = { ...next2, marker: " [pw-" + uid() + "]" };
+}
+function match2(a, b) {
+  return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
+}
+function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
+  let live;
+  function change(ack) {
+    return withDb(
+      file,
+      (db) => {
+        const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+        if (!row) return;
+        const t = decodeLedger(row.data);
+        const now2 = target2(t, job, kind2, ref);
+        const n = t.jobs?.[job]?.notice;
+        const card2 = mirror(db, item);
+        if (!now2 || now2.from !== actor || !n || !match2(n, now2) || !permits(t, card2)) return;
+        if (live && (live.number !== t.item || live.title !== t.title || live.chat?.id !== t.coordinatorChat || !Number.isSafeInteger(live.version) || live.version < Math.max(1, card2?.nativeVersion ?? 0, t.nativeVersion ?? 0) || !["in-progress", "in_progress", "working"].includes(live.status)))
+          return;
+        if (n.state !== (ack ? "unknown" : "pending")) return { state: n.state };
+        n.state = ack ? "notified" : "unknown";
+        if (ack) n.messageId = ack;
+        db.run(
+          "UPDATE tickets SET data=? WHERE id=?",
+          encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
+          item
+        );
+        return { state: n.state, t };
+      },
+      "write"
+    );
+  }
+  try {
+    if (readCard) {
+      const prior = withDb(file, (db) => db.one("SELECT data FROM tickets WHERE id=?", item));
+      if (!prior) return { state: "stale" };
+      try {
+        live = readCard(decodeLedger(prior.data));
+      } catch {
+        return { state: "pending", note: "待核对原生事项，保留未发送通知。" };
+      }
+      if (!live) return { state: "pending" };
+    }
+    const claim3 = change();
+    if (!claim3) return { state: "stale", note: "结果已保存，任务或会话已变化，核对原事项。" };
+    if (!claim3.t) return { state: claim3.state };
+    const t = claim3.t;
+    const notice = t.jobs[job].notice;
+    let id;
+    if (kind2 === "results") {
+      const c = summarize(t.jobs[job]);
+      const body = "#" + item + " 实测结果已登记。PASS " + c.passed + "，FAIL " + c.failed + "，BLOCKED " + c.blocked + "，UNTESTED " + c.untested + "。请用 next 核对原派工、逐项结果和退出状态，确认操作结束后按原流程处理。";
+      id = send2(
+        "orchestration",
+        "reply",
+        "--id",
+        notice.replyTo ?? ref,
+        "--run",
+        t.run,
+        "--body",
+        body + (notice.marker ?? "")
+      )?.messageId;
+    } else {
+      id = notify(t, job, ref, send2, notice.marker)?.messageId;
+    }
+    if (typeof id === "string" && id && change(id)?.state === "notified") return { state: "notified" };
+  } catch {
+  }
+  return { state: "unknown", note: "原结果已保存，请核对原会话收件记录，勿重复回复、重派或重启。" };
+}
+
+// scheduler/action_errors.ts
+var OPS3 = [
+  "plan",
+  "workspace",
+  "reserve",
+  "build",
+  "candidate",
+  "reopen",
+  "revise",
+  "review",
+  "verdict",
+  "change",
+  "release"
+];
+function key4(t, ev, actor) {
+  if (!nonempty(t) || !nonempty(actor) || !equal(get(t, "coordinatorChat"), actor) || !equal(at(t, "rev"), get(ev, "rev"))) {
+    return null;
+  }
+  if (!has(OPS3, get(ev, "op"))) {
+    return null;
+  }
+  return plus("action-errors:" + str(at(t, "item")) + ":", at(ev, "op"));
+}
+function check2(db, t, ev, actor) {
+  let name, seen;
+  name = key4(t, ev, actor);
+  if (!nonempty(name)) {
+    return null;
+  }
+  seen = get2(db, name, {});
+  if (equal(get(seen, "rev"), at(t, "rev")) && get(seen, "count", 0) >= 2) {
+    require2(
+      nonempty(get(ev, "correction")),
+      "连续两次失败，已停止该动作。向当前会话报告原因，不改全局配置、不代审批。仅在条件确已改变后传 correction 说明变化。"
+    );
+    safe(at(ev, "correction"), 240);
+  }
+  return name;
+}
+function record6(db, name, t, error) {
+  let count3, old, reason;
+  if (!nonempty(name)) {
+    return null;
+  }
+  old = get2(db, name, {});
+  reason = hashlib.sha256(encode(str(error))).hexdigest();
+  count3 = 1;
+  if (equal(get(old, "rev"), at(t, "rev")) && equal(get(old, "reason"), reason)) {
+    count3 = at(old, "count") + 1;
+  }
+  put(db, name, { reason, rev: at(t, "rev"), count: count3 });
+  if (count3 >= 2) {
+    return "连续两次同类失败，停止重试并反馈负责人。不要读内部脚本、改项目配置或代审批。";
+  }
+  return null;
+}
+function stopped(db, t) {
+  let op, result3, row;
+  result3 = [];
+  for (op of items(OPS3)) {
+    row = get2(db, plus("action-errors:" + str(at(t, "item")) + ":", op), {});
+    if (equal(get(row, "rev"), at(t, "rev")) && get(row, "count", 0) >= 2) {
+      result3.push(op);
+    }
+  }
+  return result3;
 }
 
 // scheduler/recovery.ts
@@ -10470,7 +10637,7 @@ function recover(t, x, job, stop) {
   return null;
 }
 function resume_fields(t, x, role, job) {
-  let field, h;
+  let field2, h;
   h = get(get(t, "handoffs", {}), role);
   check3(!has(get(t, "recoveryLimit", {}), role), "技术接管达到上限，需要明确决定");
   check3(
@@ -10503,10 +10670,10 @@ function resume_fields(t, x, role, job) {
   } else {
     check3(!has(x, "chat"), "Worker 在原 Task 按 Orca 的重试规则续跑");
   }
-  for (field of items(PLACEMENT_FIELDS)) {
-    if (has(h, field)) {
+  for (field2 of items(PLACEMENT_FIELDS)) {
+    if (has(h, field2)) {
       check3(
-        equal(setdefault(x, field, at(h, field)), at(h, field)),
+        equal(setdefault(x, field2, at(h, field2)), at(h, field2)),
         "技术接管必须保留原环境、数据与构建条件"
       );
     }
@@ -10646,7 +10813,7 @@ function due(db, rows2, now2, claim3 = false) {
       })()
     );
     if (nonempty(slow)) {
-      reason = max([values2(job_age)], {}) < 900 ? "check-running" : "check-environment";
+      reason = max([values(job_age)], {}) < 900 ? "check-running" : "check-environment";
     } else if (has(ready2, at(t, "item"))) {
       reason = "recheck-queue";
     } else if (nonempty(jobs) || age(at(t, "updated")) < 300) {
@@ -10711,9 +10878,9 @@ function inherit(request2, key5, fallback) {
 function inheritRequest(request2, prior) {
   if (!prior) return;
   const options5 = ["accountCount", "restartCase", "restartFor", "fullRetest"];
-  for (const field of options5) {
-    if (Object.hasOwn(prior, field)) {
-      ensure(equal(inherit(request2, field, prior[field]), prior[field]), "不能改动原排队任务的验收范围");
+  for (const field2 of options5) {
+    if (Object.hasOwn(prior, field2)) {
+      ensure(equal(inherit(request2, field2, prior[field2]), prior[field2]), "不能改动原排队任务的验收范围");
     }
   }
 }
@@ -10739,10 +10906,10 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
   inheritRequest(request2, prior);
   requireTestOptions(t, request2, role, db);
   if (prior && nonempty(prior)) {
-    for (const field of ["jointCheck", "sharedLogic"]) {
-      if (Object.hasOwn(prior, field) || Object.hasOwn(request2, field)) {
-        const required3 = Object.hasOwn(prior, field) ? prior[field] : false;
-        ensure(inherit(request2, field, required3) === required3, "排队或接管不可改变派工类型");
+    for (const field2 of ["jointCheck", "sharedLogic"]) {
+      if (Object.hasOwn(prior, field2) || Object.hasOwn(request2, field2)) {
+        const required3 = Object.hasOwn(prior, field2) ? prior[field2] : false;
+        ensure(inherit(request2, field2, required3) === required3, "排队或接管不可改变派工类型");
       }
     }
   }
@@ -10757,9 +10924,9 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
   }
   const resolved = { ...resume_fields(t, request2, role, job) };
   if (queued2) {
-    for (const field of ["scope", "include"]) {
-      if (Object.hasOwn(queued2, field)) {
-        ensure(equal(inherit(resolved, field, queued2[field]), queued2[field]), "请沿用排队时的派工范围");
+    for (const field2 of ["scope", "include"]) {
+      if (Object.hasOwn(queued2, field2)) {
+        ensure(equal(inherit(resolved, field2, queued2[field2]), queued2[field2]), "请沿用排队时的派工范围");
       }
     }
   }
@@ -10769,7 +10936,7 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
     ensure(Array.isArray(resolved.include) && resolved.include.every((id) => allowed2.has(id)), "材料类型无效");
   }
   if (queued2) {
-    for (const field of [
+    for (const field2 of [
       "environmentMode",
       "dataMode",
       "buildTool",
@@ -10777,7 +10944,7 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
       "replacementReason",
       "parentRef"
     ]) {
-      if (Object.hasOwn(queued2, field)) inherit(resolved, field, queued2[field]);
+      if (Object.hasOwn(queued2, field2)) inherit(resolved, field2, queued2[field2]);
     }
   }
   return { resolved, creating };
@@ -10934,8 +11101,8 @@ function register({ t, rows: rows2, db, job, role }, request2, resources, alloca
   }
   if (plan3.graph?.ready.includes(job)) entry.graphReady = true;
   const fields2 = PLACEMENT_FIELDS;
-  for (const field of fields2) {
-    if (Object.hasOwn(request2, field)) Object.assign(entry, { [field]: request2[field] });
+  for (const field2 of fields2) {
+    if (Object.hasOwn(request2, field2)) Object.assign(entry, { [field2]: request2[field2] });
   }
   entry.checkpoint = {
     at: now(),
@@ -11180,7 +11347,7 @@ function candidate3(t, event2) {
   if (t.stage === "fix" && nonempty(t.repair)) {
     ensure(t.repair?.fixRef, "缺少对应工程师的修复派工回执");
   }
-  prepare2(t, event2);
+  prepare3(t, event2);
   if (t.projectId && !nonempty(t.verification) && (event2.validation === void 0 || event2.validation === "runtime") && (nonempty(t.cases) || t.intakeId)) {
     requireCoverage(t);
   }
@@ -11263,7 +11430,7 @@ function fail(t, event2) {
     return null;
   }
   t.repair = {
-    tester: assignment(t),
+    tester: assignment(t) ?? QA,
     failed,
     baseline: t.candidate,
     defects: track(t, event2, failed)
@@ -11572,7 +11739,7 @@ function advance(t, event2, db) {
 }
 
 // scheduler/transition.ts
-function apply2(task, event2, rows2, db) {
+function apply(task, event2, rows2, db) {
   at(event2, "op");
   at(task, "stage");
   at(task, "jobs");
@@ -11591,7 +11758,7 @@ function apply2(task, event2, rows2, db) {
     case "ops-take":
     case "ops-result":
     case "ops-drop":
-      return apply(db, task, event2, rows2);
+      return apply2(db, task, event2, rows2);
     case "review":
       return review(task, event2);
     case "change":
@@ -11601,7 +11768,7 @@ function apply2(task, event2, rows2, db) {
         task.stage === "decision" && nonempty(task.repair) && task.rounds >= 3 && task.previous === "escalate",
         "只有返工超限才提交新方案"
       );
-      return start(task, event2, "repair");
+      return start2(task, event2, "repair");
     case "reopen":
       return reopen2(task, event2);
   }
@@ -12620,14 +12787,14 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     const shape = zod.def.shape;
     const propValues = {};
     for (const key5 in shape) {
-      const field = shape[key5]._zod;
-      if (field.values) {
+      const field2 = shape[key5]._zod;
+      if (field2.values) {
         if (!Object.prototype.hasOwnProperty.call(propValues, key5)) {
           assignProp(propValues, key5, /* @__PURE__ */ new Set());
         }
-        for (const v of field.values)
+        for (const v of field2.values)
           propValues[key5].add(v);
-        if (field.optin !== void 0)
+        if (field2.optin !== void 0)
           propValues[key5].add(void 0);
       }
     }
@@ -13167,7 +13334,7 @@ function eventInput(raw) {
 var testInput = (raw) => checked2(test, raw);
 
 // scheduler/rd.ts
-var ROOT = at(Path(entryFile).resolve().parents, 1);
+var ROOT = Path(entryFile).resolve().parents[1];
 var PHASES = {
   integrate: "待集成",
   queued: "排队",
@@ -13185,143 +13352,10 @@ var PHASES = {
 };
 var ENGINEERS = /* @__PURE__ */ new Set(["前端工程师", "后端工程师"]);
 var QA = "测试工程师";
-var SPECIALISTS = union(
-  ENGINEERS,
-  /* @__PURE__ */ new Set([QA, OPS, "需求分析师", "架构师", "文档工程师"])
-);
+var SPECIALISTS = /* @__PURE__ */ new Set([...ENGINEERS, QA, OPS, "需求分析师", "架构师", "文档工程师"]);
 var need = ensure;
-function val(x, k, n = 200) {
-  let v;
-  if (k === "note" && n === 200) {
-    n = 1e3;
-  }
-  v = get(x, k);
-  need(
-    isKind(v, "str") && 0 < len(strip(v)) && within(len(strip(v)), n),
-    str(k) + " 必填，最多 " + str(n) + " 字"
-  );
-  return strip(v);
-}
-function names(x, k) {
-  let entries3, out;
-  entries3 = get(x, k);
-  need(
-    isKind(entries3, "list") && nonempty(entries3) && all(
-      (function* () {
-        for (const a of items(entries3)) {
-          yield chain(
-            () => isKind(a, "str"),
-            () => strip(a)
-          );
-        }
-      })()
-    ),
-    str(k) + " 需要非空字符串数组"
-  );
-  out = Array.from(
-    (function* () {
-      for (const a of items(entries3)) {
-        yield strip(a);
-      }
-    })()
-  );
-  need(equal(len(set(out)), len(out)), str(k) + " 存在重复项");
-  return out;
-}
-function now() {
-  return dt.datetime.now(dt.timezone.utc).isoformat({ timespec: "seconds" });
-}
-function dump(x) {
-  return json.dumps(x, { ensure_ascii: false, sort_keys: true });
-}
-function key2(k) {
-  let host, kind2, part2, path2, port, s;
-  s = casefold(rstrip(replace(strip(k), "\\", "/"), "/"));
-  need(
-    has(s, ":") && !has(split(s, "/"), "..") && nonempty(strip(at(split(s, ":", 1), 1))),
-    "资源须含类型和稳定标识"
-  );
-  if (nonempty(startswith(s, ["service:", "service-read:"]))) {
-    ;
-    [kind2, part2] = split(s, ":", 1);
-    [host, , port] = partition(part2, "/");
-    if (has(["localhost", "127.0.0.1", "[::1]", "::1"], host)) {
-      s = plus(kind2 + ":localhost/", port);
-    }
-  }
-  if (nonempty(startswith(s, "account:"))) {
-    need(
-      len(split(s.slice(8), "/")) === 2 && all(
-        (function* () {
-          for (const z of items(split(s.slice(8), "/"))) {
-            yield strip(z);
-          }
-        })()
-      ),
-      "请使用认证域和稳定账号代号"
-    );
-  }
-  if (nonempty(startswith(s, "file:"))) {
-    path2 = Path(s.slice(5));
-    need(nonempty(path2.is_absolute()), "file 资源请用实际绝对路径，不能用相对名称或临时别名");
-    s = "file:" + casefold(rstrip(path2.resolve().as_posix(), "/"));
-  }
-  return s;
-}
-function check_chat(t, role, chat, allrows, current2) {
-  chat = str(UUID(removeprefix(chat, "orca_session_id:")));
-  need(
-    !any(
-      (function* () {
-        for (const o of items(allrows)) {
-          yield has([get(o, "coordinatorChat"), get(o, "parentChat"), get(o, "entryChat")], chat);
-        }
-      })()
-    ),
-    "负责人聊天不能用作专业执行聊天"
-  );
-  need(
-    !any(
-      (function* () {
-        for (const o of items(allrows)) {
-          if (!!equal(at(o, "item"), at(t, "item"))) continue;
-          yield has(get(o, "usedChats", []), chat);
-        }
-      })()
-    ),
-    "其他需求已使用此聊天，核实收件人，禁止继续派发"
-  );
-  need(
-    !any(
-      (function* () {
-        for (const o of items(allrows)) {
-          for (const j of items(values2(at(o, "jobs")))) {
-            if (!(j !== current2)) continue;
-            yield first(
-              () => equal(get(j, "chat"), chat),
-              () => equal(get(j, "target"), chat)
-            );
-          }
-        }
-      })()
-    ),
-    "此聊天仍有在途派工"
-  );
-  need(
-    !any(
-      (function* () {
-        for (const [k, v] of items(entries2(get(t, "chats", {})))) {
-          yield chain(
-            () => !equal(k, role),
-            () => equal(v, chat)
-          );
-        }
-      })()
-    ),
-    "不同角色不能共用聊天"
-  );
-  return chat;
-}
+var now = () => (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+var dump = (x) => json.dumps(x, { ensure_ascii: false, sort_keys: true });
 function card(t) {
   let label, people, phase, state, status3;
   state = at(t, "stage");
@@ -13341,7 +13375,7 @@ function card(t) {
     () => join2(
       "、",
       (function* () {
-        for (const j of items(values2(at(t, "jobs")))) {
+        for (const j of items(values(at(t, "jobs")))) {
           yield at(j, "role");
         }
       })()
@@ -13401,116 +13435,6 @@ function fresh2(x, ts) {
     created: ts,
     updated: ts,
     synced: 0
-  };
-}
-function assignment(t) {
-  let r, step;
-  step = at(t, "stage");
-  r = get(t, "repair", {});
-  if (step === "test") {
-    return get(t, "tester", get(r, "tester", "测试工程师"));
-  }
-  if (step === "fix") {
-    return get(r, "owner");
-  }
-  if (step === "diagnose") {
-    return "架构师";
-  }
-  if (step === "build") {
-    return get(get(t, "verification", {}), "role");
-  }
-  return null;
-}
-function next_step(t) {
-  let attention, check4, h, name, proof2, r, review2, role, step;
-  step = at(t, "stage");
-  r = get(t, "repair", {});
-  role = assignment(t);
-  if (nonempty(get(t, "checkStop")) && !has(union(HOLD, CLOSED), step)) {
-    return { awaiting: "check-stop" };
-  }
-  if (nonempty(pending_tree(t))) {
-    return { nextAction: "cleanup" };
-  }
-  if (!has(CLOSED, step)) {
-    review2 = intent(t);
-    if (nonempty(review2)) {
-      return review2;
-    }
-  }
-  if (has(union(HOLD, CLOSED), step)) {
-    return {};
-  }
-  if (nonempty(get(t, "workspaceWait"))) {
-    return { awaiting: "workspace" };
-  }
-  attention = Array.from(
-    (function* () {
-      for (const [k, j] of items(entries2(at(t, "jobs")))) {
-        if (!nonempty(get(j, "attention"))) continue;
-        yield k;
-      }
-    })()
-  );
-  if (nonempty(attention)) {
-    return { awaiting: "inspect-worker", inspect: attention };
-  }
-  if (nonempty(get(t, "recoveryLimit"))) {
-    return { awaiting: "decision" };
-  }
-  if (nonempty(busy(t))) {
-    return {
-      awaiting: nonempty(get(t, "opsRunning")) ? "ops-result" : "ops-take",
-      request: at(busy(t), "request")
-    };
-  }
-  if (step === "escalate") {
-    return { awaiting: "ruling" };
-  }
-  for ([name, h] of items(entries2(get(t, "handoffs", {})))) {
-    if (!has(waits(t), at(h, "job")) && !any(
-      (function* () {
-        for (const j of items(values2(at(t, "jobs")))) {
-          yield equal(at(j, "role"), name);
-        }
-      })()
-    )) {
-      return { dispatch: { ...h, step: "recover" } };
-    }
-  }
-  if (nonempty(at(t, "jobs")) || nonempty(waits(t))) {
-    return {};
-  }
-  check4 = suggest(t);
-  if (nonempty(check4)) {
-    return { devCheck: check4 };
-  }
-  if (!nonempty(role)) {
-    return {};
-  }
-  if (has(["build", "fix"], step) && nonempty(unfinished(t))) {
-    return {
-      dispatch: {
-        role,
-        chat: get(get(t, "chats", {}), role, "new"),
-        failed: unfinished(t),
-        step
-      }
-    };
-  }
-  proof2 = step === "test" ? get(t, "testRef") : step === "build" ? get(t, "inlineProof") : get(r, step + "Ref");
-  if (nonempty(proof2)) {
-    return {
-      awaiting: at({ test: "verdict", fix: "candidate", diagnose: "route", build: "candidate" }, step)
-    };
-  }
-  return {
-    dispatch: {
-      role,
-      chat: get(get(t, "chats", {}), role, "new"),
-      failed: get(r, "failed", []),
-      step
-    }
   };
 }
 function save_proof(t, job, completed) {
@@ -13576,9 +13500,6 @@ function route_failure(t, x) {
   }
   return null;
 }
-function waits(t) {
-  return { ...get(t, "slotWait", {}), ...get(t, "accountWait", {}) };
-}
 function clear_wait2(t, job) {
   clear_wait(t, job);
   pop(get(t, "slotWait", {}), job, null);
@@ -13630,7 +13551,7 @@ function append_small(t, x) {
     () => !nonempty(get(t, "smoke")),
     () => !any(
       (function* () {
-        for (const j of items(values2(at(t, "jobs")))) {
+        for (const j of items(values(at(t, "jobs")))) {
           yield first(
             () => get(j, "jointCheck"),
             () => get(j, "before"),
@@ -13708,136 +13629,29 @@ function advance_batch(t) {
   });
   return null;
 }
-function rows(db) {
-  return sorted(
-    [
-      (function* () {
-        for (const r of items(db.execute("SELECT data FROM tickets"))) {
-          yield json.loads(at(r, 0));
-        }
-      })()
-    ],
-    { key: (t) => [at(t, "priority"), at(t, "created"), at(t, "item")] }
-  );
-}
-function register_route(t, x, data) {
-  let chat, k, parent, ref;
-  chat = str(UUID(val(x, "coordinatorChat")));
-  need(
-    !any(
-      (function* () {
-        for (const o of items(data)) {
-          yield first(
-            () => equal(get(o, "coordinatorChat"), chat),
-            () => has(get(o, "usedChats", []), chat)
-          );
-        }
-      })()
-    ),
-    "协调聊天已用于其他需求或专业派工"
-  );
-  t["coordinatorChat"] = chat;
-  if (has(x, "parentChat") || has(x, "requestRef")) {
-    parent = str(UUID(val(x, "parentChat")));
-    ref = val(x, "requestRef");
-    need(
-      !equal(parent, chat) && !any(
-        (function* () {
-          for (const o of items(data)) {
-            yield has(get(o, "usedChats", []), parent);
-          }
-        })()
-      ),
-      "无效入口聊天"
-    );
-    need(
-      !any(
-        (function* () {
-          for (const o of items(data)) {
-            yield equal(get(o, "requestRef"), ref);
-          }
-        })()
-      ),
-      "原消息已有归属，不可重复受理"
-    );
-    update(t, { parentChat: parent, requestRef: ref });
-  }
-  if (has(x, "intakeId")) {
-    k = val(x, "intakeId");
-    need(
-      !any(
-        (function* () {
-          for (const o of items(data)) {
-            yield equal(get(o, "intakeId"), k);
-          }
-        })()
-      ),
-      "受理号已经关联其他事项"
-    );
-    t["intakeId"] = k;
-  }
-  return null;
-}
+var privateFields = /* @__PURE__ */ new Set(["username", "password", "passwd", "secret", "authorization", "cookie", "token", "apikey", "credential", "credentials", "storagestate"]);
 function mutate(db, x, actor = null, observed_ref = null) {
-  let actual, before, changes_queue, current2, data, item, j, job, observed, old, op, p, previous, ready2, rec, record8, ref, resubmit, result3, saved, signal2, t, token, tracked, ts, v, w;
   need(isKind(x, "dict"), "只接受单个事件对象");
-  need(
-    all(
-      (function* () {
-        for (const k of items(x)) {
-          yield chain(
-            () => isKind(k, "str"),
-            () => !has(
-              /* @__PURE__ */ new Set([
-                "username",
-                "password",
-                "passwd",
-                "secret",
-                "authorization",
-                "cookie",
-                "token",
-                "apikey",
-                "credential",
-                "credentials",
-                "storagestate"
-              ]),
-              casefold(k)
-            )
-          );
-        }
-      })()
-    ),
-    "事件禁止携带登录资料"
-  );
-  token = val(x, "event");
-  op = val(x, "op");
-  item = get(x, "item");
-  need(isKind(item, "int") && item > 0, "item 必须是本机正整数事项编号");
-  old = db.execute("SELECT data FROM events WHERE token=?", [token]).fetchone();
-  if (nonempty(old)) {
-    previous = json.loads(at(old, 0));
-    if (op === "escalation" && equal(get(previous, "op"), op)) {
-      previous["rev"] = get(x, "rev");
-    }
+  need(!Object.keys(x).some((k) => privateFields.has(casefold(k))), "事件禁止携带登录资料");
+  const token = val(x, "event"), { op, item } = x;
+  need(val(x, "op") === op, "操作名称包含首尾空白");
+  need(Number.isSafeInteger(item) && item > 0, "item 必须是本机正整数事项编号");
+  const old = db.execute("SELECT data FROM events WHERE token=?", [token]).fetchone();
+  if (old) {
+    const previous = json.loads(old[0]);
+    if (op === "escalation" && previous.op === op) previous.rev = x.rev;
     need(equal(previous, x), "事件号已被另一条操作使用");
     return { duplicate: true, item };
   }
-  data = rows(db);
-  t = next(
-    (function* () {
-      for (const r of items(data)) {
-        if (!equal(at(r, "item"), item)) continue;
-        yield r;
-      }
-    })(),
-    null
-  );
-  ts = now();
-  changes_queue = !has(/* @__PURE__ */ new Set(["checkpoint", "sync", "attach", "note", "observe"]), op);
-  before = nonempty(changes_queue) ? available(db, data) : [];
+  const data = rows(db), ts = now();
+  let t = data.find((row) => row.item === item);
+  const changes_queue = !["checkpoint", "sync", "attach", "note", "observe"].includes(op);
+  const before = changes_queue ? available(db, data) : [];
+  let actual, current2, j, job, observed, p, ready2, rec, record8, ref, resubmit, saved, signal2, tracked, v, w;
   if (op === "new") {
     need(!nonempty(t), "已登记，禁止重复建单");
-    t = fresh2(x, ts);
+    const created = fresh2(x, ts);
+    t = created;
     begin(t, x);
     bindWorkflow(new Store(db.db), t);
     if (nonempty(
@@ -13869,6 +13683,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
       "事项不存在或已变更，先重读 show，再判断回执归属"
     );
   }
+  if (!t) throw new ValueError("事项不存在");
   if (has(OPS2, op)) {
     need(
       nonempty(get(t, "coordinatorChat")) && equal(actor, at(t, "coordinatorChat")),
@@ -13908,7 +13723,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
         /* @__PURE__ */ new Set([
           get(t, "requestRef"),
           ...(function* () {
-            for (const j2 of items(values2(at(t, "jobs")))) {
+            for (const j2 of items(values(at(t, "jobs")))) {
               yield get(j2, "ref");
             }
           })()
@@ -13970,12 +13785,12 @@ function mutate(db, x, actor = null, observed_ref = null) {
     ]),
     op
   ) || op === "verdict" && get(x, "result") === "PASS") {
-    rec = native(db, item);
+    const rec2 = native(db, item);
     resubmit = chain(
       () => op === "repair-review",
-      () => get(rec, "status") === "needs-you",
-      () => equal(get(rec, "chat"), get(t, "coordinatorChat")),
-      () => equal(get(rec, "title"), at(t, "title"))
+      () => get(rec2, "status") === "needs-you",
+      () => equal(get(rec2, "chat"), get(t, "coordinatorChat")),
+      () => equal(get(rec2, "title"), at(t, "title"))
     );
     need(
       nonempty(resubmit) || nonempty(allowed(db, t)),
@@ -14068,13 +13883,13 @@ function mutate(db, x, actor = null, observed_ref = null) {
   if (op === "test-results") {
     need(nonempty(allowed(db, t)), "原卡已暂停，先核实");
     submit_results(t, x, actor);
-    prepareNotice(t, x.job, "results", x.ref);
+    prepareNotice(t, val(x, "job"), "results", val(x, "ref"));
   } else if (op === "test-plan") {
     submit(db, t, x, actor);
   } else if (op === "reconcile-report") {
-    reconcile(db, t, x, ts);
+    reconcile2(db, t, x, ts);
   } else if (op === "reconcile-history") {
-    reconcile2(db, t, x, data, ts);
+    reconcile3(db, t, x, data, ts);
   } else if (op === "checkpoint") {
     progress(t, x, ts);
   } else if (op === "guides") {
@@ -14084,7 +13899,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     );
     t["skillVersion"] = guides(at(bound(db, t), "root"));
     t["next"] = val(x, "note");
-  } else if (has(["workspace", "commit", "integrate", "observe", "cleanup", "adopt", "reconcile-branch"], op)) {
+  } else if (op === "workspace" || op === "commit" || op === "integrate" || op === "observe" || op === "cleanup" || op === "adopt" || op === "reconcile-branch") {
     need(nonempty(get(t, "projectId")) && nonempty(get(t, "run")), "缺少项目绑定或 Run");
     handle(db, t, x, data);
     if (op === "reconcile-branch") {
@@ -14124,7 +13939,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
         testRef: get(t, "testRef")
       });
     }
-    apply2(t, x, data, db);
+    apply(t, x, data, db);
     if ((op === "release" || op === "checked") && x.completed && tracked?.restartFor)
       prepareNotice(t, tracked.restartFor, "restart", x.ref);
     if (op === "release" && nonempty(get(x, "completed")) && nonempty(active(t))) {
@@ -14142,7 +13957,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
             nonempty(get(t, "cases")) && equal(
               new Set(
                 (function* () {
-                  for (const c of items(values2(at(t, "cases")))) {
+                  for (const c of items(values(at(t, "cases")))) {
                     yield at(c, "ac");
                   }
                 })()
@@ -14180,7 +13995,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
   }
   if (t.workflow) {
     if (op === "reserve" && t.jobs[x.job.trim()]) pinStep(t.workflow, t.jobs[x.job.trim()]);
-    if (tracked) completePinned(t.workflow, x, tracked);
+    if (tracked && (op === "release" || op === "checked")) completePinned(t.workflow, x, tracked);
     if (op === "plan" || op === "verdict") recordStep(t.workflow, x);
   }
   record2(t, x, tracked);
@@ -14194,7 +14009,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
   }
   db.execute("INSERT OR REPLACE INTO tickets VALUES(?,?)", [item, dump(t)]);
   db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, item, ts, dump(x)]);
-  result3 = {
+  const result3 = {
     item,
     version: at(t, "version"),
     rev: at(t, "rev"),
@@ -14352,7 +14167,7 @@ function native_view(db, data) {
     }
   }
   display = [];
-  for (r of items(values2(mirrored))) {
+  for (r of items(values(mirrored))) {
     status3 = at(r, "status");
     stage = get(
       {
@@ -14428,7 +14243,7 @@ function render(data, path2, other = []) {
           candidate: at(t, "candidate"),
           resources: Array.from(
             (function* () {
-              for (const j of items(values2(at(t, "jobs")))) {
+              for (const j of items(values(at(t, "jobs")))) {
                 for (const a of items(at(j, "resources"))) {
                   yield a;
                 }
@@ -14490,24 +14305,9 @@ function close_tree(db, t) {
   return true;
 }
 function dispatch_context(db, ref) {
-  let baseline2, hits, j, out, runtime, t, upstream;
-  hits = Array.from(
-    (function* () {
-      for (const [t2, j2] of items(
-        db.execute(
-          "SELECT t.data,j.value FROM tickets AS t, json_each(t.data,'$.jobs') AS j\n           WHERE json_extract(j.value,'$.ref')=? LIMIT 2",
-          [ref]
-        )
-      )) {
-        yield [json.loads(t2), json.loads(j2)];
-      }
-    })()
-  );
-  need(
-    len(hits) === 1,
-    "未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。"
-  );
-  [t, j] = at(hits, 0);
+  let baseline2, out, runtime, upstream;
+  const [t, id] = reference(db, ref, "未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。");
+  const j = t.jobs[id];
   need(
     nonempty(allowed(db, t)) && !has(union(CLOSED, HOLD), at(t, "stage")),
     "任务暂停或已结束"
@@ -14605,7 +14405,7 @@ function dispatch_context(db, ref) {
   return out;
 }
 function execute(opt) {
-  let active2, actor, alerts, before, board, counter, current2, data, db, e, ev, event2, event_result, fields2, hits, home2, j, job, k, latest, live_card, match3, matches, me, mine, other, out, prior, query, raw, ready2, reclaimed, recorded, ref, req, roles, signal2, t, tab, ticket, ts, w;
+  let active2, actor, alerts, before, board, counter, current2, data, db, e, ev, event2, event_result, fields2, home2, j, job, k, latest, live_card, match3, me, mine, other, out, prior, raw, ready2, reclaimed, recorded, ref, req, roles, signal2, t, tab, ticket, ts, w;
   if (has(["strategy", "compare"], opt.action)) {
     req = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
     print(dump(opt.action === "strategy" ? preview2(req) : compare2(req)));
@@ -14616,58 +14416,8 @@ function execute(opt) {
     () => joinPath(Path.home(), ".orca-rd")
   );
   home2.mkdir({ parents: true, exist_ok: true });
-  if (opt.action === "context") {
-    {
-      const _scope = scope(
-        contextlib.closing(
-          sqlite3.connect(joinPath(home2, "state.sqlite").as_uri() + "?mode=ro", { uri: true })
-        )
-      );
-      db = _scope.value;
-      let _success = true;
-      try {
-        db.execute("BEGIN");
-        print(dump(dispatch_context(db, val({ ref: opt.arg }, "ref"))));
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
-    return null;
-  }
-  if (has(["deliveries", "related", "environment", "efficiency"], opt.action)) {
-    {
-      const _scope = scope(
-        contextlib.closing(
-          sqlite3.connect(joinPath(home2, "state.sqlite").as_uri() + "?mode=ro", { uri: true })
-        )
-      );
-      db = _scope.value;
-      let _success = true;
-      try {
-        if (opt.action === "efficiency") {
-          need(!nonempty(opt.sandbox), "真实用量诊断不读模拟会话");
-          t = get(tickets(db), int(opt.arg));
-          need(nonempty(t), "找不到该事项");
-          out = report(db, t);
-        } else if (opt.action === "deliveries") {
-          out = versions(db, int(opt.arg));
-        } else if (opt.action === "related") {
-          query = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
-          out = candidates(db, match2(db, at(query, "projectId")), query);
-        } else {
-          out = lookup(db, json.loads(lstrip(sys.stdin.read(), "\uFEFF")));
-        }
-        print(dump(out));
-      } catch (error) {
-        _success = false;
-        throw error;
-      } finally {
-        _scope.finish(_success);
-      }
-    }
+  if (["context", "deliveries", "related", "environment", "efficiency"].includes(opt.action)) {
+    print(dump(lookup2(opt, home2, dispatch_context)));
     return null;
   }
   board = joinPath(home2, "rd-board.html");
@@ -14703,18 +14453,8 @@ function execute(opt) {
         } else {
           need(equal(set(event2), /* @__PURE__ */ new Set(["runtime", "point"])), "只接受本轮 runtime 和 point");
         }
-        hits = Array.from(
-          (function* () {
-            for (const t2 of items(rows(db))) {
-              for (const [k2, j2] of items(entries2(at(t2, "jobs")))) {
-                if (!equal(at(j2, "ref"), ref)) continue;
-                yield [t2, k2];
-              }
-            }
-          })()
-        );
-        need(len(hits) === 1, "请核实本次派工已绑定且仍在执行");
-        [ticket, job] = at(hits, 0);
+        ;
+        [ticket, job] = reference(db, ref, "请核实本次派工已绑定且仍在执行");
         if (!nonempty(opt.sandbox)) {
           if (has(["commit", "test-plan", "test-results"], opt.action)) {
             j = at(at(ticket, "jobs"), job);
@@ -14811,7 +14551,7 @@ function execute(opt) {
             }
           }
           if (at(ev, "op") === "reserve" && tab === null && nonempty(live_card) && equal(actor, at(at(live_card, "chat"), "id"))) {
-            reclaimed = inspect2(home2, opt.orca, true, void 0, true);
+            reclaimed = inspect(home2, opt.orca, true, void 0, true);
           }
           if (at(ev, "op") === "workspace" && has(["read", "write"], get(ev, "mode"))) {
             current2 = get(tickets(db), at(ev, "item"), {});
@@ -14877,8 +14617,10 @@ function execute(opt) {
           rev: at(t, "rev")
         };
         if (opt.action === "test-results") {
-          out = mutate(db, e, actor);
-          out = { item: at(t, "item"), rev: at(out, "rev"), registered: true };
+          const previous = t.jobs?.[job];
+          const sameReceipt = previous?.ref === ref && previous.chat === actor && previous.role === QA && t.stage === "test" && t.chats?.[QA] === actor && t.coordinatorChat === ticket.coordinatorChat && previous.notice?.kind === "results" && previous.notice.ref === ref && previous.notice.version === t.version && previous.notice.candidate === t.candidate && previous.notice.run === t.run && equal(previous.receipt, e.receipt);
+          const result3 = sameReceipt ? t : mutate(db, e, actor);
+          out = { item: t.item, rev: at(result3, "rev"), registered: true };
         } else if (opt.action === "test-plan") {
           out = mutate(db, e, actor);
           recorded = at(tickets(db), at(t, "item"));
@@ -14911,43 +14653,10 @@ function execute(opt) {
           };
         }
       } else if (opt.action === "stats") {
-        out = [];
-        for (t of items(rows(db))) {
-          if (nonempty(opt.arg) && !equal(int(opt.arg), at(t, "item"))) {
-            continue;
-          }
-          out.push({
-            item: at(t, "item"),
-            projectId: get(t, "projectId"),
-            stage: at(t, "stage"),
-            attempts: get(t, "attemptCount", 0),
-            rounds: at(t, "rounds"),
-            waiting: list(waits(t)),
-            waitingFor: prerequisites(t, rows(db)),
-            elapsedSeconds: int(
-              total_seconds(
-                subtract(
-                  dt.datetime.fromisoformat(has(CLOSED, at(t, "stage")) ? at(t, "updated") : now()),
-                  dt.datetime.fromisoformat(at(t, "created"))
-                )
-              )
-            )
-          });
-        }
+        out = statistics(rows(db), opt.arg ? int(opt.arg) : null, now());
       } else if (opt.action === "checkpoint") {
         ref = val({ ref: opt.arg }, "ref");
-        matches = Array.from(
-          (function* () {
-            for (const t2 of items(rows(db))) {
-              for (const [k2, j2] of items(entries2(at(t2, "jobs")))) {
-                if (!equal(at(j2, "ref"), ref)) continue;
-                yield [t2, k2];
-              }
-            }
-          })()
-        );
-        need(len(matches) === 1, "仅允许当前在途派工更新自己的检查点");
-        [t, k] = at(matches, 0);
+        [t, k] = reference(db, ref, "仅允许当前在途派工更新自己的检查点");
         fields2 = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
         need(
           isKind(fields2, "dict") && within(
@@ -15116,7 +14825,7 @@ function execute(opt) {
               );
               out["cardUpdate"] = "已提交原生待确认";
             } else if (get(ev, "choice") !== "hold" && has(["in-progress", "planned", "canceled"], at(at(out, "board"), "status"))) {
-              update2(cli, opt.orca, live_card, out);
+              update3(cli, opt.orca, live_card, out);
               out["cardUpdate"] = "已记录审批结论";
             }
           } catch (_caught) {
@@ -15305,7 +15014,7 @@ function status2(t) {
   } else if (nonempty(jobs)) {
     hint = any(
       (function* () {
-        for (const j of items(values2(jobs))) {
+        for (const j of items(values(jobs))) {
           yield !nonempty(get(j, "ref"));
         }
       })()
@@ -15333,7 +15042,7 @@ function status2(t) {
   } else {
     hint = "dispatch 或核实交付后 verify";
   }
-  if (len(jobs) === 1 && nonempty(get(next(iter(values2(jobs))), "receipt")) && get(t, "mode") === "report") {
+  if (len(jobs) === 1 && nonempty(get(next(iter(values(jobs))), "receipt")) && get(t, "mode") === "report") {
     hint = "核对证据后 act report，传 ref、candidate、result、confirmed=true、reviewed=true、note";
   }
   const pending4 = followup(t);
@@ -15425,7 +15134,7 @@ function status2(t) {
       }
     }
   }
-  const receiptDecision = decision(t);
+  const receiptDecision = n.decision;
   const workflow = workflowNext(t.workflow);
   if (workflow) {
     n.workflow = workflow;
@@ -16114,7 +15823,7 @@ function run(opt, request2, execute2) {
           equal(
             set(
               (function* () {
-                for (const c2 of items(values2(at(t, "cases")))) {
+                for (const c2 of items(values(at(t, "cases")))) {
                   yield at(c2, "ac");
                 }
               })()
@@ -16145,7 +15854,7 @@ function run(opt, request2, execute2) {
       if (nonempty(get(t, "cases")) && equal(
         set(
           (function* () {
-            for (const c2 of items(values2(at(t, "cases")))) {
+            for (const c2 of items(values(at(t, "cases")))) {
               yield at(c2, "ac");
             }
           })()
@@ -16420,7 +16129,7 @@ function classify(db, t, card2, owner2, live, data) {
     jobs: len(at(t, "jobs")),
     unattached: sum(
       (function* () {
-        for (const j of items(values2(at(t, "jobs")))) {
+        for (const j of items(values(at(t, "jobs")))) {
           yield !nonempty(get(j, "ref"));
         }
       })()
@@ -16797,7 +16506,7 @@ function transition(args) {
           need(
             any(
               (function* () {
-                for (const j of items(values2(at(t, "jobs")))) {
+                for (const j of items(values(at(t, "jobs")))) {
                   yield get(j, "ref");
                 }
               })()
@@ -16809,7 +16518,7 @@ function transition(args) {
           need(
             !equal(sig, at(rec, "signature")) && !nonempty(get(t, "checkStop")) && all(
               (function* () {
-                for (const j of items(values2(at(t, "jobs")))) {
+                for (const j of items(values(at(t, "jobs")))) {
                   yield get(j, "ref");
                 }
               })()
@@ -16957,7 +16666,7 @@ function recover2(opt) {
   ensure(!["take", "confirm"].includes(opt.action) || opt.message, "请指定消息编号");
   ensure(opt.action !== "finish" || OUTCOMES.includes(opt.outcome), "恢复结果无效");
   ensure(
-    opt.action !== "resolve" || ["absent", "stopped", "settled", "stale"].includes(opt.proof),
+    opt.action !== "resolve" || ["absent", "stopped", "settled", "stale"].includes(opt.proof ?? ""),
     "缺少复核结论"
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });

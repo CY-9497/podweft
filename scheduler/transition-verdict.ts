@@ -114,7 +114,7 @@ function fail(t: TransitionTask, event: Verdict): null {
     return null
   }
   t.repair = {
-    tester: assignment(t),
+    tester: assignment(t) ?? QA,
     failed,
     baseline: t.candidate,
     defects: approval.track(t, event, failed),
