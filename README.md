@@ -302,4 +302,4 @@ orca plugin check . --json
 
 随包提供的 Vue 运行时和 Zod Mini 使用 [MIT 许可证](THIRD-PARTY-NOTICES.md)。
 
-[MIT](LICENSE) · 版权所有 © 2026 Podweft 贡献者
+[MIT](LICENSE) · 版权所有 © 2026 [CY-9497](https://github.com/CY-9497)

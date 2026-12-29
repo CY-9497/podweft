@@ -2,6 +2,10 @@
   "manifestVersion": 2,
   "id": "podweft",
   "name": "Podweft",
+  "author": {
+    "name": "CY-9497",
+    "url": "https://github.com/CY-9497"
+  },
   "version": "0.3.0",
   "description": "研发团队的任务看板、协作回放、共享 Skill 与流程配置。",
   "engines": {
