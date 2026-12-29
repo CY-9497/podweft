@@ -1,4 +1,5 @@
 import * as R from './runtime'
+import * as retry from './followup'
 import * as delivery from './delivery'
 import * as devcheck from './devcheck'
 import * as projects from './projects'
@@ -157,21 +158,15 @@ export function record(t: any, j: any, x: any): any {
     }
     old = R.get(t, 'caseReport', {})
     prev = {}
-    if (
-      R.nonempty(R.get(j, 'after')) &&
-      R.equal(R.get(old, 'observed'), R.at(j, 'after')) &&
-      R.equal(R.get(old, 'version'), R.at(t, 'version')) &&
-      R.equal(R.get(old, 'candidate'), R.get(t, 'candidate')) &&
-      R.equal(R.get(old, 'role'), R.at(j, 'role')) &&
-      R.equal(R.get(old, 'ref'), R.get(t, 'testRef')) &&
-      R.at(t, 'stage') === 'test'
-    ) {
+    if (t.stage === 'test' && t.build?.caseDesign && !t.verification) retry.validateResults(t, j, results)
+    if (retry.inherits(t, j)) {
       prev = R.record(
         (function* (): Generator<any> {
           for (const [k, v] of R.items(R.entries(R.at(old, 'results')))) {
             if (
               !(
                 R.at(v, 'status') === 'PASS' &&
+                old.refs?.[k] &&
                 R.has(R.at(t, 'cases'), k) &&
                 R.equal(R.at(v, 'via'), R.at(R.at(R.at(t, 'cases'), k), 'via'))
               )
@@ -201,6 +196,8 @@ export function record(t: any, j: any, x: any): any {
     }
     t['caseReport'] = {
       retested: retried,
+      scopeHash: retry.signature(t),
+      ...(j.restartObserved ? { restart: { case: j.restartCase, from: j.before, to: j.after } } : {}),
       ref: R.at(j, 'ref'),
       version: R.at(t, 'version'),
       candidate: R.get(t, 'candidate'),
@@ -255,7 +252,7 @@ export function record(t: any, j: any, x: any): any {
   }
   projects.require(
     R.has(R.union(rd.ENGINEERS, new Set<any>([OPS])), R.at(j, 'role')) &&
-      R.has(['build', 'fix'], R.at(t, 'stage')) &&
+      (R.has(['build', 'fix'], R.at(t, 'stage')) || (t.stage === 'test' && !!j.restartFor)) &&
       R.has(['read', 'exclusive'], R.get(j, 'environmentMode')) &&
       R.nonempty(R.get(j, 'ref')) &&
       R.nonempty(R.get(x, 'completed')) &&

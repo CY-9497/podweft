@@ -1,4 +1,6 @@
 import * as R from './runtime'
+import * as restart from './restart'
+import * as retry from './followup'
 import * as casebook from './casebook'
 import * as devcheck from './devcheck'
 import * as maintenance from './git_maintenance'
@@ -1070,6 +1072,8 @@ export function observe(db: any, t: any, x: any): any {
     )
   }
   j = R.get(R.at(t, 'jobs'), R.get(x, 'job'))
+  restart.assertFree(t, x.job)
+  projects.require(!j?.restartFor, '执行人使用 services 回执，前后实测由原测试岗登记')
   v = R.has(['build', 'fix'], R.at(t, 'stage')) ? R.get(t, 'verification') : null
   projects.require(
     R.nonempty(j) &&
@@ -1105,13 +1109,33 @@ export function observe(db: any, t: any, x: any): any {
   }
   if (R.at(x, 'point') === 'before') {
     projects.require(!R.has(j, 'before'), '已记录首次观测')
+    if (j.restartCase) {
+      projects.require(
+        current.artifact && current.digest && current.stamp && current.pid && !current.components,
+        '重启验收须在操作前记录实际本机 PID 和产物 artifact 的绝对路径',
+      )
+    }
+    if (j.restartCase) {
+      const parts = t.smoke?.observed?.components ?? [t.smoke?.observed]
+      const prior = parts.find((c: any) => c?.pid === current.pid && c?.stamp === current.stamp)
+      if (prior?.artifact)
+        projects.require(
+          current.artifact === prior.artifact && current.digest === prior.digest,
+          '与已核实交付产物不同，停止重启验证',
+        )
+    }
+    if (!j.fullRetest && retry.followup(t)?.passed) {
+      projects.require(
+        retry.inherits(t, { ...j, before: current, after: current }),
+        '前次运行基线不匹配，先核对实际进程及版本说明。已变更时由负责人明确安排重新全验。',
+      )
+    }
     j['before'] = current
   } else {
-    projects.require(
-      R.at(x, 'point') === 'after' && R.equal(R.get(j, 'before'), current),
-      '前后运行版本不同，须作废重测',
-    )
-    j['after'] = current
+    projects.require(x.point === 'after' && j.before && !j.after, '需要先登记 before，每轮只接受一次 after')
+    if (j.restartResult) projects.require(current.pid === j.restartResult.pid, '复测进程与执行人回执不一致')
+    retry.verifyAfter(j, current)
+    j.after = current
   }
   return null
 }

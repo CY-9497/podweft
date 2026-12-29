@@ -1,4 +1,7 @@
 import * as R from './runtime'
+import * as restart from './restart'
+import { overlap, slotCost } from '../engine/resource-policy'
+import * as retry from './followup'
 import * as account_pool from './account_pool'
 import * as action_errors from './action_errors'
 import * as approval from './approval'
@@ -131,21 +134,7 @@ export function key(k: any): any {
   return s
 }
 
-export function overlap(a: any, b: any): any {
-  if (R.nonempty(R.startswith(a, 'service-read:')) && R.nonempty(R.startswith(b, 'service-read:'))) {
-    return false
-  }
-  function service(v: any): any {
-    return R.nonempty(R.startswith(v, 'service-read:')) ? 'service:' + R.removeprefix(v, 'service-read:') : v
-  }
-
-  ;[a, b] = [service(a), service(b)]
-  return R.first(
-    () => R.equal(a, b),
-    () => R.startswith(a, b + '/'),
-    () => R.startswith(b, a + '/'),
-  )
-}
+export { overlap }
 
 export function check_chat(t: any, role: any, chat: any, allrows: any, current: any): any {
   chat = R.str(R.UUID(R.removeprefix(chat, 'orca_session_id:')))
@@ -951,6 +940,32 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
       () => R.get(waits(t), job),
       () => R.get(R.get(t, 'handoffs', {}), role, {}),
     )
+    for (const option of ['accountCount', 'restartCase', 'restartFor', 'fullRetest']) {
+      if (prior && R.has(prior, option))
+        need(R.equal(R.setdefault(x, option, prior[option]), prior[option]), '不能改动原排队任务的验收范围')
+    }
+    if (x.accountCount !== undefined)
+      need(
+        x.accountPool && t.coordinatorChat && role === QA && s === 'test' && [1, 2].includes(x.accountCount),
+        '跨身份实测需按同一已登记账号池申请两份测试身份',
+      )
+    if (x.restartCase !== undefined) {
+      need(
+        role === QA &&
+          s === 'test' &&
+          t.build?.validation === 'runtime' &&
+          t.workspace?.mode === 'write' &&
+          t.mode === 'delivery' &&
+          t.coordinatorChat &&
+          typeof x.restartCase === 'string' &&
+          Object.hasOwn(t.cases || {}, x.restartCase) &&
+          x.environmentMode === 'exclusive' &&
+          R.nonempty(projects.bound(db, t).runtime?.localAI),
+        '仅已登记本机独占环境的测试岗可指定原用例验证同产物重启',
+      )
+    }
+    if (x.fullRetest !== undefined)
+      need(x.fullRetest === true && role === QA && s === 'test', '仅测试岗可明确全量重测')
     for (field of ['jointCheck', 'sharedLogic']) {
       if (R.nonempty(prior) && (R.has(prior, field) || R.has(x, field))) {
         need(
@@ -1033,10 +1048,17 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
         R.setdefault(x, 'chat', R.get(R.get(t, 'chats', {}), role, 'new'))
       }
     }
+    if (x.restartFor !== undefined) {
+      need(
+        typeof x.restartFor === 'string' && x.restartFor.trim() === x.restartFor && !!x.restartFor,
+        '须传原测试 job',
+      )
+      restart.assign(t, x)
+    }
     if (R.equal(role, work_receipt.OPS)) {
       need(
         R.nonempty(R.get(t, 'projectId')) &&
-          R.has(['build', 'fix', 'diagnose'], s) &&
+          (R.has(['build', 'fix', 'diagnose'], s) || !!x.restartFor) &&
           !R.nonempty(R.get(t, 'verification')) &&
           R.has(['read', 'exclusive'], R.get(x, 'environmentMode')) &&
           !R.nonempty(R.get(x, 'accountPool')) &&
@@ -1078,7 +1100,13 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
     if (R.nonempty(creating) || R.nonempty(R.get(x, 'testData'))) {
       delivery.isolate_test_data(t, x, r)
     }
-    r = delivery.resource_keys(db, t, x, r)
+    if (x.restartFor) {
+      delivery.verify(db, t, true)
+      need(
+        r.every((v: string) => v.startsWith('slot:')),
+        '重启协作沿用原测试环境占用，不能添加写入范围',
+      )
+    } else r = delivery.resource_keys(db, t, x, r)
     handoff = R.get(R.get(t, 'handoffs', {}), role)
     if (R.nonempty(handoff)) {
       need(R.equal(R.set(R.at(handoff, 'resources')), R.set(r)), '接管必须保留原资源边界')
@@ -1152,7 +1180,7 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
       }
       if (R.nonempty(account)) {
         pool = R.at(x, 'accountPool')
-        r.push(account)
+        r.push(...(Array.isArray(account) ? account : [account]))
       }
     } else if (R.has(x, 'accountPool')) {
       val(x, 'note')
@@ -1195,7 +1223,10 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
         }
       }
     }
-    need(R.len(active) < R.at(schedule.policy(db), 'maxExecutors'), '执行名额已满，请排队')
+    need(
+      slotCost(x, t.jobs) === 0 || R.len(active) < R.at(schedule.policy(db), 'maxExecutors'),
+      '执行名额已满，请排队',
+    )
     clear_wait(t, job)
     expected = R.get(R.get(task_graph.preview(t), 'graph', {}), 'ready', [])
     jobs[job] = {
@@ -1205,6 +1236,10 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
       since: now(),
       instruction: val(x, 'note'),
       engine: policy.engine(t, role, role === 'Worker' ? projects.config(db, 'models') : {}),
+    }
+    if (x.restartFor) {
+      jobs[job].restartRef = jobs[x.restartFor].ref
+      jobs[job].restartFor = x.restartFor
     }
     if (role === 'Worker' && R.nonempty(R.get(t, 'coordinatorChat'))) {
       R.at(jobs, job)['parentRef'] = R.strip(R.at(x, 'parentRef'))
@@ -1234,7 +1269,12 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
       sideEffects: '未核实',
     }
     if (R.has(x, 'accountPool')) {
-      R.update(R.at(jobs, job), { accountPool: pool, account: account })
+      const accounts = Array.isArray(account) ? account : [account]
+      R.update(jobs[job], {
+        accountPool: pool,
+        account: accounts[0],
+        ...(accounts.length > 1 ? { accounts } : {}),
+      })
     }
     if (R.has(x, 'chat')) {
       route = val(x, 'chat')
@@ -1363,6 +1403,8 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
           '先核实并结束关联辅助任务，再释放岗位派工',
         )
       }
+      restart.assertFree(t, job)
+      if (a.restartFor) restart.currentTarget(t, a)
       t['next'] = val(x, 'note')
       completed = R.get(x, 'completed', false)
       need(
@@ -1375,15 +1417,8 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
         s === 'test' &&
         R.equal(R.at(a, 'role'), R.at(t, 'tester'))
       ) {
-        need(
-          R.nonempty(R.get(a, 'after')) && R.equal(R.at(a, 'after'), R.get(a, 'before')),
-          '缺少本次运行验收的前后观测，未完成请如实停操',
-        )
-        t['runtimeProof'] = {
-          ref: R.at(a, 'ref'),
-          observed: R.at(a, 'after'),
-          candidate: R.at(t, 'candidate'),
-        }
+        need(retry.validPair(a), '缺少本次运行验收的前后观测，未完成请如实停操')
+        // Keep the prior proof available until the receipt has been merged.
       }
       if (
         R.nonempty(completed) &&
@@ -1416,6 +1451,10 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
         )
       }
       work_receipt.record(t, a, x)
+      if (a.restartFor && completed) restart.complete(t, a, x)
+      if (completed && t.build?.validation === 'runtime' && s === 'test' && a.role === t.tester) {
+        t.runtimeProof = { ref: a.ref, observed: a.after, candidate: t.candidate }
+      }
       account_pool.release(db, t, a, x)
       if (
         R.nonempty(R.at(a, 'ref')) &&
@@ -1485,6 +1524,7 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
       '返工已用完，请提交新方案由用户决定是否再试一次或取消',
     )
     need(!R.nonempty(R.get(t, 'checkStop')), '请先逐项 checked 核实停止现场')
+    retry.reconcileRounds(t, db)
     R.update(t, { stage: R.pop(t, 'previous'), next: val(x, 'note') })
     if (R.nonempty(R.get(t, 'pausedWorkspace'))) {
       R.pop(t, 'build', null)
@@ -1659,6 +1699,7 @@ export function apply(t: any, x: any, allrows: any, db: any): any {
   } else if (op === 'verdict') {
     need(s === 'test' && R.equal(val(x, 'candidate'), R.at(t, 'candidate')), '非当前待验收版本')
     result = val(x, 'result')
+    retry.validateFailure(t, x)
     need(R.has(['PASS', 'FAIL', 'BLOCKED'], result), '无效结论')
     t['evidence'] = val(x, 'evidence', 500)
     if (result !== 'BLOCKED') {
@@ -2783,6 +2824,7 @@ export function dispatch_context(db: any, ref: any): any {
     out['chat'] = R.at(j, 'chat')
   }
   policy.compact(t, j, out)
+  if (j.restartFor) out.localRestart = restart.pinned(t, j)
   if (R.at(t, 'stage') === 'test' && R.equal(R.at(j, 'role'), QA) && R.nonempty(casebook.required(t))) {
     if (R.nonempty(R.get(t, 'caseSource'))) {
       out['caseSource'] = R.at(t, 'caseSource')
@@ -2791,6 +2833,16 @@ export function dispatch_context(db: any, ref: any): any {
       out['resultCommand'] =
         'observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。再向负责人回复，勿自行结单。'
     }
+    const pending = j.fullRetest ? undefined : retry.followup(t)
+    if (pending) out.followup = pending
+    if (j.restartCase && pending?.baseline?.pid) {
+      const pinned = t.smoke?.observed?.components?.find(
+        (c: any) => c.pid === pending.baseline?.pid && c.stamp === t.caseReport?.observed?.stamp,
+      )
+      if (pinned?.artifact) out.restartArtifact = pinned.artifact
+    }
+    if (j.accountCount === 2) out.accountCount = 2
+    if (j.restartCase) out.restartCase = j.restartCase
     out['casePlan'] = R.first(
       () => R.get(t, 'casePlan'),
       () => ({
@@ -3238,7 +3290,10 @@ export function execute(opt: any): any {
         fields = R.json.loads(R.lstrip(R.sys.stdin.read(), '﻿'))
         need(
           R.isKind(fields, 'dict') &&
-            R.within(R.set(fields), new Set<any>(['done', 'next', 'sideEffects', 'evidence'])),
+            R.within(
+              R.set(fields),
+              new Set<any>(['done', 'next', 'sideEffects', 'evidence', 'restartReady']),
+            ),
           '检查点字段不符',
         )
 

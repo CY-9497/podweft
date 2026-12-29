@@ -1,4 +1,5 @@
 import * as R from './runtime'
+import { selectAccounts, slotCost } from '../engine/resource-policy'
 import * as account_pool from './account_pool'
 import * as coord from './coord'
 import * as ledger from './ledger'
@@ -239,9 +240,8 @@ export function plan(db: any, data: any, extra: any = null): any {
       key: (a: any) => [R.bool(R.get(R.at(a, 3), 'deferred')), R.at(a, 0), R.at(a, 1)],
     }),
   )) {
-    if (slots <= 0) {
-      break
-    }
+    const cost = slotCost(w, t.jobs)
+    if (cost && slots <= 0) continue
     r = R.list(R.at(w, 'resources'))
     account = null
     if (R.nonempty(R.get(w, 'pool'))) {
@@ -251,31 +251,11 @@ export function plan(db: any, data: any, extra: any = null): any {
         if (_caught instanceof R.Exit) throw _caught
         continue
       }
-      account = R.next(
-        (function* (): Generator<any> {
-          for (const a of R.items(free)) {
-            if (
-              !(
-                !R.has(blocked, a) &&
-                !R.any(
-                  (function* (): Generator<any> {
-                    for (const b of R.items(busy)) {
-                      yield R.has(b, a)
-                    }
-                  })(),
-                )
-              )
-            )
-              continue
-            yield a
-          }
-        })(),
-        null,
-      )
-      if (!R.nonempty(account)) {
-        continue
-      }
-      r.push(account)
+      const count = w.accountCount ?? 1
+      const selectedAccounts = selectAccounts(free, blocked, busy, count)
+      if (!selectedAccounts) continue
+      account = count === 1 ? selectedAccounts[0] : selectedAccounts
+      r.push(...selectedAccounts)
     }
     if (
       R.any(
@@ -302,7 +282,7 @@ export function plan(db: any, data: any, extra: any = null): any {
       account,
     ])
     busy.push(r)
-    slots = slots - 1
+    slots -= cost
   }
   return selected
 }
@@ -340,6 +320,10 @@ export function request(db: any, data: any, t: any, x: any, job: any, role: any,
   }
   for (k of [
     'jointCheck',
+    'accountCount',
+    'restartCase',
+    'restartFor',
+    'fullRetest',
     'sharedLogic',
     'environmentMode',
     'chat',
@@ -368,6 +352,11 @@ export function request(db: any, data: any, t: any, x: any, job: any, role: any,
       '不能重复指定身份',
     )
     account_pool.allocate(db, data, R.at(w, 'pool'))
+    if (w.accountCount === 2)
+      projects.require(
+        new Set(account_pool.inventory(db)[w.pool]).size >= 2,
+        '该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用',
+      )
   }
   choice = R.next(
     (function* (): Generator<any> {

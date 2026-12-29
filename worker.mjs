@@ -1758,6 +1758,26 @@ function envView(key, v, systems) {
   return out;
 }
 
+// engine/resource-policy.ts
+function slotCost(request, jobs) {
+  const owner = request.restartFor && jobs?.[request.restartFor];
+  return owner && owner.restartReady && !owner.restartResult && !owner.after ? 0 : 1;
+}
+function selectAccounts(pool, held, busy2, count = 1) {
+  if (!Number.isInteger(count) || count < 1) return;
+  const selected = [];
+  for (const key of new Set(pool)) {
+    if (held[key] || busy2.some((group) => group.includes(key))) continue;
+    selected.push(key);
+    if (selected.length === count) return selected;
+  }
+}
+function overlap(a, b) {
+  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
+  const first = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
+  return first === second || first.startsWith(second + "/") || second.startsWith(first + "/");
+}
+
 // engine/queue.ts
 import { resolve } from "node:path";
 function mirror(db, id) {
@@ -1765,12 +1785,6 @@ function mirror(db, id) {
   const row = db.one("SELECT data,version FROM native WHERE id=?", id);
   if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
 }
-var overlap = (a, b) => {
-  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
-  a = a.replace(/^service-read:/, "service:");
-  b = b.replace(/^service-read:/, "service:");
-  return a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
-};
 function allowed(db, t, all) {
   if (["done", "canceled", "blocked", "paused", "decision"].includes(t.stage)) return false;
   if (t.dependsOn?.some((id) => {
@@ -1814,17 +1828,18 @@ function available(db, cfg, { tickets, held }) {
   const ready = [];
   let pools;
   for (const { t, job, w } of waits) {
-    if (slots <= 0) break;
+    const cost = slotCost(w, t.jobs);
+    if (cost && slots <= 0) continue;
     const resources2 = [...w.resources];
     if (w.pool) {
       pools ??= inventory2(cfg["account-pools"]);
-      const free = pools.get(w.pool)?.find((k) => !held[k] && !busy2.some((set) => set.includes(k)));
+      const free = selectAccounts(pools.get(w.pool) ?? [], held, busy2, w.accountCount);
       if (!free) continue;
-      resources2.push(free);
+      resources2.push(...free);
     }
     if (resources2.some((a) => busy2.some((set) => set.some((b) => overlap(a, b))))) continue;
     busy2.push(resources2);
-    slots--;
+    slots -= cost;
     ready.push({ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat });
   }
   candidates.sort(

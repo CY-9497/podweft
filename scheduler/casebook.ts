@@ -1,4 +1,5 @@
 import * as R from './runtime'
+import * as retry from './followup'
 import * as delivery from './delivery'
 import * as evolution from './evolution'
 import * as handoff from './handoff'
@@ -274,7 +275,7 @@ export function submit_results(t: any, x: any, actor: any): any {
       R.equal(R.get(j, 'chat'), actor) &&
       R.equal(R.get(j, 'ref'), R.at(x, 'ref')) &&
       R.nonempty(R.get(j, 'after')) &&
-      R.equal(R.at(j, 'after'), R.get(j, 'before')),
+      retry.validPair(j),
     '需原测试岗完成同版本前后观测',
   )
   data = R.at(x, 'receipt')
@@ -292,10 +293,7 @@ export function submit_results(t: any, x: any, actor: any): any {
   } else {
     projects.require(!R.has(data, 'accountStatus'), '未分配账号，无须传退出状态')
   }
-  projects.require(
-    R.equal(R.set(R.at(data, 'results')), R.set(R.at(t, 'cases'))),
-    '本次报告需逐项状态，未执行写 UNTESTED。部分补验沿用 review',
-  )
+  retry.validateResults(t, j, data.results)
 
   probe = R.clone(t)
   handoff.record(probe, j, { ...data, completed: true })
@@ -573,6 +571,9 @@ export function publish(db: any, t: any, results: any = false): any {
     '前置与数据 · ' + R.str(cell(R.at(p, 'preconditions'))),
     '',
     timings(db, t),
+    ...(report.restart
+      ? ['', '同一产物已按计划重启，验证用例 ' + cell(report.restart.case) + '。重启前后进程已分别核对。']
+      : []),
     '',
     '耗时按调度事件统计，包含操作和等待，不等于产品接口响应时间。',
     '',

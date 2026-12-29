@@ -1,9 +1,14 @@
 import * as R from './runtime'
+import * as restart from './restart'
 import * as account_pool from './account_pool'
 
 export const MAX_RECOVERIES: any = 2
 export const PLACEMENT_FIELDS: any = [
   'jointCheck',
+  'accountCount',
+  'restartCase',
+  'restartFor',
+  'fullRetest',
   'sharedLogic',
   'environmentMode',
   'dataMode',
@@ -42,6 +47,7 @@ export function progress(t: any, x: any, ts: any): any {
     'next',
     'sideEffects',
     'evidence',
+    'restartReady',
   ])
   check(!R.nonempty(R.subtract(R.set(x), fields)), '检查点仅接受简明进展字段')
   a = R.get(R.at(t, 'jobs'), R.get(x, 'job'))
@@ -73,6 +79,7 @@ export function progress(t: any, x: any, ts: any): any {
     )
     entry[k] = R.strip(v)
   }
+  if (x.restartReady === true) restart.markReady(t, a)
   a['checkpoint'] = { ...entry, at: ts }
   a['progressAt'] = ts
   R.pop(a, 'attention', null)
@@ -90,6 +97,7 @@ export function record_stop(t: any, key: any, j: any): any {
     'smokeBaseline',
     'resources',
     'accountPool',
+    'accounts',
     'checkpoint',
     'account',
     'attempts',
@@ -145,7 +153,7 @@ export function recover(t: any, x: any, job: any, stop: any): any {
   resources = Array.from(
     (function* (): Generator<any> {
       for (const a of R.items(R.at(stop, 'resources'))) {
-        if (!!R.equal(a, R.get(stop, 'account'))) continue
+        if (a === stop.account || stop.accounts?.includes(a)) continue
         yield a
       }
     })(),

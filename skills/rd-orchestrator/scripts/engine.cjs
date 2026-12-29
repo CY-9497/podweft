@@ -713,6 +713,290 @@ function processStamp(pid) {
   return processStamps([pid]).get(pid) ?? null;
 }
 
+// scheduler/restart.ts
+var qa = "测试工程师";
+var maintainers = ["实施运维工程师", "前端工程师", "后端工程师"];
+function markReady(t, j) {
+  ensure(
+    t.stage === "test" && j.role === qa && j.environmentMode === "exclusive" && j.restartCase && j.before?.digest && j.before?.stamp && j.chat && j.ref && !j.after && !j.receipt && !j.restartResult,
+    "先在原测试派工记录本机产物与运行进程，只在准备好重启时交接"
+  );
+  j.restartReady = true;
+}
+function linked(t, job) {
+  return [
+    ...Object.values(t.jobs),
+    ...Object.values(t.slotWait ?? {}),
+    ...Object.values(t.checkStop ?? {}),
+    ...Object.values(t.handoffs ?? {})
+  ].some((child) => child.restartFor === job);
+}
+function assertFree(t, job) {
+  ensure(!linked(t, job), "原测试岗须等待重启执行人交付或核实停止，不能提前释放或登记后测");
+}
+function assign(t, x) {
+  const q = t.jobs[x.restartFor];
+  ensure(
+    t.stage === "test" && t.mode === "delivery" && t.build?.candidate === t.candidate && t.build.version === t.version && t.build.head === t.workspace?.head && t.build.environment === t.environment && t.coordinatorChat && q?.role === qa && q.restartReady && q.ref && q.chat && q.restartCase && q.before?.artifact && q.before.digest && q.before.pid && q.before.stamp && q.environmentMode === "exclusive" && !q.after && !q.receipt && !q.restartResult,
+    "重启须关联同一事项下已就绪的测试 job 和已核实的运行基线"
+  );
+  ensure(
+    maintainers.includes(x.role) && x.environmentMode === "exclusive" && !x.resources && !x.buildTool && !x.accountPool && !x.system && !x.dataMode && !x.testData && !x.parentRef && !x.jointCheck,
+    "只允许负责人指定原开发岗或实施运维岗执行本机同产物重启，不得附加资源、远程操作或构建"
+  );
+  ensure(
+    x.role === maintainers[0] || t.chats?.[x.role] && t.chats[x.role] === x.chat,
+    "仅可交原开发岗或实施运维岗"
+  );
+  for (const bag of [t.jobs, t.slotWait, t.checkStop, t.handoffs]) {
+    for (const [k, v] of Object.entries(bag || {})) {
+      if (v.restartFor === x.restartFor)
+        ensure(k === x.job && v.role === x.role && !t.jobs[k], "已有重启派工，先核实原回执");
+    }
+  }
+  ensure(
+    q.resources.some((k) => k.startsWith("service:")),
+    "原验收没有服务独占权"
+  );
+  return q;
+}
+function currentTarget(t, j) {
+  const q = j.restartFor ? t.jobs[j.restartFor] : void 0;
+  ensure(
+    q?.restartReady && q.before?.artifact && q.ref === j.restartRef && !q.after && !q.restartResult,
+    "原测试任务已变化，请先核对"
+  );
+  if (!q?.before) throw new Error("缺少重启前观测");
+  return { ...q, before: q.before, source: q };
+}
+function pinned(t, j) {
+  const q = currentTarget(t, j);
+  const { artifact, digest: digest2, pid, stamp } = q.before;
+  ensure(
+    processStamp(pid) === stamp && fileDigest([Path(artifact)]) === digest2,
+    "交接后进程或产物已变化，核对是否已重启，禁止再次执行"
+  );
+  return {
+    case: q.restartCase,
+    artifact,
+    pid,
+    only: "原进程相同启动参数的本机同产物重启，不改代码、配置或远端，不重打包。回传 services 并核实新进程与业务就绪状态。"
+  };
+}
+function readyTarget(t) {
+  for (const [job, q] of Object.entries(t.jobs || {})) {
+    if (q.restartReady && q.role === qa && !q.after && !q.receipt && !linked(t, job)) {
+      if (q.restartResult)
+        return {
+          job,
+          ref: q.ref,
+          chat: q.chat,
+          action: "核实唤醒结果，原测试会话续验，不得重派或再次重启",
+          result: q.restartResult
+        };
+      return {
+        job,
+        ref: q.ref,
+        case: q.restartCase,
+        action: "负责人选实施运维岗或原开发岗。用 dispatch 传 restartFor 等于本测试 job，environmentMode=exclusive。原测试岗继续持有环境和账号。"
+      };
+    }
+  }
+}
+function complete(t, j, x) {
+  const parent = currentTarget(t, j);
+  const rows2 = Object.values(x.services || {});
+  ensure(rows2.length === 1, "仅交本轮指定服务的重启结果");
+  const row = rows2[0];
+  if (!x.completed || row.action === "failed") return;
+  const started = t.services?.[Object.keys(x.services)[0]]?.stamp;
+  ensure(
+    row.action === "restarted" && row.pid && ["ready", "degraded"].includes(row.state) && started !== void 0 && started > parent.before.stamp && processStamp(row.pid) === started,
+    "需要新的进程、实际健康状态和重启依据"
+  );
+  ensure(
+    processStamp(parent.before.pid) !== parent.before.stamp && fileDigest([Path(parent.before.artifact)]) === parent.before.digest,
+    "旧进程仍运行或产物已变化，不能通知继续实测"
+  );
+  parent.source.restartResult = { ref: j.ref, pid: row.pid, role: j.role, state: row.state };
+}
+function notify(t, job, ref, send2) {
+  const q = t.jobs?.[job];
+  if (t.stage !== "test" || !ref || !q?.chat || !q.ref || q.after || q.role !== qa || q.restartResult?.ref !== ref || !t.run || q.chat !== t.chats?.[qa])
+    return;
+  const subject = "#" + t.item + " · 原测试派工续验 · " + job;
+  const body = "同一产物重启已回执，当前 PID " + q.restartResult.pid + "，状态 " + q.restartResult.state + "。核对进程与实际业务就绪后继续原 job " + job + "、ref " + q.ref + "，验证重启现象、observe after、清理、提交 test-results，终态回到原需求负责人。勿新建派工、重复重启。";
+  try {
+    const sent = send2(
+      "orchestration",
+      "send",
+      "--run",
+      t.run,
+      "--type",
+      "question",
+      "--to",
+      "bot:" + qa,
+      "--chat",
+      q.chat,
+      "--subject",
+      subject,
+      "--body",
+      body
+    );
+    if (sent?.messageId) return { job, delivered: true, messageId: sent.messageId };
+  } catch {
+  }
+  return {
+    job,
+    pending: true,
+    subject,
+    note: "重启回执已保存，核对原测试会话消息。仅补缺失通知，不重启不重派"
+  };
+}
+
+// engine/resource-policy.ts
+function slotCost(request2, jobs) {
+  const owner2 = request2.restartFor && jobs?.[request2.restartFor];
+  return owner2 && owner2.restartReady && !owner2.restartResult && !owner2.after ? 0 : 1;
+}
+function selectAccounts(pool, held, busy3, count2 = 1) {
+  if (!Number.isInteger(count2) || count2 < 1) return;
+  const selected2 = [];
+  for (const key4 of new Set(pool)) {
+    if (held[key4] || busy3.some((group) => group.includes(key4))) continue;
+    selected2.push(key4);
+    if (selected2.length === count2) return selected2;
+  }
+}
+function overlap(a, b) {
+  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
+  const first2 = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
+  return first2 === second || first2.startsWith(second + "/") || second.startsWith(first2 + "/");
+}
+
+// scheduler/followup.ts
+var import_node_crypto2 = require("node:crypto");
+var qa2 = "测试工程师";
+var signature = (t) => (0, import_node_crypto2.createHash)("sha256").update(
+  json.dumps(
+    {
+      cases: t.cases,
+      steps: t.casePlan?.steps,
+      criteria: t.criteria,
+      checks: t.checks,
+      build: t.build,
+      environment: t.environment,
+      version: t.version,
+      candidate: t.candidate
+    },
+    { sort_keys: true }
+  )
+).digest("hex");
+function applicable(t) {
+  const r = t.caseReport, plan3 = t.casePlan, b = t.build;
+  if (!plan3 || !r?.ref || !r.file || !t.candidate || !b?.caseDesign || b.validation !== "runtime" || t.verification || !["test", "blocked"].includes(t.stage) || r.role !== qa2 || t.tester !== qa2 || ![r, plan3, b].every((v) => v?.candidate === t.candidate && v.version === t.version) || b.head !== t.workspace?.head || b.environment !== t.environment || !equal(Object.keys(plan3.steps || {}).sort(), Object.keys(t.cases || {}).sort()) || r.scopeHash && r.scopeHash !== signature(t))
+    return false;
+  if (t.testRef === r.ref) return true;
+  return !t.testRef && t.assessment?.result === "BLOCKED" && t.assessment.testRef === r.ref && t.assessment.version === t.version && t.assessment.candidate === t.candidate && t.runtimeProof?.ref === r.ref && t.runtimeProof.candidate === t.candidate && equal(t.runtimeProof.observed, r.observed) && !!r.observed;
+}
+function followup(t) {
+  if (!applicable(t) || !t.caseReport) return;
+  const r = t.caseReport;
+  const pending4 = Object.keys(t.cases).filter(
+    (id) => r.results?.[id]?.status !== "PASS" || r.results[id].via !== t.cases[id].via || !r.refs?.[id]
+  );
+  if (!pending4.length) return;
+  const observed = r.observed;
+  return {
+    pending: pending4,
+    passed: Object.keys(t.cases).length - pending4.length,
+    baseline: observed?.pid ? { pid: observed.pid, deployment: observed.deployment, artifact: observed.artifact } : void 0,
+    note: "仅补缺口，保留原始来源。核对实际进程与产物再上报观测。基线改变时不可沿用。"
+  };
+}
+function observationMatches(prior, now2) {
+  if (equal(prior, now2)) return true;
+  return !!prior?.pid && !!prior.stamp && !prior.artifact && !!now2?.artifact && !!now2.digest && equal({ ...prior, artifact: now2.artifact, digest: now2.digest }, now2);
+}
+function inherits(t, j) {
+  const r = t.caseReport;
+  return !j.fullRetest && t.stage === "test" && applicable(t) && !!r && j.role === r.role && !!j.before && !!j.after && observationMatches(r.observed, j.before) && validPair(j);
+}
+function canRestart(j, before, after) {
+  return !!j.restartCase && j.role === qa2 && j.environmentMode === "exclusive" && !!before?.artifact && !!before.digest && !!before.pid && !!before.stamp && !!after?.pid && !!after.stamp && before.stamp < after.stamp && equal({ ...before, pid: after.pid, stamp: after.stamp }, after);
+}
+function validPair(job) {
+  return !!job.before && !!job.after && (equal(job.before, job.after) || job.restartObserved === true && canRestart(job, job.before, job.after));
+}
+function verifyAfter(job, after) {
+  if (equal(job.before, after)) return;
+  if (!job.before?.pid) throw new Error("缺少重启前进程");
+  ensure(
+    canRestart(job, job.before, after),
+    "运行版本变化。普通实测必须前后一致，指定重启仅允许同产物、同部署说明且进程更新。"
+  );
+  ensure(processStamp(job.before.pid) !== job.before.stamp, "原进程仍在运行，不能登记重启");
+  job.restartObserved = true;
+}
+function validateResults(t, j, results) {
+  if (j.restartCase && results[j.restartCase]?.status === "PASS") {
+    ensure(j.restartObserved && canRestart(j, j.before, j.after), "重启项缺同产物重启前后证据，不可判通过");
+  }
+  const missing = Object.keys(t.cases || {}).filter((id) => !Object.hasOwn(results, id));
+  if (!missing.length) return;
+  const plan3 = followup(t);
+  ensure(plan3 && inherits(t, j), "缺少同候选同运行基线的旧回执，不得覆盖历史。请核实版本后补全逐项结果");
+  const gaps2 = plan3.pending.filter((id) => missing.includes(id));
+  ensure(!gaps2.length, "补验还缺 " + gaps2.join("、") + "，未执行填 UNTESTED，受阻填 BLOCKED");
+}
+function validateFailure(t, x) {
+  if (!t.build?.caseDesign || t.verification || x.result !== "FAIL") return;
+  const report2 = t.caseReport;
+  if (!report2) throw new Error("缺少当前候选的测试回执");
+  ensure(
+    report2?.ref && t.testRef === report2.ref && report2.candidate === t.candidate && report2.version === t.version,
+    "缺少当前候选的测试回执"
+  );
+  const confirmed = new Set(
+    Object.keys(t.cases).filter((k) => report2.results?.[k]?.status === "FAIL" && report2.results[k].via === t.cases[k].via).map((k) => t.cases[k].ac)
+  );
+  ensure(confirmed.size > 0, "本轮没有实测失败，缺证请补验或裁定 BLOCKED，不计开发返工");
+  ensure(
+    Array.isArray(x.failed) && x.failed.every((ac) => confirmed.has(ac)),
+    "failed 仅可填有实测 FAIL 的验收项，阻塞和未测单列"
+  );
+}
+function reconcileRounds(t, db) {
+  if (!db || t.stage !== "blocked" || t.previous !== "test" || !followup(t) || !t.rounds || t.repairAccounting?.version === t.version)
+    return;
+  const events = db.execute("SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid", [
+    t.item,
+    t.version
+  ]).map(([raw]) => json.loads(raw));
+  const tests = events.filter((e) => e.op === "verdict" && e.result === "FAIL");
+  if (tests.length !== t.rounds) return;
+  const excluded = [];
+  for (const verdict of tests) {
+    const receipt2 = events.find(
+      (e) => e.op === "release" && e.rev + 1 === verdict.rev && e.completed === true && e.confirmed === true && e.results
+    );
+    if (!receipt2 || !receipt2.results || !receipt2.ref || !verdict.event || !verdict.reviewed || !equal(Object.keys(receipt2.results).sort(), Object.keys(t.cases).sort()))
+      return;
+    const statuses = Object.values(receipt2.results).map((v) => v.status);
+    if (!statuses.every((s) => ["PASS", "BLOCKED", "FAIL", "UNTESTED"].includes(s))) return;
+    if (!statuses.includes("FAIL") && statuses.some((s) => s === "BLOCKED" || s === "UNTESTED"))
+      excluded.push(verdict.event);
+  }
+  if (!excluded.length) return;
+  t.repairAccounting = {
+    version: t.version,
+    previous: t.rounds,
+    excluded,
+    reason: "已核对原测试回执，仅缺验证条件的轮次不计开发返工"
+  };
+  t.rounds -= excluded.length;
+}
+
 // scheduler/account_pool.ts
 var PART = re.compile("[a-z0-9][a-z0-9_.-]{0,63}");
 function label(s, n) {
@@ -2341,7 +2625,7 @@ function brief2(t, j) {
     result["local"] = "本机项目更新无需另问。按派工独占环境后按需启停，回传版本、主路径实测和未验项。联调复用本单原岗。";
   }
   if (equal(role, OPS)) {
-    result["goal"] = "本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。";
+    result["goal"] = j.restartFor ? "仅执行本机重启验证，按 localRestart 核实后重启同一产物，保留原始参数并反馈 services。" : "本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。";
     result["materials"] = {};
   }
   if (nonempty(get(t, "services"))) {
@@ -2845,7 +3129,7 @@ function terms(s) {
   return words;
 }
 function candidates(db, pid, x) {
-  let cited, common, files, linked, n, needles, old, query, reason, results, t, title, topic;
+  let cited, common, files, linked2, n, needles, old, query, reason, results, t, title, topic;
   title = get(x, "title", "");
   query = join(" ", [
     title,
@@ -2880,7 +3164,7 @@ function candidates(db, pid, x) {
       continue;
     }
     old = brief3(db, n);
-    linked = any(
+    linked2 = any(
       (function* () {
         for (const k of items(get(old, "files", []))) {
           yield has(files, casefold(PureWindowsPath(k).name));
@@ -2897,7 +3181,7 @@ function candidates(db, pid, x) {
         () => equal(at(x, "topic"), get(t, "topic"))
       )
     );
-    if (!(nonempty(topic) || nonempty(linked) || has(cited, n) || len(common) >= 3 || any(
+    if (!(nonempty(topic) || nonempty(linked2) || has(cited, n) || len(common) >= 3 || any(
       (function* () {
         for (const s of items(common)) {
           yield len(s) > 4;
@@ -2906,7 +3190,7 @@ function candidates(db, pid, x) {
     ))) {
       continue;
     }
-    reason = has(cited, n) ? "明确引用" : nonempty(linked) ? "同一交付文件" : nonempty(topic) ? "同主题" : "内容相近";
+    reason = has(cited, n) ? "明确引用" : nonempty(linked2) ? "同一交付文件" : nonempty(topic) ? "同主题" : "内容相近";
     results.push({
       item: n,
       version: at(t, "version"),
@@ -2914,7 +3198,7 @@ function candidates(db, pid, x) {
       stage: at(t, "stage"),
       reason,
       score: plus(
-        plus(plus(100 * Number(has(cited, n)), 90 * linked), 70 * topic),
+        plus(plus(100 * Number(has(cited, n)), 90 * linked2), 70 * topic),
         min([len(common), 40], {})
       )
     });
@@ -4612,7 +4896,7 @@ function transfer(db, me, live, x, card2) {
   return { item: n, rev: at(t, "rev"), review: "核对原 Run、在途和检查点后继续" };
 }
 function main(args) {
-  let a, b, card2, chat, closed, data, db, endings, followup, inspected, key4, limit, live, me, missing, notice, out, own, pending4, r, result, starters, targets, x;
+  let a, b, card2, chat, closed, data, db, endings, followup2, inspected, key4, limit, live, me, missing, notice, out, own, pending4, r, result, starters, targets, x;
   if (args.action === "projects") {
     const db2 = ledger(HOME);
     try {
@@ -4701,7 +4985,7 @@ function main(args) {
             }
           })()
         );
-        followup = Array.from(
+        followup2 = Array.from(
           (function* () {
             for (const t of items(own)) {
               yield {
@@ -4730,7 +5014,7 @@ function main(args) {
     return {
       wakes: pending4,
       unattached: missing,
-      followup,
+      followup: followup2,
       starting: starters,
       turns: inspected,
       manualReleased: at(endings, "released"),
@@ -5018,9 +5302,8 @@ function plan2(db, data, extra2 = null) {
       key: (a) => [bool(get(at(a, 3), "deferred")), at(a, 0), at(a, 1)]
     })
   )) {
-    if (slots <= 0) {
-      break;
-    }
+    const cost = slotCost(w, t.jobs);
+    if (cost && slots <= 0) continue;
     r = list(at(w, "resources"));
     account = null;
     if (nonempty(get(w, "pool"))) {
@@ -5030,26 +5313,11 @@ function plan2(db, data, extra2 = null) {
         if (_caught instanceof Exit) throw _caught;
         continue;
       }
-      account = next(
-        (function* () {
-          for (const a of items(free)) {
-            if (!(!has(blocked, a) && !any(
-              (function* () {
-                for (const b of items(busy3)) {
-                  yield has(b, a);
-                }
-              })()
-            )))
-              continue;
-            yield a;
-          }
-        })(),
-        null
-      );
-      if (!nonempty(account)) {
-        continue;
-      }
-      r.push(account);
+      const count2 = w.accountCount ?? 1;
+      const selectedAccounts = selectAccounts(free, blocked, busy3, count2);
+      if (!selectedAccounts) continue;
+      account = count2 === 1 ? selectedAccounts[0] : selectedAccounts;
+      r.push(...selectedAccounts);
     }
     if (any(
       (function* () {
@@ -5074,7 +5342,7 @@ function plan2(db, data, extra2 = null) {
       account
     ]);
     busy3.push(r);
-    slots = slots - 1;
+    slots -= cost;
   }
   return selected2;
 }
@@ -5097,6 +5365,10 @@ function request(db, data, t, x, job, role, resources) {
   };
   for (k of [
     "jointCheck",
+    "accountCount",
+    "restartCase",
+    "restartFor",
+    "fullRetest",
     "sharedLogic",
     "environmentMode",
     "chat",
@@ -5125,6 +5397,11 @@ function request(db, data, t, x, job, role, resources) {
       "不能重复指定身份"
     );
     allocate(db, data, at(w, "pool"));
+    if (w.accountCount === 2)
+      require2(
+        new Set(inventory(db)[w.pool]).size >= 2,
+        "该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用"
+      );
   }
   choice = next(
     (function* () {
@@ -5475,7 +5752,7 @@ function submit_results(t, x, actor) {
   let data, j, probe3;
   j = get(at(t, "jobs"), at(x, "job"), {});
   require2(
-    nonempty(required(t)) && nonempty(valid(t)) && at(t, "stage") === "test" && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && nonempty(get(j, "after")) && equal(at(j, "after"), get(j, "before")),
+    nonempty(required(t)) && nonempty(valid(t)) && at(t, "stage") === "test" && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && nonempty(get(j, "after")) && validPair(j),
     "需原测试岗完成同版本前后观测"
   );
   data = at(x, "receipt");
@@ -5491,10 +5768,7 @@ function submit_results(t, x, actor) {
   } else {
     require2(!has(data, "accountStatus"), "未分配账号，无须传退出状态");
   }
-  require2(
-    equal(set(at(data, "results")), set(at(t, "cases"))),
-    "本次报告需逐项状态，未执行写 UNTESTED。部分补验沿用 review"
-  );
+  validateResults(t, j, data.results);
   probe3 = clone(t);
   record5(probe3, j, { ...data, completed: true });
   require2(
@@ -5696,6 +5970,7 @@ function publish(db, t, results = false) {
     "前置与数据 · " + str(cell(at(p, "preconditions"))),
     "",
     timings(db, t),
+    ...report2.restart ? ["", "同一产物已按计划重启，验证用例 " + cell(report2.restart.case) + "。重启前后进程已分别核对。"] : [],
     "",
     "耗时按调度事件统计，包含操作和等待，不等于产品接口响应时间。",
     "",
@@ -5794,7 +6069,7 @@ function validateSteps(ids, steps) {
   }
 }
 function submit(db, t, x, actor) {
-  let c, cases, changed2, j, key4, kinds2, p, row, scope3, seen, signature2, source2, spec, steps;
+  let c, cases, changed2, j, key4, kinds2, p, row, scope3, seen, signature3, source2, spec, steps;
   j = get(at(t, "jobs"), at(x, "job"), {});
   require2(
     nonempty(required(t)) && at(t, "stage") === "test" && nonempty(allowed(db, t)) && equal(get(j, "role"), QA) && nonempty(actor) && equal(get(j, "chat"), actor) && equal(get(j, "ref"), at(x, "ref")) && !nonempty(get(j, "before")),
@@ -5868,9 +6143,9 @@ function submit(db, t, x, actor) {
   seen = set();
   for ([key4, row] of items(entries(steps))) {
     c = at(cases, key4);
-    signature2 = [at(c, "action"), at(c, "expect"), strip(at(row, "input"))];
-    require2(!has(seen, signature2), "重复用例，请区分输入与预期");
-    add(seen, signature2);
+    signature3 = [at(c, "action"), at(c, "expect"), strip(at(row, "input"))];
+    require2(!has(seen, signature3), "重复用例，请区分输入与预期");
+    add(seen, signature3);
   }
   kinds2 = new Set(
     (function* () {
@@ -6145,7 +6420,7 @@ function verify_history(path2, before, after, base) {
   require2(nonempty(ids), "缺少新提交");
   return { tree, commits: ids };
 }
-function complete(db, t, x, ts) {
+function complete2(db, t, x, ts) {
   let after, m, p, path2, w;
   require2(nonempty(allowed(db, t)), "原卡已暂停或变更，先核实");
   m = at(t, "maintenance");
@@ -6412,7 +6687,7 @@ function holders(t, data, root) {
     })()
   );
 }
-function assign(db, t, x, data) {
+function assign2(db, t, x, data) {
   let branch2, common, conflict, fork, head, kind2, large_writer, mode, old, owners, p, path2, root, writer;
   require2(has(["plan", "build", "fix", "diagnose"], at(t, "stage")), "当前阶段不能切换工作区");
   mode = get(x, "mode");
@@ -7197,6 +7472,8 @@ function observe(db, t, x) {
     );
   }
   j = get(at(t, "jobs"), get(x, "job"));
+  assertFree(t, x.job);
+  require2(!j?.restartFor, "执行人使用 services 回执，前后实测由原测试岗登记");
   v = has(["build", "fix"], at(t, "stage")) ? get(t, "verification") : null;
   require2(
     nonempty(j) && (nonempty(v) || at(t, "stage") === "test" || nonempty(get(j, "jointCheck"))) && nonempty(at(j, "ref")) && equal(at(j, "ref"), get(x, "ref")),
@@ -7228,13 +7505,33 @@ function observe(db, t, x) {
   }
   if (at(x, "point") === "before") {
     require2(!has(j, "before"), "已记录首次观测");
+    if (j.restartCase) {
+      require2(
+        current2.artifact && current2.digest && current2.stamp && current2.pid && !current2.components,
+        "重启验收须在操作前记录实际本机 PID 和产物 artifact 的绝对路径"
+      );
+    }
+    if (j.restartCase) {
+      const parts = t.smoke?.observed?.components ?? [t.smoke?.observed];
+      const prior = parts.find((c) => c?.pid === current2.pid && c?.stamp === current2.stamp);
+      if (prior?.artifact)
+        require2(
+          current2.artifact === prior.artifact && current2.digest === prior.digest,
+          "与已核实交付产物不同，停止重启验证"
+        );
+    }
+    if (!j.fullRetest && followup(t)?.passed) {
+      require2(
+        inherits(t, { ...j, before: current2, after: current2 }),
+        "前次运行基线不匹配，先核对实际进程及版本说明。已变更时由负责人明确安排重新全验。"
+      );
+    }
     j["before"] = current2;
   } else {
-    require2(
-      at(x, "point") === "after" && equal(get(j, "before"), current2),
-      "前后运行版本不同，须作废重测"
-    );
-    j["after"] = current2;
+    require2(x.point === "after" && j.before && !j.after, "需要先登记 before，每轮只接受一次 after");
+    if (j.restartResult) require2(current2.pid === j.restartResult.pid, "复测进程与执行人回执不一致");
+    verifyAfter(j, current2);
+    j.after = current2;
   }
   return null;
 }
@@ -7524,7 +7821,7 @@ function handle(db, t, x, data) {
       !nonempty(get(t, "verification")) || equal(at(at(t, "workspace"), "mode"), at(x, "mode")),
       "范围变化先切回独立验收"
     );
-    return assign(db, t, x, data);
+    return assign2(db, t, x, data);
   }
   if (op === "integrate") {
     return integrate(db, t, data);
@@ -7647,11 +7944,12 @@ function record5(t, j, x) {
     }
     old = get(t, "caseReport", {});
     prev = {};
-    if (nonempty(get(j, "after")) && equal(get(old, "observed"), at(j, "after")) && equal(get(old, "version"), at(t, "version")) && equal(get(old, "candidate"), get(t, "candidate")) && equal(get(old, "role"), at(j, "role")) && equal(get(old, "ref"), get(t, "testRef")) && at(t, "stage") === "test") {
+    if (t.stage === "test" && t.build?.caseDesign && !t.verification) validateResults(t, j, results);
+    if (inherits(t, j)) {
       prev = record(
         (function* () {
           for (const [k, v] of items(entries(at(old, "results")))) {
-            if (!(at(v, "status") === "PASS" && has(at(t, "cases"), k) && equal(at(v, "via"), at(at(at(t, "cases"), k), "via"))))
+            if (!(at(v, "status") === "PASS" && old.refs?.[k] && has(at(t, "cases"), k) && equal(at(v, "via"), at(at(at(t, "cases"), k), "via"))))
               continue;
             yield [k, v];
           }
@@ -7674,6 +7972,8 @@ function record5(t, j, x) {
     }
     t["caseReport"] = {
       retested: retried,
+      scopeHash: signature(t),
+      ...j.restartObserved ? { restart: { case: j.restartCase, from: j.before, to: j.after } } : {},
       ref: at(j, "ref"),
       version: at(t, "version"),
       candidate: get(t, "candidate"),
@@ -7716,7 +8016,7 @@ function record5(t, j, x) {
     return null;
   }
   require2(
-    has(union(ENGINEERS, /* @__PURE__ */ new Set([OPS])), at(j, "role")) && has(["build", "fix"], at(t, "stage")) && has(["read", "exclusive"], get(j, "environmentMode")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")) && nonempty(get(t, "projectId")),
+    has(union(ENGINEERS, /* @__PURE__ */ new Set([OPS])), at(j, "role")) && (has(["build", "fix"], at(t, "stage")) || t.stage === "test" && !!j.restartFor) && has(["read", "exclusive"], get(j, "environmentMode")) && nonempty(get(j, "ref")) && nonempty(get(x, "completed")) && nonempty(get(t, "projectId")),
     "仅本项目已绑定环境的开发或实施岗可登记已核实的本机运行版本"
   );
   for ([component, r] of items(entries(updates))) {
@@ -7811,7 +8111,7 @@ function gaps(t) {
 }
 
 // scheduler/case_changes.ts
-var import_node_crypto2 = require("node:crypto");
+var import_node_crypto3 = require("node:crypto");
 var invalidChannels = /* @__PURE__ */ new Set(["mock", "source"]);
 function inspectCoverage(t) {
   const cases = Object.entries(t.cases || {});
@@ -7942,7 +8242,7 @@ function recoverCases(db, item, rev, apply3 = false) {
     keepSmoke: preserve
   };
   if (!apply3) return result;
-  const at2 = (/* @__PURE__ */ new Date()).toISOString(), token = (0, import_node_crypto2.randomUUID)(), audit = {
+  const at2 = (/* @__PURE__ */ new Date()).toISOString(), token = (0, import_node_crypto3.randomUUID)(), audit = {
     op: "restore-case-definitions",
     event: token,
     item,
@@ -9282,7 +9582,7 @@ function guides(root) {
     files: list(map(str, files))
   };
 }
-function assign2(db, t, x, data) {
+function assign3(db, t, x, data) {
   let env2, p, parent, pid, runtime;
   if (nonempty(get(t, "parentChat"))) {
     parent = next(
@@ -9781,6 +10081,10 @@ function report(db, t) {
 var MAX_RECOVERIES = 2;
 var PLACEMENT_FIELDS = [
   "jointCheck",
+  "accountCount",
+  "restartCase",
+  "restartFor",
+  "fullRetest",
   "sharedLogic",
   "environmentMode",
   "dataMode",
@@ -9817,7 +10121,8 @@ function progress(t, x, ts) {
     "done",
     "next",
     "sideEffects",
-    "evidence"
+    "evidence",
+    "restartReady"
   ]);
   check3(!nonempty(subtract(set(x), fields)), "检查点仅接受简明进展字段");
   a = get(at(t, "jobs"), get(x, "job"));
@@ -9849,6 +10154,7 @@ function progress(t, x, ts) {
     );
     entry[k] = strip(v);
   }
+  if (x.restartReady === true) markReady(t, a);
   a["checkpoint"] = { ...entry, at: ts };
   a["progressAt"] = ts;
   pop(a, "attention", null);
@@ -9865,6 +10171,7 @@ function record_stop(t, key4, j) {
     "smokeBaseline",
     "resources",
     "accountPool",
+    "accounts",
     "checkpoint",
     "account",
     "attempts",
@@ -9919,7 +10226,7 @@ function recover(t, x, job, stop) {
   resources = Array.from(
     (function* () {
       for (const a of items(at(stop, "resources"))) {
-        if (!!equal(a, get(stop, "account"))) continue;
+        if (a === stop.account || stop.accounts?.includes(a)) continue;
         yield a;
       }
     })()
@@ -10084,7 +10391,7 @@ function handover(t) {
   );
 }
 function due(db, rows2, now2, claim2 = false) {
-  let age, count2, job_age, jobs, key4, memo, out, ready2, reason, saved, signature2, slow, stage, state, t;
+  let age, count2, job_age, jobs, key4, memo, out, ready2, reason, saved, signature3, slow, stage, state, t;
   ready2 = set(ready(db, rows2));
   out = [];
   for (t of items(rows2)) {
@@ -10130,7 +10437,7 @@ function due(db, rows2, now2, claim2 = false) {
     key4 = "patrol:" + str(at(t, "item"));
     saved = db.execute("SELECT data FROM config WHERE name=?", [key4]).fetchone();
     memo = nonempty(saved) ? json.loads(at(saved, 0)) : {};
-    signature2 = [
+    signature3 = [
       at(t, "version"),
       stage,
       first(
@@ -10148,7 +10455,7 @@ function due(db, rows2, now2, claim2 = false) {
         () => at(t, "rev")
       )
     ];
-    if (!equal(get(memo, "signature"), signature2)) {
+    if (!equal(get(memo, "signature"), signature3)) {
       memo = {};
     }
     count2 = get(memo, "count", 0);
@@ -10156,7 +10463,7 @@ function due(db, rows2, now2, claim2 = false) {
       continue;
     }
     if (nonempty(claim2)) {
-      state = { signature: signature2, count: count2 + 1, at: now2.isoformat() };
+      state = { signature: signature3, count: count2 + 1, at: now2.isoformat() };
       db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key4, json.dumps(state)]);
     }
     out.push({
@@ -10273,21 +10580,6 @@ function key(k) {
     s = "file:" + casefold(rstrip(path2.resolve().as_posix(), "/"));
   }
   return s;
-}
-function overlap(a, b) {
-  if (nonempty(startswith(a, "service-read:")) && nonempty(startswith(b, "service-read:"))) {
-    return false;
-  }
-  function service(v) {
-    return nonempty(startswith(v, "service-read:")) ? "service:" + removeprefix(v, "service-read:") : v;
-  }
-  ;
-  [a, b] = [service(a), service(b)];
-  return first(
-    () => equal(a, b),
-    () => startswith(a, b + "/"),
-    () => startswith(b, a + "/")
-  );
 }
 function check_chat(t, role, chat, allrows, current2) {
   chat = str(UUID(removeprefix(chat, "orca_session_id:")));
@@ -10964,6 +11256,23 @@ function apply(t, x, allrows, db) {
       () => get(waits(t), job),
       () => get(get(t, "handoffs", {}), role, {})
     );
+    for (const option of ["accountCount", "restartCase", "restartFor", "fullRetest"]) {
+      if (prior && has(prior, option))
+        need(equal(setdefault(x, option, prior[option]), prior[option]), "不能改动原排队任务的验收范围");
+    }
+    if (x.accountCount !== void 0)
+      need(
+        x.accountPool && t.coordinatorChat && role === QA && s === "test" && [1, 2].includes(x.accountCount),
+        "跨身份实测需按同一已登记账号池申请两份测试身份"
+      );
+    if (x.restartCase !== void 0) {
+      need(
+        role === QA && s === "test" && t.build?.validation === "runtime" && t.workspace?.mode === "write" && t.mode === "delivery" && t.coordinatorChat && typeof x.restartCase === "string" && Object.hasOwn(t.cases || {}, x.restartCase) && x.environmentMode === "exclusive" && nonempty(bound(db, t).runtime?.localAI),
+        "仅已登记本机独占环境的测试岗可指定原用例验证同产物重启"
+      );
+    }
+    if (x.fullRetest !== void 0)
+      need(x.fullRetest === true && role === QA && s === "test", "仅测试岗可明确全量重测");
     for (field of ["jointCheck", "sharedLogic"]) {
       if (nonempty(prior) && (has(prior, field) || has(x, field))) {
         need(
@@ -11036,9 +11345,16 @@ function apply(t, x, allrows, db) {
         setdefault(x, "chat", get(get(t, "chats", {}), role, "new"));
       }
     }
+    if (x.restartFor !== void 0) {
+      need(
+        typeof x.restartFor === "string" && x.restartFor.trim() === x.restartFor && !!x.restartFor,
+        "须传原测试 job"
+      );
+      assign(t, x);
+    }
     if (equal(role, OPS)) {
       need(
-        nonempty(get(t, "projectId")) && has(["build", "fix", "diagnose"], s) && !nonempty(get(t, "verification")) && has(["read", "exclusive"], get(x, "environmentMode")) && !nonempty(get(x, "accountPool")) && !nonempty(get(x, "dataMode")) && !nonempty(get(x, "resources")) && !nonempty(get(x, "system")) && (!nonempty(get(x, "buildTool")) || at(x, "environmentMode") === "exclusive"),
+        nonempty(get(t, "projectId")) && (has(["build", "fix", "diagnose"], s) || !!x.restartFor) && !nonempty(get(t, "verification")) && has(["read", "exclusive"], get(x, "environmentMode")) && !nonempty(get(x, "accountPool")) && !nonempty(get(x, "dataMode")) && !nonempty(get(x, "resources")) && !nonempty(get(x, "system")) && (!nonempty(get(x, "buildTool")) || at(x, "environmentMode") === "exclusive"),
         "实施岗仅本机环境，使用 environmentMode=exclusive 或 read，不分配代码、账户、远程或数据写入"
       );
     }
@@ -11071,7 +11387,13 @@ function apply(t, x, allrows, db) {
     if (nonempty(creating) || nonempty(get(x, "testData"))) {
       isolate_test_data(t, x, r);
     }
-    r = resource_keys(db, t, x, r);
+    if (x.restartFor) {
+      verify(db, t, true);
+      need(
+        r.every((v2) => v2.startsWith("slot:")),
+        "重启协作沿用原测试环境占用，不能添加写入范围"
+      );
+    } else r = resource_keys(db, t, x, r);
     handoff = get(get(t, "handoffs", {}), role);
     if (nonempty(handoff)) {
       need(equal(set(at(handoff, "resources")), set(r)), "接管必须保留原资源边界");
@@ -11144,7 +11466,7 @@ function apply(t, x, allrows, db) {
       }
       if (nonempty(account)) {
         pool = at(x, "accountPool");
-        r.push(account);
+        r.push(...Array.isArray(account) ? account : [account]);
       }
     } else if (has(x, "accountPool")) {
       val(x, "note");
@@ -11187,7 +11509,10 @@ function apply(t, x, allrows, db) {
         }
       }
     }
-    need(len(active2) < at(policy2(db), "maxExecutors"), "执行名额已满，请排队");
+    need(
+      slotCost(x, t.jobs) === 0 || len(active2) < at(policy2(db), "maxExecutors"),
+      "执行名额已满，请排队"
+    );
     clear_wait2(t, job);
     expected = get(get(preview(t), "graph", {}), "ready", []);
     jobs[job] = {
@@ -11198,6 +11523,10 @@ function apply(t, x, allrows, db) {
       instruction: val(x, "note"),
       engine: engine(t, role, role === "Worker" ? config(db, "models") : {})
     };
+    if (x.restartFor) {
+      jobs[job].restartRef = jobs[x.restartFor].ref;
+      jobs[job].restartFor = x.restartFor;
+    }
     if (role === "Worker" && nonempty(get(t, "coordinatorChat"))) {
       at(jobs, job)["parentRef"] = strip(at(x, "parentRef"));
     }
@@ -11221,7 +11550,12 @@ function apply(t, x, allrows, db) {
       sideEffects: "未核实"
     };
     if (has(x, "accountPool")) {
-      update(at(jobs, job), { accountPool: pool, account });
+      const accounts = Array.isArray(account) ? account : [account];
+      update(jobs[job], {
+        accountPool: pool,
+        account: accounts[0],
+        ...accounts.length > 1 ? { accounts } : {}
+      });
     }
     if (has(x, "chat")) {
       route2 = val(x, "chat");
@@ -11341,6 +11675,8 @@ function apply(t, x, allrows, db) {
           "先核实并结束关联辅助任务，再释放岗位派工"
         );
       }
+      assertFree(t, job);
+      if (a.restartFor) currentTarget(t, a);
       t["next"] = val(x, "note");
       completed = get(x, "completed", false);
       need(
@@ -11348,15 +11684,7 @@ function apply(t, x, allrows, db) {
         "交付必须有实际派工引用和布尔完成标记"
       );
       if (nonempty(completed) && get(get(t, "build", {}), "validation") === "runtime" && s === "test" && equal(at(a, "role"), at(t, "tester"))) {
-        need(
-          nonempty(get(a, "after")) && equal(at(a, "after"), get(a, "before")),
-          "缺少本次运行验收的前后观测，未完成请如实停操"
-        );
-        t["runtimeProof"] = {
-          ref: at(a, "ref"),
-          observed: at(a, "after"),
-          candidate: at(t, "candidate")
-        };
+        need(validPair(a), "缺少本次运行验收的前后观测，未完成请如实停操");
       }
       if (nonempty(completed) && nonempty(get(t, "verification")) && has(/* @__PURE__ */ new Set(["build", "fix"]), s)) {
         inline_release(t, a, x);
@@ -11380,6 +11708,10 @@ function apply(t, x, allrows, db) {
         );
       }
       record5(t, a, x);
+      if (a.restartFor && completed) complete(t, a, x);
+      if (completed && t.build?.validation === "runtime" && s === "test" && a.role === t.tester) {
+        t.runtimeProof = { ref: a.ref, observed: a.after, candidate: t.candidate };
+      }
       release(db, t, a, x);
       if (nonempty(at(a, "ref")) && !nonempty(completed) && !(nonempty(get(a, "accountPool")) && get(x, "accountStatus") === "online")) {
         record_stop(t, job, a);
@@ -11435,6 +11767,7 @@ function apply(t, x, allrows, db) {
       "返工已用完，请提交新方案由用户决定是否再试一次或取消"
     );
     need(!nonempty(get(t, "checkStop")), "请先逐项 checked 核实停止现场");
+    reconcileRounds(t, db);
     update(t, { stage: pop(t, "previous"), next: val(x, "note") });
     if (nonempty(get(t, "pausedWorkspace"))) {
       pop(t, "build", null);
@@ -11591,6 +11924,7 @@ function apply(t, x, allrows, db) {
   } else if (op === "verdict") {
     need(s === "test" && equal(val(x, "candidate"), at(t, "candidate")), "非当前待验收版本");
     result = val(x, "result");
+    validateFailure(t, x);
     need(has(["PASS", "FAIL", "BLOCKED"], result), "无效结论");
     t["evidence"] = val(x, "evidence", 500);
     if (result !== "BLOCKED") {
@@ -11868,7 +12202,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     )) {
       register_route(t, x, data);
     }
-    assign2(db, t, x, data);
+    assign3(db, t, x, data);
     if (nonempty(active(t))) {
       need(
         nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")),
@@ -12148,7 +12482,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     }
     apply(t, x, data, db);
     if (op === "release" && nonempty(get(x, "completed")) && nonempty(active(t))) {
-      complete(db, t, x, ts);
+      complete2(db, t, x, ts);
     }
     if (op === "revise") {
       reset2(t, x);
@@ -12574,6 +12908,7 @@ function dispatch_context(db, ref) {
     out["chat"] = at(j, "chat");
   }
   compact(t, j, out);
+  if (j.restartFor) out.localRestart = pinned(t, j);
   if (at(t, "stage") === "test" && equal(at(j, "role"), QA) && nonempty(required(t))) {
     if (nonempty(get(t, "caseSource"))) {
       out["caseSource"] = at(t, "caseSource");
@@ -12581,6 +12916,16 @@ function dispatch_context(db, ref) {
     if (get(t, "mode") === "report") {
       out["resultCommand"] = "observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。再向负责人回复，勿自行结单。";
     }
+    const pending4 = j.fullRetest ? void 0 : followup(t);
+    if (pending4) out.followup = pending4;
+    if (j.restartCase && pending4?.baseline?.pid) {
+      const pinned2 = t.smoke?.observed?.components?.find(
+        (c) => c.pid === pending4.baseline?.pid && c.stamp === t.caseReport?.observed?.stamp
+      );
+      if (pinned2?.artifact) out.restartArtifact = pinned2.artifact;
+    }
+    if (j.accountCount === 2) out.accountCount = 2;
+    if (j.restartCase) out.restartCase = j.restartCase;
     out["casePlan"] = first(
       () => get(t, "casePlan"),
       () => ({
@@ -12947,7 +13292,10 @@ function execute(opt) {
         [t, k] = at(matches, 0);
         fields = json.loads(lstrip(sys.stdin.read(), "\uFEFF"));
         need(
-          isKind(fields, "dict") && within(set(fields), /* @__PURE__ */ new Set(["done", "next", "sideEffects", "evidence"])),
+          isKind(fields, "dict") && within(
+            set(fields),
+            /* @__PURE__ */ new Set(["done", "next", "sideEffects", "evidence", "restartReady"])
+          ),
           "检查点字段不符"
         );
         event_result = mutate(db, {
@@ -13153,6 +13501,7 @@ var ACTIONS = {
   "reconcile-report": "reconcile-report",
   "reconcile-history": "reconcile-history",
   guides: "guides",
+  resume: "resume",
   checked: "checked",
   plan: "plan",
   workspace: "workspace",
@@ -13315,8 +13664,11 @@ function status2(t) {
   if (len(jobs) === 1 && nonempty(get(next(iter(values(jobs))), "receipt")) && get(t, "mode") === "report") {
     hint = "核对证据后 act report，传 ref、candidate、result、confirmed=true、reviewed=true、note";
   }
+  const pending4 = followup(t);
+  if (pending4) n.followup = pending4;
+  if (t.repairAccounting?.version === t.version) n.repairRounds = t.rounds;
   if (nonempty(gaps2)) {
-    hint = "补齐缺项或 decide FAIL/BLOCKED，当前不能判通过";
+    hint = Object.values(gaps2).includes("FAIL") ? "核对实际失败和缺证，仅确认的缺陷进入返工" : "缺少验证条件，补验或 decide BLOCKED，不计返工。条件具备后原单 resume。";
   }
   if (nonempty(get(get(t, "caseReport", {}), "ref")) && equal(at(at(t, "caseReport"), "ref"), get(t, "testRef"))) {
     n["results"] = at(at(t, "caseReport"), "results");
@@ -13401,6 +13753,11 @@ function status2(t) {
       }
     }
   }
+  const assist = readyTarget(t);
+  if (assist) {
+    n.localRestart = assist;
+    hint = assist.action;
+  }
   return {
     item: at(t, "item"),
     version: at(t, "version"),
@@ -13482,11 +13839,22 @@ function dispatch(exe, t, x, out, apply3) {
   }
   if (equal(role, QA)) {
     body = plus(body, "\n" + qa_note(t));
+    const gaps2 = x.fullRetest ? void 0 : followup(t);
+    if (gaps2)
+      body += "\n本轮仅补验 " + gaps2.pending.join("、") + "。沿用已登记计划，不重复 test-plan。按 context.followup 核对运行版本，仅提交缺项 results，既有通过项由系统合并。";
+    if (x.accountCount === 2)
+      body += "\n仅使用本轮成对分配的两个专用测试身份，分别用独立浏览器正常登录，全部注销后才报 logged-out。";
+    if (x.restartCase)
+      body += "\n重启用例 " + x.restartCase + " 最后执行。before/after 均填同一 artifact、同一版本说明和各自真实 PID。准备好旧执行后先用原 ref 提交 checkpoint，含 restartReady=true，再向原负责人发阶段回执申请重启。暂停环境操作，负责人选岗，收到续验消息后在原派工继续。不得等外部会话。";
     if (at(t, "stage") === "test") {
+      if (gaps2)
+        body += "\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。";
       body = body + "\n先看 context.usage 和 caseSource。先跑最短可观察路径；副本就绪、首条结果、卡住时用原 ref 记 checkpoint。两次失败换方式仍受阻或五分钟无进展时报告具体障碍，保留现场，继续其他可验项。";
     }
   }
-  if (equal(role, OPS)) {
+  if (x.restartFor) {
+    body += "\n使用 context.localRestart 复核被测本机进程和产物。仅重启该组件，保持启动参数，查业务就绪；不能重新构建、修改配置、操作账号或更新远端。回复原负责人并提交 services、action=restarted 及实际 pid、head、health、state。异常回报，不重复重启。";
+  } else if (equal(role, OPS)) {
     body = body + '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。';
   }
   {
@@ -13946,10 +14314,11 @@ function run(opt, request2, execute2) {
         _scope.finish(_success);
       }
     }
+    if (x.restartFor) setdefault(x, "environmentMode", "exclusive");
     if (equal(at(x, "role"), OPS)) {
       setdefault(x, "environmentMode", "read");
       require2(
-        has(["build", "fix", "diagnose"], at(t, "stage")),
+        has(["build", "fix", "diagnose"], at(t, "stage")) || !!x.restartFor,
         "实施岗须先 build。已有运行信息只需复核，不必重派"
       );
       require2(
@@ -14140,6 +14509,10 @@ function run(opt, request2, execute2) {
     }
   }
   final = load2(home2, at(t, "item"));
+  if (action === "review" && x.completed && t.jobs[x.job]?.restartFor && !out.duplicate) {
+    const job = t.jobs[x.job].restartFor;
+    result.continuation = notify(final, job, x.ref, (...argv) => cli(opt.orca, ...argv));
+  }
   if (action === "finish" && nonempty(get(final, "requestRef"))) {
     result["replyHint"] = "核实以原 requestRef 关联回复入口一次，勿重复发送";
   }
@@ -14189,7 +14562,7 @@ function check_owner(db, owner2) {
   need(!nonempty(row) || equal(at(row, 0), owner2), "台账属于其他负责人，请核对本机团队");
   return null;
 }
-function signature(t) {
+function signature2(t) {
   return [get(t, "coordinatorChat"), at(t, "run"), at(t, "version"), at(t, "rev")];
 }
 function disposition2(db, t, card2, owner2, live, data) {
@@ -14317,7 +14690,7 @@ function classify(db, t, card2, owner2, live, data) {
       result["outcome"] = at(rec, "outcome");
     }
     if (status3 === "inspect") {
-      if (has(["verify", "notified"], at(rec, "status")) && (!equal(at(rec, "signature"), signature(t)) || !equal(at(rec, "nativeVersion"), at(card2, "version")))) {
+      if (has(["verify", "notified"], at(rec, "status")) && (!equal(at(rec, "signature"), signature2(t)) || !equal(at(rec, "nativeVersion"), at(card2, "version")))) {
         update(result, { status: "review", reason: "原通知已过期，核实原消息后处理" });
       } else {
         update(result, { status: at(rec, "status"), reason: "已有恢复记录，请核实原消息和回执" });
@@ -14487,7 +14860,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
         item: n,
         status: "verify",
         notice: uuid.uuid4().hex,
-        signature: signature(t),
+        signature: signature2(t),
         owner: owner2,
         nativeVersion: at(card2, "version"),
         at: now()
@@ -14541,9 +14914,9 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
   }
   return null;
 }
-function inspect_all(exe, notify, item = null) {
+function inspect_all(exe, notify2, item = null) {
   let cards, chats, i, live, me, n, owner2, result, row;
-  if (nonempty(notify)) {
+  if (nonempty(notify2)) {
     ;
     [me, live] = identity(exe);
     need(nonempty(at(me, "home")), "仅研发总负责人 Home 可发起全局恢复");
@@ -14562,7 +14935,7 @@ function inspect_all(exe, notify, item = null) {
   ;
   [owner2, cards] = inventory2(exe);
   result = discover(owner2, cards, live);
-  if (nonempty(notify)) {
+  if (nonempty(notify2)) {
     for ([i, row] of items(enumerate(at(result, "items")))) {
       if (at(row, "status") !== "inspect" || item !== null && !equal(item, at(row, "item"))) {
         continue;
@@ -14644,7 +15017,7 @@ function transition(args) {
       need(nonempty(rec) && equal(at(rec, "notice"), args.notice), "通知已更新");
       check_owner(db, at(rec, "owner"));
       t = at(tickets(db), n);
-      sig = signature(t);
+      sig = signature2(t);
       need(
         equal(sig.slice(0, 3), at(rec, "signature").slice(0, 3)) || has(["resolve", "confirm"], args.action),
         "原单、Run 或版本已变化"

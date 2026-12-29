@@ -550,8 +550,9 @@ export function brief(t: any, j: any): any {
   }
 
   if (R.equal(role, handoff.OPS)) {
-    result['goal'] =
-      '本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。'
+    result['goal'] = j.restartFor
+      ? '仅执行本机重启验证，按 localRestart 核实后重启同一产物，保留原始参数并反馈 services。'
+      : '本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。'
     result['materials'] = {}
   }
   if (R.nonempty(R.get(t, 'services'))) {

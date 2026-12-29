@@ -1,3 +1,4 @@
+import { overlap, selectAccounts, slotCost } from './resource-policy'
 import { type Store, type Ticket, type Row, entries, values, any, uid, canonicalJson } from './store'
 import { type State, type Config, inventory } from './config'
 import { resolve } from 'node:path'
@@ -14,12 +15,7 @@ export function mirror(db: Store, id: number): Row | undefined {
   const row = db.one('SELECT data,version FROM native WHERE id=?', id)
   if (row) return { ...JSON.parse(row.data), nativeVersion: row.version }
 }
-export const overlap = (a: string, b: string) => {
-  if (a.startsWith('service-read:') && b.startsWith('service-read:')) return false
-  a = a.replace(/^service-read:/, 'service:')
-  b = b.replace(/^service-read:/, 'service:')
-  return a === b || a.startsWith(b + '/') || b.startsWith(a + '/')
-}
+export { overlap }
 function allowed(db: Store, t: Ticket, all: Map<number, Ticket>) {
   if (['done', 'canceled', 'blocked', 'paused', 'decision'].includes(t.stage)) return false
   if (
@@ -85,17 +81,18 @@ export function available(db: Store, cfg: Config, { tickets, held }: State): Des
   const ready: Destination[] = []
   let pools: Map<string, string[]> | undefined
   for (const { t, job, w } of waits) {
-    if (slots <= 0) break
+    const cost = slotCost(w, t.jobs)
+    if (cost && slots <= 0) continue
     const resources = [...w.resources]
     if (w.pool) {
       pools ??= inventory(cfg['account-pools'])
-      const free = pools.get(w.pool)?.find((k) => !held[k] && !busy.some((set) => set.includes(k)))
+      const free = selectAccounts(pools.get(w.pool) ?? [], held, busy, w.accountCount)
       if (!free) continue
-      resources.push(free)
+      resources.push(...free)
     }
     if (resources.some((a) => busy.some((set) => set.some((b) => overlap(a, b))))) continue
     busy.push(resources)
-    slots--
+    slots -= cost
     ready.push({ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat })
   }
   candidates.sort(

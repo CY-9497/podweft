@@ -1,4 +1,6 @@
 import * as R from './runtime'
+import * as restart from './restart'
+import * as retry from './followup'
 import * as action_errors from './action_errors'
 import * as case_changes from './case_changes'
 import * as casebook from './casebook'
@@ -17,6 +19,7 @@ export const ACTIONS: any = {
   'reconcile-report': 'reconcile-report',
   'reconcile-history': 'reconcile-history',
   guides: 'guides',
+  resume: 'resume',
   checked: 'checked',
   plan: 'plan',
   workspace: 'workspace',
@@ -205,8 +208,13 @@ export function status(t: any): any {
   ) {
     hint = '核对证据后 act report，传 ref、candidate、result、confirmed=true、reviewed=true、note'
   }
+  const pending = retry.followup(t)
+  if (pending) n.followup = pending
+  if (t.repairAccounting?.version === t.version) n.repairRounds = t.rounds
   if (R.nonempty(gaps)) {
-    hint = '补齐缺项或 decide FAIL/BLOCKED，当前不能判通过'
+    hint = Object.values(gaps).includes('FAIL')
+      ? '核对实际失败和缺证，仅确认的缺陷进入返工'
+      : '缺少验证条件，补验或 decide BLOCKED，不计返工。条件具备后原单 resume。'
   }
   if (
     R.nonempty(R.get(R.get(t, 'caseReport', {}), 'ref')) &&
@@ -311,6 +319,11 @@ export function status(t: any): any {
         hint = '先修正用例定义，再联调或验收'
       }
     }
+  }
+  const assist = restart.readyTarget(t)
+  if (assist) {
+    n.localRestart = assist
+    hint = assist.action
   }
   return {
     item: R.at(t, 'item'),
@@ -445,13 +458,32 @@ export function dispatch(exe: any, t: any, x: any, out: any, apply: any): any {
   }
   if (R.equal(role, rd.QA)) {
     body = R.plus(body, '\n' + qa_note(t))
+    const gaps = x.fullRetest ? undefined : retry.followup(t)
+    if (gaps)
+      body +=
+        '\n本轮仅补验 ' +
+        gaps.pending.join('、') +
+        '。沿用已登记计划，不重复 test-plan。按 context.followup 核对运行版本，仅提交缺项 results，既有通过项由系统合并。'
+    if (x.accountCount === 2)
+      body += '\n仅使用本轮成对分配的两个专用测试身份，分别用独立浏览器正常登录，全部注销后才报 logged-out。'
+    if (x.restartCase)
+      body +=
+        '\n重启用例 ' +
+        x.restartCase +
+        ' 最后执行。before/after 均填同一 artifact、同一版本说明和各自真实 PID。准备好旧执行后先用原 ref 提交 checkpoint，含 restartReady=true，再向原负责人发阶段回执申请重启。暂停环境操作，负责人选岗，收到续验消息后在原派工继续。不得等外部会话。'
     if (R.at(t, 'stage') === 'test') {
+      if (gaps)
+        body +=
+          '\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。'
       body =
         body +
         '\n先看 context.usage 和 caseSource。先跑最短可观察路径；副本就绪、首条结果、卡住时用原 ref 记 checkpoint。两次失败换方式仍受阻或五分钟无进展时报告具体障碍，保留现场，继续其他可验项。'
     }
   }
-  if (R.equal(role, handoff.OPS)) {
+  if (x.restartFor) {
+    body +=
+      '\n使用 context.localRestart 复核被测本机进程和产物。仅重启该组件，保持启动参数，查业务就绪；不能重新构建、修改配置、操作账号或更新远端。回复原负责人并提交 services、action=restarted 及实际 pid、head、health、state。异常回报，不重复重启。'
+  } else if (R.equal(role, handoff.OPS)) {
     body =
       body +
       '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。'
@@ -995,10 +1027,11 @@ export function run(opt: any, request: any, execute: any): any {
         _scope.finish(_success)
       }
     }
+    if (x.restartFor) R.setdefault(x, 'environmentMode', 'exclusive')
     if (R.equal(R.at(x, 'role'), handoff.OPS)) {
       R.setdefault(x, 'environmentMode', 'read')
       projects.require(
-        R.has(['build', 'fix', 'diagnose'], R.at(t, 'stage')),
+        R.has(['build', 'fix', 'diagnose'], R.at(t, 'stage')) || !!x.restartFor,
         '实施岗须先 build。已有运行信息只需复核，不必重派',
       )
       projects.require(
@@ -1210,6 +1243,10 @@ export function run(opt: any, request: any, execute: any): any {
     }
   }
   final = load(home, R.at(t, 'item'))
+  if (action === 'review' && x.completed && t.jobs[x.job]?.restartFor && !out.duplicate) {
+    const job = t.jobs[x.job].restartFor
+    result.continuation = restart.notify(final, job, x.ref, (...argv) => coord.cli(opt.orca, ...argv))
+  }
   if (action === 'finish' && R.nonempty(R.get(final, 'requestRef'))) {
     result['replyHint'] = '核实以原 requestRef 关联回复入口一次，勿重复发送'
   }
