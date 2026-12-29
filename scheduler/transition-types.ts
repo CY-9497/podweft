@@ -76,6 +76,8 @@ export interface DispatchJob extends RestartJob, Placement, Routing {
   attention?: { event: string; stopReason: string; at: string }
   development?: boolean
   graphReady?: boolean
+  flowStage?: number
+  flowRevision?: string
   smokeBaseline?: {
     head: string
     version: number
@@ -262,7 +264,7 @@ interface Check extends Note, Receipt {
   completed?: boolean
 }
 interface TransitionFields {
-  new: { title?: string; project?: string; criteria?: string[] }
+  new: { title?: string; project?: string; criteria?: string[]; smallBatch?: boolean }
   sync: { nativeVersion?: number }
   graph: { nodes: { job: string; role: string; artifact: string; after?: string[]; minutes?: number }[] }
   answer: Note & {

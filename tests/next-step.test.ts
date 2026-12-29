@@ -21,6 +21,9 @@ const ticket = (item = 1): ReturnType<typeof fresh> => ({
 it('uses typed route and decision boundaries for the coordinator and runtime projection', () => {
   expectTypeOf<Parameters<typeof next_step>[0]>().not.toBeAny()
   expectTypeOf<Parameters<typeof mutate>[1]>().not.toBeAny()
+  type Task = ReturnType<typeof fresh>
+  expectTypeOf<string extends keyof Task ? true : false>().toEqualTypeOf<false>()
+  expectTypeOf<string extends keyof Task['jobs'][string] ? true : false>().toEqualTypeOf<false>()
   expectTypeOf<ReturnType<typeof mutate>>().not.toBeAny()
   expectTypeOf<Parameters<typeof execute>[0]>().not.toBeAny()
   expectTypeOf<ReturnType<typeof next_step>>().not.toBeAny()
@@ -59,8 +62,10 @@ it('respects approval, stop, workspace, handoff and deployment waits before disp
   t.slotWait = { dev: { role: 'dev', resources: [] } }
   expect(Object.keys(waits(t))).toEqual(['dev'])
   expect(next_step(t)).toEqual({})
-  t.opsRunning = { request: 'perm' }
-  expect(next_step(t)).toEqual({ awaiting: 'ops-result', request: 'perm' })
+  expect(next_step({ ...t, opsRunning: { request: 'perm' } })).toEqual({
+    awaiting: 'ops-result',
+    request: 'perm',
+  })
   t.workspaceWait = { mode: 'write' }
   expect(next_step(t)).toEqual({ awaiting: 'workspace' })
   t.approval = { id: 'a', step: 'solution', artifact: 'document', version: 1, prior: 'test', summary: '确认' }
@@ -68,7 +73,15 @@ it('respects approval, stop, workspace, handoff and deployment waits before disp
   t.checkStop = { x: { ref: 'other', role: 'dev', resources: [] } }
   expect(next_step(t)).toEqual({ awaiting: 'check-stop' })
   t.stage = 'done'
-  t.temporary = { kind: 'temporary' }
+  t.temporary = {
+    kind: 'temporary',
+    mode: 'write',
+    path: 'work',
+    branch: 'feature',
+    base: 'base',
+    head: 'head',
+    generation: 1,
+  }
   expect(next_step(t)).toEqual({ nextAction: 'cleanup' })
 })
 it('normalizes service aliases, preserves Unicode limits and rejects duplicate scope after trimming', () => {

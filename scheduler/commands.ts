@@ -1,8 +1,11 @@
 import type { TransitionEvent } from './transition-types'
+import type { ScopeHistory } from './review-state'
 import type { FilePath } from './runtime'
 import type { Destination } from '../engine/model'
 import type { Workflow, workflowNext } from '../engine/workflow'
-import type { Ticket } from '../engine/store'
+import type { Task as DeliveryTask } from './delivery-types'
+import type { Operations } from './ops_guard'
+import type { Graph } from './task_graph'
 import type { TransitionTask } from './transition-types'
 
 export interface Command {
@@ -33,9 +36,25 @@ type LocalOps =
   | 'reconcile-history'
   | 'checkpoint'
   | 'guides'
-type LocalEvent = { [K in LocalOps]: { op: K; job?: string; ref?: string } }[LocalOps]
+type LocalEvent = { [K in LocalOps]: { op: K; job?: string; ref?: string; reviewed?: boolean } }[LocalOps]
 export type LedgerEvent = Envelope & (TransitionEvent | LocalEvent)
-export type LedgerTask = TransitionTask & Ticket & { workflow?: Workflow; created: string; updated: string }
+// The persistence adapter accepts arbitrary rows. Keep that index signature
+// out of the scheduler so a typo in a ticket or job fails at compile time.
+export type LedgerTask = DeliveryTask &
+  Operations & {
+    workflow?: Workflow
+    graph?: Graph
+    created: string
+    updated: string
+    project: string
+    parentChat?: string
+    entryChat?: string
+    coordinatorHistory?: string[]
+    requestRef?: string
+    jointReasons?: string[]
+    changes?: ScopeHistory[]
+    batches?: (Record<string, unknown> & { criteria: string[] })[]
+  }
 export interface Mutation {
   item: number
   version: number

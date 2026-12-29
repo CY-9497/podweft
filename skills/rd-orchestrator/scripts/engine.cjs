@@ -178,7 +178,6 @@ var int = (n) => {
   return Math.trunc(Number(n));
 };
 var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
-var has = (v, k) => typeof v === "string" ? v.includes(String(k)) : Array.isArray(v) ? v.some((i) => equal(i, k)) : v instanceof Set ? v.has(k) || typeof k === "object" && [...v].some((x) => equal(x, k)) : Object.hasOwn(v, k);
 function at(v, k) {
   if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
   throw new ValueError("缺少字段 " + String(k).slice(0, 80));
@@ -5583,6 +5582,149 @@ function reconcile3(db, t, x, ts) {
   return null;
 }
 
+// scheduler/mutation-checks.ts
+var needsActiveCard = /* @__PURE__ */ new Set([
+  "graph",
+  "ops-review",
+  "ops-take",
+  "review",
+  "change",
+  "repair-review",
+  "append",
+  "reserve",
+  "candidate",
+  "build",
+  "workspace",
+  "commit",
+  "integrate",
+  "observe",
+  "adopt",
+  "reconcile-branch",
+  "ruling",
+  "independent"
+]);
+function checkSource(t, x, actor, observedRef) {
+  const { op } = x;
+  if (OPS2.includes(op))
+    ensure(t.coordinatorChat && actor === t.coordinatorChat, "只有本单负责人能处理更新");
+  if (Object.hasOwn(x, "deliverySummary")) extra(x);
+  if (op === "reserve") {
+    if (t.stage === "test" && x.role === QA && required(t)) requireCoverage(t);
+    ensure(!Object.hasOwn(x, "receipt"), "测试结果由原岗在实测后登记");
+    ensure(!["独立评审员", "技术裁决专家"].includes(x.role), "评审和裁决由本单负责人完成");
+  }
+  if (op === "commit") {
+    const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
+    ensure(
+      job && ENGINEERS.has(job.role) && job.ref && job.ref === x.ref && actor && actor === job.chat && actor !== t.coordinatorChat && !job.parentRef && t.chats?.[job.role] === actor,
+      "仅限在途原开发岗按本次 ref 分批提交"
+    );
+  } else if (op === "test-plan" || op === "test-results") {
+    ensure(t.coordinatorChat && actor !== t.coordinatorChat, "请由原测试岗提交用例");
+  } else if (t.coordinatorChat && op !== "checkpoint" && !(op === "observe" && observedRef && observedRef === x.ref)) {
+    ensure(actor === t.coordinatorChat, "非本事项负责人聊天，禁止跨单写入");
+  }
+}
+function checkAnswer(db, t, x) {
+  const ref = val(x, "replyRef", 240);
+  ensure(
+    ref !== t.requestRef && !Object.values(t.jobs).some((j) => j.ref === ref),
+    "派工或受理消息不能用作审批回复"
+  );
+  const store = new Store(db.db);
+  ensure(
+    !store.one(
+      "SELECT 1 FROM config WHERE name LIKE 'follow:%' AND json_extract(data,'$.sentRef')=? LIMIT 1",
+      ref
+    ),
+    "续办派工仅说明任务范围，不能代替本人审批"
+  );
+  ensure(
+    !store.one(
+      "SELECT 1 FROM events WHERE json_extract(data,'$.op')='answer' AND json_extract(data,'$.replyRef')=? LIMIT 1",
+      ref
+    ),
+    "同一审批答复不能跨单复用"
+  );
+  const original = native(db, t.item);
+  ensure(
+    !nonempty(original) || !CLOSED.has(original.status ?? "") && original.title === t.title && (original.chat ?? null) === (t.coordinatorChat ?? null),
+    "原生卡已关闭或归属变化"
+  );
+}
+function syncCard(db, t, version2) {
+  const native2 = native(db, t.item);
+  ensure(
+    native2.nativeVersion != null && native2.nativeVersion === version2,
+    "请刷新原生事项并提交核实过的 nativeVersion"
+  );
+  ensure(!t.coordinatorChat || t.coordinatorChat === native2.chat, "原生卡所属会话不符");
+  t.nativeVersion = native2.nativeVersion;
+  if (native2.status === "in-progress") {
+    t.startedNative = true;
+    delete t.waitingGrant;
+  }
+  if (native2.status === "planned") delete t.startedNative;
+  ensure(native2.status === card(t).status && native2.title === t.title, "本地与原生事项状态或标题不一致");
+}
+function checkWorkspace(db, t, x, data) {
+  const { op } = x;
+  if (t.verification?.kind === "design") {
+    ensure(
+      !["commit", "integrate", "adopt", "observe", "workspace", "reconcile-branch"].includes(op),
+      "设计复核不运行、提交或切换工作区"
+    );
+    if (op === "verdict" && x.result === "FAIL")
+      ensure(x.reviewed === true && x.independent === false && val(x, "cause"), "请负责人写明本次设计差异");
+  }
+  if (["candidate", "integrate", "commit", "build"].includes(op))
+    ensure(!nonempty(prerequisites(t, data)), "前置事项未完成或版本变化");
+  if (t.projectId && ["reserve", "candidate", "build", "commit", "integrate"].includes(op)) {
+    const p = bound(db, t);
+    if (op !== "build" || t.smallBatch) ensure(t.workspace, "请先执行 workspace 绑定本单工作区");
+    ensure(
+      equal(guides(p.root), t.skillVersion),
+      "团队或项目指南已变化，无在途且核实后用 act guides，传 reviewed=true 和 note"
+    );
+  }
+  if (op === "cleanup") {
+    const original = native(db, t.item);
+    if (nonempty(original))
+      ensure(
+        (original.chat ?? null) === (t.coordinatorChat ?? null) && original.title === t.title && [t.stage, "in-progress", "waiting", "planned"].includes(original.status ?? ""),
+        "原生卡归属、标题或状态变化，保留待核实"
+      );
+  }
+}
+function checkMutation(db, t, x, data, actor, observedRef) {
+  const { op } = x;
+  checkSource(t, x, actor, observedRef);
+  guard(t, x);
+  guard3(t, x);
+  guard2(t, x);
+  if (op === "answer") checkAnswer(db, t, x);
+  if (nonempty(t.workspaceWait))
+    ensure(
+      !["build", "reserve", "candidate", "commit", "integrate", "adopt"].includes(op),
+      "主工作区排队中，收到就绪回执后先重试 workspace"
+    );
+  if (needsActiveCard.has(op) || op === "verdict" && x.result === "PASS") {
+    const original = native(db, t.item);
+    const resubmit = op === "repair-review" && original.status === "needs-you" && (original.chat ?? null) === (t.coordinatorChat ?? null) && original.title === t.title;
+    ensure(resubmit || permits(t, original), "原生卡已暂停、变更、取消或改派，核实后再操作");
+  }
+  checkWorkspace(db, t, x, data);
+  if (op === "sync") syncCard(db, t, x.nativeVersion);
+  if (op === "attach")
+    ensure(
+      !new Store(db.db).one(
+        "SELECT 1 FROM events WHERE json_extract(data,'$.op')='attach' AND json_extract(data,'$.ref')=? LIMIT 1",
+        val(x, "ref")
+      ),
+      "此消息已登记，核实历史回执，不得再次认领"
+    );
+}
+
 // scheduler/batches.ts
 function append_small(t, x) {
   ensure(
@@ -7831,7 +7973,7 @@ var privateFields = /* @__PURE__ */ new Set([
   "credentials",
   "storagestate"
 ]);
-function mutate(db, x, actor = null, observed_ref = null) {
+function mutate(db, x, actor = null, observedRef = null) {
   ensure(isKind(x, "dict"), "只接受单个事件对象");
   ensure(!Object.keys(x).some((k) => privateFields.has(casefold(k))), "事件禁止携带登录资料");
   const token = val(x, "event"), { op, item } = x;
@@ -7839,20 +7981,18 @@ function mutate(db, x, actor = null, observed_ref = null) {
   ensure(Number.isSafeInteger(item) && item > 0, "item 必须是本机正整数事项编号");
   const old = db.execute("SELECT data FROM events WHERE token=?", [token]).fetchone();
   if (old) {
-    const previous = json.loads(old[0]);
+    const previous = parse2(old[0]);
     if (op === "escalation" && previous.op === op) previous.rev = x.rev;
     ensure(equal(previous, x), "事件号已被另一条操作使用");
     return { duplicate: true, item };
   }
   const data = readTasks(db), ts = now();
   let t = data.find((row) => row.item === item);
-  const changes_queue = !["checkpoint", "sync", "attach", "note", "observe"].includes(op);
-  const before = changes_queue ? available(db, data) : [];
-  let actual, current3, j, job, observed, p, ready3, rec, record7, ref, resubmit, saved, signal2, tracked, v, w;
+  const changesQueue = !["checkpoint", "sync", "attach", "note", "observe"].includes(op);
+  const before = changesQueue ? available(db, data) : [];
   if (op === "new") {
     ensure(!nonempty(t), "已登记，禁止重复建单");
-    const created = fresh(x, ts);
-    t = created;
+    t = fresh(x, ts);
     begin(t, x);
     bindWorkflow(new Store(db.db), t);
     if (["coordinatorChat", "requestRef", "parentChat", "intakeId"].some((k) => Object.hasOwn(x, k))) {
@@ -7860,211 +8000,31 @@ function mutate(db, x, actor = null, observed_ref = null) {
     }
     assign(db, t, x, data);
     if (nonempty(active(t))) {
-      ensure(
-        nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")),
-        "维护需绑定项目和负责人"
-      );
+      ensure(nonempty(t.projectId) && nonempty(t.coordinatorChat), "维护需绑定项目和负责人");
     }
     link(db, t, x);
-    if (nonempty(get(t, "projectId")) || has(x, "size")) {
-      t["review"] = policy(x);
+    if (nonempty(t.projectId) || Object.hasOwn(x, "size")) {
+      t.review = policy(x);
     }
-    if (nonempty(get(x, "smallBatch"))) {
+    if (nonempty(x.smallBatch)) {
       ensure(
-        at(x, "smallBatch") === true && nonempty(get(t, "projectId")) && nonempty(get(t, "coordinatorChat")) && at(t, "mode") === "delivery",
+        x.smallBatch === true && nonempty(t.projectId) && nonempty(t.coordinatorChat) && t.mode === "delivery",
         "小项需绑定项目、负责人及交付范围"
       );
-      t["smallBatch"] = true;
+      t.smallBatch = true;
     }
-  } else {
-    ensure(
-      nonempty(t) && equal(at(t, "rev"), get(x, "rev")) && equal(at(t, "version"), get(x, "version")),
-      "事项不存在或已变更，先重读 show，再判断回执归属"
-    );
+  } else if (!t || at(t, "rev") !== x.rev || at(t, "version") !== x.version) {
+    throw new ValueError("事项不存在或已变更，先重读 show，再判断回执归属");
   }
-  if (!t) throw new ValueError("事项不存在");
-  if (has(OPS2, op)) {
-    ensure(
-      nonempty(get(t, "coordinatorChat")) && equal(actor, at(t, "coordinatorChat")),
-      "只有本单负责人能处理更新"
-    );
-  }
-  if (has(x, "deliverySummary")) {
-    extra(x);
-  }
-  if (op === "reserve" && get(t, "stage") === "test" && equal(get(x, "role"), QA) && nonempty(required(t))) {
-    requireCoverage(t);
-  }
-  if (op === "reserve") {
-    ensure(!has(x, "receipt"), "测试结果由原岗在实测后登记");
-    ensure(
-      !has(/* @__PURE__ */ new Set(["独立评审员", "技术裁决专家"]), get(x, "role")),
-      "评审和裁决由本单负责人完成"
-    );
-  }
-  if (op === "commit") {
-    j = get(at(t, "jobs"), get(x, "job"));
-    ensure(
-      nonempty(j) && has(ENGINEERS, at(j, "role")) && nonempty(get(j, "ref")) && equal(at(j, "ref"), get(x, "ref")) && nonempty(actor) && equal(actor, get(j, "chat")) && !equal(actor, get(t, "coordinatorChat")) && !nonempty(get(j, "parentRef")) && equal(get(get(t, "chats", {}), at(j, "role")), actor),
-      "仅限在途原开发岗按本次 ref 分批提交"
-    );
-  } else if (has(["test-plan", "test-results"], op)) {
-    ensure(
-      nonempty(get(t, "coordinatorChat")) && !equal(actor, at(t, "coordinatorChat")),
-      "请由原测试岗提交用例"
-    );
-  } else if (nonempty(get(t, "coordinatorChat")) && op !== "checkpoint" && !(op === "observe" && nonempty(observed_ref) && equal(observed_ref, get(x, "ref")))) {
-    ensure(equal(actor, at(t, "coordinatorChat")), "非本事项负责人聊天，禁止跨单写入");
-  }
-  guard(t, x);
-  guard3(t, x);
-  guard2(t, x);
-  if (op === "answer") {
-    ensure(
-      x.replyRef !== t.requestRef && !Object.values(t.jobs).some((j2) => j2.ref === x.replyRef),
-      "派工或受理消息不能用作审批回复"
-    );
-    ensure(
-      !nonempty(
-        db.execute(
-          "SELECT 1 FROM config WHERE name LIKE 'follow:%' AND json_extract(data,'$.sentRef')=? LIMIT 1",
-          [get(x, "replyRef")]
-        ).fetchone()
-      ),
-      "续办派工仅说明任务范围，不能代替本人审批"
-    );
-    ensure(
-      !nonempty(
-        db.execute(
-          "SELECT 1 FROM events WHERE json_extract(data,'$.op')='answer' AND json_extract(data,'$.replyRef')=? LIMIT 1",
-          [val(x, "replyRef", 240)]
-        ).fetchone()
-      ),
-      "同一审批答复不能跨单复用"
-    );
-    rec = native(db, item);
-    ensure(
-      !nonempty(rec) || !has(CLOSED, get(rec, "status")) && equal(get(rec, "title"), at(t, "title")) && equal(get(rec, "chat"), get(t, "coordinatorChat")),
-      "原生卡已关闭或归属变化"
-    );
-  }
-  if (nonempty(get(t, "workspaceWait"))) {
-    ensure(
-      !has(["build", "reserve", "candidate", "commit", "integrate", "adopt"], op),
-      "主工作区排队中，收到就绪回执后先重试 workspace"
-    );
-  }
-  if (has(
-    /* @__PURE__ */ new Set([
-      "graph",
-      "ops-review",
-      "ops-take",
-      "review",
-      "change",
-      "repair-review",
-      "append",
-      "reserve",
-      "candidate",
-      "build",
-      "workspace",
-      "commit",
-      "integrate",
-      "observe",
-      "adopt",
-      "reconcile-branch",
-      "ruling",
-      "independent"
-    ]),
-    op
-  ) || op === "verdict" && get(x, "result") === "PASS") {
-    const rec2 = native(db, item);
-    resubmit = op === "repair-review" && rec2.status === "needs-you" && (rec2.chat ?? null) === (t.coordinatorChat ?? null) && rec2.title === t.title;
-    ensure(
-      nonempty(resubmit) || nonempty(allowed(db, t)),
-      "原生卡已暂停、变更、取消或改派，核实后再操作"
-    );
-  }
-  if (get(get(t, "verification", {}), "kind") === "design") {
-    ensure(
-      !has(["commit", "integrate", "adopt", "observe", "workspace", "reconcile-branch"], op),
-      "设计复核不运行、提交或切换工作区"
-    );
-    if (op === "verdict" && get(x, "result") === "FAIL") {
-      ensure(
-        get(x, "reviewed") === true && get(x, "independent") === false && nonempty(val(x, "cause")),
-        "请负责人写明本次设计差异"
-      );
-    }
-  }
-  if (has(/* @__PURE__ */ new Set(["candidate", "integrate", "commit", "build"]), op)) {
-    ensure(!nonempty(prerequisites(t, data)), "前置事项未完成或版本变化");
-  }
-  if (nonempty(get(t, "projectId")) && has(["reserve", "candidate", "build", "commit", "integrate"], op)) {
-    p = bound(db, t);
-    if (op !== "build" || nonempty(get(t, "smallBatch"))) {
-      ensure(nonempty(get(t, "workspace")), "请先执行 workspace 绑定本单工作区");
-    }
-    v = guides(at(p, "root"));
-    ensure(
-      equal(v, at(t, "skillVersion")),
-      "团队或项目指南已变化，无在途且核实后用 act guides，传 reviewed=true 和 note"
-    );
-  }
-  if (op === "cleanup") {
-    record7 = native(db, item);
-    if (nonempty(record7)) {
-      ensure(
-        equal(get(record7, "chat"), get(t, "coordinatorChat")) && equal(get(record7, "title"), at(t, "title")) && has([at(t, "stage"), "in-progress", "waiting", "planned"], get(record7, "status")),
-        "原生卡归属、标题或状态变化，保留待核实"
-      );
-    }
-  }
-  if (op === "sync") {
-    actual = db.execute("SELECT data,version FROM native WHERE id=?", [item]).fetchone();
-    ensure(
-      nonempty(actual) && equal(at(actual, 1), get(x, "nativeVersion")),
-      "请刷新原生事项并提交核实过的 nativeVersion"
-    );
-    record7 = json.loads(at(actual, 0));
-    ensure(
-      !nonempty(get(t, "coordinatorChat")) || equal(at(t, "coordinatorChat"), get(record7, "chat")),
-      "原生卡所属会话不符"
-    );
-    t["nativeVersion"] = at(actual, 1);
-    if (at(record7, "status") === "in-progress") {
-      t["startedNative"] = true;
-      delete t.waitingGrant;
-    }
-    if (at(record7, "status") === "planned") {
-      delete t.startedNative;
-    }
-    ensure(
-      equal(at(record7, "status"), at(card(t), "status")) && equal(at(record7, "title"), at(t, "title")),
-      "本地与原生事项状态或标题不一致"
-    );
-  }
-  if (op === "attach") {
-    ref = val(x, "ref");
-    ensure(
-      !nonempty(
-        db.execute(
-          "SELECT 1 FROM events WHERE json_extract(data,'$.op')='attach' AND json_extract(data,'$.ref')=? LIMIT 1",
-          [ref]
-        ).fetchone()
-      ),
-      "此消息已登记，核实历史回执，不得再次认领"
-    );
-  }
-  signal2 = null;
-  tracked = has(["checked", "release"], op) ? get(op === "checked" ? get(t, "checkStop", {}) : at(t, "jobs"), get(x, "job")) : null;
-  observed = null;
-  if (has(["release", "checkpoint"], op) && equal(home(db).resolve(), joinPath(Path.home(), ".orca-rd").resolve())) {
-    observed = get(get(t, "jobs", {}), get(x, "job"));
-    if (nonempty(observed) && nonempty(get(observed, "ref")) && equal(at(observed, "ref"), get(x, "ref"))) {
+  checkMutation(db, t, x, data, actor, observedRef);
+  let signal2 = null;
+  const tracked = op === "checked" ? t.checkStop?.[val(x, "job")] : op === "release" ? t.jobs[val(x, "job")] : void 0;
+  let observed;
+  if ((op === "release" || op === "checkpoint") && x.job && Object.hasOwn(t.jobs, x.job) && equal(home(db).resolve(), joinPath(Path.home(), ".orca-rd").resolve())) {
+    observed = t.jobs[x.job];
+    if (observed.ref && observed.ref === x.ref) {
       signal2 = observe(observed);
-      if (op === "checkpoint" && !nonempty(signal2)) {
-        signal2 = progress_hint(observed);
-      }
+      if (op === "checkpoint" && !signal2) signal2 = progress_hint(observed);
     }
   }
   if (op === "test-results") {
@@ -8081,91 +8041,82 @@ function mutate(db, x, actor = null, observed_ref = null) {
     progress(t, x, ts);
   } else if (op === "guides") {
     ensure(
-      !nonempty(at(t, "jobs")) && nonempty(get(t, "projectId")) && get(x, "reviewed") === true,
+      !nonempty(at(t, "jobs")) && nonempty(t.projectId) && x.reviewed === true,
       "先核实本次技能和项目约束变化"
     );
-    t["skillVersion"] = guides(at(bound(db, t), "root"));
-    t["next"] = val(x, "note");
+    t.skillVersion = guides(at(bound(db, t), "root"));
+    t.next = val(x, "note");
   } else if (op === "workspace" || op === "commit" || op === "integrate" || op === "observe" || op === "cleanup" || op === "adopt" || op === "reconcile-branch") {
-    ensure(nonempty(get(t, "projectId")) && nonempty(get(t, "run")), "缺少项目绑定或 Run");
+    ensure(nonempty(t.projectId) && nonempty(t.run), "缺少项目绑定或 Run");
     handle(db, t, x, data);
     if (op === "reconcile-branch") {
       delete t.assessment;
       (t.jointReasons ??= []).push("分支冲突解决后回归");
     }
   } else {
-    if (nonempty(get(t, "projectId")) && op === "verdict" && get(x, "result") === "PASS") {
-      ensure(
-        equal(get(get(t, "build", {}), "head"), at(at(t, "workspace"), "head")),
-        "候选版本变化"
-      );
+    if (nonempty(t.projectId) && op === "verdict" && x.result === "PASS") {
+      ensure(equal(t.build?.head, at(at(t, "workspace"), "head")), "候选版本变化");
       check_design(t, verify(db, t, true));
       if (at(at(t, "build"), "validation") === "runtime") {
-        ensure(
-          equal(get(get(t, "runtimeProof", {}), "ref"), get(t, "testRef")) && nonempty(get(t, "testRef")),
-          "缺少当前实际版本验收证据"
-        );
+        ensure(equal(t.runtimeProof?.ref, t.testRef) && nonempty(t.testRef), "缺少当前实际版本验收证据");
       }
     }
-    if (has(["resume", "reopen"], op) && has(
-      ["canceled", "done", "needs-you", "paused", "planned"],
-      get(native(db, item), "status")
-    )) {
-      ensure(nonempty(false), "请按用户决定先核对并恢复原生卡状态");
+    if (["resume", "reopen"].includes(op) && ["canceled", "done", "needs-you", "paused", "planned"].includes(native(db, item).status ?? "")) {
+      throw new ValueError("请按用户决定先核对并恢复原生卡状态");
     }
-    if (op === "reopen" && nonempty(get(t, "projectId"))) {
-      w = nonempty(t.temporary) ? t.temporary : t.workspace ?? {};
-      ensure(get(w, "kind") !== "temporary" || nonempty(get(w, "removed")), "先核实上轮待回收的工作树");
+    if (op === "reopen" && nonempty(t.projectId)) {
+      const w = nonempty(t.temporary) ? t.temporary : t.workspace;
+      ensure(w?.kind !== "temporary" || w.removed, "先核实上轮待回收的工作树");
     }
-    if (op === "revise" && nonempty(get(t, "projectId"))) {
+    if (op === "revise" && nonempty(t.projectId)) {
       ;
       (t.changes ??= []).push({
-        version: at(t, "version"),
-        prior: at(t, "criteria"),
+        version: t.version,
+        prior: t.criteria,
         impact: val(x, "impact", 500),
-        candidate: at(t, "candidate"),
-        testRef: get(t, "testRef")
+        candidate: t.candidate,
+        testRef: t.testRef ?? null
       });
     }
     apply2(t, x, data, db);
     if ((op === "release" || op === "checked") && x.completed && tracked?.restartFor)
       prepareNotice(t, tracked.restartFor, "restart", x.ref);
-    if (op === "release" && nonempty(get(x, "completed")) && nonempty(active(t))) {
+    if (op === "release" && nonempty(x.completed) && nonempty(active(t))) {
       complete(db, t, x, ts);
     }
     if (op === "revise") {
       reset2(t, x);
     }
-    if (nonempty(get(t, "projectId"))) {
+    if (t.projectId) {
       if (op === "candidate") {
         candidate2(db, t, x);
         delete t.casePlan;
-        if (!nonempty(get(t, "verification")) && at(at(t, "build"), "validation") === "runtime" && (nonempty(get(t, "cases")) || nonempty(get(t, "intakeId")))) {
+        if (!nonempty(t.verification) && at(at(t, "build"), "validation") === "runtime" && (nonempty(t.cases) || nonempty(t.intakeId))) {
           ensure(
-            nonempty(get(t, "cases")) && equal(new Set(Object.values(t.cases ?? {}).map((c) => c.ac)), new Set(t.criteria)),
+            nonempty(t.cases) && equal(new Set(Object.values(t.cases ?? {}).map((c) => c.ac)), new Set(t.criteria)),
             "独立运行验收须逐项提供 cases"
           );
           at(t, "build")["caseDesign"] = true;
         }
       }
-      if (op === "verdict" && get(x, "result") === "PASS" && at(at(t, "workspace"), "kind") === "temporary" && !equal(at(at(t, "workspace"), "head"), at(at(t, "workspace"), "base"))) {
+      if (op === "verdict" && x.result === "PASS" && at(at(t, "workspace"), "kind") === "temporary" && !equal(at(at(t, "workspace"), "head"), at(at(t, "workspace"), "base"))) {
         Object.assign(t, { stage: "integrate", next: "进入个人分支集成队列，集成后独立回归" });
       }
-      if (has(["verdict", "cancel"], op) && has(CLOSED, at(t, "stage"))) {
+      if (["verdict", "cancel"].includes(op) && CLOSED.has(t.stage)) {
         record(db, t, x, ts);
       }
-      if (op === "verdict" && get(x, "result") === "PASS") {
+      if (op === "verdict" && x.result === "PASS") {
         advance_batch(t);
       }
-      if (op === "reopen" && nonempty(get(t, "projectId")) && has(x, "environment")) {
-        p = registry(db, at(t, "projectId"));
+      if (op === "reopen" && Object.hasOwn(x, "environment")) {
+        const p = registry(db, t.projectId);
         Object.assign(p, {
           environment: at(x, "environment"),
-          runtime: select(db, at(t, "projectId"), at(x, "environment"))
+          runtime: select(db, t.projectId, at(x, "environment"))
         });
         Object.assign(t, { environment: at(x, "environment"), policyHash: fingerprint2(p) });
       }
-      if (op === "reopen" && nonempty(get(t, "workspace"))) {
+      if (op === "reopen" && nonempty(t.workspace)) {
         delete t.workspace;
         delete t.temporary;
         delete t.integrationOwner;
@@ -8178,142 +8129,139 @@ function mutate(db, x, actor = null, observed_ref = null) {
     if (op === "plan" || op === "verdict") recordStep(t.workflow, x);
   }
   record2(t, x, tracked);
-  ensure(has(["P0", "P1", "P2", "P3"], at(t, "priority")), "优先级要求 P0 至 P3");
-  if (op === "candidate" && !nonempty(get(t, "verification"))) {
+  ensure(["P0", "P1", "P2", "P3"].includes(t.priority), "优先级要求 P0 至 P3");
+  if (op === "candidate" && !nonempty(t.verification)) {
     delete t.caseReport;
   }
-  if (!has(/* @__PURE__ */ new Set(["sync", "checkpoint", "observe"]), op)) {
-    t["rev"] = at(t, "rev") + 1;
-    t["updated"] = ts;
+  if (!["sync", "checkpoint", "observe"].includes(op)) {
+    t.rev++;
+    t.updated = ts;
   }
   db.execute("INSERT OR REPLACE INTO tickets VALUES(?,?)", [item, dump(t)]);
   db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, item, ts, dump(x)]);
   const result3 = {
     item,
-    version: at(t, "version"),
-    rev: at(t, "rev"),
+    version: t.version,
+    rev: t.rev,
     board: card(t),
-    pending: !equal(at(t, "rev"), at(t, "synced"))
+    pending: !equal(t.rev, t.synced)
   };
   if ((op === "release" || op === "checked") && tracked?.restartFor && t.jobs[tracked.restartFor]?.notice?.ref === x.ref)
     result3.resumeJob = tracked.restartFor;
-  if (op === "release" && nonempty(get(x, "services"))) {
-    result3["services"] = services(t);
+  if (op === "release" && nonempty(x.services)) {
+    result3.services = services(t);
   }
   if (op === "reserve") {
-    job = t.jobs[x.job.trim()];
+    const job = t.jobs[x.job.trim()];
     if (!nonempty(job)) {
-      result3["queued"] = true;
+      result3.queued = true;
     } else {
-      result3["brief"] = brief3(t, job);
-      if (!equal(at(job, "role"), QA)) {
-        saved = carry(db, t);
+      if (t.projectId) {
+        result3.dataScope = at(t, "dataScope");
+        if (nonempty(job.testData)) result3.testData = job.testData;
+        result3.environment = at(t, "environment");
+      }
+      const brief4 = brief3(t, job);
+      result3.brief = brief4;
+      if (job.role !== QA) {
+        const saved = carry(db, t);
         if (nonempty(saved)) {
-          Object.assign(result3.brief, { priorDelivery: saved });
+          Object.assign(brief4, { priorDelivery: saved });
         }
       }
-      if (nonempty(get(job, "account"))) {
-        result3["account"] = at(job, "account");
+      if (nonempty(job.account)) {
+        result3.account = job.account;
       }
-      if (has(job, "target")) {
-        result3["route"] = {
+      if (Object.hasOwn(job, "target")) {
+        result3.route = {
           kind: "bot",
-          to: "bot:" + at(job, "role"),
+          to: "bot:" + job.role,
           chat: at(job, "target"),
           type: "question"
         };
-      } else if (nonempty(get(job, "parentRef"))) {
-        result3["route"] = { kind: "worker", parentRef: at(job, "parentRef") };
+      } else if (nonempty(job.parentRef)) {
+        result3.route = { kind: "worker", parentRef: at(job, "parentRef") };
       }
     }
   }
   if (nonempty(signal2) && op !== "release") {
-    result3["executionSignal"] = signal2;
+    result3.executionSignal = signal2;
   }
-  if (op === "release" && nonempty(observed) && get(get(observed, "shellHealth", {}), "level") === "lead") {
-    result3["reviewSignal"] = {
-      ...at(observed, "shellHealth"),
-      role: at(observed, "role"),
-      advice: advice(at(observed, "shellHealth"))
+  if (op === "release" && observed?.shellHealth?.level === "lead") {
+    result3.reviewSignal = {
+      ...observed.shellHealth,
+      role: observed.role,
+      advice: advice(observed.shellHealth)
     };
   }
-  if (op === "release" && nonempty(observed) && nonempty(get(observed, "costHint"))) {
-    result3.reviewSignal ??= at(observed, "costHint");
-  }
-  if (op === "answer" && nonempty(get(t, "projectId")) && !has(CLOSED, at(t, "stage")) && !nonempty(get(t, "approval"))) {
-    current3 = guides(at(registry(db, at(t, "projectId")), "root"));
-    if (!equal(current3, get(t, "skillVersion"))) {
-      result3["guideNotice"] = "指南已变化。先核对本次变更，再按 guides 记录，不重复发起已完成的审批。";
+  if (op === "release" && observed?.costHint) result3.reviewSignal ??= observed.costHint;
+  if (op === "answer" && t.projectId && !CLOSED.has(t.stage) && !nonempty(t.approval)) {
+    const current3 = guides(at(registry(db, t.projectId), "root"));
+    if (!equal(current3, t.skillVersion)) {
+      result3.guideNotice = "指南已变化。先核对本次变更，再按 guides 记录，不重复发起已完成的审批。";
     }
   }
-  if (has(["new", "plan", "bind", "build"], op)) {
-    result3["strategy"] = get(t, "strategy", {});
+  if (["new", "plan", "bind", "build"].includes(op)) {
+    result3.strategy = t.strategy ?? {};
   }
-  if (has(["plan", "build"], op) && has(t, "comparison")) {
-    result3["comparison"] = at(t, "comparison");
+  if (["plan", "build"].includes(op) && Object.hasOwn(t, "comparison")) {
+    result3.comparison = at(t, "comparison");
   }
-  if (has(["plan", "build", "candidate", "append", "integrate", "verdict", "change", "answer"], op) && nonempty(joint(t))) {
-    result3["joint"] = joint(t);
+  if (["plan", "build", "candidate", "append", "integrate", "verdict", "change", "answer"].includes(op) && nonempty(joint(t))) {
+    result3.joint = joint(t);
   }
-  if (nonempty(changes_queue)) {
-    ready3 = available(db, readTasks(db));
+  if (changesQueue) {
+    const ready3 = available(db, readTasks(db));
     result3.ready = [...new Set(ready3.map((a) => a.item))];
-    result3["wake"] = notifications2(db, before, ready3, item);
+    result3.wake = notifications2(db, before, ready3, item);
   }
-  if (nonempty(get(t, "workspace"))) {
-    result3["workspace"] = at(t, "workspace");
+  if (nonempty(t.workspace)) {
+    result3.workspace = at(t, "workspace");
   }
-  if (get(t, "stage") === "integrate") {
-    result3["nextAction"] = "integrate";
+  if (t.stage === "integrate") {
+    result3.nextAction = "integrate";
   }
-  if (op === "workspace" && nonempty(get(t, "workspaceWait"))) {
+  if (op === "workspace" && nonempty(t.workspaceWait)) {
     Object.assign(result3, { queued: true, workspaceWait: at(t, "workspaceWait") });
   }
   if (op === "append") {
-    result3["placement"] = nonempty(get(t, "nextBatch")) ? "next" : "current";
+    result3.placement = nonempty(t.nextBatch) ? "next" : "current";
   }
-  if (nonempty(get(t, "smallBatch")) && has(["new", "append", "verdict", "revise"], op)) {
-    result3["batch"] = {
-      criteria: at(t, "criteria"),
-      nextBatch: get(t, "nextBatch", []),
+  if (nonempty(t.smallBatch) && ["new", "append", "verdict", "revise"].includes(op)) {
+    result3.batch = {
+      criteria: t.criteria,
+      nextBatch: t.nextBatch ?? [],
       passed: t.batches?.length ?? 0
     };
-    if (op === "verdict" && at(t, "stage") === "plan") {
-      result3["nextAction"] = "plan";
+    if (op === "verdict" && t.stage === "plan") {
+      result3.nextAction = "plan";
     }
-  }
-  if (nonempty(get(t, "projectId")) && op === "reserve" && !nonempty(get(result3, "queued"))) {
-    result3["dataScope"] = at(t, "dataScope");
-    if (nonempty(get(job, "testData"))) {
-      result3["testData"] = at(job, "testData");
-    }
-    result3["environment"] = at(t, "environment");
   }
   if (op === "ops-take") {
-    result3["permit"] = {
+    result3.permit = {
       request: at(at(t, "opsRunning"), "request"),
       target: at(at(t, "opsRunning"), "target"),
       singleUse: true
     };
   }
-  if (nonempty(get(t, "approval")) && has(["review", "change", "repair-review", "ops-review", "answer"], op)) {
-    result3["approval"] = { ...at(t, "approval") };
+  if (nonempty(t.approval) && ["review", "change", "repair-review", "ops-review", "answer"].includes(op)) {
+    result3.approval = { ...at(t, "approval") };
     if (op === "answer") {
-      at(result3, "approval")["summary"] = "已暂缓，原请求保留。" + at(at(result3, "approval"), "summary");
+      result3.approval.summary = "已暂缓，原请求保留。" + result3.approval.summary;
     }
   }
-  if (op === "change" && nonempty(get(t, "changeDraft"))) {
-    result3["deferred"] = true;
+  if (op === "change" && nonempty("changeDraft" in t && t.changeDraft)) {
+    result3.deferred = true;
   }
-  if (has(["change", "answer"], op) && !equal(at(t, "version"), get(x, "version"))) {
-    result3["scopeUpdate"] = {
-      criteria: at(t, "criteria"),
+  if (["change", "answer"].includes(op) && !equal(t.version, x.version)) {
+    result3.scopeUpdate = {
+      criteria: t.criteria,
       affected: at(at(t, "changes").at(-1), "affected"),
       impact: at(at(t, "changes").at(-1), "impact")
     };
   }
-  if (nonempty(get(t, "dependsOn"))) {
-    result3["waitingFor"] = prerequisites(t, data);
+  if (nonempty(t.dependsOn)) {
+    result3.waitingFor = prerequisites(t, data);
   }
   Object.assign(result3, next_step(t));
   if (t.workflow) result3.workflow = workflowNext(t.workflow);
@@ -11017,7 +10965,7 @@ function inspectLedger(db, opt, board) {
       if (!row) throw new ValueError("事项未登记");
       const t = parse2(row.data);
       const prior = carry(db, t);
-      const out = opt.action === "handover" ? handover(t) : t;
+      const out = opt.action === "handover" ? handover(t) : { ...t };
       if (nonempty(prior)) out.priorDelivery = prior;
       Object.assign(out, next_step(t));
       if (nonempty(out.graph)) out.graphStatus = preview2(t).graph ?? null;

@@ -7,7 +7,14 @@ import { ensure, nonempty, ValueError } from './collections'
 import { val, names } from './fields'
 import { busy, decided } from './ops_guard'
 import { LABELS } from './review-policy'
-import { pending, start, type Request, type Reviewing, type Proposal } from './review-state'
+import {
+  pending,
+  start,
+  type Request,
+  type Reviewing,
+  type Proposal,
+  type ScopeHistory,
+} from './review-state'
 import { configure, reset } from './routing_policy'
 import { reset_check, now } from './task-helpers'
 import type { TransitionEvent, TransitionTask } from './transition-types'
@@ -19,14 +26,7 @@ export { ask, update } from './review-card'
 type Task = Reviewing & {
   workflow?: Workflow
   integrationOwner?: unknown
-  changes?: (Proposal & {
-    version: number
-    prior: string[]
-    candidate: string
-    evidence: string
-    testRef: string | null
-    stage: string
-  })[]
+  changes?: ScopeHistory[]
   decisions?: (Request & { replyRef: string; choice: string; feedback: string; at: string })[]
   repairExtensions?: { request: string; rounds: number; reason: string }[]
 }

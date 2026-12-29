@@ -16,6 +16,16 @@ export interface Proposal {
   checks?: Record<string, string[]>
   cases?: Record<string, Case>
 }
+// A revision keeps the previous scope. An approved incremental change
+// also carries the proposal and evidence, including the affected criteria.
+interface Revision {
+  version: number
+  prior: string[]
+  candidate: string
+  impact: string
+  testRef?: string | null
+}
+export type ScopeHistory = Revision | (Revision & Proposal & { evidence: string; stage: string })
 export interface Operation {
   projectId: string
   targetEnv: string

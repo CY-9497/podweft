@@ -44,12 +44,12 @@ interface Grant {
   approvedAt: number
 }
 type Running = Grant & { resources: string[]; takenAt: string }
-type Task = Reviewing & {
+export interface Operations {
   opsGrant?: Grant
   opsRunning?: Running
   lastOperation?: Running & { outcome: string; evidence: string }
-  integrationOwner?: unknown
 }
+type Task = Reviewing & Operations & { integrationOwner?: unknown }
 interface Dispatch {
   op: string
   system?: string

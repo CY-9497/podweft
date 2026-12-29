@@ -241,7 +241,7 @@ function inspectLedger(db: Connection, opt: Command, board: FilePath) {
       if (!row) throw new ValueError('事项未登记')
       const t = parse<LedgerTask>(row.data)
       const prior = evolution.carry(db, t)
-      const out = opt.action === 'handover' ? recovery.handover(t) : t
+      const out: Record<string, unknown> = opt.action === 'handover' ? recovery.handover(t) : { ...t }
       if (nonempty(prior)) out.priorDelivery = prior
       Object.assign(out, next_step(t))
       if (nonempty(out.graph)) out.graphStatus = preview(t).graph ?? null
