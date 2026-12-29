@@ -1,4 +1,5 @@
 import { health } from './health'
+import { workflowNext } from './workflow'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -296,6 +297,11 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
   const t = tickets.get(card.item)!
   const status = card.closed ? [] : health(t)
   if (status.length) Object.assign(card, { health: status })
+  const flow = workflowNext(t.workflow)
+  if (flow)
+    Object.assign(card, {
+      workflow: { team: flow.team, name: flow.name, revision: flow.revision, step: flow.step },
+    })
   if (single) return card
   const timing = activeSpan(
     traces.get(card.item)!.roles.keys(),

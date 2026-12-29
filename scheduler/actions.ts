@@ -1,5 +1,7 @@
 import { decision, health } from '../engine/health'
-import { inspectNotification } from './notices'
+import { workflowNext } from '../engine/workflow'
+import { inspectNotification, deliverNotice } from './notices'
+import type { Notice } from '../engine/health'
 import * as R from './runtime'
 import * as restart from './restart'
 import * as retry from './followup'
@@ -323,9 +325,42 @@ export function status(t: any): any {
     }
   }
   const receiptDecision = decision(t)
+  const workflow = workflowNext(t.workflow)
+  if (workflow) {
+    n.workflow = workflow
+    if (n.reviewStep === 'workflow' && n.nextAction === 'prepare-review')
+      hint = '准备流程确认 · ' + workflow.step + '。用 approve 提交本步实际材料，等待用户答复。'
+    if (
+      !n.awaiting &&
+      !n.nextAction &&
+      !t.approval &&
+      !Object.keys(t.jobs).length &&
+      !Object.keys(rd.waits(t)).length &&
+      ['plan', 'build', 'test', 'fix'].includes(step)
+    ) {
+      if (!workflow.reviewStep && workflow.tasks.length && !n.dispatch && !n.devCheck) {
+        n.suggestedRoles = [
+          ...new Set(workflow.tasks.filter((r) => r.kind !== 1 && r.roleId !== 'r0').map((r) => r.role)),
+        ]
+      }
+    }
+  }
   if (receiptDecision) {
     n.decision = receiptDecision
-    if (!n.awaiting && !n.nextAction && !t.approval) hint = receiptDecision.reason
+    if (!n.awaiting && !n.nextAction && !t.approval && receiptDecision.action === 'review')
+      hint = receiptDecision.reason
+  }
+  const pendingNotice = Object.entries(t.jobs as Record<string, { notice?: Notice }>).find(
+    ([, job]) => job.notice?.state === 'pending',
+  )
+  if (pendingNotice && t.stage === 'test') {
+    const [job, j] = pendingNotice
+    n.pendingNotice = {
+      action: 'resume-notice',
+      job,
+      ref: j.notice!.ref,
+      role: j.notice!.kind === 'restart' ? '研发总负责人' : '测试工程师',
+    }
   }
   const healthRows = health(t)
   if (healthRows.length) n.health = healthRows
@@ -891,6 +926,32 @@ export function run(opt: any, request: any, execute: any): any {
   projects.require(R.isKind(request, 'dict'), '传一个 JSON 对象')
   x = { ...request }
   action = R.pop(x, 'action', null)
+  if (action === 'resume-notice') {
+    const job = rd.val(x, 'job'),
+      ref = rd.val(x, 'ref')
+    const notice: Notice | undefined = t.jobs?.[job]?.notice
+    if (!notice || notice.ref !== ref || notice.state !== 'pending')
+      throw new R.ValueError('仅允许继续本次未发送的通知')
+    const chat =
+      notice.kind === 'restart'
+        ? coord.identity(opt.orca)[0]
+        : coord.cli(opt.orca, 'bot', 'chats', '--bot', rd.QA).chats?.find((c: { self?: boolean }) => c.self)
+    if (!chat || chat.home || chat.closed || chat.id !== notice.from)
+      throw new R.ValueError('仅原会话可续发未发送的通知')
+    return {
+      item: t.item,
+      continuation: deliverNotice(
+        String(R.joinPath(home, 'state.sqlite')),
+        t.item,
+        job,
+        ref,
+        notice.kind,
+        chat.id,
+        (...args) => coord.cli(opt.orca, ...args),
+        (current) => coord.manager_item(opt.orca, current, true),
+      ),
+    }
+  }
   if (action === 'joint' && R.nonempty(R.get(t, 'cases'))) {
     case_changes.requireCoverage(t)
   }

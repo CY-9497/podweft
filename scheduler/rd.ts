@@ -27,6 +27,8 @@ import * as task_graph from './task_graph'
 import * as turn_cleanup from './turn_cleanup'
 import * as work_receipt from './handoff'
 import { apply } from './transition'
+import { bindWorkflow, recordStep, pinStep, completePinned, workflowNext } from '../engine/workflow'
+import { Store } from '../engine/store'
 import { eventInput, testInput } from './inputs'
 
 export const ROOT: any = R.at(R.Path(R.entryFile).resolve().parents, 1)
@@ -810,6 +812,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
     need(!R.nonempty(t), '已登记，禁止重复建单')
     t = fresh(x, ts)
     policy.begin(t, x)
+    bindWorkflow(new Store(db.db), t)
     if (
       R.nonempty(
         R.intersect(R.set(x), new Set<any>(['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'])),
@@ -1152,7 +1155,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
       })
     }
     apply(t, x, data, db)
-    if (op === 'release' && x.completed && tracked?.restartFor)
+    if ((op === 'release' || op === 'checked') && x.completed && tracked?.restartFor)
       prepareNotice(t, tracked.restartFor, 'restart', x.ref)
     if (op === 'release' && R.nonempty(R.get(x, 'completed')) && R.nonempty(maintenance.active(t))) {
       maintenance.complete(db, t, x, ts)
@@ -1215,6 +1218,11 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
       }
     }
   }
+  if (t.workflow) {
+    if (op === 'reserve' && t.jobs[x.job.trim()]) pinStep(t.workflow, t.jobs[x.job.trim()])
+    if (tracked) completePinned(t.workflow, x, tracked)
+    if (op === 'plan' || op === 'verdict') recordStep(t.workflow, x)
+  }
   task_graph.record(t, x, tracked)
   need(R.has(['P0', 'P1', 'P2', 'P3'], R.at(t, 'priority')), '优先级要求 P0 至 P3')
   if (op === 'candidate' && !R.nonempty(R.get(t, 'verification'))) {
@@ -1233,7 +1241,11 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
     board: card(t),
     pending: !R.equal(R.at(t, 'rev'), R.at(t, 'synced')),
   }
-  if (op === 'release' && tracked?.restartFor && t.jobs[tracked.restartFor]?.notice?.ref === x.ref)
+  if (
+    (op === 'release' || op === 'checked') &&
+    tracked?.restartFor &&
+    t.jobs[tracked.restartFor]?.notice?.ref === x.ref
+  )
     result.resumeJob = tracked.restartFor
   if (op === 'release' && R.nonempty(R.get(x, 'services'))) {
     result['services'] = work_receipt.services(t)
@@ -1377,6 +1389,7 @@ export function mutate(db: any, x: any, actor: any = null, observed_ref: any = n
     result['waitingFor'] = schedule.prerequisites(t, data)
   }
   R.update(result, next_step(t))
+  if (t.workflow) result.workflow = workflowNext(t.workflow)
   if (op !== 'checkpoint') {
     R.update(result, task_graph.preview(t))
   }
@@ -1626,6 +1639,10 @@ export function dispatch_context(db: any, ref: any): any {
     out['chat'] = R.at(j, 'chat')
   }
   policy.compact(t, j, out)
+  if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
+    const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role)
+    if (task) out.workflowTask = { label: task.label, work: task.work }
+  }
   if (j.restartFor) out.localRestart = restart.pinned(t, j)
   if (R.at(t, 'stage') === 'test' && R.equal(R.at(j, 'role'), QA) && R.nonempty(casebook.required(t))) {
     if (R.nonempty(R.get(t, 'caseSource'))) {
@@ -2229,6 +2246,7 @@ export function execute(opt: any): any {
           qa ? 'results' : 'restart',
           actor,
           (...args) => coord.cli(opt.orca, ...args),
+          qa ? undefined : (current) => coord.manager_item(opt.orca, current, true),
         )
         delete out.resumeJob
       }

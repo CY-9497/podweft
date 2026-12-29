@@ -27,6 +27,7 @@ export function checked(t: TransitionTask, event: TransitionEvent<'checked'>): n
       delivery.inline_release(t, job, event)
     }
     receipt.record(t, job, event)
+    if (job.restartFor) restart.complete(t, job, { completed: true, services: event.services ?? {} })
     save_proof(t, job, true)
   }
   delete stops?.[key]

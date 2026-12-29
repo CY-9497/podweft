@@ -1,6 +1,6 @@
 import { decodeLedger, encodeLedger } from '../engine/codec'
 import { summarize, type Notice, type TrackedJob } from '../engine/health'
-import { withDb, type Ticket } from '../engine/store'
+import { withDb, uid, type Ticket } from '../engine/store'
 import { mirror } from '../engine/queue'
 import { permits } from '../engine/queue-policy'
 import { notify } from './restart'
@@ -17,6 +17,7 @@ interface Message {
   from_handle: string
   to_handle: string
   delivered_at?: number | string | null
+  body?: string
 }
 // Only positive evidence can resolve an ambiguous send. An absent message in
 // a paginated inbox never means delivery failed.
@@ -38,10 +39,12 @@ export function inspectNotification(file: string, item: number, job: string, mai
           m.delivered_at &&
           m.from_handle === 'orca_session_id:' + n.from &&
           m.to_handle === 'orca_session_id:' + n.to &&
-          (!n.messageId || m.id === n.messageId) &&
+          (n.messageId
+            ? m.id === n.messageId
+            : !!n.marker && typeof m.body === 'string' && m.body.endsWith(n.marker)) &&
           (n.kind === 'restart'
-            ? m.type === 'question' && m.id === n.messageId
-            : m.thread_id === n.question && ['answer', 'reply'].includes(m.type)),
+            ? m.type === 'question'
+            : m.thread_id === (n.replyTo ?? n.question) && ['answer', 'reply'].includes(m.type)),
       )
       if (answers.length !== 1) return false
       n.state = 'delivered'
@@ -99,7 +102,20 @@ export function prepareNotice(t: Ticket, job: string, kind: Kind, ref: string) {
   if (!next) return
   const j = t.jobs![job]
   if (j.notice?.ref === ref && j.notice.kind === kind) return
-  j.notice = next
+  if (
+    kind === 'results' &&
+    j.notice?.kind === 'restart' &&
+    j.notice?.messageId &&
+    j.notice?.ref === j.restartResult?.ref &&
+    j.notice?.question === next.question &&
+    j.notice.to === next.from &&
+    j.notice.from === next.to &&
+    j.notice.run === next.run &&
+    j.notice.version === next.version &&
+    j.notice.candidate === next.candidate
+  )
+    next.replyTo = j.notice.messageId
+  j.notice = { ...next, marker: ' [pw-' + uid() + ']' }
 }
 function match(a: Notice, b: Notice) {
   return (
@@ -121,9 +137,17 @@ export function deliverNotice(
   kind: Kind,
   actor: string,
   send: Send,
+  readCard?: (ticket: Ticket) => {
+    number: number
+    status: string
+    title: string
+    chat?: { id?: string }
+    version: number
+  },
 ): { state: State; note?: string } {
   // Claim once under BEGIN IMMEDIATE. No CLI calls or waits inside SQLite.
   // A crash between claim and ack leaves 'unknown', never a replayable send.
+  let live: ReturnType<NonNullable<typeof readCard>> | undefined
   function change(ack?: string) {
     return withDb(
       file,
@@ -133,7 +157,18 @@ export function deliverNotice(
         const t = decodeLedger<Current>(row.data)
         const now = target(t, job, kind, ref)
         const n: Notice | undefined = t.jobs?.[job]?.notice
-        if (!now || now.from !== actor || !n || !match(n, now) || !permits(t, mirror(db, item))) return
+        const card = mirror(db, item)
+        if (!now || now.from !== actor || !n || !match(n, now) || !permits(t, card)) return
+        if (
+          live &&
+          (live.number !== t.item ||
+            live.title !== t.title ||
+            live.chat?.id !== t.coordinatorChat ||
+            !Number.isSafeInteger(live.version) ||
+            live.version < Math.max(1, card?.nativeVersion ?? 0, t.nativeVersion ?? 0) ||
+            !['in-progress', 'in_progress', 'working'].includes(live.status))
+        )
+          return
         if (n.state !== (ack ? 'unknown' : 'pending')) return { state: n.state }
         n.state = ack ? 'notified' : 'unknown'
         if (ack) n.messageId = ack
@@ -148,10 +183,21 @@ export function deliverNotice(
     )
   }
   try {
+    if (readCard) {
+      const prior = withDb(file, (db) => db.one('SELECT data FROM tickets WHERE id=?', item))
+      if (!prior) return { state: 'stale' }
+      try {
+        live = readCard(decodeLedger<Ticket>(prior.data))
+      } catch {
+        return { state: 'pending', note: '待核对原生事项，保留未发送通知。' }
+      }
+      if (!live) return { state: 'pending' }
+    }
     const claim = change()
     if (!claim) return { state: 'stale', note: '结果已保存，任务或会话已变化，核对原事项。' }
     if (!claim.t) return { state: claim.state }
     const t = claim.t
+    const notice = t.jobs[job].notice!
     let id: string | undefined
     if (kind === 'results') {
       const c = summarize(t.jobs[job])
@@ -166,10 +212,19 @@ export function deliverNotice(
         c.blocked +
         '，UNTESTED ' +
         c.untested +
-        '。请用 next 核对原派工、逐项结果和退出状态，确认操作结束后再 review。'
-      id = send('orchestration', 'reply', '--id', ref, '--run', t.run, '--body', body)?.messageId
+        '。请用 next 核对原派工、逐项结果和退出状态，确认操作结束后按原流程处理。'
+      id = send(
+        'orchestration',
+        'reply',
+        '--id',
+        notice.replyTo ?? ref,
+        '--run',
+        t.run,
+        '--body',
+        body + (notice.marker ?? ''),
+      )?.messageId
     } else {
-      id = notify(t, job, ref, send)?.messageId
+      id = notify(t, job, ref, send, notice.marker)?.messageId
     }
     if (typeof id === 'string' && id && change(id)?.state === 'notified') return { state: 'notified' }
   } catch {

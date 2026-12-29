@@ -3,8 +3,12 @@ import { sample, sandbox, insert } from './fixture'
 import { withDb } from '../engine/store'
 import { readCards } from '../engine/ledger'
 import { status } from '../scheduler/actions'
+import { run } from '../scheduler/actions'
+import * as coord from '../scheduler/coord'
+import { Path } from '../scheduler/runtime'
 import { prepareNotice, deliverNotice, inspectNotification } from '../scheduler/notices'
 import { receipt } from '../scheduler/turn_cleanup'
+import { health, decision } from '../engine/health'
 
 const qa = '测试工程师'
 function fake(restart = false) {
@@ -117,9 +121,50 @@ it('keeps terminal and paused cards quiet and never infers acceptance from an ol
   expect(deliver(send).state).toBe('stale')
   expect(send).not.toHaveBeenCalled()
 })
+it('recovers only a pending notification from the authenticated original sender after interruption', () => {
+  const { p } = fake(true)
+  const card = { number: 8, title: 'test', chat: { id: 'lead1' }, status: 'in-progress', version: 1 }
+  const send = vi.spyOn(coord, 'cli').mockReturnValue({ messageId: 'msg_continue' })
+  const me = vi.spyOn(coord, 'identity').mockReturnValue([{ id: 'lead2' }])
+  vi.spyOn(coord, 'manager_item').mockReturnValue(card)
+  vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
+  const resume = () =>
+    run({ action: 'act', arg: '8' }, { action: 'resume-notice', job: 'qa', ref: 'msg_ops' }, () => {
+      throw Error('must not execute another operation')
+    })
+  try {
+    expect(() => resume()).toThrow(/原会话/)
+    me.mockReturnValue([{ id: 'lead1' }])
+    expect(resume().continuation.state).toBe('notified')
+    expect(() => resume()).toThrow(/未发送/)
+    expect(send).toHaveBeenCalledOnce()
+  } finally {
+    vi.restoreAllMocks()
+  }
+})
+it('answers the verified continuation after a restart and keeps the original QA job reference', () => {
+  const { p, deliver } = fake(true)
+  deliver(() => ({ messageId: 'msg_continue' }))
+  withDb(
+    p.db,
+    (db) => {
+      const t = db.tickets()[0]
+      t.jobs!.qa.receipt = { results: { a: { status: 'PASS' } } }
+      prepareNotice(t, 'qa', 'results', 'msg_target')
+      expect(t.jobs!.qa.ref).toBe('msg_target')
+      db.run('UPDATE tickets SET data=? WHERE id=8', JSON.stringify(t))
+    },
+    'write',
+  )
+  const reply = vi.fn((...args: string[]) => ({ messageId: 'msg_answer' }))
+  expect(deliverNotice(p.db, 8, 'qa', 'msg_target', 'results', 'qa1', reply).state).toBe('notified')
+  expect(reply.mock.calls[0].slice(0, 4)).toEqual(['orchestration', 'reply', '--id', 'msg_continue'])
+})
 it('promotes ambiguous replies to delivered only on exact thread, run, sender and recipient evidence', () => {
   const { p, deliver } = fake()
-  deliver(() => {
+  let body = ''
+  deliver((...args) => {
+    body = args.at(-1)!
     throw Error('lost response')
   })
   const ack = {
@@ -130,8 +175,10 @@ it('promotes ambiguous replies to delivered only on exact thread, run, sender an
     from_handle: 'orca_session_id:qa1',
     to_handle: 'orca_session_id:lead1',
     delivered_at: 30,
+    body,
   }
   const messages = [
+    { ...ack, body: '重启前检查就绪' },
     { ...ack, run_id: 'other' },
     { ...ack, to_handle: 'orca_session_id:lead2' },
     { ...ack, thread_id: 'other' },
@@ -146,6 +193,28 @@ it('promotes ambiguous replies to delivered only on exact thread, run, sender an
       throw Error('should not send')
     }),
   ).toMatchObject({ state: 'delivered' })
+})
+it('does not reawaken a tester on a user-paused native item, even if the mirror is still active', () => {
+  const { p } = fake(true)
+  const send = vi.fn(() => ({ messageId: 'msg_new' }))
+  const check = () => ({ number: 8, title: 'test', chat: { id: 'lead1' }, status: 'paused', version: 2 })
+  expect(deliverNotice(p.db, 8, 'qa', 'msg_ops', 'restart', 'lead1', send, check).state).toBe('stale')
+  expect(send).not.toHaveBeenCalled()
+})
+it('keeps report-only shortcuts, blocked states and waiting restart handoffs distinct', () => {
+  const item = fake().t
+  item.mode = 'report'
+  expect(decision(item)?.action).toBe('report')
+  expect(
+    health({ stage: 'blocked', lastStep: { role: '测试工程师', completed: true } }).map((h) => h.code),
+  ).toContain('blocked')
+  for (const bag of ['slotWait', 'checkStop', 'handoffs']) {
+    const t = fake(true).t
+    delete t.jobs!.qa.notice
+    delete t.jobs!.qa.restartResult
+    t[bag] = { ops: { restartFor: 'qa' } }
+    expect(health(t).map((h) => h.code)).not.toContain('restart')
+  }
 })
 it('can identify the host no-answer marker after progress, but never if a real answer exists', () => {
   const { t } = fake()

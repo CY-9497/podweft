@@ -1,4 +1,5 @@
 import { roleProfiles } from './host/profiles'
+import { workflowSettings } from './engine/workflow'
 import { inventory, propose, installSkills } from './host/provision'
 import { syncDuty } from './host/role-sync'
 import { diagnostics } from './host/diagnostics'
@@ -265,6 +266,12 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     if (['zh', 'en'].includes(input?.language)) await orca.storage.set('language', input.language)
     return { language: (await orca.storage.get('language')) === 'en' ? 'en' : 'zh' }
   })
+  handle('workflow', (input) =>
+    serial(async () => {
+      const saved = await orca.storage.get('configuration')
+      return workflowSettings(paths.db, saved, input)
+    }),
+  )
   handle('settings', async () => ({
     profiles: { zh: roleProfiles('zh'), en: roleProfiles('en') },
     ...((await orca.storage.get('configuration')) || { version: 0 }),

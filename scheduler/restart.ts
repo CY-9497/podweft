@@ -1,6 +1,6 @@
 import { ensure, processStamp, fileDigest, Path } from './runtime'
 import type { RuntimeObservation } from './followup'
-import type { TrackedJob } from '../engine/health'
+import { linked, type TrackedJob } from '../engine/health'
 
 interface Artifact extends RuntimeObservation {
   pid: number
@@ -84,15 +84,6 @@ export function markReady(t: Request, j: Job) {
     '先在原测试派工记录本机产物与运行进程，只在准备好重启时交接',
   )
   j.restartReady = true
-}
-
-function linked(t: Request, job: string) {
-  return [
-    ...Object.values(t.jobs),
-    ...Object.values(t.slotWait ?? {}),
-    ...Object.values(t.checkStop ?? {}),
-    ...Object.values(t.handoffs ?? {}),
-  ].some((child) => child.restartFor === job)
 }
 
 export function assertFree(t: Request, job: string) {
@@ -227,6 +218,7 @@ export function notify(
   job: string,
   ref: string,
   send: (...argv: string[]) => { messageId?: string },
+  marker = '',
 ) {
   const q = t.jobs?.[job]
   if (
@@ -267,7 +259,7 @@ export function notify(
       '--subject',
       subject,
       '--body',
-      body,
+      body + marker,
     )
     if (sent?.messageId) return { job, delivered: true, messageId: sent.messageId }
   } catch {}

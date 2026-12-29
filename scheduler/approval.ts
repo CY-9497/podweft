@@ -1,4 +1,5 @@
 import * as R from './runtime'
+import { workflowNext, recordStep } from '../engine/workflow'
 import * as case_changes from './case_changes'
 import * as ops_guard from './ops_guard'
 import * as projects from './projects'
@@ -14,6 +15,7 @@ export const LABELS: any = {
   change: '增量变更',
   repair: '新修复方案',
   operations: '环境更新',
+  workflow: '流程节点确认',
 }
 export const FIELDS: any = ['size', 'hasUI', 'reviewMode', 'reviewSteps', 'requiredSteps', 'reviewReason']
 export function options(x: any): any {
@@ -64,7 +66,7 @@ export function policy(x: any): any {
             for (const a of R.items(steps)) {
               yield R.chain(
                 () => R.has(LABELS, a),
-                () => !R.has(['change', 'repair', 'operations'], a),
+                () => !R.has(['change', 'repair', 'operations', 'workflow'], a),
               )
             }
           })(),
@@ -172,12 +174,27 @@ export function intent(t: any): any {
   ) {
     return { nextAction: 'prepare-review', reviewStep: pending(t) }
   }
+  if (
+    ['plan', 'build', 'test', 'fix'].includes(t.stage) &&
+    !pending(t) &&
+    !R.nonempty(t.jobs) &&
+    !t.workspaceWait &&
+    !ops_guard.busy(t) &&
+    workflowNext(t.workflow)?.reviewStep
+  )
+    return { nextAction: 'prepare-review', reviewStep: 'workflow' }
   return {}
 }
 
 export function guard(t: any, x: any): any {
   let op: any
   op = R.at(x, 'op')
+  if (
+    workflowNext(t.workflow)?.reviewStep &&
+    (['build', 'candidate', 'commit', 'integrate', 'adopt'].includes(op) ||
+      (op === 'verdict' && x.result === 'PASS'))
+  )
+    throw new R.ValueError('当前流程确认尚未完成，先提交本步材料并核实用户答复')
   if (R.nonempty(R.get(t, 'approval'))) {
     projects.require(
       R.has(['answer', 'sync', 'note', 'cancel', 'guides'], op),
@@ -287,6 +304,17 @@ export function review(t: any, x: any): any {
   let step: any
 
   step = rd.val(x, 'step')
+  if (step === 'workflow') {
+    const stage = workflowNext(t.workflow)
+    projects.require(
+      stage?.reviewStep === 'workflow' &&
+        !pending(t) &&
+        t.run &&
+        ['plan', 'build', 'test', 'fix'].includes(t.stage),
+      '核对当前流程的待确认步骤和原有审批',
+    )
+    return start(t, x, step, { workflowIndex: stage?.index, workflowRevision: stage?.revision })
+  }
   projects.require(
     R.equal(step, pending(t)) && R.at(t, 'stage') === 'plan' && R.nonempty(R.get(t, 'run')),
     '审批阶段不符或已确认',
@@ -491,6 +519,18 @@ export function answer(t: any, x: any): any {
         artifact: R.at(a, 'artifact'),
       }
     }
+    return null
+  }
+  if (step === 'workflow') {
+    const flow = t.workflow
+    projects.require(
+      flow &&
+        a.workflowIndex === flow.current &&
+        a.workflowRevision === flow.revision &&
+        workflowNext(flow)?.reviewStep === 'workflow',
+      '流程确认已过期',
+    )
+    recordStep(flow, x)
     return null
   }
   if (step === 'change') {

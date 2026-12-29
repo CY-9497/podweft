@@ -60,6 +60,11 @@ function encodeLedger(value, options5 = {}) {
 }
 
 // engine/health.ts
+function linked(t, job) {
+  return [t.jobs, t.slotWait, t.checkStop, t.handoffs].some(
+    (bag) => Object.values(bag ?? {}).some((child) => child.restartFor === job)
+  );
+}
 function summarize(j) {
   const values3 = Object.values(j.receipt?.results ?? {});
   const count3 = (s) => values3.filter((row) => row?.status === s).length;
@@ -76,7 +81,7 @@ function decision(t) {
   if (!pair) return;
   const [job, j] = pair;
   return {
-    action: "review",
+    action: t.mode === "report" && Object.keys(t.jobs ?? {}).length === 1 && !summarize(j).untested ? "report" : "review",
     job,
     role: j.role,
     reason: "实测已登记，先核实原岗位已停止操作，再复核原回执",
@@ -93,11 +98,11 @@ function health(t) {
       return { role, code: j.notice.state };
     if (j.receipt) return { role, code: "registered" };
     if (!j.ref && j.target) return { role, code: "unbound" };
-    if (j.restartReady && !j.after && !jobs.some(([, child]) => child.restartFor === id))
+    if (j.restartReady && !j.after && !linked(t, id))
       return { role, code: j.restartResult ? "unknown" : "restart" };
   }).filter((r) => !!r);
   if (!jobs.length && t.lastStep?.completed) rows2.push({ role: t.lastStep.role, code: "reviewed" });
-  else if (!rows2.length && t.stage === "blocked") rows2.push({ role: "研发总负责人", code: "blocked" });
+  if (t.stage === "blocked") rows2.push({ role: "研发总负责人", code: "blocked" });
   return rows2;
 }
 
@@ -107,6 +112,7 @@ var import_node_crypto = require("node:crypto");
 var import_node_fs = require("node:fs");
 var entries = (v) => Object.entries(v || {});
 var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
+var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
 var Store = class {
   constructor(db) {
     this.db = db;
@@ -1079,14 +1085,6 @@ function markReady(t, j) {
   );
   j.restartReady = true;
 }
-function linked(t, job) {
-  return [
-    ...Object.values(t.jobs),
-    ...Object.values(t.slotWait ?? {}),
-    ...Object.values(t.checkStop ?? {}),
-    ...Object.values(t.handoffs ?? {})
-  ].some((child) => child.restartFor === job);
-}
 function assertFree(t, job) {
   ensure(!linked(t, job), "原测试岗须等待重启执行人交付或核实停止，不能提前释放或登记后测");
 }
@@ -1176,7 +1174,7 @@ function complete(t, j, x) {
   );
   parent.source.restartResult = { ref: j.ref, pid: row.pid, role: j.role, state: row.state };
 }
-function notify(t, job, ref, send2) {
+function notify(t, job, ref, send2, marker = "") {
   const q = t.jobs?.[job];
   if (t.stage !== "test" || !ref || !q?.chat || !q.ref || q.after || q.role !== qa || q.restartResult?.ref !== ref || !t.run || q.chat !== t.chats?.[qa])
     return;
@@ -1197,7 +1195,7 @@ function notify(t, job, ref, send2) {
       "--subject",
       subject,
       "--body",
-      body
+      body + marker
     );
     if (sent?.messageId) return { job, delivered: true, messageId: sent.messageId };
   } catch {
@@ -1223,7 +1221,7 @@ function inspectNotification(file, item, job, mail2) {
       const current2 = target(t, job, n.kind, n.ref);
       if (!current2 || !match(n, current2) || !permits(t, mirror(db, item))) return false;
       const answers = mail2.filter(
-        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (!n.messageId || m.id === n.messageId) && (n.kind === "restart" ? m.type === "question" && m.id === n.messageId : m.thread_id === n.question && ["answer", "reply"].includes(m.type))
+        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
       );
       if (answers.length !== 1) return false;
       n.state = "delivered";
@@ -1263,12 +1261,15 @@ function prepareNotice(t, job, kind2, ref) {
   if (!next2) return;
   const j = t.jobs[job];
   if (j.notice?.ref === ref && j.notice.kind === kind2) return;
-  j.notice = next2;
+  if (kind2 === "results" && j.notice?.kind === "restart" && j.notice?.messageId && j.notice?.ref === j.restartResult?.ref && j.notice?.question === next2.question && j.notice.to === next2.from && j.notice.from === next2.to && j.notice.run === next2.run && j.notice.version === next2.version && j.notice.candidate === next2.candidate)
+    next2.replyTo = j.notice.messageId;
+  j.notice = { ...next2, marker: " [pw-" + uid() + "]" };
 }
 function match(a, b) {
   return a.kind === b.kind && a.question === b.question && a.ref === b.ref && a.from === b.from && a.to === b.to && a.version === b.version && a.run === b.run && a.candidate === b.candidate;
 }
-function deliverNotice(file, item, job, ref, kind2, actor, send2) {
+function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
+  let live;
   function change(ack) {
     return withDb(
       file,
@@ -1278,7 +1279,10 @@ function deliverNotice(file, item, job, ref, kind2, actor, send2) {
         const t = decodeLedger(row.data);
         const now2 = target(t, job, kind2, ref);
         const n = t.jobs?.[job]?.notice;
-        if (!now2 || now2.from !== actor || !n || !match(n, now2) || !permits(t, mirror(db, item))) return;
+        const card2 = mirror(db, item);
+        if (!now2 || now2.from !== actor || !n || !match(n, now2) || !permits(t, card2)) return;
+        if (live && (live.number !== t.item || live.title !== t.title || live.chat?.id !== t.coordinatorChat || !Number.isSafeInteger(live.version) || live.version < Math.max(1, card2?.nativeVersion ?? 0, t.nativeVersion ?? 0) || !["in-progress", "in_progress", "working"].includes(live.status)))
+          return;
         if (n.state !== (ack ? "unknown" : "pending")) return { state: n.state };
         n.state = ack ? "notified" : "unknown";
         if (ack) n.messageId = ack;
@@ -1293,17 +1297,37 @@ function deliverNotice(file, item, job, ref, kind2, actor, send2) {
     );
   }
   try {
+    if (readCard) {
+      const prior = withDb(file, (db) => db.one("SELECT data FROM tickets WHERE id=?", item));
+      if (!prior) return { state: "stale" };
+      try {
+        live = readCard(decodeLedger(prior.data));
+      } catch {
+        return { state: "pending", note: "待核对原生事项，保留未发送通知。" };
+      }
+      if (!live) return { state: "pending" };
+    }
     const claim3 = change();
     if (!claim3) return { state: "stale", note: "结果已保存，任务或会话已变化，核对原事项。" };
     if (!claim3.t) return { state: claim3.state };
     const t = claim3.t;
+    const notice = t.jobs[job].notice;
     let id;
     if (kind2 === "results") {
       const c = summarize(t.jobs[job]);
-      const body = "#" + item + " 实测结果已登记。PASS " + c.passed + "，FAIL " + c.failed + "，BLOCKED " + c.blocked + "，UNTESTED " + c.untested + "。请用 next 核对原派工、逐项结果和退出状态，确认操作结束后再 review。";
-      id = send2("orchestration", "reply", "--id", ref, "--run", t.run, "--body", body)?.messageId;
+      const body = "#" + item + " 实测结果已登记。PASS " + c.passed + "，FAIL " + c.failed + "，BLOCKED " + c.blocked + "，UNTESTED " + c.untested + "。请用 next 核对原派工、逐项结果和退出状态，确认操作结束后按原流程处理。";
+      id = send2(
+        "orchestration",
+        "reply",
+        "--id",
+        notice.replyTo ?? ref,
+        "--run",
+        t.run,
+        "--body",
+        body + (notice.marker ?? "")
+      )?.messageId;
     } else {
-      id = notify(t, job, ref, send2)?.messageId;
+      id = notify(t, job, ref, send2, notice.marker)?.messageId;
     }
     if (typeof id === "string" && id && change(id)?.state === "notified") return { state: "notified" };
   } catch {
@@ -1432,6 +1456,68 @@ function reconcileRounds(t, db) {
     reason: "已核对原测试回执，仅缺验证条件的轮次不计开发返工"
   };
   t.rounds -= excluded.length;
+}
+
+// engine/labels.ts
+var LEAD = "研发总负责人";
+
+// engine/workflow.ts
+var activeKey = "podweft:workflow";
+function settings(db) {
+  const row = db.one("SELECT data FROM config WHERE name=?", activeKey);
+  return row ? JSON.parse(row.data) : { revision: "0", active: null };
+}
+function bindWorkflow(db, t) {
+  if (t.mode !== "delivery" || !["delivery", "amend"].includes(t.strategy?.workType ?? "delivery")) return;
+  const { active: active2 } = settings(db);
+  if (active2) t.workflow = { ...active2, current: 0, completed: [] };
+}
+function workflowNext(flow) {
+  if (!flow || !Array.isArray(flow.stages) || !Array.isArray(flow.completed)) return;
+  const group = flow.stages[flow.current] ?? [];
+  const tasks = group.filter((_, idx) => !flow.completed.includes(idx));
+  const human = tasks.some((n) => n.kind === 1) && tasks.every((n) => n.kind === 1);
+  return {
+    team: flow.team,
+    name: flow.name,
+    revision: flow.revision,
+    index: flow.current,
+    total: flow.stages.length,
+    step: tasks.map((t) => t.label).join(" / "),
+    tasks,
+    ...human ? { reviewStep: "workflow" } : {}
+  };
+}
+function pinStep(flow, job) {
+  if (!flow || job.restartFor || job.parentRef || !workflowNext(flow)?.tasks.some((s) => s.kind !== 1 && s.role === job.role))
+    return;
+  job.flowStage = flow.current;
+  job.flowRevision = flow.revision;
+}
+function completePinned(flow, event2, job) {
+  if (!flow || job.flowStage !== flow.current || job.flowRevision !== flow.revision || job.restartFor || job.parentRef)
+    return;
+  recordStep(flow, event2, job.role);
+}
+function recordStep(flow, event2, role) {
+  if (!flow) return;
+  const group = flow.stages[flow.current];
+  if (!group) return;
+  const idx = group.findIndex((n, i) => {
+    if (flow.completed.includes(i)) return false;
+    if (n.kind === 1) return event2.op === "answer" && event2.choice === "approve";
+    if (n.role === LEAD) return event2.op === "plan" || event2.op === "verdict" && event2.result === "PASS";
+    if (event2.smokeStatus && event2.smokeStatus !== "PASS") return false;
+    const outcomes = Object.values(event2.results ?? {});
+    if (n.kind === 2 && !outcomes.length || outcomes.some((r) => r.status !== "PASS")) return false;
+    return (event2.op === "release" || event2.op === "checked") && event2.completed === true && n.role === role;
+  });
+  if (idx === -1) return;
+  flow.completed.push(idx);
+  if (flow.completed.length === group.length) {
+    flow.current++;
+    flow.completed = [];
+  }
 }
 
 // scheduler/task_graph.ts
@@ -1666,7 +1752,7 @@ function preview(t) {
 // scheduler/devcheck.ts
 var FRONT = "前端工程师";
 var BACK = "后端工程师";
-var ROLES = /* @__PURE__ */ new Set([FRONT, BACK]);
+var ROLES2 = /* @__PURE__ */ new Set([FRONT, BACK]);
 function eligible(t) {
   return chain(
     () => get(t, "mode") === "delivery",
@@ -1906,7 +1992,7 @@ function suggest(t) {
 function prepare(t, x, prior) {
   if (has(x, "sharedLogic")) {
     require2(
-      has(ROLES, at(x, "role")) && isKind(at(x, "sharedLogic"), "bool") && has(["build", "fix"], at(t, "stage")),
+      has(ROLES2, at(x, "role")) && isKind(at(x, "sharedLogic"), "bool") && has(["build", "fix"], at(t, "stage")),
       "sharedLogic 仅用于前后端开发"
     );
   }
@@ -2037,7 +2123,7 @@ function record3(t, j, x) {
     t["lastSmoke"] = { status: status3, role, evidence, ref: at(j, "ref") };
     return null;
   }
-  if (!has(ROLES, role) || !has(["build", "fix"], at(t, "stage")) || get(get(t, "workspace", {}), "mode") !== "write") {
+  if (!has(ROLES2, role) || !has(["build", "fix"], at(t, "stage")) || get(get(t, "workspace", {}), "mode") !== "write") {
     return null;
   }
   if (nonempty(get(j, "sharedLogic")) || nonempty(get(x, "sharedLogic")) || has(x, "regression")) {
@@ -2158,7 +2244,7 @@ function brief(t, j, result3) {
   if (role === "架构师") {
     result3["navigationHint"] = "跨端设计按需在原稿列入口、调用链、既有能力、责任边界、相邻回归、未决点，回执附 navigation。";
   }
-  if (!has(ROLES, role)) {
+  if (!has(ROLES2, role)) {
     return null;
   }
   if (nonempty(get(t, "navigation"))) {
@@ -6956,7 +7042,8 @@ var LABELS = {
   solution: "技术设计与代码实施计划",
   change: "增量变更",
   repair: "新修复方案",
-  operations: "环境更新"
+  operations: "环境更新",
+  workflow: "流程节点确认"
 };
 var FIELDS3 = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
 function options3(x) {
@@ -7001,7 +7088,7 @@ function policy(x) {
           for (const a of items(steps)) {
             yield chain(
               () => has(LABELS, a),
-              () => !has(["change", "repair", "operations"], a)
+              () => !has(["change", "repair", "operations", "workflow"], a)
             );
           }
         })()
@@ -7093,11 +7180,15 @@ function intent(t) {
   if (at(t, "stage") === "plan" && nonempty(pending2(t)) && !nonempty(at(t, "jobs")) && !nonempty(get(t, "workspaceWait"))) {
     return { nextAction: "prepare-review", reviewStep: pending2(t) };
   }
+  if (["plan", "build", "test", "fix"].includes(t.stage) && !pending2(t) && !nonempty(t.jobs) && !t.workspaceWait && !busy(t) && workflowNext(t.workflow)?.reviewStep)
+    return { nextAction: "prepare-review", reviewStep: "workflow" };
   return {};
 }
 function guard3(t, x) {
   let op;
   op = at(x, "op");
+  if (workflowNext(t.workflow)?.reviewStep && (["build", "candidate", "commit", "integrate", "adopt"].includes(op) || op === "verdict" && x.result === "PASS"))
+    throw new ValueError("当前流程确认尚未完成，先提交本步材料并核实用户答复");
   if (nonempty(get(t, "approval"))) {
     require2(
       has(["answer", "sync", "note", "cancel", "guides"], op),
@@ -7188,6 +7279,14 @@ function start(t, x, step, extra2 = null) {
 function review(t, x) {
   let step;
   step = val(x, "step");
+  if (step === "workflow") {
+    const stage = workflowNext(t.workflow);
+    require2(
+      stage?.reviewStep === "workflow" && !pending2(t) && t.run && ["plan", "build", "test", "fix"].includes(t.stage),
+      "核对当前流程的待确认步骤和原有审批"
+    );
+    return start(t, x, step, { workflowIndex: stage?.index, workflowRevision: stage?.revision });
+  }
   require2(
     equal(step, pending2(t)) && at(t, "stage") === "plan" && nonempty(get(t, "run")),
     "审批阶段不符或已确认"
@@ -7361,6 +7460,15 @@ function answer(t, x) {
         artifact: at(a, "artifact")
       };
     }
+    return null;
+  }
+  if (step === "workflow") {
+    const flow = t.workflow;
+    require2(
+      flow && a.workflowIndex === flow.current && a.workflowRevision === flow.revision && workflowNext(flow)?.reviewStep === "workflow",
+      "流程确认已过期"
+    );
+    recordStep(flow, x);
     return null;
   }
   if (step === "change") {
@@ -10282,6 +10390,9 @@ function record_stop(t, key5, j) {
     "ref",
     "chat",
     "before",
+    "restartRef",
+    "flowStage",
+    "flowRevision",
     "after",
     "smokeBaseline",
     "resources",
@@ -10904,6 +11015,7 @@ function checked(t, event2) {
       inline_release(t, job, event2);
     }
     record5(t, job, event2);
+    if (job.restartFor) complete(t, job, { completed: true, services: event2.services ?? {} });
     save_proof(t, job, true);
   }
   delete stops?.[key5];
@@ -12980,6 +13092,7 @@ var count2 = optional(literal([1, 2]));
 var fields = { jointCheck: bool2, fullRetest: bool2, sharedLogic: bool2, accountCount: count2 };
 var outcome = literal(["PASS", "FAIL", "BLOCKED"]);
 var actions = {
+  "resume-notice": looseObject({ action: literal("resume-notice"), job: text, ref: text }),
   dispatch: looseObject({ action: literal("dispatch"), role: text, ...fields }),
   review: looseObject({
     action: literal("review"),
@@ -13726,6 +13839,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     need(!nonempty(t), "已登记，禁止重复建单");
     t = fresh2(x, ts);
     begin(t, x);
+    bindWorkflow(new Store(db.db), t);
     if (nonempty(
       intersect(set(x), /* @__PURE__ */ new Set(["coordinatorChat", "requestRef", "parentChat", "intakeId"]))
     )) {
@@ -14011,7 +14125,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
       });
     }
     apply2(t, x, data, db);
-    if (op === "release" && x.completed && tracked?.restartFor)
+    if ((op === "release" || op === "checked") && x.completed && tracked?.restartFor)
       prepareNotice(t, tracked.restartFor, "restart", x.ref);
     if (op === "release" && nonempty(get(x, "completed")) && nonempty(active(t))) {
       complete2(db, t, x, ts);
@@ -14064,6 +14178,11 @@ function mutate(db, x, actor = null, observed_ref = null) {
       }
     }
   }
+  if (t.workflow) {
+    if (op === "reserve" && t.jobs[x.job.trim()]) pinStep(t.workflow, t.jobs[x.job.trim()]);
+    if (tracked) completePinned(t.workflow, x, tracked);
+    if (op === "plan" || op === "verdict") recordStep(t.workflow, x);
+  }
   record2(t, x, tracked);
   need(has(["P0", "P1", "P2", "P3"], at(t, "priority")), "优先级要求 P0 至 P3");
   if (op === "candidate" && !nonempty(get(t, "verification"))) {
@@ -14082,7 +14201,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     board: card(t),
     pending: !equal(at(t, "rev"), at(t, "synced"))
   };
-  if (op === "release" && tracked?.restartFor && t.jobs[tracked.restartFor]?.notice?.ref === x.ref)
+  if ((op === "release" || op === "checked") && tracked?.restartFor && t.jobs[tracked.restartFor]?.notice?.ref === x.ref)
     result3.resumeJob = tracked.restartFor;
   if (op === "release" && nonempty(get(x, "services"))) {
     result3["services"] = services(t);
@@ -14211,6 +14330,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     result3["waitingFor"] = prerequisites(t, data);
   }
   update(result3, next_step(t));
+  if (t.workflow) result3.workflow = workflowNext(t.workflow);
   if (op !== "checkpoint") {
     update(result3, preview(t));
   }
@@ -14442,6 +14562,10 @@ function dispatch_context(db, ref) {
     out["chat"] = at(j, "chat");
   }
   compact(t, j, out);
+  if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
+    const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role);
+    if (task) out.workflowTask = { label: task.label, work: task.work };
+  }
   if (j.restartFor) out.localRestart = pinned(t, j);
   if (at(t, "stage") === "test" && equal(at(j, "role"), QA) && nonempty(required(t))) {
     if (nonempty(get(t, "caseSource"))) {
@@ -14955,7 +15079,8 @@ function execute(opt) {
           qa3 ? ref : ev.ref,
           qa3 ? "results" : "restart",
           actor,
-          (...args) => cli(opt.orca, ...args)
+          (...args) => cli(opt.orca, ...args),
+          qa3 ? void 0 : (current3) => manager_item(opt.orca, current3, true)
         );
         delete out.resumeJob;
       }
@@ -15301,9 +15426,35 @@ function status2(t) {
     }
   }
   const receiptDecision = decision(t);
+  const workflow = workflowNext(t.workflow);
+  if (workflow) {
+    n.workflow = workflow;
+    if (n.reviewStep === "workflow" && n.nextAction === "prepare-review")
+      hint = "准备流程确认 · " + workflow.step + "。用 approve 提交本步实际材料，等待用户答复。";
+    if (!n.awaiting && !n.nextAction && !t.approval && !Object.keys(t.jobs).length && !Object.keys(waits(t)).length && ["plan", "build", "test", "fix"].includes(step)) {
+      if (!workflow.reviewStep && workflow.tasks.length && !n.dispatch && !n.devCheck) {
+        n.suggestedRoles = [
+          ...new Set(workflow.tasks.filter((r) => r.kind !== 1 && r.roleId !== "r0").map((r) => r.role))
+        ];
+      }
+    }
+  }
   if (receiptDecision) {
     n.decision = receiptDecision;
-    if (!n.awaiting && !n.nextAction && !t.approval) hint = receiptDecision.reason;
+    if (!n.awaiting && !n.nextAction && !t.approval && receiptDecision.action === "review")
+      hint = receiptDecision.reason;
+  }
+  const pendingNotice = Object.entries(t.jobs).find(
+    ([, job2]) => job2.notice?.state === "pending"
+  );
+  if (pendingNotice && t.stage === "test") {
+    const [job2, j] = pendingNotice;
+    n.pendingNotice = {
+      action: "resume-notice",
+      job: job2,
+      ref: j.notice.ref,
+      role: j.notice.kind === "restart" ? "研发总负责人" : "测试工程师"
+    };
   }
   const healthRows = health(t);
   if (healthRows.length) n.health = healthRows;
@@ -15734,6 +15885,28 @@ function run(opt, request2, execute2) {
   require2(isKind(request2, "dict"), "传一个 JSON 对象");
   x = { ...request2 };
   action2 = pop(x, "action", null);
+  if (action2 === "resume-notice") {
+    const job = val(x, "job"), ref = val(x, "ref");
+    const notice = t.jobs?.[job]?.notice;
+    if (!notice || notice.ref !== ref || notice.state !== "pending")
+      throw new ValueError("仅允许继续本次未发送的通知");
+    const chat = notice.kind === "restart" ? identity2(opt.orca)[0] : cli(opt.orca, "bot", "chats", "--bot", QA).chats?.find((c2) => c2.self);
+    if (!chat || chat.home || chat.closed || chat.id !== notice.from)
+      throw new ValueError("仅原会话可续发未发送的通知");
+    return {
+      item: t.item,
+      continuation: deliverNotice(
+        String(joinPath(home2, "state.sqlite")),
+        t.item,
+        job,
+        ref,
+        notice.kind,
+        chat.id,
+        (...args) => cli(opt.orca, ...args),
+        (current2) => manager_item(opt.orca, current2, true)
+      )
+    };
+  }
   if (action2 === "joint" && nonempty(get(t, "cases"))) {
     requireCoverage(t);
   }

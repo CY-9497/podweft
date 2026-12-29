@@ -9,6 +9,7 @@ const count = z.optional(z.literal([1, 2]))
 const fields = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count }
 const outcome = z.literal(['PASS', 'FAIL', 'BLOCKED'])
 const actions = {
+  'resume-notice': z.looseObject({ action: z.literal('resume-notice'), job: text, ref: text }),
   dispatch: z.looseObject({ action: z.literal('dispatch'), role: text, ...fields }),
   review: z.looseObject({
     action: z.literal('review'),

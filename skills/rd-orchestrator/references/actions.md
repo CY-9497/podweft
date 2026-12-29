@@ -1,5 +1,7 @@
 # 负责人日常操作
 
+若 next 含 workflow，按冻结的 tasks 核对当前阶段、岗位和交付要求。与本单授权、原审批、实际角色或验收规则冲突时以原规则为准，不因模板扩大范围。并行步骤分别按本阶段派工，交接回执只认本次 job。独立验收失败或阻塞按真实结果处理，fail 为 0 时交原岗、1 时负责人裁决、2 时暂缓。reviewStep 为 workflow 时用 approve 传 step=workflow、artifact、note，经原生事项取得明确答复再推进，不能代批。
+
 独立业务复验先列验收项和不可省略的基础 cases，分开可独立判定的功能和分支。测试岗收到任务后用 test-plan 补充并冻结完整用例，新增编号也须逐项验收，不用重复转派或再审批。用 next 查看 caseFile、reportFile、missing。先按变更影响选必要用例和相邻回归，补验只覆盖缺项及受影响路径。只在明确全验时列全本次功能基准，不能要求整个模块历史全跑。核对用户目标、设计分支和实际结果的对应关系，覆盖不全不能结单。
 
 Home 分流和原单接续沿用 coord.cjs open、init。进入本单协调子会话后使用以下入口，原生消息、版本、资源与权限仍由原调度器核实。不要查 SQLite、脚本实现、历史任务模板或全量会话。自然语言答复留在当前聊天。
@@ -43,6 +45,8 @@ $action | ConvertTo-Json -Depth 10 -Compress | node $rd act $item
 该动作按已有授权依次完成 plan、workspace、build、verify 和独立派工。无须重建基础用例。无复制来源省略 copyFrom，需要测试从零创建时不要复用。仅查看选 read 并省略 copyFrom。禁止将原对象用于写入、启停、运行、发布或清理。出现异常仅查 next 补缺，不重复执行 retest。不同项目、环境或未验证的来源不用快捷方式，改走常规授权流程。
 
 收到测试通知或恢复中断事项时，先看 next 的 health 和 decision。pending 表示待发送，unknown 表示发送结果未知，notified 表示原生接口已返回消息编号，delivered 表示收件记录已核实。以上状态仅代表交接进度，不能代替验收。已收到结果时只处理原回执，不重新派工。
+
+若中断后 next 返回 pendingNotice，只能由指定岗位的原会话把其中 action、job、ref 传给 act，补发还未认领的通知。unknown 只核对原生收件证据，不能重发。测试已登记结果时，负责人可直接从原回执核实，无须等重复消息。
 
 原测试岗完成 test-results 后，负责人用 next 核对 jobs 中的 receipt，逐项核对真实证据、候选、缺口和退出状态。确认原岗停止后提交 `@{action='report';candidate=$candidate;ref=$question;result=$outcome;reviewed=$true;confirmed=$true;note=$summary}`。系统复用已登记结果并串联 review、decide、finish，原消息回复入口一次。任何阻塞必须保留，不能标 PASS。仅报告任务允许 BLOCKED 或 FAIL 的报告交付，不代表产品通过。仍有未测、真实渠道不符或需要其他验证时走常规 review，补验缺项。普通研发任务不适用快捷结单。
 
