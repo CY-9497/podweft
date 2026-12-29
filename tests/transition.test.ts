@@ -53,6 +53,42 @@ it('exposes operation-specific inputs and a mutation-only null result', () => {
 })
 
 describe('stage transitions', () => {
+  it('retains an unproven runtime job if the original tester is missing', () => {
+    const t = testing({ jobs: { [job]: { role: qa, resources: [], ref } } })
+    Reflect.set(t, 'build', { validation: 'runtime' })
+    delete t.tester
+    expect(() => send(t, { op: 'release', job, note, ref, confirmed: true, completed: true })).toThrow()
+    expect(t.jobs[job]).toBeDefined()
+  })
+  it('does not reopen a ticket with an explicitly invalid mode', () => {
+    const t = task({ stage: 'done' })
+    Reflect.set(t, 'mode', null)
+    expect(() => send(t, { op: 'reopen', note })).toThrow()
+  })
+  it('requires an explicit stored reference when releasing a legacy reservation', () => {
+    const t = task({ stage: 'build', jobs: { [job]: { role: developer, resources: [], ref: '' } } })
+    Reflect.deleteProperty(t.jobs[job], 'ref')
+    const request = { op: 'release', job, note, confirmed: true, completed: false, ref: '' } as const
+    const broken = { ...request }
+    Reflect.deleteProperty(broken, 'ref')
+    expect(() => send(t, broken)).toThrow()
+    expect(t.jobs[job]).toBeDefined()
+  })
+  it('requires a canonical outcome before evaluating the verdict', () => {
+    const t = testing()
+    const verdict = {
+      op: 'verdict',
+      result: 'PASS',
+      candidate,
+      evidence,
+      passed: ['list'],
+      independent: true,
+    } as const
+    const raw = { ...verdict, passed: ['list'] }
+    Reflect.set(raw, 'result', ' PASS ')
+    expect(() => send(t, raw)).toThrow()
+    expect(t.stage).toBe('test')
+  })
   it('requires evidence, completes the active candidate and reopens into a fresh scope', () => {
     const t = task()
     for (const op of ['plan', 'build'] as const) {

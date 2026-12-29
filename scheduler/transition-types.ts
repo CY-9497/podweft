@@ -186,12 +186,17 @@ interface Note {
   note: string
 }
 interface Scope {
+  trial?: Record<string, unknown>
   checks?: Record<string, string[]>
   touches?: Record<string, string[]>
   cases?: Cases
   jointReasons?: string[]
 }
 interface Reopen extends Note, Scope {
+  reviewMode?: 'smart' | 'staged' | 'specified' | 'auto'
+  reviewSteps?: string[]
+  requiredSteps?: string[]
+  reviewReason?: string
   mode?: Mode
   workType?: string
   exposure?: Risk
@@ -229,6 +234,7 @@ interface OperationTarget {
   impact: string
 }
 interface Findings {
+  deliverySummary?: Record<string, unknown>
   candidate: string
   evidence: string
   tester?: string
@@ -307,7 +313,15 @@ interface TransitionFields {
     }
   escalation: { event: string; run: string; job: string; taskId: string; ref: string; stopReason: string }
   attach: { job: string; ref: string; chat?: string; taskId?: string; replacementReason?: string }
-  release: Check & { confirmed: boolean; accountStatus?: string; source?: string; replyRef?: string }
+  release: Check & {
+    confirmed: boolean
+    accountStatus?: string
+    source?: string
+    replyRef?: string
+    receipt?: string
+    head?: string
+    reviewed?: boolean
+  }
   note: Note & { owner?: string }
   cancel: Note & { wholeTask?: boolean }
   resume: Note & { userDecision?: string }
@@ -324,6 +338,7 @@ interface TransitionFields {
     tester?: string
     validation?: string
     channels?: Record<string, string>
+    runtimeDigest?: string
     channelReason?: string
   }
   verdict: Verdict

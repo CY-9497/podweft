@@ -1933,7 +1933,7 @@ var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card) {
   if (!card || !occupied(card)) return true;
   if (card.chat && t.coordinatorChat && t.coordinatorChat !== card.chat) return false;
-  if (card.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card.status ?? ""))
+  if (!card.status || card.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card.status ?? ""))
     return false;
   if (card.status === "planned" && (t.startedNative || (t.nativeVersion ?? card.nativeVersion ?? 0) < (card.nativeVersion ?? 0)))
     return false;
@@ -1942,7 +1942,7 @@ function permits(t, card) {
 function unmet(t, all) {
   return (t.dependsOn ?? []).filter((id) => {
     const d = all.get(id);
-    return d?.stage !== "done" || occupied(d.reportedFailures) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
+    return d?.stage !== "done" || d.version == null || occupied(d.reportedFailures) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
   });
 }
 function fences(data) {
@@ -2038,9 +2038,17 @@ function queueSnapshot(db, tickets, request) {
 }
 function available(db, cfg, { tickets, held }) {
   const { native, needsPool } = queueSnapshot(db, tickets);
+  let pools = /* @__PURE__ */ new Map();
+  if (needsPool) {
+    try {
+      pools = inventory2(cfg["account-pools"]);
+    } catch (e) {
+      if (!(e instanceof Invalid)) throw e;
+    }
+  }
   return planQueue({
     native,
-    inventory: needsPool ? inventory2(cfg["account-pools"]) : /* @__PURE__ */ new Map(),
+    inventory: pools,
     tickets,
     now: Date.now() / 1e3,
     projects: cfg.projects,

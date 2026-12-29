@@ -1,5 +1,5 @@
 import { type Store, type Row, uid, canonicalJson } from './store'
-import { type State, type Config, inventory } from './config'
+import { type State, type Config, inventory, Invalid } from './config'
 import type { Destination, NativeCard, QueueTicket, Request } from './model'
 import { planQueue, queued } from './queue-policy'
 export { overlap } from './resource-policy'
@@ -23,9 +23,18 @@ export function queueSnapshot(db: Store, tickets: readonly QueueTicket[], reques
 }
 export function available(db: Store, cfg: Config, { tickets, held }: State): Destination[] {
   const { native, needsPool } = queueSnapshot(db, tickets)
+  let pools = new Map<string, string[]>()
+  if (needsPool) {
+    try {
+      pools = inventory(cfg['account-pools'])
+    } catch (e) {
+      // Availability must fail closed for bad identities without stalling unrelated leases.
+      if (!(e instanceof Invalid)) throw e
+    }
+  }
   return planQueue({
     native,
-    inventory: needsPool ? inventory(cfg['account-pools']) : new Map(),
+    inventory: pools,
     tickets,
     now: Date.now() / 1000,
     projects: cfg.projects,

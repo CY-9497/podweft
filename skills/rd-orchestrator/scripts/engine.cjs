@@ -66,7 +66,7 @@ var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card2) {
   if (!card2 || !occupied(card2)) return true;
   if (card2.chat && t.coordinatorChat && t.coordinatorChat !== card2.chat) return false;
-  if (card2.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card2.status ?? ""))
+  if (!card2.status || card2.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card2.status ?? ""))
     return false;
   if (card2.status === "planned" && (t.startedNative || (t.nativeVersion ?? card2.nativeVersion ?? 0) < (card2.nativeVersion ?? 0)))
     return false;
@@ -75,7 +75,7 @@ function permits(t, card2) {
 function unmet(t, all2) {
   return (t.dependsOn ?? []).filter((id) => {
     const d = all2.get(id);
-    return d?.stage !== "done" || occupied(d.reportedFailures) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
+    return d?.stage !== "done" || d.version == null || occupied(d.reportedFailures) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
   });
 }
 function fences(data) {
@@ -10573,7 +10573,7 @@ function prepareRequest({ t, job, role, db, queued: queued2, handoff }, request2
   const creating = request2.dataMode === "create";
   if (creating) {
     ensure(
-      t.projectId && (request2.jointCheck || role === QA && t.stage === "test" && t.tester === role && t.build?.validation === "runtime") && !request2.parentRef && !request2.system && (!Object.hasOwn(request2, "environmentMode") || request2.environmentMode === "exclusive"),
+      t.projectId && (request2.jointCheck === true || role === QA && t.stage === "test" && t.tester === role && t.build?.validation === "runtime") && !request2.parentRef && !request2.system && (!Object.hasOwn(request2, "environmentMode") || request2.environmentMode === "exclusive"),
       "dataMode=create 仅用于原岗联调或测试工程师独立运行验收，须独占环境。已有对象用 write 加实际 data 资源"
     );
     request2 = { ...request2, dataMode: "write", environmentMode: "exclusive" };
@@ -10750,7 +10750,7 @@ function register({ t, rows: rows2, db, job, role }, request2, resources, alloca
     entry.restartFor = request2.restartFor;
   }
   if (role === "Worker" && t.coordinatorChat) entry.parentRef = val(request2, "parentRef");
-  if (request2.jointCheck) {
+  if (request2.jointCheck === true) {
     entry.smokeBaseline = current(t);
   } else if (ENGINEERS.has(role) && (t.stage === "build" || t.stage === "fix") && t.workspace?.mode === "write" && !nonempty(active(t))) {
     entry.development = true;
@@ -10814,7 +10814,7 @@ function reserve(t, event, rows2, db) {
   if (queued2) {
     if (!Object.hasOwn(resolved, "resources")) resources = [...queued2.resources];
     ensure(
-      queued2.pool === resolved.accountPool && queued2.role === role && equal(new Set(queued2.resources), new Set(resources)),
+      (queued2.pool ?? null) === (resolved.accountPool ?? null) && queued2.role === role && equal(new Set(queued2.resources), new Set(resources)),
       "原排队条件已变，先核实并撤销旧排队"
     );
   }
@@ -10924,7 +10924,10 @@ function attach2(t, event, rows2) {
   return null;
 }
 function requireStopped(t, event, key5, job) {
-  ensure(job.ref === event.ref && event.confirmed === true, "核对派工引用及实际停止证据");
+  ensure(
+    typeof job.ref === "string" && job.ref === event.ref && event.confirmed === true,
+    "核对派工引用及实际停止证据"
+  );
   if (job.chat) {
     const pending4 = waits(t);
     const groups = [t.jobs, pending4, t.checkStop ?? {}, t.handoffs ?? {}];
@@ -10939,7 +10942,7 @@ function requireStopped(t, event, key5, job) {
   if (job.restartFor) currentTarget(t, job);
 }
 function recordCompleted(t, event, job) {
-  const runtimeTest = t.build?.validation === "runtime" && t.stage === "test" && job.role === t.tester;
+  const runtimeTest = t.build?.validation === "runtime" && t.stage === "test" && job.role === at(t, "tester");
   if (runtimeTest) ensure(validPair(job), "缺少本次运行验收的前后观测，未完成请如实停操");
   if (nonempty(t.verification) && (t.stage === "build" || t.stage === "fix")) {
     inline_release(t, job, event);
@@ -11104,7 +11107,7 @@ function fail(t, event) {
 }
 function verdict(t, event) {
   ensure(t.stage === "test" && val(event, "candidate") === t.candidate, "非当前待验收版本");
-  const result2 = val(event, "result");
+  const result2 = event.result;
   validateFailure(t, event);
   ensure(["PASS", "FAIL", "BLOCKED"].includes(result2), "无效结论");
   t.evidence = val(event, "evidence", 500);
@@ -11124,7 +11127,7 @@ function reopen2(t, event) {
   ensure(event.workType !== "maintenance", "Git 维护用独立关联单，无需重开研发任务");
   ensure(!nonempty(t.jobs) && !nonempty(t.checkStop) && !nonempty(waits(t)), "有在途或未核实的结果，先核对");
   ensure(t.stage === "done", "只允许重新打开已验收的需求，取消后另建关联需求");
-  const previousMode = t.mode ?? "delivery";
+  const previousMode = Object.hasOwn(t, "mode") ? t.mode : "delivery";
   const mode = Object.hasOwn(event, "mode") ? event.mode : previousMode;
   ensure(mode === "delivery" || mode === "report", "核实本次授权范围");
   if (mode && mode !== previousMode) {

@@ -123,7 +123,10 @@ export function attach(t: TransitionTask, event: Attach, rows: readonly Transiti
 }
 
 function requireStopped(t: TransitionTask, event: Release, key: string, job: DispatchJob) {
-  ensure(job.ref === event.ref && event.confirmed === true, '核对派工引用及实际停止证据')
+  ensure(
+    typeof job.ref === 'string' && job.ref === event.ref && event.confirmed === true,
+    '核对派工引用及实际停止证据',
+  )
   if (job.chat) {
     const pending: Record<string, WaitingJob> = waits(t)
     const groups = [t.jobs, pending, t.checkStop ?? {}, t.handoffs ?? {}]
@@ -139,7 +142,7 @@ function requireStopped(t: TransitionTask, event: Release, key: string, job: Dis
 }
 
 function recordCompleted(t: TransitionTask, event: Release, job: DispatchJob) {
-  const runtimeTest = t.build?.validation === 'runtime' && t.stage === 'test' && job.role === t.tester
+  const runtimeTest = t.build?.validation === 'runtime' && t.stage === 'test' && job.role === at(t, 'tester')
   if (runtimeTest) ensure(validPair(job), '缺少本次运行验收的前后观测，未完成请如实停操')
   if (nonempty(t.verification) && (t.stage === 'build' || t.stage === 'fix')) {
     delivery.inline_release(t, job, event)

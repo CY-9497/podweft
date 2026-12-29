@@ -10,7 +10,11 @@ const compare = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0)
 export function permits(t: QueueTicket, card?: NativeCard) {
   if (!card || !occupied(card)) return true
   if (card.chat && t.coordinatorChat && t.coordinatorChat !== card.chat) return false
-  if (card.title !== t.title || ['canceled', 'done', 'needs-you', 'paused'].includes(card.status ?? ''))
+  if (
+    !card.status ||
+    card.title !== t.title ||
+    ['canceled', 'done', 'needs-you', 'paused'].includes(card.status ?? '')
+  )
     return false
   if (
     card.status === 'planned' &&
@@ -26,6 +30,7 @@ export function unmet(t: QueueTicket, all: ReadonlyMap<number, QueueTicket>) {
     const d = all.get(id)
     return (
       d?.stage !== 'done' ||
+      d.version == null ||
       occupied(d.reportedFailures) ||
       !!d.externalClosure ||
       t.dependencyVersions?.[id] !== d.version

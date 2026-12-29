@@ -8,6 +8,13 @@ import { resources, config, bytes } from '../engine/config'
 import { Connection } from '../scheduler/runtime'
 import { available as cliReady, rows } from '../scheduler/rd'
 import { plan } from '../scheduler/schedule'
+import { permits, unmet } from '../engine/queue-policy'
+
+it('does not grant jobs from an incomplete native mirror or an unversioned dependency', () => {
+  const t = sample(1, { dependsOn: [2] })
+  expect(permits(t, { title: t.title })).toBe(false)
+  expect(unmet(t, new Map([[2, sample(2, { stage: 'done', version: undefined })]]))).toEqual([2])
+})
 
 function setup(extra: Partial<Ticket>[] = []) {
   const p = sandbox(),
@@ -58,6 +65,18 @@ it('keeps a busy Windows workspace fenced regardless of trailing separators', ()
 it('does not let an empty recovery marker suppress just the worker decision', () => {
   const { check } = setup([{ recoveryLimit: {}, slotWait: { qa: { resources: [] } } }])
   expect(check()).toEqual([[1, 'qa']])
+})
+it('keeps unrelated work available when a paused request names an invalid pool', () => {
+  const pool = 'https://demo.invalid'
+  const { check, p } = setup([
+    { stage: 'paused', accountWait: { qa: { resources: [], pool } } },
+    { workspaceWait: { mode: 'read' } },
+  ])
+  writeFileSync(
+    join(p.base, 'account-pools.json'),
+    JSON.stringify({ authDomain: 'local', pools: { [pool]: ['one/fixture', 'one/fixture'] } }),
+  )
+  expect(check()).toEqual([[2, 'workspace']])
 })
 it('orders the integration lane ahead of workspace grants, and retains paused write fences', () => {
   const { check, p } = setup([

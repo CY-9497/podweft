@@ -30,7 +30,7 @@ export function reopen(t: TransitionTask, event: TransitionEvent<'reopen'>): nul
   ensure(event.workType !== 'maintenance', 'Git 维护用独立关联单，无需重开研发任务')
   ensure(!nonempty(t.jobs) && !nonempty(t.checkStop) && !nonempty(waits(t)), '有在途或未核实的结果，先核对')
   ensure(t.stage === 'done', '只允许重新打开已验收的需求，取消后另建关联需求')
-  const previousMode = t.mode ?? 'delivery'
+  const previousMode = Object.hasOwn(t, 'mode') ? t.mode : 'delivery'
   const mode = Object.hasOwn(event, 'mode') ? event.mode : previousMode
   ensure(mode === 'delivery' || mode === 'report', '核实本次授权范围')
   if (mode && mode !== previousMode) {

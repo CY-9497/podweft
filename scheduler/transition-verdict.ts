@@ -137,7 +137,7 @@ function fail(t: TransitionTask, event: Verdict): null {
 
 export function verdict(t: TransitionTask, event: Verdict): null {
   ensure(t.stage === 'test' && val(event, 'candidate') === t.candidate, '非当前待验收版本')
-  const result: string = val(event, 'result')
+  const result = event.result
   validateFailure(t, event)
   ensure(['PASS', 'FAIL', 'BLOCKED'].includes(result), '无效结论')
   t.evidence = val(event, 'evidence', 500)

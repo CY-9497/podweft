@@ -107,7 +107,7 @@ function prepareRequest({ t, job, role, db, queued, handoff }: Reservation, requ
   if (creating) {
     ensure(
       t.projectId &&
-        (request.jointCheck ||
+        (request.jointCheck === true ||
           (role === QA && t.stage === 'test' && t.tester === role && t.build?.validation === 'runtime')) &&
         !request.parentRef &&
         !request.system &&
@@ -320,7 +320,7 @@ function register(
     entry.restartFor = request.restartFor
   }
   if (role === 'Worker' && t.coordinatorChat) entry.parentRef = val(request, 'parentRef')
-  if (request.jointCheck) {
+  if (request.jointCheck === true) {
     entry.smokeBaseline = devcheck.current(t)
   } else if (
     ENGINEERS.has(role) &&
@@ -395,7 +395,7 @@ export function reserve(
   if (queued) {
     if (!Object.hasOwn(resolved, 'resources')) resources = [...queued.resources]
     ensure(
-      queued.pool === resolved.accountPool &&
+      (queued.pool ?? null) === (resolved.accountPool ?? null) &&
         queued.role === role &&
         equal(new Set(queued.resources), new Set(resources)),
       '原排队条件已变，先核实并撤销旧排队',
