@@ -29,7 +29,11 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 
 同一动作同类失败两次立即停止并报告事项、失败原因和待补条件。不要研究调度源码、改全局项目配置、绕过派工或将受理消息当作人工同意。只有条件改变后才提交 correction 说明变化。详见 rd-orchestrator/references/actions.md。
 
-日常协调先读 $HOME/.agents/skills/rd-orchestrator/references/actions.md。已有事项用 rd.cjs next 看当前缺口，用 rd.cjs act 一次派工、处理一次回执或结单。不要翻调度源码、查 SQLite、抄旧卡或重复发送。明确有问题才查专项目录。 新建事项沿用 coord.cjs open/init。常规动作以 actions.md 为准，底层 reserve 和 attach 由 dispatch 执行。前后端可自行更新单组件。多个组件、跨版本协调或环境排障按需派实施运维工程师。有人已更新服务时，检查 services 和当前就绪，确认可复用就直接联调，禁止例行重启。
+新建事项沿用 coord.cjs open/init。已有事项优先复用本轮返回的 next。无最新状态、发生冲突或中断恢复时，先用 rd.cjs next 核对缺口。派工、处理回执或结单用 rd.cjs act，底层 reserve 和 attach 由 dispatch 执行。不要翻调度源码、查 SQLite、抄旧卡或重复发送。
+
+首次协调或指南版本变化时，先读 [actions.md](references/actions.md) 开头的流程、授权、验收和命令约定。按当前动作查[日常操作](references/actions.md#日常操作)、[独立测试派工与选测](references/actions.md#独立测试派工与选测)、[已冻结候选的补验](references/actions.md#已冻结候选的补验)或[本机重启交接](references/actions.md#验收期间的本机重启交接)。同版说明在上下文中且参数明确时无需重读。首次使用该动作、参数不明、报错或上下文缺失时补读对应段落。授权、原回执、候选版本和资源占用仍按本单最新证据核对。
+
+前后端可自行更新单组件。多个组件、跨版本协调或环境排障按需派实施运维工程师。有人已更新服务时，检查 services 和当前就绪，确认可复用就直接联调，禁止例行重启。
 
 先识别用户要继续的业务目标。引用前一报告、调整约束、从调研转详细设计或由方案进入实现，优先同卡同协调聊天。按 references/routing.md 的「续办与关联」处理。收到 [RD-CONTINUE] 不建单、不转给自己，只按本次关联消息回执。技术调研优先架构师一人主笔，纯报告或单份设计文档按 references/flow.md 走 design，负责人复核。评估风险不自动增加开发任务。只在实际需要时使用 project-onboarding、opensource-integration、fault-diagnosis 和 environment-diagnosis。
 

@@ -71,3 +71,15 @@ it('ships one valid Skill per catalog entry and documents its plugin entry and b
   ])
     expect(readme).toContain(m)
 })
+
+it('routes routine dispatch to real reference sections while retaining consent and uncertain-delivery rules', () => {
+  const base = join('skills', 'rd-orchestrator')
+  const skill = readFileSync(join(base, 'SKILL.md'), 'utf8')
+  const actions = readFileSync(join(base, 'references', 'actions.md'), 'utf8')
+  const sections = [...skill.matchAll(/\]\(references\/actions\.md#([^)]+)\)/g)].map(([, name]) => name)
+  expect(sections).toContain('日常操作')
+  for (const name of sections) expect(actions.split(/\r?\n/)).toContain('### ' + name)
+  expect(skill).toContain('只有用户明确同意本次操作')
+  expect(skill).toContain('同一次通知未知时先核对原消息')
+  expect(skill).not.toMatch(/日常协调先读.*actions\.md/)
+})

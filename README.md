@@ -167,6 +167,9 @@ Orca 若返回 approval_required，请本人核对本次权限和目录指纹，
 | 面板设置 | `storage:own` 保存团队、岗位、流程草稿、语言与个人 Skill 覆盖。 |
 | 会话状态 | 默认不增加权限。可选的 `agent:read` 订阅 `agent.status.changed`，只合并刷新信号。没有该事件时沿用台账、原生事项文件变化通知和手动刷新。单次执行结束不能证明验收成功。 |
 | 本机 CLI | 优先使用当前实例指定的程序及资源目录，在 Windows 上仅使用明确的安装位置。指定路径不可用时不切换到另一个实例。离线时仍可读本机台账。 |
+| 安装检查 | 显示 CLI 运行时版本及两份 SQLite 文件的 `user_version`。以实际命令响应和所需表、列、主键与写入顺序判断兼容性。新版未报告版本号时仍检查字段。 |
+| 调度台账 | `state.sqlite` 缺失时可初始化。旧布局可读取时保留历史和首单状态，写入不兼容时禁用首单。读取失败会提示核对字段或权限，请保留原文件。插件不会自动迁移数据库。 |
+| 原生事项 | `bot-items.sqlite` 缺少事件或关联字段时只能同步可读状态。连基础状态字段都缺少时，请回原生事项核实。仍可设置团队。 |
 | 已安装 Skill | 能力中心只读比较本机与随包的调度指南和脚本，保留定制内容。新调度功能需要 Bot 使用同版本的脚本。 |
 | 任务交接 | 实测结果登记后，通过原问题回复给该需求的负责人。通知状态由原生回执与按需收件核对确定，超时后保留原结果，不自动重发。 |
 
@@ -182,6 +185,8 @@ Orca 若返回 approval_required，请本人核对本次权限和目录指纹，
 
 ## 开发验证
 
+0.3.x 进入稳定维护期。此系列只处理现有流程的缺陷、兼容性、可维护性和回归验证。新增岗位、调度模式和宿主权限留待后续版本单独评估。
+
 默认沿用原有插件授权。开发目录可用 `npm run status-events -- on` 显式启用会话状态事件。此命令会修改本地清单，Orca 会暂停插件并请求重新授权，直到你同意。运行 `npm run status-events -- off` 可恢复原清单。不启用时看板仍通过台账和原生事项变化刷新。
 
 运行 `npm run preview` 可在系统临时目录生成只读演示页。它使用面板测试的模拟数据，引用本地构建的脚本和样式，不连接 Orca。需要验证编辑和保存时运行浏览器回归。
@@ -190,7 +195,9 @@ Orca 若返回 approval_required，请本人核对本次权限和目录指纹，
 
 `npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 持续集成会检查类型、Prettier 格式、构建一致性、调度规则与面板交互。
 
-运行 `npm run format` 统一源码格式，`npm run format:check` 仅检查。运行 `npm run test:coverage` 可查看调度器逐文件的行、分支和函数覆盖率，摘要写入 `coverage/coverage-summary.json`。统计范围为 Vitest 执行的 `scheduler/**/*.ts`，不含独立进程运行的打包脚本及浏览器界面。
+运行 `npm run format` 统一源码格式，`npm run format:check` 仅检查。`npm run test:coverage` 统计 `scheduler/`、`engine/`、`host/`、`worker.ts` 和 `library.ts` 的行、分支和函数覆盖率，摘要写入 `coverage/coverage-summary.json`。独立进程执行的打包脚本和浏览器交互单独验证。
+
+已启动本机 Orca 的开发者可另行运行 `npm run test:cli`。它使用 Worker 的本机 CLI 适配器，只读验证 `status`、`bot list` 和 `plugin list` 的返回结构。输出仅包含版本、命令结果及不兼容的字段名。请核对 CLI 与桌面端使用同一实例。此项不发消息、不派工，也不要求离线 CI 启动 Orca。
 
 ```powershell
 npm ci
@@ -204,7 +211,7 @@ orca plugin check . --json
 ```
 
 - `worker.ts` 注册 Orca 消息、缓存和文件事件。`host/` 和 `library.ts` 管理岗位模板、Bot 职责及 Skill 挂载。
-- `src/ui/` 和 `src/model.ts` 提供 Vue 3 面板、任务时间线和会话回放模型。
+- `src/ui/` 和 `src/model.ts` 提供 Vue 3 面板、任务时间线和会话回放模型。用 Vue 渲染函数构建视图，动态内容作为文本传入。固定文案在 `src/ui/i18n.ts` 登记中英文，使用 `msg` 在渲染时按键取值。动态名称及旧版标签可用 `tr`，未识别内容保持原文。
 - `engine/` 通过 Node 内置 SQLite 读取现有台账、统计用量、保存资源配置并处理已启用的人工结束事件。无需升级数据库结构。
 - `skills/` 随包提供可选的 Bot 指令和配套工具。更新插件不会改写已经安装在个人目录中的 Skill 或 Bot 配置。
 
