@@ -23,6 +23,7 @@ import { render } from './app'
 import { Model } from './model'
 import type { RunRole, ActivityCount, UsageCount } from './ui/contracts'
 import { tr, language } from './ui/i18n'
+import { decisionMetrics, recordPageKey } from './ui/decision-log'
 const fmt = (s?: number | null) =>
   s != null && Number.isFinite(s) ? s.toLocaleString('zh-CN') : tr('未采集')
 const stop = () => {
@@ -76,6 +77,11 @@ function replay() {
   if (!c) return
   const { feed, step, view, zoom, speed, full, more, logType } = state
   return {
+    item: c.item,
+    recordPage: positions.get(recordPageKey(c.item, view)) ?? 0,
+    authority: c.authority,
+    decisionLog: c.decisionLog,
+    decisionStats: c.decisionStats,
     feed,
     step,
     view,
@@ -310,6 +316,16 @@ function metrics() {
         (partial ? ui(' · 部分统计', ' · partial') : ''),
     ],
   ])}
+ <section class="box pad stack">
+ <h2>${ui('决策分析', 'Decision analysis')}</h2>
+ <div class="decisionMetrics">${decisionMetrics(s.decisionStats, duration)
+   .map(
+     (row) =>
+       `<div class="insight"><small>${esc(row.label)}</small><b>${esc(row.value)}</b>${row.note ? `<small>${esc(row.note)}</small>` : ''}</div>`,
+   )
+   .join('')}</div>
+ <p>${ui('人工决策按最终答复统计。等待时间仅统计可归属的时段，收到首次答复即停止计时。自主决策成功率按已验证结果计算。', 'Only final replies count. Attributable waits end at the first reply. Success rate uses verified outcomes only.')}</p>
+ </section>
  <section class="box pad stack">
  <div class="bar"><h2>${tr('岗位用量占比')}</h2><small>${tr('按已统计 Token 排序')}</small></div>
  ${

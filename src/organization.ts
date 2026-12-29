@@ -1,5 +1,6 @@
 import { state, currentTeam, Page } from './ui/state'
 import type { Team, TeamRole, Group } from './ui/contracts'
+import type { Authority } from '../engine/authority'
 import { $ as required, icons, esc, toast, dialog, B, modal, ask, seed } from './shared'
 import { persist, handleError, upgradeTeam } from './app'
 import { ui } from './setup'
@@ -85,6 +86,12 @@ const Org = (() => {
       profile: state.roleTemplates[language].some((p) => p.id === chosen),
       chosen,
       draft,
+      onAuthorityChange(next: Authority) {
+        if (!('bot' in draft)) return
+        if (next.level === 0) delete draft.authority
+        else draft.authority = next
+        paint()
+      },
       sub,
       roles: view === 1,
       mobile: mobile.matches,
@@ -464,7 +471,7 @@ const Org = (() => {
         a === 'newgroup'
           ? { id: chosen, name: '', parent: b || '', color: pal[currentTeam().groups.length % pal.length] }
           : a === 'copy' && 'bot' in old
-            ? { ...structuredClone(old), id: chosen, name: old.name + ' 副本', bot: '' }
+            ? { ...structuredClone(old), id: chosen, name: old.name + ' 副本', bot: '', authority: undefined }
             : {
                 id: chosen,
                 name: '',
@@ -521,6 +528,10 @@ const Org = (() => {
   })
   document.addEventListener('change', (e) => {
     if (!(e.target instanceof HTMLInputElement) || !closest(e, '#orgDesign')) return
+    if (e.target.dataset.bind === 'name' && 'bot' in draft && draft.authority?.level) {
+      delete draft.authority
+      toast(ui('岗位改名后，决策授权已重置为 L0', 'Renaming this role reset its authority to L0'))
+    }
     const t = e.target,
       k: 'skills' | 'peers' = t.dataset.skill ? 'skills' : 'peers',
       v = t.dataset.skill || t.dataset.peer

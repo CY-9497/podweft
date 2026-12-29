@@ -1,6 +1,10 @@
 import type { LegacyTeam, Team as PanelTeam } from './ui/contracts'
 
 export interface BoardItem {
+  version?: number
+  authority?: import('../engine/authority').AuthorityView
+  decisionLog?: import('../engine/authority').DecisionEntry[]
+  decisionStats?: import('../engine/authority').DecisionStats
   item: number
   stage: string
   title: string

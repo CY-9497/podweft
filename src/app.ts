@@ -33,6 +33,7 @@ import {
   details,
 } from './runs'
 import { pickerRows, showPicker } from './ui/ticket-picker'
+import { publishAuthority, ticketDialog } from './ui/authority-dialog'
 import { Org } from './organization'
 import {
   workflowPage,
@@ -486,6 +487,18 @@ async function click(e: MouseEvent) {
   if (a !== 'play') stop()
   if (state.page === Page.Workflows && flowAction(a, n, +arg) !== false) return
   switch (a) {
+    case 'publishAuthority':
+      if (Org.dirty()) return toast(ui('请先保存岗位授权再发布', 'Save the role before publishing'))
+      if (!state.version) await persist()
+      return publishAuthority()
+    case 'authority': {
+      const card =
+        state.page === Page.Run && state.selected?.item === n
+          ? state.selected
+          : state.data.find((t) => t.item === n)
+      if (card) return ticketDialog(card, () => refresh())
+      return
+    }
     case 'reloadConfig':
       return boot()
     case 'initialize':
@@ -611,6 +624,7 @@ async function click(e: MouseEvent) {
       state.fullAxis = !!n
       break
     case 'view':
+      if (n >= 2) state.step = Math.max(0, state.feed.length - 1)
       state.view = n
       break
     case 'play':

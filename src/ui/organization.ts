@@ -5,6 +5,9 @@ import { icons } from '../shared'
 import { Model } from '../model'
 import type { Team, Group, TeamRole, Skill } from './contracts'
 import type { Bot } from '../../host/types'
+import { preset, type Authority } from '../../engine/authority'
+import { ROLES } from '../../engine/labels'
+import { authorityEditor } from './authority'
 
 export interface OrganizationState {
   team: Team
@@ -13,6 +16,7 @@ export interface OrganizationState {
   profile: boolean
   chosen: string
   draft: Group | TeamRole
+  onAuthorityChange: (next: Authority) => void
   sub: number
   roles: boolean
   mobile: boolean
@@ -385,6 +389,42 @@ function inspector(s: OrganizationState, i: Index) {
         ),
       ),
     )
+  } else if (s.sub === 3) {
+    const role = d.name.trim()
+    body.push(
+      h('div', { class: 'wide roleAuthority' }, [
+        !ROLES.has(role)
+          ? h(
+              'p',
+              { class: 'authorityWarning' },
+              text(
+                '调度按内置岗位名匹配。当前名称未匹配，发布后此岗位的授权不会生效。',
+                'Only built-in role names match the scheduler. This role’s authority will not take effect.',
+              ),
+            )
+          : null,
+        authorityEditor(d.authority ?? preset(0, role), role, s.onAuthorityChange),
+        h('div', { class: 'authorityPublish' }, [
+          h(
+            'p',
+            d.on
+              ? text(
+                  '先保存岗位，再发布整个团队的授权。仅已启用岗位对后续新需求生效，已有需求保持原设置。',
+                  'Save the role, then publish the team’s authority. Only active roles apply to new requests. Existing requests keep their settings.',
+                )
+              : text(
+                  '此岗位已停用。启用并保存后，再发布整个团队的授权，仅对后续新需求生效。',
+                  'This role is inactive. Enable it, save, then publish the team’s authority for new requests.',
+                ),
+          ),
+          h(
+            'button',
+            { type: 'button', 'data-a': 'publishAuthority' },
+            text('发布团队授权', 'Publish team authority'),
+          ),
+        ]),
+      ]),
+    )
   } else {
     body.push(
       field('交付标准', area('delivery', d.delivery || '', '填写交付物、验收条件和回执要求'), true),
@@ -457,7 +497,7 @@ function inspector(s: OrganizationState, i: Index) {
         : h(
             'div',
             { class: 'tabs' },
-            ['基本信息', '能力配置', '协作规范'].map((label, n) =>
+            ['基本信息', '能力配置', '协作规范', text('决策授权', 'Authority')].map((label, n) =>
               btn(label, 'sub:' + n, s.sub === n ? 'on' : ''),
             ),
           ),

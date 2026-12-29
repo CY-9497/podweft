@@ -51,8 +51,8 @@ const practices = [
     [
       '按规模安排',
       'Right-size the work',
-      '小改由责任开发岗自测。纯提示词或配置验证在授权范围内交测试岗。原型经前端自检直接交用户。较大功能先明确用户路径与验收编号，按项目要求选择人工确认点。架构师牵头技术设计与代码计划，你负责排期、评审和裁决。批准只覆盖已审范围，打回或中途变更只重做受影响部分并保留其余成果。',
-      'Developers self-test small edits. Assign authorized prompt or configuration checks to QA. Send prototypes from frontend review to the user. For larger features identify journeys and acceptance IDs, then select required approvals. The architect owns technical design and implementation steps. You own scheduling and review. Limit approval to reviewed scope and revise only affected work.',
+      '小改由责任开发岗自测。纯提示词或配置验证在授权范围内交测试岗。原型经前端自检后按本单授权核实，未委托时交用户。较大功能先明确用户路径与验收编号，按项目要求选择人工确认点。架构师牵头技术设计与代码计划，你负责排期、评审和裁决。批准只覆盖已审范围，打回或中途变更只重做受影响部分并保留其余成果。',
+      'Developers self-test small edits. Assign authorized prompt or configuration checks to QA. Review prototypes within the delegated scope or ask the user. For larger features identify journeys and acceptance IDs, then select required approvals. The architect owns technical design and implementation steps. You own scheduling and review. Limit approval to reviewed scope and revise only affected work.',
     ],
     [
       '派工与联调',
@@ -109,8 +109,8 @@ const practices = [
     [
       '原型交付',
       'Prototype review',
-      '用 prototype-design 先交可操作页面，标明哪些数据模拟、哪些按钮真实生效。复用现有页面和浏览器，点击最短路径并检查明显错位、遮挡及控制台错误。交预览给用户确认，不为原型额外编写测试框架或引入独立验收等待。',
-      'Use prototype-design to provide a working preview. Label simulated data and real actions. Reuse existing screens and browser tools. Click through the core path, check layout, occlusion and console errors, then request user review. Skip dedicated test harnesses and independent QA for prototypes.',
+      '用 prototype-design 先交可操作页面，标明哪些数据模拟、哪些按钮真实生效。复用现有页面和浏览器，点击最短路径并检查明显错位、遮挡及控制台错误。交预览给本单负责人按授权确认，不为原型额外编写测试框架或引入独立验收等待。',
+      'Use prototype-design to provide a working preview. Label simulated data and real actions. Reuse existing screens and browser tools. Click through the core path, check layout, occlusion and console errors, then send the preview to the lead for review under the request policy. Skip dedicated test harnesses and independent QA for prototypes.',
     ],
     [
       '落地与联调',

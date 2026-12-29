@@ -215,6 +215,14 @@ export interface WorkflowStatus {
 }
 // Keep worker and SQLite implementation details out of the webview.
 export interface PanelRequests {
+  teamAuthority(
+    input?: import('../../engine/authority-store').Publish,
+  ): import('../../engine/authority-store').TeamStatus
+  ticketAuthority(
+    input: import('../../engine/authority-store').Override,
+  ):
+    | import('../../engine/authority').AuthorityView
+    | { error: import('../../engine/authority-store').ErrorCode }
   workflow(input?: {
     version: number
     revision: string

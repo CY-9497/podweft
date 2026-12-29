@@ -9,6 +9,11 @@ description: 在 Orca 研发团队跨会话派发或接手任务时组织精简�
 岗位只读查询 Jenkins/K8s，不得代更新。需变更先向本单负责人说明，负责人在原卡逐次问用户。上下文、独占环境和账号均不授予发布权。
 # 需求上下文隔离
 
+## 岗位如何使用决策授权
+
+按本次 `rd.cjs context <ref>` 的 authority 执行。职责内日常工作照常进行。遇到有实质影响的取舍，L0 或未勾选的类别直接回复原派工的负责人子会话，附可选方案与建议，不跨单、不报 Home。L1 只做低风险可逆选择，L2 也只在本岗位已授权且可撤销的范围内。technical 技术、planning 排期、fix 修复、testing 测试、recovery 恢复、local 本机服务。重大决策用 `rd.cjs resolve-decision <ref>`，标准输入只传 category、risk（low、normal 或 high）、reversible=true、reason、impact、plan 和可选 evidence。保留返回的 decisionId，在本轮结束前按真实证据用 `rd.cjs decision-result <ref>` 传 decision、outcome（pass、fail 或 rework）和 evidence。没有证据留待核实。授权不改变可操作对象、验收标准、岗位职责或远程更新限制，原型审批及正式裁决仍由原负责人处理。
+
+
 架构师按需交 navigation，开发按提交批次交差异、验证、usage 和 services。改动公共行为附 regression。context.jointCheck 优先于常规开发指令，仅联调，按 rd-orchestrator/references/delivery.md 记录前后观测，回传 smokeStatus 和 evidence。回执后归还资源，无须等待其他岗位。
 
 复杂功能随开发终态回执附 usage（不按字数截断，先概述最小路径，再按需要分段说明配置、条件和分支。已有长文档可引用项目相对路径和章节）。只说明用户不容易从页面直接看出的业务操作，包括入口、必要前置、最小可用配置、关键字段含义、分支与出口规则、能否沿用默认模板、特殊交互及限制。项目特有节点说明必填值如何取得、输入输出如何引用、哪个出口要连到哪里。按本次实现核实，未证实的标明未知。普通表单或无特殊约束可省略。不给坐标、脚本、凭据、测试结论，不另建手册。修复改变操作时随新回执更新。

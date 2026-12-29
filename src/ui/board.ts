@@ -41,6 +41,15 @@ export function pager(view: ReturnType<typeof Model.slice>, key: string, total: 
     ]),
   ])
 }
+function authorityButton(t: BoardItem, en: boolean) {
+  if (!t.authority?.editable || t.closed) return null
+  const title = (en ? 'Set decision authority' : '设置决策授权') + ' · ' + t.title
+  return h(
+    'button',
+    { class: 'policyLevel', 'data-a': 'authority:' + t.item, title, 'aria-label': title },
+    (en ? 'Authority ' : '授权 ') + 'L' + t.authority.level,
+  )
+}
 function requestList(rows: BoardItem[], s: BoardState) {
   const view = Model.slice(rows, s.pageIndex, 15)
   const en = s.language === 'en'
@@ -51,19 +60,34 @@ function requestList(rows: BoardItem[], s: BoardState) {
         ...['项目', '当前阶段', '派工', '最近更新'].map((t) => h('span', tr(t))),
       ]),
       ...view.rows.map((t) =>
-        h('button', { key: t.item, class: 'reqline', 'data-a': 'open:' + t.item }, [
-          h('span', [h('b', t.title), h('small', t.next || t.execution || '—')]),
-          h('span', t.project || '—'),
-          h('span', [
-            h(
-              'span',
-              { class: 'chip ' + ['dim', '', 'warn', t.stage === 'done' ? 'ok' : 'dim'][Model.bucket(t)] },
-              [h('i', { class: 'light' }), tr(t.phase)],
-            ),
-          ]),
-          h('span', t.attempts + (en ? '' : ' 次')),
-          h('small', s.date(t.updated)),
-        ]),
+        h(
+          'div',
+          {
+            key: t.item,
+            class: 'reqline',
+            onClick: (e: MouseEvent) => {
+              if (e.target instanceof Element && !e.target.closest('button'))
+                (e.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('.reqOpen')?.click()
+            },
+          },
+          [
+            h('span', [
+              h('button', { class: 'reqOpen', 'data-a': 'open:' + t.item }, t.title),
+              h('small', t.next || t.execution || '—'),
+            ]),
+            h('span', t.project || '—'),
+            h('span', [
+              h(
+                'span',
+                { class: 'chip ' + ['dim', '', 'warn', t.stage === 'done' ? 'ok' : 'dim'][Model.bucket(t)] },
+                [h('i', { class: 'light' }), tr(t.phase)],
+              ),
+              authorityButton(t, en),
+            ]),
+            h('span', t.attempts + (en ? '' : ' 次')),
+            h('small', s.date(t.updated)),
+          ],
+        ),
       ),
       rows.length ? null : empty('没有匹配的需求，请调整筛选条件。'),
     ]),
@@ -143,8 +167,11 @@ function calendar(rows: BoardItem[], s: BoardState) {
               (t.closed ? s.date(finish(t)) : tr('当前'))
             const attrs = { 'data-a': 'open:' + t.item, title }
             return h(Fragment, { key: t.item }, [
-              h('button', { ...attrs, class: 'taskname' }, [
-                h('span', [h('b', t.title), h('small', t.project || '—')]),
+              h('div', { class: 'taskname taskWithPolicy' }, [
+                h('button', { ...attrs, class: 'timelineOpen' }, [
+                  h('span', [h('b', t.title), h('small', t.project || '—')]),
+                ]),
+                authorityButton(t, en),
               ]),
               h(
                 'div',

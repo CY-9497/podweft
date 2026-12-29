@@ -1,9 +1,11 @@
-import { defineComponent, h, Fragment, type PropType, type VNodeChild } from 'vue'
+import { defineComponent, h, Fragment, ref, type PropType, type VNodeChild } from 'vue'
 import { Model } from '../model'
 import { tr } from './i18n'
+import { pager } from './board'
+import { decisions, recordPageKey, type RecordState } from './decision-log'
 import type { RunStatus, HandoffCode } from './contracts'
 type Round = ReturnType<typeof Model.timeline>[number]
-export interface ReplayState extends RunStatus {
+export interface ReplayState extends RunStatus, RecordState {
   feed: Round[]
   step: number
   view: number
@@ -129,32 +131,78 @@ function graph(s: ReplayState, items: Round[]) {
     ]),
   ])
 }
+const Receipt = defineComponent({
+  name: 'DeliveryRecord',
+  props: {
+    row: { type: Object as PropType<Round>, required: true },
+    state: { type: Object as PropType<ReplayState>, required: true },
+  },
+  setup(props) {
+    const expanded = ref(false)
+    return () => {
+      const e = props.row,
+        s = props.state,
+        en = s.language === 'en'
+      const verdict = e.kind === 'verdict'
+      const title = verdict ? tr(e.label) : e.work || tr(e.task || e.label)
+      const note = e.note || ''
+      const long = title.length > 50 || note.length > 90 || /\n/.test(title + note)
+      const status = verdict ? e.result || tr('待核实') : tr(e.label)
+      const warning = e.issue || (verdict && e.result !== 'PASS')
+      const round = e.round && !verdict ? (en ? 'Round ' + e.round : '第 ' + e.round + ' 轮') : ''
+      return h('div', { class: 'deliveryEntry' }, [
+        h('button', { class: 'receiptrow', 'data-a': 'event:' + e.index, title: tr('会话与交付') }, [
+          h('time', { datetime: e.ts, title: e.ts }, s.date(e.ts)),
+          h('span', { class: 'deliveryRole' }, [h('b', tr(e.role) || '—'), round ? h('small', round) : null]),
+          h('span', { class: ['delivertext', { shortened: long && !expanded.value }] }, [
+            h('b', title),
+            note ? h('span', { class: 'deliveryNote' }, note) : null,
+          ]),
+          h('span', { class: 'chip ' + (warning ? 'warn' : 'ok') }, [h('i', { class: 'light' }), status]),
+          raw(s.symbol('right')),
+        ]),
+        long
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'tiny ghost deliveryToggle',
+                'aria-expanded': expanded.value,
+                onClick: () => {
+                  expanded.value = !expanded.value
+                },
+              },
+              expanded.value ? tr('收起') : en ? 'Show full text' : '展开全文',
+            )
+          : null,
+      ])
+    }
+  },
+})
 function receipts(s: ReplayState) {
   const rows = s.feed.filter((e) => !e.sent && e.kind !== 'alert').reverse()
-  return h(Fragment, [
+  const view = Model.slice(rows, s.recordPage, 15)
+  const en = s.language === 'en'
+  return h('section', { class: 'deliveryLog' }, [
     div('pad15 bar', [
-      h('h2', tr('全部交付记录')),
+      h('h2', [tr('全部交付记录'), h('small', ' · ' + rows.length)]),
       h(
         'small',
-        rows.length +
-          (s.language === 'en' ? ' records including interruptions and reviews' : ' 条 · 包含中断与验收结论'),
+        en ? 'Newest first · Select a delivery to view its chat' : '最新在前 · 点击记录查看会话与交付',
       ),
     ]),
-    ...rows.map((e) =>
-      h('button', { class: 'receiptrow', 'data-a': 'event:' + e.index, key: e.index }, [
-        h('small', s.date(e.ts)),
-        h('b', tr(e.role)),
-        h('span', [
-          h('span', { class: 'chip ' + (e.issue ? 'warn' : 'ok') }, [
-            h('i', { class: 'light' }),
-            tr(e.label),
-          ]),
-        ]),
-        h('span', { class: 'delivertext' }, [h('b', e.result || e.task || ''), h('p', e.note || '')]),
-        raw(s.symbol('right')),
-      ]),
-    ),
-    rows.length ? null : div('emptyrow', tr('暂无交付记录')),
+    rows.length
+      ? div(
+          'deliveryHead',
+          (en ? ['Time', 'Role', 'Task and notes', 'Status'] : ['时间', '岗位', '任务与备注', '状态']).map(
+            (label) => h('span', label),
+          ),
+        )
+      : null,
+    ...view.rows.map((row) => h(Receipt, { key: s.item + '-' + row.index, row, state: s })),
+    rows.length
+      ? pager(view, recordPageKey(s.item, s.view), rows.length)
+      : div('emptyrow', tr('暂无交付记录')),
   ])
 }
 function lanes(s: ReplayState, items: Round[]) {
@@ -324,9 +372,12 @@ export const Replay = defineComponent({
     return () => {
       const s = props.state,
         rows = s.feed.slice(0, s.step + 1)
+      const records = s.view === 2 || s.view === 3
       const tabs = div(
-        'tabs',
-        ['协作图', '并行时序', '交付记录'].map((v, i) => button('view:' + i, v, s.view === i ? 'sel' : '')),
+        'tabs runTabs',
+        ['协作图', '并行时序', '交付记录', s.language === 'en' ? 'Decisions' : '决策记录'].map((v, i) =>
+          button('view:' + i, v, s.view === i ? 'sel' : ''),
+        ),
       )
       const zoom =
         s.view === 0
@@ -345,12 +396,18 @@ export const Replay = defineComponent({
                 ]),
               ]),
             ]),
-            runStatus(s),
-            s.view === 2 ? receipts(s) : s.view === 1 ? lanes(s, rows) : graph(s, rows),
-            s.view === 2 ? null : playback(s),
+            records ? null : runStatus(s),
+            s.view === 3
+              ? decisions(s)
+              : s.view === 2
+                ? receipts(s)
+                : s.view === 1
+                  ? lanes(s, rows)
+                  : graph(s, rows),
+            records ? null : playback(s),
           ]),
         ]),
-        s.view === 2 ? null : log(s),
+        records ? null : log(s),
       ])
     }
   },

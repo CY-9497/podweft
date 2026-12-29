@@ -1,4 +1,5 @@
 import { roleProfiles } from './host/profiles'
+import { teamAuthority, ticketAuthority } from './engine/authority-store'
 import { workflowSettings } from './engine/workflow'
 import { inventory, propose, installSkills } from './host/provision'
 import { syncDuty } from './host/role-sync'
@@ -266,6 +267,25 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     if (['zh', 'en'].includes(input?.language)) await orca.storage.set('language', input.language)
     return { language: (await orca.storage.get('language')) === 'en' ? 'en' : 'zh' }
   })
+  handle('teamAuthority', (input) =>
+    serial(async () =>
+      teamAuthority(
+        paths.db,
+        await orca.storage.get('configuration'),
+        Object.keys(input ?? {}).length ? input : undefined,
+      ),
+    ),
+  )
+  handle('ticketAuthority', (input) =>
+    serial(async () => {
+      const reply = ticketAuthority(paths, input)
+      if (!('error' in reply)) {
+        reads.clear()
+        notify('pw.changed', {})
+      }
+      return reply
+    }),
+  )
   handle('workflow', (input) =>
     serial(async () => {
       const saved = await orca.storage.get('configuration')
