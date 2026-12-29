@@ -103,7 +103,7 @@ it('registers case evidence before replying via the CLI and does not send twice 
   vi.spyOn(coord, 'manager_item').mockReturnValue(card)
   vi.spyOn(coord, 'cli').mockImplementation((_exe, ...args) => {
     if (args[0] === 'bot') return { bot: qa, chats: [{ id: 'agent', self: true }] }
-    sent.push(args)
+    sent.push(args.map(String))
     if (!withDb(p.db, (db) => db.tickets()[0].jobs?.qa.receipt)) throw Error('not committed')
     return { messageId: 'msg_receipt' }
   })

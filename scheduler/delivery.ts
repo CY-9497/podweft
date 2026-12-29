@@ -28,7 +28,7 @@ import {
   verify_root,
 } from './delivery-workspace'
 import { candidate, observe } from './delivery-evidence'
-import type { DeliveryEvent, Project, Task, Workspace } from './delivery-types'
+import type { DeliveryEvent, Project, Task } from './delivery-types'
 import type { TransitionEvent } from './transition-types'
 
 export { git, gitWithStatus, processStamp as process_stamp, processUsing as process_using } from './runtime'
@@ -85,14 +85,14 @@ export function integrate(db: Connection, t: Task, data: readonly Task[]): null 
     available(db, data).some((r) => r.step === 'integrate' && r.item === t.item),
     '主工作区另有持有者或前序集成需求',
   )
-  const w: Workspace = at(t, 'workspace')
+  const w = at(t, 'workspace')
   verify(db, t, true)
   const p: Project = projects.bound(db, t)
   const [root, , head] = primary(p)
   ensure(clean(root) && !holders(t, data, root).length, '主工作区有其他需求或修改，留在集成队列')
   ensure(w.kind === 'temporary' && at(at(t, 'build'), 'head') === w.head, '待集成版本不一致')
   const merged = merge(root, head, w.head, t.item)
-  t.temporary = w
+  Object.assign(t, { temporary: w })
   t.workspace = {
     kind: 'primary',
     path: String(root),
@@ -191,7 +191,7 @@ function adopt(db: Connection, t: Task, x: Extract<DeliveryEvent, { op: 'adopt' 
       x.reviewed === true,
     '须核实新提交和本单归属',
   )
-  const w: Workspace = at(t, 'workspace')
+  const w = at(t, 'workspace')
   const p: Project = projects.bound(db, t)
   const path = Path(w.path)
   const head = verify_root(path, at(w, 'branch'), joinPath(Path(p.root), '.git').resolve())

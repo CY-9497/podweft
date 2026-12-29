@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { nonempty, at } from '../scheduler/collections'
 import { readFileSync } from 'node:fs'
 import {
   card,
@@ -92,4 +93,11 @@ it('imports only the same native owner and keeps newer native metadata', () => {
   } finally {
     db.finish(false)
   }
+})
+
+it('preserves missing-field and empty-collection semantics across old ledger shapes', () => {
+  expect([null, false, 0, '', [], {}, new Set(), new Map()].map(nonempty)).toEqual(Array(8).fill(false))
+  expect([[''], { count: 0 }, new Map([['id', 1]]), '0'].every(nonempty)).toBe(true)
+  expect(at({ ready: false }, 'ready')).toBe(false)
+  expect(() => at({}, 'missing')).toThrow(/缺少字段/)
 })

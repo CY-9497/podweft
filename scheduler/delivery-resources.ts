@@ -5,7 +5,7 @@ import { ENGINEERS, OPS, QA } from './roles'
 import { policy } from './schedule'
 import * as projects from './projects'
 import { verify } from './delivery-workspace'
-import type { Project, ResourceInput, Task, Workspace } from './delivery-types'
+import type { Project, ResourceInput, Task } from './delivery-types'
 import type { Placement } from './transition-types'
 
 // One prefix per fresh dispatch. A queued grant or takeover retains the original.
@@ -72,7 +72,7 @@ export function resource_keys(
   if (!t.projectId) return resources
   const p: Project = projects.bound(db, t)
   const path = verify(db, t)
-  const w: Workspace = at(t, 'workspace')
+  const w = at(t, 'workspace')
   const { jointCheck: joint, dataMode, environmentMode: env, buildTool } = x
   const schema = resources.some((k) => k.startsWith('schema:') || k.startsWith('contract:'))
   const builder = resources.some((k) => k.startsWith('builder:'))

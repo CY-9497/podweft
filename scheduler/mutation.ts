@@ -74,11 +74,7 @@ export function mutate(
     t = created
     policy.begin(t, x)
     bindWorkflow(new Store(db.db), t)
-    if (
-      R.nonempty(
-        R.intersect(R.set(x), new Set<string>(['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'])),
-      )
-    ) {
+    if (['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data)
     }
     projects.assign(db, t, x, data)
@@ -166,17 +162,7 @@ export function mutate(
   ops_guard.guard(t, x)
   if (op === 'answer') {
     ensure(
-      !R.has(
-        new Set<string>([
-          R.get(t, 'requestRef'),
-          ...(function* (): Generator<string> {
-            for (const j of R.items(R.values(R.at(t, 'jobs')))) {
-              yield R.get(j, 'ref')
-            }
-          })(),
-        ]),
-        R.get(x, 'replyRef'),
-      ),
+      x.replyRef !== t.requestRef && !Object.values(t.jobs).some((j) => j.ref === x.replyRef),
       '派工或受理消息不能用作审批回复',
     )
     ensure(
@@ -243,12 +229,11 @@ export function mutate(
     (op === 'verdict' && R.get(x, 'result') === 'PASS')
   ) {
     const rec = schedule.native(db, item)
-    resubmit = R.chain(
-      () => op === 'repair-review',
-      () => R.get(rec, 'status') === 'needs-you',
-      () => R.equal(R.get(rec, 'chat'), R.get(t, 'coordinatorChat')),
-      () => R.equal(R.get(rec, 'title'), R.at(t, 'title')),
-    )
+    resubmit =
+      op === 'repair-review' &&
+      rec.status === 'needs-you' &&
+      (rec.chat ?? null) === (t.coordinatorChat ?? null) &&
+      rec.title === t.title
     ensure(
       R.nonempty(resubmit) || R.nonempty(schedule.allowed(db, t)),
       '原生卡已暂停、变更、取消或改派，核实后再操作',
@@ -308,10 +293,10 @@ export function mutate(
     t['nativeVersion'] = R.at(actual, 1)
     if (R.at(record, 'status') === 'in-progress') {
       t['startedNative'] = true
-      R.pop(t, 'waitingGrant', null)
+      delete t.waitingGrant
     }
     if (R.at(record, 'status') === 'planned') {
-      R.pop(t, 'startedNative', null)
+      delete t.startedNative
     }
     ensure(
       R.equal(R.at(record, 'status'), R.at(card(t), 'status')) &&
@@ -385,8 +370,8 @@ export function mutate(
     ensure(R.nonempty(R.get(t, 'projectId')) && R.nonempty(R.get(t, 'run')), '缺少项目绑定或 Run')
     delivery.handle(db, t, x, data)
     if (op === 'reconcile-branch') {
-      R.pop(t, 'assessment', null)
-      R.setdefault(t, 'jointReasons', []).push('分支冲突解决后回归')
+      delete t.assessment
+      ;(t.jointReasons ??= []).push('分支冲突解决后回归')
     }
   } else {
     if (R.nonempty(R.get(t, 'projectId')) && op === 'verdict' && R.get(x, 'result') === 'PASS') {
@@ -413,14 +398,11 @@ export function mutate(
       ensure(R.nonempty(false), '请按用户决定先核对并恢复原生卡状态')
     }
     if (op === 'reopen' && R.nonempty(R.get(t, 'projectId'))) {
-      w = R.first(
-        () => R.get(t, 'temporary'),
-        () => R.get(t, 'workspace', {}),
-      )
+      w = R.nonempty(t.temporary) ? t.temporary : (t.workspace ?? {})
       ensure(R.get(w, 'kind') !== 'temporary' || R.nonempty(R.get(w, 'removed')), '先核实上轮待回收的工作树')
     }
     if (op === 'revise' && R.nonempty(R.get(t, 'projectId'))) {
-      R.setdefault(t, 'changes', []).push({
+      ;(t.changes ??= []).push({
         version: R.at(t, 'version'),
         prior: R.at(t, 'criteria'),
         impact: val(x, 'impact', 500),
@@ -440,7 +422,7 @@ export function mutate(
     if (R.nonempty(R.get(t, 'projectId'))) {
       if (op === 'candidate') {
         delivery.candidate(db, t, x)
-        R.pop(t, 'casePlan', null)
+        delete t.casePlan
         if (
           !R.nonempty(R.get(t, 'verification')) &&
           R.at(R.at(t, 'build'), 'validation') === 'runtime' &&
@@ -448,16 +430,7 @@ export function mutate(
         ) {
           ensure(
             R.nonempty(R.get(t, 'cases')) &&
-              R.equal(
-                new Set<string>(
-                  (function* (): Generator<string> {
-                    for (const c of R.items(R.values(R.at(t, 'cases')))) {
-                      yield R.at(c, 'ac')
-                    }
-                  })(),
-                ),
-                R.set(R.at(t, 'criteria')),
-              ),
+              R.equal(new Set(Object.values(t.cases ?? {}).map((c) => c.ac)), new Set(t.criteria)),
             '独立运行验收须逐项提供 cases',
           )
           R.at(t, 'build')['caseDesign'] = true
@@ -469,7 +442,7 @@ export function mutate(
         R.at(R.at(t, 'workspace'), 'kind') === 'temporary' &&
         !R.equal(R.at(R.at(t, 'workspace'), 'head'), R.at(R.at(t, 'workspace'), 'base'))
       ) {
-        R.update(t, { stage: 'integrate', next: '进入个人分支集成队列，集成后独立回归' })
+        Object.assign(t, { stage: 'integrate', next: '进入个人分支集成队列，集成后独立回归' })
       }
       if (R.has(['verdict', 'cancel'], op) && R.has(CLOSED, R.at(t, 'stage'))) {
         evolution.record(db, t, x, ts)
@@ -479,16 +452,16 @@ export function mutate(
       }
       if (op === 'reopen' && R.nonempty(R.get(t, 'projectId')) && R.has(x, 'environment')) {
         p = projects.registry(db, R.at(t, 'projectId'))
-        R.update(p, {
+        Object.assign(p, {
           environment: R.at(x, 'environment'),
           runtime: environments.select(db, R.at(t, 'projectId'), R.at(x, 'environment')),
         })
-        R.update(t, { environment: R.at(x, 'environment'), policyHash: projects.fingerprint(p) })
+        Object.assign(t, { environment: R.at(x, 'environment'), policyHash: projects.fingerprint(p) })
       }
       if (op === 'reopen' && R.nonempty(R.get(t, 'workspace'))) {
-        R.pop(t, 'workspace', null)
-        R.pop(t, 'temporary', null)
-        R.pop(t, 'integrationOwner', null)
+        delete t.workspace
+        delete t.temporary
+        delete t.integrationOwner
       }
     }
   }
@@ -500,7 +473,7 @@ export function mutate(
   task_graph.record(t, x, tracked)
   ensure(R.has(['P0', 'P1', 'P2', 'P3'], R.at(t, 'priority')), '优先级要求 P0 至 P3')
   if (op === 'candidate' && !R.nonempty(R.get(t, 'verification'))) {
-    R.pop(t, 'caseReport', null)
+    delete t.caseReport
   }
   if (!R.has(new Set<string>(['sync', 'checkpoint', 'observe']), op)) {
     t['rev'] = R.at(t, 'rev') + 1
@@ -525,7 +498,7 @@ export function mutate(
     result['services'] = work_receipt.services(t)
   }
   if (op === 'reserve') {
-    job = R.get(R.at(t, 'jobs'), R.strip(R.at(x, 'job')))
+    job = t.jobs[x.job.trim()]
     if (!R.nonempty(job)) {
       result['queued'] = true
     } else {
@@ -533,7 +506,7 @@ export function mutate(
       if (!R.equal(R.at(job, 'role'), QA)) {
         saved = evolution.carry(db, t)
         if (R.nonempty(saved)) {
-          R.at(result, 'brief')['priorDelivery'] = saved
+          Object.assign(result.brief!, { priorDelivery: saved })
         }
       }
       if (R.nonempty(R.get(job, 'account'))) {
@@ -566,7 +539,7 @@ export function mutate(
     }
   }
   if (op === 'release' && R.nonempty(observed) && R.nonempty(R.get(observed, 'costHint'))) {
-    R.setdefault(result, 'reviewSignal', R.at(observed, 'costHint'))
+    result.reviewSignal ??= R.at(observed, 'costHint')
   }
   if (
     op === 'answer' &&
@@ -593,15 +566,7 @@ export function mutate(
   }
   if (R.nonempty(changes_queue)) {
     ready = available(db, rows(db))
-    result['ready'] = R.list(
-      R.unique(
-        (function* (): Generator<string> {
-          for (const a of R.items(ready)) {
-            yield R.at(a, 'item')
-          }
-        })(),
-      ),
-    )
+    result.ready = [...new Set(ready.map((a) => a.item))]
     result['wake'] = schedule.notifications(db, before, ready, item)
   }
   if (R.nonempty(R.get(t, 'workspace'))) {
@@ -611,7 +576,7 @@ export function mutate(
     result['nextAction'] = 'integrate'
   }
   if (op === 'workspace' && R.nonempty(R.get(t, 'workspaceWait'))) {
-    R.update(result, { queued: true, workspaceWait: R.at(t, 'workspaceWait') })
+    Object.assign(result, { queued: true, workspaceWait: R.at(t, 'workspaceWait') })
   }
   if (op === 'append') {
     result['placement'] = R.nonempty(R.get(t, 'nextBatch')) ? 'next' : 'current'
@@ -620,7 +585,7 @@ export function mutate(
     result['batch'] = {
       criteria: R.at(t, 'criteria'),
       nextBatch: R.get(t, 'nextBatch', []),
-      passed: R.len(R.get(t, 'batches', [])),
+      passed: t.batches?.length ?? 0,
     }
     if (op === 'verdict' && R.at(t, 'stage') === 'plan') {
       result['nextAction'] = 'plan'
@@ -662,10 +627,10 @@ export function mutate(
   if (R.nonempty(R.get(t, 'dependsOn'))) {
     result['waitingFor'] = schedule.prerequisites(t, data)
   }
-  R.update(result, next_step(t))
+  Object.assign(result, next_step(t))
   if (t.workflow) result.workflow = workflowNext(t.workflow)
   if (op !== 'checkpoint') {
-    R.update(result, task_graph.preview(t))
+    Object.assign(result, task_graph.preview(t))
   }
   return result
 }

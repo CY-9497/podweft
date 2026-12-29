@@ -21,7 +21,7 @@ import * as projects from './projects'
 import * as restart from './restart'
 import * as retry from './followup'
 import { capture_code, file_states, taskChanges, verify } from './delivery-workspace'
-import type { Job, Observation, ObservationInput, Project, Task, Workspace } from './delivery-types'
+import type { Job, Observation, ObservationInput, Project, Task } from './delivery-types'
 import type { Placement, TransitionEvent } from './transition-types'
 
 type PlanInput = Omit<Partial<TransitionEvent<'build'>>, 'verification'> & {
@@ -107,7 +107,7 @@ export function document_state(t: Task, doc: string, require_output = true) {
 export function check_design(t: Task, path: FilePath): null {
   if (t.verification?.kind !== 'design') return null
   const doc: string = at(t.verification, 'document')
-  const w: Workspace = at(t, 'workspace')
+  const w = at(t, 'workspace')
   const diff = taskChanges(path, at(w, 'head'), w)
   diff.delete(doc)
   ensure(!diff.size, '方案复核发现其他改动，请核实范围')
@@ -179,7 +179,7 @@ export function use_proof(t: Task, path: FilePath): null {
 type CandidateInput = Pick<TransitionEvent<'candidate'>, 'candidate' | 'validation' | 'runtimeDigest'>
 export function candidate(db: Connection, t: Task, x: CandidateInput): null {
   const p: Project = projects.bound(db, t)
-  const w: Workspace = at(t, 'workspace')
+  const w = at(t, 'workspace')
   const { validation = 'runtime' } = x
   ensure(['source', 'runtime'].includes(validation), '验收类型无效')
   const path = verify(db, t, true)

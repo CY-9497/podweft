@@ -37,6 +37,10 @@ export interface CaseTask extends TransitionTask {
   changeDraft?: unknown
 }
 export interface SourceTask extends CaseTask {
+  caseReport?: NonNullable<TransitionTask['caseReport']> & {
+    fixture?: { name: string; retained: boolean }
+    results: Results
+  }
   usage?: Record<string, { text: string; ac: string[] }>
 }
 

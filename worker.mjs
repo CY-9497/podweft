@@ -911,7 +911,6 @@ var CliError = class extends ValueError {
     this.code = err?.code;
   }
 };
-var clone = structuredClone;
 
 // host/cli.ts
 var windows = process.platform === "win32";

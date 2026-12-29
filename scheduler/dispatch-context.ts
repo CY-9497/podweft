@@ -49,7 +49,7 @@ export function dispatch_context(db: R.Connection, ref: string) {
   )
   const j = t.jobs[id]
   ensure(
-    R.nonempty(schedule.allowed(db, t)) && !R.has(R.union(CLOSED, HOLD), R.at(t, 'stage')),
+    R.nonempty(schedule.allowed(db, t)) && !CLOSED.has(t.stage) && !HOLD.has(t.stage),
     '任务暂停或已结束',
   )
   if (R.nonempty(R.get(t, 'projectId'))) {
@@ -115,13 +115,12 @@ export function dispatch_context(db: R.Connection, ref: string) {
     }
     if (j.accountCount === 2) out.accountCount = 2
     if (j.restartCase) out.restartCase = j.restartCase
-    out['casePlan'] = R.first(
-      () => R.get(t, 'casePlan'),
-      () => ({
-        required: true,
-        command: 'node $rd test-plan <原消息ID>，先于 observe before。' + casebook.stepHelp,
-      }),
-    )
+    out.casePlan = R.nonempty(t.casePlan)
+      ? t.casePlan
+      : {
+          required: true,
+          command: 'node $rd test-plan <原消息ID>，先于 observe before。' + casebook.stepHelp,
+        }
   }
   if (
     R.nonempty(R.get(j, 'jointCheck')) ||

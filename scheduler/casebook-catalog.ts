@@ -13,7 +13,6 @@ import {
   json,
   nonempty,
   Path,
-  re,
   str,
   type Connection,
   type FilePath,
@@ -26,7 +25,6 @@ import {
   type CaseTask,
   type Hints,
   type Plan,
-  type Report,
   type Selection,
   type SourceTask,
   type Step,
@@ -178,19 +176,20 @@ export function reuse_info(t: CaseTask, original: SourceTask, request: Selection
       original.caseReport?.candidate === original.candidate,
     '仅允许同项目同环境已结单且有对应记录的独立测试对象',
   )
-  const report: Report = at(original, 'caseReport')
+  const report = at(original, 'caseReport')
   const saved = report.fixture
   if (nonempty(saved)) {
     ensure(saved?.name === name && saved.retained === true, '该对象不在已确认保留清单中')
   } else {
     const match = /^QA(\d+)-V(\d+)-[0-9a-f]{12}-[\p{L}\p{N}_.-]+$/u.exec(name)
-    const exact = '(?<![\\w.-])' + re.escape(name) + '(?![\\w.-])'
+    const escaped = name.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&')
+    const exact = new RegExp('(?<![\\p{L}\\p{N}_.-])' + escaped + '(?![\\p{L}\\p{N}_.-])', 'u')
     ensure(
       match &&
         Number(match[1]) === original.item &&
         Number(match[2]) === at(original, 'version') &&
         Object.values(report.results).some(
-          (row) => at(row, 'status') === 'PASS' && re.search(exact, at(row, 'actual')),
+          (row) => at(row, 'status') === 'PASS' && exact.test(at(row, 'actual')),
         ),
       '原回执不能证明这是已创建的测试对象，请核对或选择新建',
     )
@@ -218,7 +217,7 @@ export function selected(db: Connection | null, t: CaseTask, request: Selection)
     ])
     .fetchone()
   if (!row) throw new ValueError('用例来源须为本项目已有事项')
-  const original = json.loads<SourceTask>(row[0])
+  const original = json.loads<SourceTask & { casePlan: Plan }>(row[0])
   ensure(valid(original), '原事项没有已登记的用例，请按功能目录核实')
   const p: Plan = at(original, 'casePlan')
   const path = joinPath(location(db, t, at(p, 'module'), at(p, 'feature')), 'cases.md')

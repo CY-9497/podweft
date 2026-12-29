@@ -5,7 +5,7 @@ import { at, ensure, equal, isKind, nonempty, safeText, ValueError, Exit } from 
 import { fileDigest, Path, processStamps } from './runtime'
 import { file_states, taskChanges } from './delivery-workspace'
 import { preview } from './task_graph'
-import type { Job, Observation, Task, Workspace } from './delivery-types'
+import type { Job, Observation, Task } from './delivery-types'
 import type { TransitionEvent, DispatchJob } from './transition-types'
 
 export { FRONT, BACK, ROLES, current, kind, owner } from './check-baseline'
@@ -124,7 +124,7 @@ export function transfer_self(t: DevTask): null {
     )
   )
     return null
-  const workspace: Workspace = at(t, 'workspace')
+  const workspace = at(t, 'workspace')
   const path = Path(at(workspace, 'path'))
   const code: NonNullable<Observation['code']> = at(observed, 'code')
   if (

@@ -155,7 +155,7 @@ function reportText(db: Connection, t: CaseTask, plan: Plan, report: Report) {
 }
 
 export function publish(db: Connection | null, t: CaseTask, results = false) {
-  const plan: Plan = at(t, 'casePlan')
+  const plan = at(t, 'casePlan') as Plan
   const folder = location(db, t, at(plan, 'module'), at(plan, 'feature'))
   const path = joinPath(folder, 'cases.md')
   if (!results) {
@@ -163,7 +163,7 @@ export function publish(db: Connection | null, t: CaseTask, results = false) {
     return String(path)
   }
   if (!db || !equal(path, Path(at(plan, 'file')))) throw new ValueError('用例目录变化，核实原计划')
-  const report: Report = at(t, 'caseReport')
+  const report = at(t, 'caseReport') as Report
   const run = joinPath(
     joinPath(joinPath(folder, 'runs'), String(at(t, 'item'))),
     'v' + at(t, 'version') + '-' + slug(at(t, 'candidate')),

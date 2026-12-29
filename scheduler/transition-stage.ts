@@ -4,7 +4,7 @@ import { HOLD } from '../engine/queue-policy'
 import { names, val } from './fields'
 import { QA } from './roles'
 import { reset_check } from './task-helpers'
-import { at, ensure, equal, nonempty, pop, ValueError, type Connection } from './runtime'
+import { at, ensure, equal, nonempty, ValueError, type Connection } from './runtime'
 import * as approval from './approval'
 import * as casebook from './casebook'
 import { requireCoverage } from './case_changes'
@@ -108,7 +108,8 @@ function resume(t: TransitionTask, event: TransitionEvent<'resume'>, db: Connect
   )
   ensure(!nonempty(t.checkStop), '请先逐项 checked 核实停止现场')
   if (db) reconcileRounds(t, db)
-  const previous: TransitionTask['stage'] = pop(t, 'previous')
+  const previous: TransitionTask['stage'] = at(t, 'previous')
+  delete t.previous
   t.next = val(event, 'note')
   t.stage = previous
   if (nonempty(t.pausedWorkspace)) {

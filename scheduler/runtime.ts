@@ -13,16 +13,7 @@ export * from './strings'
 
 type Data = Record<string, any>
 export const entryFile = typeof __filename === 'string' ? __filename : process.argv[1]
-export const os = {
-  name: process.platform === 'win32' ? 'nt' : 'posix',
-  environ: process.env,
-  getenv: (key: string, d?: string) => process.env[key] ?? d ?? null,
-  path: { normcase: (v: string) => path.normalize(v).toLowerCase() },
-  link: (a: any, b: any) => fs.linkSync(String(a), String(b)),
-  replace: (a: any, b: any) => fs.renameSync(String(a), String(b)),
-}
 export const uuid4 = () => ({ hex: randomUUID().replaceAll('-', '') })
-export const uuid = { uuid4 }
 export function UUID(v: string) {
   const hex = v.replaceAll('-', '').toLowerCase()
   ensure(/^[0-9a-f]{32}$/.test(hex), '无效的会话 ID')
@@ -62,12 +53,10 @@ export const dt = {
     now: (_?: unknown) => new Instant(Date.now()),
   },
 }
-export const datetime = dt
 export const hashlib = {
   sha256: (data: Buffer) => ({ hexdigest: () => createHash('sha256').update(data).digest('hex') }),
-  file_digest: (file: Data, _?: string) => hashlib.sha256(fs.readFileSync(file.name)),
 }
-export function fileDigest(paths: any[]) {
+export function fileDigest(paths: readonly (FilePath | string)[]) {
   const hash = createHash('sha256'),
     block = Buffer.alloc(524288)
   for (const file of paths) {
@@ -84,7 +73,7 @@ export function fileDigest(paths: any[]) {
   return hash.digest('hex')
 }
 export const parse = <T = Data>(raw: string) => decodeLedger<T>(raw)
-export const json = { loads: parse, dumps: encodeLedger, load: (stream: Data) => parse(stream.read()) }
+export const json = { loads: parse, dumps: encodeLedger }
 export function readUnique(raw: string) {
   const doc = parse(raw),
     stack: Set<string>[] = []
@@ -109,7 +98,7 @@ function canonicalPath(p: string, strict = false): string {
 }
 export class FilePath {
   readonly value: string
-  constructor(raw: any) {
+  constructor(raw: unknown) {
     if (raw == null) throw new ValueError('路径缺失')
     this.value = String(raw).replaceAll('/', path.sep)
   }
@@ -164,11 +153,11 @@ export class FilePath {
   is_symlink() {
     return fs.lstatSync(this.value, { throwIfNoEntry: false })?.isSymbolicLink() || false
   }
-  is_relative_to(base: any) {
+  is_relative_to(base: FilePath | string) {
     const rel = path.relative(String(base), this.value)
     return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)
   }
-  relative_to(base: any) {
+  relative_to(base: FilePath | string) {
     ensure(this.is_relative_to(base), '路径不属于当前目录')
     return Path(path.relative(String(base), this.value))
   }
@@ -195,9 +184,6 @@ export class FilePath {
   write_text(s: string, _opt?: Data) {
     fs.writeFileSync(this.value, s, { mode: 0o600 })
   }
-  open(mode: string, _opt?: Data) {
-    return stream(this.value, mode)
-  }
   glob(pattern: string) {
     return this.is_dir() ? fs.globSync(pattern, { cwd: this.value }).map((s) => joinPath(this, s)) : []
   }
@@ -205,35 +191,22 @@ export class FilePath {
     return this.glob('**/' + pattern)
   }
 }
-export const Path = Object.assign((p: any) => new FilePath(p), { home: () => new FilePath(env.homedir()) })
-export const PureWindowsPath = (p: string) => ({ name: path.win32.basename(p) })
-export function joinPath(a: any, b: any): FilePath {
+export const Path = Object.assign((p: unknown) => new FilePath(p), {
+  home: () => new FilePath(env.homedir()),
+})
+export function joinPath(a: FilePath | string, b: string | FilePath): FilePath {
   return Path(path.isAbsolute(String(b)) ? String(b) : path.join(String(a), String(b)))
 }
-function stream(name: string, mode: string) {
-  const fd = fs.openSync(name, mode === 'rb' ? 'r' : 'wx', 0o600)
-  return {
-    name,
-    write: (data: string | Buffer) => fs.writeFileSync(fd, data),
-    finish: () => fs.closeSync(fd),
-  }
-}
 export const tempfile = {
-  gettempdir: env.tmpdir,
-  NamedTemporaryFile: (...args: any[]) =>
-    stream(path.join(String(args.at(-1).dir), '.rd-' + randomUUID() + '.tmp'), 'x'),
-  TemporaryDirectory: ({ prefix }: Data) => {
+  TemporaryDirectory: ({ prefix }: { prefix: string }) => {
     const name = fs.mkdtempSync(path.join(env.tmpdir(), prefix))
     return { value: name, finish: () => fs.rmSync(name, { recursive: true, force: true }) }
   },
 }
-export const scope = (val: any) => ({ value: val.value ?? val, finish: (ok: boolean) => val.finish(ok) })
-export const closing = (x: any) => x
-export const contextlib = { closing }
 export class Connection {
   readonly db: DatabaseSync
   managed = false
-  constructor(file: any, opts: Data = {}) {
+  constructor(file: FilePath | string, opts: { uri?: boolean; readOnly?: boolean; timeout?: number } = {}) {
     const url = opts.uri ? new URL(String(file)) : null
     const filename = url ? fileURLToPath(url) : String(file)
     const mode = url?.searchParams.get('mode')
@@ -241,15 +214,15 @@ export class Connection {
     this.db = new DatabaseSync(filename, { readOnly: opts.readOnly || mode === 'ro' })
     this.db.exec('PRAGMA busy_timeout=' + Math.trunc((opts.timeout ?? 5) * 1000))
   }
-  execute(sql: string, args: any[] = []): any {
-    const st = this.db.prepare(sql) as any
+  execute(sql: string, args: (import('node:sqlite').SQLInputValue | boolean)[] = []): any {
+    const st = this.db.prepare(sql)
     const params = args.map((a) => (typeof a === 'boolean' ? Number(a) : a))
     if (!st.columns().length) {
       const { changes } = st.run(...params)
       return { rowcount: Number(changes) }
     }
     st.setReturnArrays(true)
-    const rows: any[] = st.all(...params)
+    const rows = st.all(...params)
     return Object.assign(rows, { fetchone: () => rows[0] ?? null, fetchall: () => rows })
   }
   commit() {
@@ -267,8 +240,7 @@ export class Connection {
     }
   }
 }
-export const sqlite3 = { connect: (file: any, opt?: Data) => new Connection(file, opt) }
-export function ledger(home: any, write = false) {
+export function ledger(home: FilePath | string, write = false) {
   const f = joinPath(home, 'state.sqlite')
   ensure(f.is_file(), '找不到调度台账')
   const db = new Connection(f, { readOnly: !write, timeout: 10 })
@@ -281,7 +253,7 @@ export function ledger(home: any, write = false) {
     throw e
   }
 }
-export const transaction = (home: any) => ledger(home, true)
+export const transaction = (home: FilePath | string) => ledger(home, true)
 function command(exe: string, args: string[], timeout: number, environment: NodeJS.ProcessEnv = process.env) {
   const r = spawnSync(exe, args, {
     encoding: 'utf8',
@@ -293,7 +265,7 @@ function command(exe: string, args: string[], timeout: number, environment: Node
   if (r.error) throw new ValueError('本机命令未完成，请先核实执行结果')
   return r
 }
-export function gitWithStatus(root: any, args: any[], ok: number[]) {
+export function gitWithStatus(root: FilePath | string, args: unknown[], ok: number[]) {
   const vars = { ...process.env }
   for (const k of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']) delete vars[k]
   const r = command(
@@ -308,13 +280,13 @@ export function gitWithStatus(root: any, args: any[], ok: number[]) {
   )
   return r.stdout.replace(/\n+$/, '')
 }
-export function git(root: any, ...args: any[]) {
+export function git(root: FilePath | string, ...args: unknown[]) {
   return gitWithStatus(root, args, [0])
 }
-export function orca(exe: string | null, ...args: any[]) {
+export function orca(exe: string | null, ...args: unknown[]) {
   return runOrcaSync(exe, args.map(String), parse)
 }
-export function processUsing(dir: any) {
+export function processUsing(dir: FilePath | string) {
   if (process.platform !== 'win32') return true
   const cmd =
     "$ErrorActionPreference='Stop';$root=$env:RD_CHECK_TREE.Replace('/','\\');$busy=Get-CimInstance Win32_Process | Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/','\\').IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0} | Select-Object -First 1; if($busy){'busy'}else{'free'}"

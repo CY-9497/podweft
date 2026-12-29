@@ -229,25 +229,26 @@ export function submit_results(t: CaseTask, x: Submission, actor: string | null)
   ) {
     throw new ValueError('需原测试岗完成同版本前后观测')
   }
-  const data: Pick<Receipt, 'fixture'> & { results: Results; accountStatus?: string } = at(x, 'receipt')
-  ensure(
-    isRecord(data) &&
-      Object.keys(data).every((k) => ['results', 'accountStatus', 'fixture'].includes(k)) &&
-      isRecord(data.results),
-    '只传 results、账号退出状态和可选 fixture',
+  const data = at(x, 'receipt')
+  if (
+    !isRecord(data) ||
+    !Object.keys(data).every((k) => ['results', 'accountStatus', 'fixture'].includes(k)) ||
+    !isRecord(data.results)
   )
+    throw new ValueError('只传 results、账号退出状态和可选 fixture')
+  const receipt = data as Pick<Receipt, 'fixture'> & { results: Results; accountStatus?: string }
   if (job.account) {
     ensure(
-      ['logged-out', 'unused', 'unknown'].includes(data.accountStatus ?? ''),
+      ['logged-out', 'unused', 'unknown'].includes(receipt.accountStatus ?? ''),
       '请按实际状态填 accountStatus',
     )
   } else {
     ensure(!Object.hasOwn(data, 'accountStatus'), '未分配账号，无须传退出状态')
   }
-  validateResults(t, job, data.results)
-  handoff.record(structuredClone(t), job, { ...data, completed: true })
+  validateResults(t, job, receipt.results)
+  handoff.record(structuredClone(t), job, { ...receipt, completed: true })
   ensure(!nonempty(job.receipt) || equal(job.receipt, data), '已提交，不能覆盖原回执')
-  job.receipt = data
+  job.receipt = receipt
   job.progressAt = now()
   job.checkpoint = {
     at: job.progressAt,

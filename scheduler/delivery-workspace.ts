@@ -256,7 +256,7 @@ export function assign(db: Connection, t: Task, x: WorkspaceInput, data: readonl
 }
 
 export function capture_code(t: Task, j: Pick<Job, 'resources'>, path: FilePath) {
-  const workspace: Workspace = at(t, 'workspace')
+  const workspace = at(t, 'workspace')
   const base: string = at(workspace, 'head')
   const files = taskChanges(path, base, workspace)
   const leases = j.resources.filter((k) => k.startsWith('file:'))
@@ -290,7 +290,7 @@ export function commit(db: Connection, t: Task, x: CommitInput): null {
   const message = val(x, 'message', 500)
   ensure(p.autoCommit && /[一-鿿]/.test(message), '请核对本项目提交策略及中文说明')
   ensure(!git(path, 'diff', '--cached', '--name-only'), '已有暂存，请先核实归属')
-  const w: Workspace = at(t, 'workspace')
+  const w = at(t, 'workspace')
   const protectedNames = new Set([...(p.protected ?? []), ...Object.keys(w.preserved ?? {})].map(casefold))
   // Check the complete request before staging even the first path.
   const targets = files.map((file) => {

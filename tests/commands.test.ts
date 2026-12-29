@@ -91,19 +91,17 @@ it('keeps an original native owner and rejects a different child before applying
     lead = randomUUID()
   vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
   const ident = vi.spyOn(coord, 'identity').mockReturnValue([{ id: lead, home: false }, new Set([lead])])
-  const call = vi
-    .spyOn(coord, 'cli')
-    .mockReturnValue({
-      item: {
-        number: 1,
-        owner: { botId: 'lead' },
-        chat: { id: lead },
-        version: 1,
-        updatedAt: Date.now(),
-        title: 'sample',
-        status: 'working',
-      },
-    })
+  const call = vi.spyOn(coord, 'cli').mockReturnValue({
+    item: {
+      number: 1,
+      owner: { botId: 'lead' },
+      chat: { id: lead },
+      version: 1,
+      updatedAt: Date.now(),
+      title: 'sample',
+      status: 'working',
+    },
+  })
   const open = {
     op: 'new',
     event: 'open',

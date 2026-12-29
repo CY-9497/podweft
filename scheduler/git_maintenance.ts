@@ -4,7 +4,7 @@ import { val } from './fields'
 import { at, ensure, git, joinPath, nonempty, Path, type Connection, type FilePath } from './runtime'
 import { active, branch, fingerprint, oid, verify_root } from './git-baseline'
 import { holders, verify } from './delivery-workspace'
-import type { Project, Task, Workspace } from './delivery-types'
+import type { Project, Task } from './delivery-types'
 import * as evolution from './evolution'
 import * as projects from './projects'
 import * as schedule from './schedule'
@@ -134,7 +134,7 @@ const message = /^msg_[\p{L}\p{N}_-]+$/u
 export function complete(db: Connection, t: Task, x: Receipt, ts: string): null {
   ensure(schedule.allowed(db, t), '原卡已暂停或变更，先核实')
   const m: NonNullable<Task['maintenance']> = at(t, 'maintenance')
-  const workspace: Workspace = at(t, 'workspace')
+  const workspace = at(t, 'workspace')
   const p: Project = projects.bound(db, t)
   const path = Path(at(p, 'root')).resolve()
   const after = verify_root(path, at(workspace, 'branch'), joinPath(path, '.git').resolve())

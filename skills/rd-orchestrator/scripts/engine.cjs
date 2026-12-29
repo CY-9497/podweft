@@ -171,84 +171,19 @@ function nonempty(v) {
   if (v instanceof Map || v instanceof Set) return v.size > 0;
   return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
 }
-var first = (...f) => {
-  let result3;
-  for (const x of f) {
-    result3 = x();
-    if (nonempty(result3)) break;
-  }
-  return result3;
-};
-var chain = (...f) => {
-  let result3;
-  for (const x of f) {
-    result3 = x();
-    if (!nonempty(result3)) break;
-  }
-  return result3;
-};
 var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
 var int = (n) => {
   if (typeof n === "string" && !/^[+-]?\d+$/.test(n.trim()) || n == null || !Number.isFinite(Number(n)))
     throw new ValueError("需要整数");
   return Math.trunc(Number(n));
 };
-var len = (v) => typeof v === "string" ? [...v].length : v instanceof Set ? v.size : Array.isArray(v) || Buffer.isBuffer(v) ? v.length : Object.keys(v).length;
 var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
-var has = (v, k) => typeof v === "string" ? v.includes(k) : Array.isArray(v) ? v.some((i) => equal(i, k)) : v instanceof Set ? v.has(k) || typeof k === "object" && [...v].some((x) => equal(x, k)) : Object.hasOwn(v, k);
-var items = (v) => v != null && typeof v[Symbol.iterator] === "function" ? v : Object.keys(v);
-var list = (v = []) => Array.from(items(v));
-var set = (v = []) => new Set(items(v));
-var values = (v) => Object.values(v);
-var unique = (v) => Array.from(set(v));
-function next(v, def = null) {
-  for (const x of items(v)) return x;
-  return def;
-}
-var union = (a, b) => a instanceof Set ? /* @__PURE__ */ new Set([...a, ...items(b)]) : typeof a === "number" ? a | b : { ...a, ...b };
-var intersect = (a, b) => new Set([...a].filter((k) => has(b, k)));
-var clone = structuredClone;
-var defaults = /* @__PURE__ */ new WeakMap();
+var has = (v, k) => typeof v === "string" ? v.includes(String(k)) : Array.isArray(v) ? v.some((i) => equal(i, k)) : v instanceof Set ? v.has(k) || typeof k === "object" && [...v].some((x) => equal(x, k)) : Object.hasOwn(v, k);
 function at(v, k) {
-  if (Object.hasOwn(v, k)) return v[k];
-  if (defaults.has(v)) {
-    const value = defaults.get(v)();
-    setdefault(v, k, value);
-    return value;
-  }
+  if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
   throw new ValueError("缺少字段 " + String(k).slice(0, 80));
 }
-var get = (v, k, d = null) => Object.hasOwn(v, k) ? v[k] : d;
-function setdefault(v, k, d = null) {
-  if (!Object.hasOwn(v, k))
-    Object.defineProperty(v, k, { value: d, enumerable: true, writable: true, configurable: true });
-  return v[k];
-}
-function pop(v, k, d) {
-  if (Array.isArray(v)) return v.pop();
-  if (v instanceof Set) {
-    const a2 = next(v);
-    v.delete(a2);
-    return a2;
-  }
-  if (!Object.hasOwn(v, k)) {
-    if (d === void 0) throw new ValueError("缺少字段 " + k);
-    return d;
-  }
-  const a = v[k];
-  delete v[k];
-  return a;
-}
-function update(v, ...parts) {
-  for (const p of parts) {
-    if (v instanceof Set) {
-      for (const k of items(p)) v.add(k);
-    } else if (typeof v.update === "function") v.update(p);
-    else
-      for (const [k, x] of Object.entries(p))
-        Object.defineProperty(v, k, { value: x, enumerable: true, configurable: true, writable: true });
-  }
-}
+var get = (v, k, d = null) => v != null && Object.hasOwn(Object(v), k) ? Reflect.get(Object(v), k) : d;
 function TopologicalSorter(graph) {
   return {
     static_order: () => {
@@ -346,25 +281,11 @@ var import_node_url = require("node:url");
 var import_node_child_process2 = require("node:child_process");
 
 // scheduler/strings.ts
-var chr = String.fromCodePoint;
 var casefold = (v) => [...v].map((c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
-var lstrip = (s, c) => {
-  if (!c) return s.trimStart();
-  let i = 0;
-  while (i < s.length && c.includes(s[i])) i++;
-  return s.slice(i);
-};
-var rstrip = (s, c) => {
-  if (!c) return s.trimEnd();
-  let i = s.length;
-  while (i && c.includes(s[i - 1])) i--;
-  return s.slice(0, i);
-};
-var strip = (s, c) => rstrip(lstrip(s, c), c);
 var encode = (s, _encoding = "utf8") => Buffer.from(s, "utf8");
 var decode = (s, _encoding = "utf8") => s.toString("utf8").replace(/^\uFEFF/, "");
 var html = {
-  escape: (s, _options) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+  escape: (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 };
 function urlsplit(raw) {
   const m = /^(https?):\/\/([^/?#]*)([^?#]*)/i.exec(raw);
@@ -381,60 +302,9 @@ function urlsplit(raw) {
     password: u.password || null
   };
 }
-function pattern(s, flags = 0, kind2 = "") {
-  const inline = s.match(/^\(\?([isx]+)\)/)?.[1] || "";
-  if (inline) s = s.slice(inline.length + 3);
-  if (inline.includes("x")) s = s.replace(/\n\s*/g, "");
-  s = s.replaceAll("(?P<", "(?<").replaceAll("\\w", "\\p{L}\\p{N}_");
-  s = s.replace(/\\p\{L\}\\p\{N\}_(?![^\[\]]*\])/g, "[\\p{L}\\p{N}_]");
-  return new RegExp(
-    (kind2 ? "^(?:" : "") + s + (kind2 === "full" ? ")$" : kind2 ? ")" : ""),
-    "u" + (flags & 1 || inline.includes("i") ? "i" : "") + (flags & 2 || inline.includes("s") ? "s" : "")
-  );
-}
-function compile(s, flags = 0) {
-  function search(v, kind2 = "") {
-    if (typeof v !== "string") throw new ValueError("需要文本");
-    return pattern(s, flags, kind2).exec(v);
-  }
-  function matches(v) {
-    const p = pattern(s, flags);
-    return Array.from(v.matchAll(new RegExp(p, p.flags + "g")));
-  }
-  return {
-    search,
-    match: (v) => search(v, "match"),
-    fullmatch: (v) => search(v, "full"),
-    finditer: (v) => matches(v).map((r) => ({ ...r.groups, start: () => r.index })),
-    findall: (v) => matches(v).map((r) => r[1] ?? r[0]),
-    sub: (b, v) => {
-      const p = pattern(s, flags);
-      return v.replace(new RegExp(p, p.flags + "g"), b.replace(/\\(\d)/g, "$$$1"));
-    }
-  };
-}
-var re = {
-  I: 1,
-  S: 2,
-  compile,
-  escape: (v) => v.replace(/[.*+?^$(){\}|[\]\\]/g, "\\$&"),
-  fullmatch: (s, v, flags = 0) => compile(s, flags).fullmatch(v),
-  search: (s, v, flags = 0) => compile(s, flags).search(v),
-  match: (s, v, flags = 0) => compile(s, flags).match(v),
-  findall: (s, v) => compile(s).findall(v),
-  sub: (s, b, v) => compile(s).sub(b, v)
-};
 
 // scheduler/runtime.ts
 var entryFile = typeof __filename === "string" ? __filename : process.argv[1];
-var os = {
-  name: process.platform === "win32" ? "nt" : "posix",
-  environ: process.env,
-  getenv: (key5, d) => process.env[key5] ?? d ?? null,
-  path: { normcase: (v) => path.normalize(v).toLowerCase() },
-  link: (a, b) => fs.linkSync(String(a), String(b)),
-  replace: (a, b) => fs.renameSync(String(a), String(b))
-};
 var uuid4 = () => ({ hex: (0, import_node_crypto2.randomUUID)().replaceAll("-", "") });
 function UUID(v) {
   const hex = v.replaceAll("-", "").toLowerCase();
@@ -477,8 +347,7 @@ var dt = {
   }
 };
 var hashlib = {
-  sha256: (data) => ({ hexdigest: () => (0, import_node_crypto2.createHash)("sha256").update(data).digest("hex") }),
-  file_digest: (file, _) => hashlib.sha256(fs.readFileSync(file.name))
+  sha256: (data) => ({ hexdigest: () => (0, import_node_crypto2.createHash)("sha256").update(data).digest("hex") })
 };
 function fileDigest(paths) {
   const hash = (0, import_node_crypto2.createHash)("sha256"), block3 = Buffer.alloc(524288);
@@ -496,7 +365,7 @@ function fileDigest(paths) {
   return hash.digest("hex");
 }
 var parse2 = (raw) => decodeLedger(raw);
-var json = { loads: parse2, dumps: encodeLedger, load: (stream2) => parse2(stream2.read()) };
+var json = { loads: parse2, dumps: encodeLedger };
 function readUnique(raw) {
   const doc = parse2(raw), stack = [];
   for (const m of raw.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
@@ -602,31 +471,20 @@ var FilePath = class {
   write_text(s, _opt) {
     fs.writeFileSync(this.value, s, { mode: 384 });
   }
-  open(mode, _opt) {
-    return stream(this.value, mode);
+  glob(pattern) {
+    return this.is_dir() ? fs.globSync(pattern, { cwd: this.value }).map((s) => joinPath(this, s)) : [];
   }
-  glob(pattern2) {
-    return this.is_dir() ? fs.globSync(pattern2, { cwd: this.value }).map((s) => joinPath(this, s)) : [];
-  }
-  rglob(pattern2) {
-    return this.glob("**/" + pattern2);
+  rglob(pattern) {
+    return this.glob("**/" + pattern);
   }
 };
-var Path = Object.assign((p) => new FilePath(p), { home: () => new FilePath(env.homedir()) });
+var Path = Object.assign((p) => new FilePath(p), {
+  home: () => new FilePath(env.homedir())
+});
 function joinPath(a, b) {
   return Path(path.isAbsolute(String(b)) ? String(b) : path.join(String(a), String(b)));
 }
-function stream(name, mode) {
-  const fd = fs.openSync(name, mode === "rb" ? "r" : "wx", 384);
-  return {
-    name,
-    write: (data) => fs.writeFileSync(fd, data),
-    finish: () => fs.closeSync(fd)
-  };
-}
 var tempfile = {
-  gettempdir: env.tmpdir,
-  NamedTemporaryFile: (...args) => stream(path.join(String(args.at(-1).dir), ".rd-" + (0, import_node_crypto2.randomUUID)() + ".tmp"), "x"),
   TemporaryDirectory: ({ prefix: prefix2 }) => {
     const name = fs.mkdtempSync(path.join(env.tmpdir(), prefix2));
     return { value: name, finish: () => fs.rmSync(name, { recursive: true, force: true }) };
@@ -785,8 +643,8 @@ function selectAccounts(pool, held, busy3, count2 = 1) {
 }
 function overlap(a, b) {
   if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
-  const first2 = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
-  return first2 === second || first2.startsWith(second + "/") || second.startsWith(first2 + "/");
+  const first = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
+  return first === second || first.startsWith(second + "/") || second.startsWith(first + "/");
 }
 
 // engine/queue-policy.ts
@@ -900,12 +758,12 @@ function val(input, k, n = 200) {
   return v.trim();
 }
 function names(input, k) {
-  const list2 = field(input, k);
-  if (!Array.isArray(list2) || !list2.length || !list2.every((v) => typeof v === "string" && v.trim()))
+  const list = field(input, k);
+  if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v === "string" && v.trim()))
     throw new ValueError(k + " 需要非空字符串数组");
-  const values3 = list2.map((v) => v.trim());
-  ensure(new Set(values3).size === values3.length, k + " 存在重复项");
-  return values3;
+  const values2 = list.map((v) => v.trim());
+  ensure(new Set(values2).size === values2.length, k + " 存在重复项");
+  return values2;
 }
 function key2(k) {
   const s = casefold(k.trim().replaceAll("\\", "/").replace(/\/+$/, ""));
@@ -1139,9 +997,9 @@ function policy(x) {
   ensure(["S", "M", "L", "XL"].includes(size) && typeof hasUI === "boolean", "规模或界面标识无效");
   ensure(!x.smallBatch || ["S", "M"].includes(size), "大需求不能借小项合办跳过评审");
   ensure(["smart", "staged", "specified", "auto"].includes(mode), "审批模式无效");
-  for (const list2 of [chosen, forced])
+  for (const list of [chosen, forced])
     ensure(
-      Array.isArray(list2) && list2.every(
+      Array.isArray(list) && list.every(
         (k) => Object.hasOwn(LABELS, k) && !["change", "repair", "operations", "workflow"].includes(k)
       ),
       "审批节点无效"
@@ -1151,8 +1009,8 @@ function policy(x) {
     ensure(String(reason || "").trim(), "核实用户明确选择的审批方式");
   const normal = hasUI ? ["requirements", "prototype", "solution"] : ["requirements", "solution"];
   const smart = size === "XL" ? normal : size === "L" ? [hasUI ? "experience" : "requirements", "solution"] : [];
-  const defaults3 = mode === "smart" ? smart : mode === "staged" ? normal : [];
-  const requested = /* @__PURE__ */ new Set([...defaults3, ...chosen, ...forced]);
+  const defaults2 = mode === "smart" ? smart : mode === "staged" ? normal : [];
+  const requested = /* @__PURE__ */ new Set([...defaults2, ...chosen, ...forced]);
   if (requested.has("experience") && (requested.has("requirements") || requested.has("prototype"))) {
     requested.delete("experience");
     requested.add("requirements");
@@ -1266,8 +1124,8 @@ function setup(t, p, x) {
     );
     const range = base + ".." + before;
     ensure(!git(path2, "rev-list", "--merges", range), "含合并提交，单独核实范围");
-    const [first2] = git(path2, "rev-list", "--reverse", range).split(/\r?\n/);
-    ensure(!git(path2, "branch", "-r", "--contains", first2), "范围包含已推送记录，停止重排");
+    const [first] = git(path2, "rev-list", "--reverse", range).split(/\r?\n/);
+    ensure(!git(path2, "branch", "-r", "--contains", first), "范围包含已推送记录，停止重排");
     baseline2.base = base;
   } else if (operation === "createBranch") {
     const dest = branch(p, at(t.strategy, "newBranch"));
@@ -1448,7 +1306,7 @@ function guides(root) {
   team2.push(...joinPath(skill, "references").glob("*.md"), ...joinPath(skill, "scripts").glob("*.cjs"));
   const files = [joinPath(root, "AGENTS.md"), joinPath(root, "wiki/index.md")];
   for (const k of [".agents/skills", ".zcode/skills"]) files.push(...joinPath(root, k).glob("*/SKILL.md"));
-  const present = (list2) => list2.filter((f) => f.is_file()).sort();
+  const present = (list) => list.filter((f) => f.is_file()).sort();
   const sources = present(files);
   return { team: digest2(present(team2)), project: digest2(sources), files: sources.map(String) };
 }
@@ -2111,8 +1969,8 @@ function cleanUrl(s) {
 function canonical(name) {
   requireValid(typeof name === "string", "账号池名称无效");
   if (!name.includes("://")) {
-    const list2 = name.split("/");
-    requireValid(list2.length === 5 && list2.every((v) => part.test(v)), "账号池代号无效");
+    const list = name.split("/");
+    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
     return name;
   }
   requireValid(
@@ -2127,11 +1985,11 @@ function inventory(doc) {
     Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
     "请检查 pools 或 authDomain 配置"
   );
-  for (const [raw, items2] of entries(doc.pools)) {
+  for (const [raw, items] of entries(doc.pools)) {
     const site = canonical(raw), web = site.includes("://"), prefix2 = site.split("/")[0];
-    requireValid(!sites.has(site) && Array.isArray(items2), "站点或分组重复，或账号池格式异常");
+    requireValid(!sites.has(site) && Array.isArray(items), "站点或分组重复，或账号池格式异常");
     requireValid(web ? !!domain : domain !== prefix2, "请检查资源池的统一认证域");
-    const ids = items2.map((pair) => {
+    const ids = items.map((pair) => {
       requireValid(typeof pair === "string", "登录资料格式异常，未保存");
       if (!web) {
         requireValid(part.test(pair), "账号代号无效");
@@ -2936,14 +2794,14 @@ function summarize(samples) {
     const last = batches.at(-1);
     if (last === void 0 || time3 - last > 2e3) batches.push(time3);
   }
-  const first2 = batches.find((v, i) => i >= 2 && v - batches[i - 2] <= 3e5);
+  const first = batches.find((v, i) => i >= 2 && v - batches[i - 2] <= 3e5);
   const repeats = batches.some((v, i) => i > 0 && v - batches[i - 1] <= 3e5);
-  const level = first2 !== void 0 ? "lead" : repeats ? "hint" : batches.length ? "record" : "ok";
+  const level = first !== void 0 ? "lead" : repeats ? "hint" : batches.length ? "record" : "ok";
   return {
     level,
     batches: batches.length,
     errors: samples.length,
-    ...first2 === void 0 ? {} : { firstAlert: iso(first2) }
+    ...first === void 0 ? {} : { firstAlert: iso(first) }
   };
 }
 var runner = /(?:^|[\s;&|"'])(?:node(?:\.exe)?(?:\s+|['"]\s+)|(?:npx|pnpm|bun)\s+(?:exec\s+)?playwright\s+test\b)/i;
@@ -2959,7 +2817,7 @@ function category(cmd, code, head) {
   if (code === 1 && /(?:^|\W)(?:rg(?:\.exe)?\s|git\s+(?:diff|grep)\s)/i.test(cmd) && !head.trim())
     return [null, null];
   const test2 = runner.test(cmd) && !/regex parse error/i.test(head);
-  const kind2 = reasons.find(([pattern2]) => pattern2.test(head))?.[1] ?? "unclassified";
+  const kind2 = reasons.find(([pattern]) => pattern.test(head))?.[1] ?? "unclassified";
   return [test2 ? "test" : kind2, kind2];
 }
 var BUILD = /(?:^|[\s\\/'";&|])(?<tool>mvnw?(?:\.cmd)?|\$(?:maven|mvn)|(?:pnpm|npm|bun|yarn)(?:\.cmd)?|gradlew?(?:\.bat)?|dotnet)[\\'"]*\s+(?<args>[^\r\n;|>]+)/gi;
@@ -3189,7 +3047,7 @@ function intake(db, id) {
   if (!record7) throw new ValueError("未登记受理号");
   return record7;
 }
-function update2(db, record7) {
+function update(db, record7) {
   new Store(db.db).run("UPDATE config SET data=? WHERE name=?", dump(record7), "intake:" + record7.intakeId);
   return null;
 }
@@ -3266,7 +3124,7 @@ function prepare(db, me, x) {
   if (record7.coordinatorChat && !x.existing) return { duplicate: true, check: record7 };
   record7.coordinatorChat = chat;
   if (ref) record7.requestRef = ref;
-  update2(db, record7);
+  update(db, record7);
   return record7;
 }
 function transfer(db, me, live, x, card2) {
@@ -4166,9 +4024,9 @@ function merged(t, p) {
   return candidate4;
 }
 function validate(t, p) {
-  const next3 = merged(t, p);
+  const next2 = merged(t, p);
   if (p.cases && !t.verification && t.integration !== "source" && t.build?.validation !== "source")
-    requireCoverage(next3);
+    requireCoverage(next2);
 }
 function install(t, p) {
   if (p.cases) define(t, { cases: p.cases });
@@ -4764,7 +4622,7 @@ function reasons2(t, x) {
   }
   return null;
 }
-function defaults2(t, criteria) {
+function defaults(t, criteria) {
   if (t.checks) {
     for (const ac of criteria) if (!Object.hasOwn(t.checks, ac)) t.checks[ac] = ["result"];
   }
@@ -4772,26 +4630,26 @@ function defaults2(t, criteria) {
 function configure2(t, x, criteria) {
   const ids = criteria?.length ? criteria : t.criteria ?? [];
   for (const key5 of ["checks", "touches"]) {
-    const values3 = Object.hasOwn(x, key5) ? x[key5] : {};
-    if (!dictionary2(values3) || !Object.keys(values3).every((ac) => ids.includes(ac)))
+    const values2 = Object.hasOwn(x, key5) ? x[key5] : {};
+    if (!dictionary2(values2) || !Object.keys(values2).every((ac) => ids.includes(ac)))
       throw new ValueError("按本次验收编号登记 " + key5);
-    for (const [ac, list2] of Object.entries(values3)) {
+    for (const [ac, list] of Object.entries(values2)) {
       ensure(
-        Array.isArray(list2) && list2.length && list2.every((i) => typeof i === "string"),
+        Array.isArray(list) && list.length && list.every((i) => typeof i === "string"),
         "验收维度或影响点需要非空数组"
       );
       if (key5 === "checks")
         ensure(
-          list2.every((i) => dimensions.has(i)),
+          list.every((i) => dimensions.has(i)),
           "可用 logic、layout、flow 或 result"
         );
       const target2 = t[key5] ??= {};
       const current3 = Object.hasOwn(target2, ac) ? target2[ac] : [];
       const prior = key5 === "checks" && current3.length === 1 && current3[0] === "result" ? [] : current3;
-      target2[ac] = [.../* @__PURE__ */ new Set([...prior, ...list2.map((k) => safeText(k, 100))])];
+      target2[ac] = [.../* @__PURE__ */ new Set([...prior, ...list.map((k) => safeText(k, 100))])];
     }
   }
-  defaults2(t, ids);
+  defaults(t, ids);
   return null;
 }
 function begin(t, x) {
@@ -4850,7 +4708,7 @@ function reset2(t, x, nextBatch = false) {
 function extend(t, x, queued2) {
   const target2 = queued2 ? t.nextPolicy ??= t.intakeId ? { checks: {} } : {} : t;
   configure2(target2, x, x.criteria);
-  defaults2(target2, queued2 ? t.nextBatch ?? [] : t.criteria);
+  defaults(target2, queued2 ? t.nextBatch ?? [] : t.criteria);
   return null;
 }
 
@@ -4886,7 +4744,7 @@ function ask2(cli2, exe, n, a, version2) {
   );
   return null;
 }
-function update3(cli2, exe, card2, out) {
+function update2(cli2, exe, card2, out) {
   const { board, scopeUpdate } = out;
   let msg = board.next;
   let opts = board.status === "canceled" ? ["--reason", msg] : [];
@@ -5135,8 +4993,8 @@ function answer(t, x) {
   } else {
     if (!t.review?.accepted) throw new ValueError("缺少字段 accepted");
     t.review.accepted[step2] = { artifact: a.artifact, request: a.id, version: a.version };
-    const next3 = pending4(t);
-    t.next = next3 ? "准备 · " + LABELS[next3] : "已核实审批，按计划推进";
+    const next2 = pending4(t);
+    t.next = next2 ? "准备 · " + LABELS[next2] : "已核实审批，按计划推进";
   }
   return null;
 }
@@ -5323,10 +5181,11 @@ function reuse_info(t, original, request2) {
     ensure(saved?.name === name && saved.retained === true, "该对象不在已确认保留清单中");
   } else {
     const match2 = /^QA(\d+)-V(\d+)-[0-9a-f]{12}-[\p{L}\p{N}_.-]+$/u.exec(name);
-    const exact2 = "(?<![\\w.-])" + re.escape(name) + "(?![\\w.-])";
+    const escaped = name.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+    const exact2 = new RegExp("(?<![\\p{L}\\p{N}_.-])" + escaped + "(?![\\p{L}\\p{N}_.-])", "u");
     ensure(
       match2 && Number(match2[1]) === original.item && Number(match2[2]) === at(original, "version") && Object.values(report2.results).some(
-        (row) => at(row, "status") === "PASS" && re.search(exact2, at(row, "actual"))
+        (row) => at(row, "status") === "PASS" && exact2.test(at(row, "actual"))
       ),
       "原回执不能证明这是已创建的测试对象，请核对或选择新建"
     );
@@ -5506,9 +5365,9 @@ function validateSteps(ids, steps) {
   if (!isRecord2(steps)) throw new ValueError("steps 需要对象。" + stepHelp);
   const errors = /* @__PURE__ */ new Map();
   const add = (msg, key5) => {
-    const list2 = errors.get(msg) ?? [];
-    list2.push(key5.slice(0, 24));
-    errors.set(msg, list2);
+    const list = errors.get(msg) ?? [];
+    list.push(key5.slice(0, 24));
+    errors.set(msg, list);
   };
   const allowed4 = new Set(ids);
   let lostEncoding = false;
@@ -5646,22 +5505,21 @@ function submit_results(t, x, actor) {
     throw new ValueError("需原测试岗完成同版本前后观测");
   }
   const data = at(x, "receipt");
-  ensure(
-    isRecord2(data) && Object.keys(data).every((k) => ["results", "accountStatus", "fixture"].includes(k)) && isRecord2(data.results),
-    "只传 results、账号退出状态和可选 fixture"
-  );
+  if (!isRecord2(data) || !Object.keys(data).every((k) => ["results", "accountStatus", "fixture"].includes(k)) || !isRecord2(data.results))
+    throw new ValueError("只传 results、账号退出状态和可选 fixture");
+  const receipt2 = data;
   if (job.account) {
     ensure(
-      ["logged-out", "unused", "unknown"].includes(data.accountStatus ?? ""),
+      ["logged-out", "unused", "unknown"].includes(receipt2.accountStatus ?? ""),
       "请按实际状态填 accountStatus"
     );
   } else {
     ensure(!Object.hasOwn(data, "accountStatus"), "未分配账号，无须传退出状态");
   }
-  validateResults(t, job, data.results);
-  record4(structuredClone(t), job, { ...data, completed: true });
+  validateResults(t, job, receipt2.results);
+  record4(structuredClone(t), job, { ...receipt2, completed: true });
   ensure(!nonempty(job.receipt) || equal(job.receipt, data), "已提交，不能覆盖原回执");
-  job.receipt = data;
+  job.receipt = receipt2;
   job.progressAt = now();
   job.checkpoint = {
     at: job.progressAt,
@@ -5932,8 +5790,8 @@ function linked(t, job) {
   );
 }
 function summarize2(j) {
-  const values3 = Object.values(j.receipt?.results ?? {});
-  const count2 = (s) => values3.filter((row) => row?.status === s).length;
+  const values2 = Object.values(j.receipt?.results ?? {});
+  const count2 = (s) => values2.filter((row) => row?.status === s).length;
   return {
     passed: count2("PASS"),
     failed: count2("FAIL"),
@@ -7328,7 +7186,7 @@ function reopen2(t, event2) {
   delete t.externalClosure;
   delete t.repair;
   reset_check(t);
-  const next3 = val(event2, "note");
+  const next2 = val(event2, "note");
   t.stage = "plan";
   t.version++;
   t.candidate = "";
@@ -7336,7 +7194,7 @@ function reopen2(t, event2) {
   t.rounds = 0;
   t.causes = {};
   t.owner = "研发总负责人";
-  t.next = next3;
+  t.next = next2;
   return null;
 }
 function cancel(t, event2) {
@@ -7364,7 +7222,8 @@ function resume(t, event2, db) {
   );
   ensure(!nonempty(t.checkStop), "请先逐项 checked 核实停止现场");
   if (db) reconcileRounds(t, db);
-  const previous = pop(t, "previous");
+  const previous = at(t, "previous");
+  delete t.previous;
   t.next = val(event2, "note");
   t.stage = previous;
   if (nonempty(t.pausedWorkspace)) {
@@ -7416,14 +7275,14 @@ function revise(t, event2) {
   delete t.lastStep;
   reset_check(t);
   const criteria = names(event2, "criteria");
-  const next3 = val(event2, "note");
+  const next2 = val(event2, "note");
   t.stage = "plan";
   t.version++;
   t.criteria = criteria;
   t.candidate = "";
   t.evidence = "";
   t.owner = "研发总负责人";
-  t.next = next3;
+  t.next = next2;
   return null;
 }
 function build(t, event2, db) {
@@ -7678,7 +7537,7 @@ function integrate(db, t, data) {
   ensure(clean(root) && !holders(t, data, root).length, "主工作区有其他需求或修改，留在集成队列");
   ensure(w.kind === "temporary" && at(at(t, "build"), "head") === w.head, "待集成版本不一致");
   const merged2 = merge(root, head, w.head, t.item);
-  t.temporary = w;
+  Object.assign(t, { temporary: w });
   t.workspace = {
     kind: "primary",
     path: String(root),
@@ -7883,13 +7742,13 @@ function inspectNotification(file, item, job, mail2) {
   );
 }
 function prepareNotice(t, job, kind2, ref) {
-  const next3 = noticeTarget(t, job, kind2, ref);
-  if (!next3) return;
+  const next2 = noticeTarget(t, job, kind2, ref);
+  if (!next2) return;
   const j = t.jobs[job];
   if (j.notice?.ref === ref && j.notice.kind === kind2) return;
-  if (kind2 === "results" && j.notice?.kind === "restart" && j.notice?.messageId && j.notice?.ref === j.restartResult?.ref && j.notice?.question === next3.question && j.notice.to === next3.from && j.notice.from === next3.to && j.notice.run === next3.run && j.notice.version === next3.version && j.notice.candidate === next3.candidate)
-    next3.replyTo = j.notice.messageId;
-  j.notice = { ...next3, marker: " [pw-" + uid() + "]" };
+  if (kind2 === "results" && j.notice?.kind === "restart" && j.notice?.messageId && j.notice?.ref === j.restartResult?.ref && j.notice?.question === next2.question && j.notice.to === next2.from && j.notice.from === next2.to && j.notice.run === next2.run && j.notice.version === next2.version && j.notice.candidate === next2.candidate)
+    next2.replyTo = j.notice.messageId;
+  j.notice = { ...next2, marker: " [pw-" + uid() + "]" };
 }
 function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
   let live;
@@ -7996,9 +7855,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     t = created;
     begin(t, x);
     bindWorkflow(new Store(db.db), t);
-    if (nonempty(
-      intersect(set(x), /* @__PURE__ */ new Set(["coordinatorChat", "requestRef", "parentChat", "intakeId"]))
-    )) {
+    if (["coordinatorChat", "requestRef", "parentChat", "intakeId"].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data);
     }
     assign(db, t, x, data);
@@ -8064,17 +7921,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
   guard2(t, x);
   if (op === "answer") {
     ensure(
-      !has(
-        /* @__PURE__ */ new Set([
-          get(t, "requestRef"),
-          ...(function* () {
-            for (const j2 of items(values(at(t, "jobs")))) {
-              yield get(j2, "ref");
-            }
-          })()
-        ]),
-        get(x, "replyRef")
-      ),
+      x.replyRef !== t.requestRef && !Object.values(t.jobs).some((j2) => j2.ref === x.replyRef),
       "派工或受理消息不能用作审批回复"
     );
     ensure(
@@ -8131,12 +7978,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     op
   ) || op === "verdict" && get(x, "result") === "PASS") {
     const rec2 = native(db, item);
-    resubmit = chain(
-      () => op === "repair-review",
-      () => get(rec2, "status") === "needs-you",
-      () => equal(get(rec2, "chat"), get(t, "coordinatorChat")),
-      () => equal(get(rec2, "title"), at(t, "title"))
-    );
+    resubmit = op === "repair-review" && rec2.status === "needs-you" && (rec2.chat ?? null) === (t.coordinatorChat ?? null) && rec2.title === t.title;
     ensure(
       nonempty(resubmit) || nonempty(allowed(db, t)),
       "原生卡已暂停、变更、取消或改派，核实后再操作"
@@ -8191,10 +8033,10 @@ function mutate(db, x, actor = null, observed_ref = null) {
     t["nativeVersion"] = at(actual, 1);
     if (at(record7, "status") === "in-progress") {
       t["startedNative"] = true;
-      pop(t, "waitingGrant", null);
+      delete t.waitingGrant;
     }
     if (at(record7, "status") === "planned") {
-      pop(t, "startedNative", null);
+      delete t.startedNative;
     }
     ensure(
       equal(at(record7, "status"), at(card(t), "status")) && equal(at(record7, "title"), at(t, "title")),
@@ -8248,8 +8090,8 @@ function mutate(db, x, actor = null, observed_ref = null) {
     ensure(nonempty(get(t, "projectId")) && nonempty(get(t, "run")), "缺少项目绑定或 Run");
     handle(db, t, x, data);
     if (op === "reconcile-branch") {
-      pop(t, "assessment", null);
-      setdefault(t, "jointReasons", []).push("分支冲突解决后回归");
+      delete t.assessment;
+      (t.jointReasons ??= []).push("分支冲突解决后回归");
     }
   } else {
     if (nonempty(get(t, "projectId")) && op === "verdict" && get(x, "result") === "PASS") {
@@ -8272,14 +8114,12 @@ function mutate(db, x, actor = null, observed_ref = null) {
       ensure(nonempty(false), "请按用户决定先核对并恢复原生卡状态");
     }
     if (op === "reopen" && nonempty(get(t, "projectId"))) {
-      w = first(
-        () => get(t, "temporary"),
-        () => get(t, "workspace", {})
-      );
+      w = nonempty(t.temporary) ? t.temporary : t.workspace ?? {};
       ensure(get(w, "kind") !== "temporary" || nonempty(get(w, "removed")), "先核实上轮待回收的工作树");
     }
     if (op === "revise" && nonempty(get(t, "projectId"))) {
-      setdefault(t, "changes", []).push({
+      ;
+      (t.changes ??= []).push({
         version: at(t, "version"),
         prior: at(t, "criteria"),
         impact: val(x, "impact", 500),
@@ -8299,26 +8139,17 @@ function mutate(db, x, actor = null, observed_ref = null) {
     if (nonempty(get(t, "projectId"))) {
       if (op === "candidate") {
         candidate2(db, t, x);
-        pop(t, "casePlan", null);
+        delete t.casePlan;
         if (!nonempty(get(t, "verification")) && at(at(t, "build"), "validation") === "runtime" && (nonempty(get(t, "cases")) || nonempty(get(t, "intakeId")))) {
           ensure(
-            nonempty(get(t, "cases")) && equal(
-              new Set(
-                (function* () {
-                  for (const c of items(values(at(t, "cases")))) {
-                    yield at(c, "ac");
-                  }
-                })()
-              ),
-              set(at(t, "criteria"))
-            ),
+            nonempty(get(t, "cases")) && equal(new Set(Object.values(t.cases ?? {}).map((c) => c.ac)), new Set(t.criteria)),
             "独立运行验收须逐项提供 cases"
           );
           at(t, "build")["caseDesign"] = true;
         }
       }
       if (op === "verdict" && get(x, "result") === "PASS" && at(at(t, "workspace"), "kind") === "temporary" && !equal(at(at(t, "workspace"), "head"), at(at(t, "workspace"), "base"))) {
-        update(t, { stage: "integrate", next: "进入个人分支集成队列，集成后独立回归" });
+        Object.assign(t, { stage: "integrate", next: "进入个人分支集成队列，集成后独立回归" });
       }
       if (has(["verdict", "cancel"], op) && has(CLOSED, at(t, "stage"))) {
         record(db, t, x, ts);
@@ -8328,16 +8159,16 @@ function mutate(db, x, actor = null, observed_ref = null) {
       }
       if (op === "reopen" && nonempty(get(t, "projectId")) && has(x, "environment")) {
         p = registry(db, at(t, "projectId"));
-        update(p, {
+        Object.assign(p, {
           environment: at(x, "environment"),
           runtime: select(db, at(t, "projectId"), at(x, "environment"))
         });
-        update(t, { environment: at(x, "environment"), policyHash: fingerprint2(p) });
+        Object.assign(t, { environment: at(x, "environment"), policyHash: fingerprint2(p) });
       }
       if (op === "reopen" && nonempty(get(t, "workspace"))) {
-        pop(t, "workspace", null);
-        pop(t, "temporary", null);
-        pop(t, "integrationOwner", null);
+        delete t.workspace;
+        delete t.temporary;
+        delete t.integrationOwner;
       }
     }
   }
@@ -8349,7 +8180,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
   record2(t, x, tracked);
   ensure(has(["P0", "P1", "P2", "P3"], at(t, "priority")), "优先级要求 P0 至 P3");
   if (op === "candidate" && !nonempty(get(t, "verification"))) {
-    pop(t, "caseReport", null);
+    delete t.caseReport;
   }
   if (!has(/* @__PURE__ */ new Set(["sync", "checkpoint", "observe"]), op)) {
     t["rev"] = at(t, "rev") + 1;
@@ -8370,7 +8201,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     result3["services"] = services(t);
   }
   if (op === "reserve") {
-    job = get(at(t, "jobs"), strip(at(x, "job")));
+    job = t.jobs[x.job.trim()];
     if (!nonempty(job)) {
       result3["queued"] = true;
     } else {
@@ -8378,7 +8209,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
       if (!equal(at(job, "role"), QA)) {
         saved = carry(db, t);
         if (nonempty(saved)) {
-          at(result3, "brief")["priorDelivery"] = saved;
+          Object.assign(result3.brief, { priorDelivery: saved });
         }
       }
       if (nonempty(get(job, "account"))) {
@@ -8407,7 +8238,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     };
   }
   if (op === "release" && nonempty(observed) && nonempty(get(observed, "costHint"))) {
-    setdefault(result3, "reviewSignal", at(observed, "costHint"));
+    result3.reviewSignal ??= at(observed, "costHint");
   }
   if (op === "answer" && nonempty(get(t, "projectId")) && !has(CLOSED, at(t, "stage")) && !nonempty(get(t, "approval"))) {
     current3 = guides(at(registry(db, at(t, "projectId")), "root"));
@@ -8426,15 +8257,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
   }
   if (nonempty(changes_queue)) {
     ready3 = available(db, readTasks(db));
-    result3["ready"] = list(
-      unique(
-        (function* () {
-          for (const a of items(ready3)) {
-            yield at(a, "item");
-          }
-        })()
-      )
-    );
+    result3.ready = [...new Set(ready3.map((a) => a.item))];
     result3["wake"] = notifications2(db, before, ready3, item);
   }
   if (nonempty(get(t, "workspace"))) {
@@ -8444,7 +8267,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     result3["nextAction"] = "integrate";
   }
   if (op === "workspace" && nonempty(get(t, "workspaceWait"))) {
-    update(result3, { queued: true, workspaceWait: at(t, "workspaceWait") });
+    Object.assign(result3, { queued: true, workspaceWait: at(t, "workspaceWait") });
   }
   if (op === "append") {
     result3["placement"] = nonempty(get(t, "nextBatch")) ? "next" : "current";
@@ -8453,7 +8276,7 @@ function mutate(db, x, actor = null, observed_ref = null) {
     result3["batch"] = {
       criteria: at(t, "criteria"),
       nextBatch: get(t, "nextBatch", []),
-      passed: len(get(t, "batches", []))
+      passed: t.batches?.length ?? 0
     };
     if (op === "verdict" && at(t, "stage") === "plan") {
       result3["nextAction"] = "plan";
@@ -8492,10 +8315,10 @@ function mutate(db, x, actor = null, observed_ref = null) {
   if (nonempty(get(t, "dependsOn"))) {
     result3["waitingFor"] = prerequisites(t, data);
   }
-  update(result3, next_step(t));
+  Object.assign(result3, next_step(t));
   if (t.workflow) result3.workflow = workflowNext(t.workflow);
   if (op !== "checkpoint") {
-    update(result3, preview2(t));
+    Object.assign(result3, preview2(t));
   }
   return result3;
 }
@@ -8608,7 +8431,7 @@ function start_new(exe, me, x) {
     record7.delivery = "sent";
     const refs = new Set(encodeLedger(receipt2).match(/\bmsg_[\p{L}\p{N}_-]+/gu));
     if (refs.size === 1) record7.sentRef = [...refs][0];
-    update2(db, record7);
+    update(db, record7);
   });
   return { intakeId: id, sent: true, receipt: receipt2 };
 }
@@ -9285,7 +9108,7 @@ function isPlainObject(o) {
 function escapeRegex(str2) {
   return str2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
-function clone2(inst, def, params) {
+function clone(inst, def, params) {
   const cl = new inst._zod.constr(def ?? inst._zod.def);
   if (!def || params?.parent)
     cl._zod.parent = inst;
@@ -10259,11 +10082,11 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
       return payload;
     }
     const proms = [];
-    const values3 = def.keyType._zod.values;
-    if (values3 && !def.partial) {
+    const values2 = def.keyType._zod.values;
+    if (values2 && !def.partial) {
       payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
       const recordKeys = /* @__PURE__ */ new Set();
-      for (const key5 of values3) {
+      for (const key5 of values2) {
         if (typeof key5 === "string" || typeof key5 === "number" || typeof key5 === "symbol") {
           recordKeys.add(typeof key5 === "number" ? key5.toString() : key5);
           if (key5 === "__proto__")
@@ -10349,7 +10172,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         if (keyResult.issues.length) {
           if (def.mode === "loose") {
             payload.value[key5] = input[key5];
-          } else if (values3) {
+          } else if (values2) {
             unrecognized = unrecognized ?? [];
             unrecognized.push(key5);
           } else {
@@ -10400,15 +10223,15 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
 });
 var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
   $ZodType.init(inst, def);
-  const values3 = new Set(def.values);
-  inst._zod.values = values3;
+  const values2 = new Set(def.values);
+  inst._zod.values = values2;
   defineLazyInternal(inst, "pattern", (zod) => {
     const vals = zod.def.values;
     return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
   });
   inst._zod.parse = (payload, _ctx) => {
     const input = payload.value;
-    if (values3.has(input)) {
+    if (values2.has(input)) {
       return payload;
     }
     payload.issues.push({
@@ -10429,12 +10252,12 @@ var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
   defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
   inst._zod.optout = "optional";
   defineLazyInternal(inst, "values", (zod) => {
-    const values3 = zod.def.innerType._zod.values;
-    return values3 ? /* @__PURE__ */ new Set([...values3, void 0]) : void 0;
+    const values2 = zod.def.innerType._zod.values;
+    return values2 ? /* @__PURE__ */ new Set([...values2, void 0]) : void 0;
   });
   defineLazyInternal(inst, "pattern", (zod) => {
-    const pattern2 = zod.def.innerType._zod.pattern;
-    return pattern2 ? new RegExp(`^(${cleanRegex(pattern2.source)})?$`) : void 0;
+    const pattern = zod.def.innerType._zod.pattern;
+    return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
   });
   inst._zod.parse = (payload, ctx) => {
     if (payload.value === void 0) {
@@ -10542,7 +10365,7 @@ var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
     }, { parent: true });
   },
   clone(_def, params) {
-    return clone2(this, _def, params);
+    return clone(this, _def, params);
   },
   brand() {
     return this;
@@ -10920,7 +10743,7 @@ function dispatch_context(db, ref) {
   );
   const j = t.jobs[id];
   ensure(
-    nonempty(allowed(db, t)) && !has(union(CLOSED, HOLD), at(t, "stage")),
+    nonempty(allowed(db, t)) && !CLOSED.has(t.stage) && !HOLD.has(t.stage),
     "任务暂停或已结束"
   );
   if (nonempty(get(t, "projectId"))) {
@@ -10984,13 +10807,10 @@ function dispatch_context(db, ref) {
     }
     if (j.accountCount === 2) out.accountCount = 2;
     if (j.restartCase) out.restartCase = j.restartCase;
-    out["casePlan"] = first(
-      () => get(t, "casePlan"),
-      () => ({
-        required: true,
-        command: "node $rd test-plan <原消息ID>，先于 observe before。" + stepHelp
-      })
-    );
+    out.casePlan = nonempty(t.casePlan) ? t.casePlan : {
+      required: true,
+      command: "node $rd test-plan <原消息ID>，先于 observe before。" + stepHelp
+    };
   }
   if (nonempty(get(j, "jointCheck")) || at(t, "stage") === "test" && get(get(t, "build", {}), "validation") !== "source" && equal(at(j, "role"), QA)) {
     out["observe"] = "实际操作前后各用 rd.cjs observe <原消息ID>，标准输入 JSON {point:before或after,runtime:{pid:实测服务进程号,deployment:实测版本依据}}。运行工作区 runtime 对象还需实际对象 runtimeDigest，与候选核对。";
@@ -11097,7 +10917,7 @@ function afterApply(db, opt, home2, sender, ev, out) {
         ask2(cli, opt.orca, ev.item, out.approval, live.version);
         out.cardUpdate = "已提交原生待确认";
       } else if ((ev.op !== "answer" || ev.choice !== "hold") && ["in-progress", "planned", "canceled"].includes(out.board.status)) {
-        update3(cli, opt.orca, live, out);
+        update2(cli, opt.orca, live, out);
         out.cardUpdate = "已记录审批结论";
       }
     } catch (error) {
@@ -11730,7 +11550,7 @@ function status2(t) {
     ...preview3
   };
 }
-function next2(home2, exe, t) {
+function next(home2, exe, t) {
   const pending5 = Object.keys(t.jobs ?? {}).filter(
     (k) => ["unknown", "notified"].includes(t.jobs[k].notice?.state ?? "")
   );
@@ -12041,7 +11861,7 @@ function executeRequest(opt, request2, execute2) {
   ensure(!opt.sandbox, "现场操作由真实协调聊天执行，沙盒用离线模拟");
   const home2 = homePath();
   const t = load2(home2, int(opt.arg));
-  if (opt.action === "next") return next2(home2, opt.orca ?? null, t);
+  if (opt.action === "next") return next(home2, opt.orca ?? null, t);
   ensure(request2 && typeof request2 === "object" && !Array.isArray(request2), "传一个 JSON 对象");
   const { action: requested, rev = t.rev, ...x } = request2;
   if (requested === "resume-notice") return resumeNotice(opt, t, x);
@@ -12151,8 +11971,8 @@ function classify(db, t, card2, owner2, live, data) {
   };
   const handoffs = health(t);
   if (handoffs.length) result3.handoffs = handoffs;
-  const next3 = decision(t);
-  if (next3) result3.decision = next3;
+  const next2 = decision(t);
+  if (next2) result3.decision = next2;
   const rec = noticeFor(db, t.item);
   if (!rec || rec.status === "resolved") return result3;
   result3.notice = rec.notice;
@@ -12180,7 +12000,7 @@ function discover(owner2, cards, live) {
         if (Object.hasOwn(intake2, key5)) entry[key5] = intake2[key5];
       starting.push(entry);
     }
-    const items2 = [];
+    const items = [];
     let closed = 0;
     for (const t of data) {
       const card2 = cards[t.item];
@@ -12193,14 +12013,14 @@ function discover(owner2, cards, live) {
           continue;
         }
       }
-      items2.push(classify(db, t, card2, owner2, live, data));
+      items.push(classify(db, t, card2, owner2, live, data));
     }
     for (const card2 of Object.values(cards)) {
       if (!known.has(card2.number) && !CLOSED.has(card2.status))
-        items2.push({ item: card2.number, status: "review", reason: "仅原生事项，核实原聊天，不重复建单" });
+        items.push({ item: card2.number, status: "review", reason: "仅原生事项，核实原聊天，不重复建单" });
     }
     const pendingReports = store.all("SELECT data FROM config WHERE name LIKE ?", PREFIX + "%").map((r) => decodeLedger(r.data)).filter((r) => r.status === "reported" && !r.confirmed).map(({ item, notice, message: message3, outcome: outcome2, updated }) => ({ item, notice, message: message3, outcome: outcome2, updated }));
-    return { items: items2, starting, closed, pendingReports };
+    return { items, starting, closed, pendingReports };
   });
 }
 
