@@ -103,3 +103,35 @@ it('respects manual closure in the host, keeps precise integer data when reopeni
   expect(withDb(p.db, (db) => db.one('SELECT data from tickets')?.data)).toContain('132765486513254628')
   expect(readCards(p, 'run', 1)).toMatchObject({ decisionLog: [{ scopes: preset(1).scopes }] })
 })
+
+it('returns only JSON fields to Orca for unconfigured teams, historical decisions and native-only cards', () => {
+  const p = sandbox()
+  insert(p, sample(1))
+  withDb(
+    p.db,
+    (db) => {
+      db.run(
+        'INSERT INTO native VALUES(?,?,?)',
+        2,
+        JSON.stringify({ item: 2, title: 'native', status: 'planned', updated: '2025-12-30T00:00:00Z' }),
+        4,
+      )
+      const records = [
+        { op: 'authority', level: 1 },
+        { op: 'review', step: 'prototype' },
+        { op: 'answer', choice: 'approve', verified: true, replyRef: 'user_a', request: 'a' },
+      ]
+      records.forEach((e, i) =>
+        db.run('INSERT INTO events VALUES(?,?,?,?)', 'e' + i, 1, '2026-01-01T00:00:00Z', JSON.stringify(e)),
+      )
+    },
+    'write',
+  )
+  const jsonOnly = (value: unknown) => expect(value).toStrictEqual(JSON.parse(JSON.stringify(value)))
+  jsonOnly(readCards(p, 'list'))
+  for (const id of [1, 2]) {
+    jsonOnly(readCards(p, 'run', id))
+    jsonOnly(readCards(p, 'detail', id))
+  }
+  jsonOnly(ticketAuthority(p, { confirmed: true, item: 1, version: 1, revision: 0, authority: preset(1) }))
+})

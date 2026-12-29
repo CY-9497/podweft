@@ -139,7 +139,7 @@ export function authorityView(policy: AuthorityPolicy | undefined, editable: boo
   return {
     ...effective(policy),
     source: policy?.override?.source ?? (policy?.team ? 'team' : 'default'),
-    team: policy?.team,
+    ...(policy?.team ? { team: policy.team } : {}),
     revision: policy?.revision ?? 0,
     editable,
   }

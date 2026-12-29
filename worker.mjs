@@ -691,7 +691,7 @@ function authorityView(policy, editable) {
   return {
     ...effective(policy),
     source: policy?.override?.source ?? (policy?.team ? "team" : "default"),
-    team: policy?.team,
+    ...policy?.team ? { team: policy.team } : {},
     revision: policy?.revision ?? 0,
     editable
   };
@@ -1342,7 +1342,7 @@ function decisionReport(t, events, now) {
     if (event) seen.add(event);
     const at = Number.isFinite(Date.parse(ts)) ? ts : "";
     const version = Number.isSafeInteger(x.version) && x.version > 0 ? x.version : void 0;
-    const stamp = { at, version };
+    const stamp = { at, ...version ? { version } : {} };
     if (["cancel", "reopen", "revise", "paused", "blocked"].includes(op)) {
       if (pending2?.id) closed.add(pending2.id);
       invalidated = true;
@@ -1356,7 +1356,7 @@ function decisionReport(t, events, now) {
         role: "用户",
         kind: "grant",
         title: source + level,
-        scopes: Array.isArray(x.scopes) ? scopes.filter((k) => x.scopes.includes(k)) : void 0,
+        ...Array.isArray(x.scopes) ? { scopes: scopes.filter((k) => x.scopes.includes(k)) } : {},
         reason: label(x.note, 320)
       });
     } else if (op === "resolve-decision") {
@@ -1443,7 +1443,7 @@ function decisionReport(t, events, now) {
         role: "用户",
         title: req ? choice + " · " + req.entry.title : choice,
         reason: label(x.note, 320),
-        outcome: x.choice === "revise" ? "rework" : void 0
+        ...x.choice === "revise" ? { outcome: "rework" } : {}
       });
       if (req) {
         wait(req, at);
@@ -2337,7 +2337,7 @@ function readCards(p, op, item) {
         return {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
-          version: raw.version
+          ...raw.version ? { version: raw.version } : {}
         };
       }),
       asOf: now

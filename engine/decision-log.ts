@@ -79,7 +79,7 @@ export function decisionReport(
     if (event) seen.add(event)
     const at = Number.isFinite(Date.parse(ts)) ? ts : ''
     const version = Number.isSafeInteger(x.version) && x.version > 0 ? x.version : undefined
-    const stamp = { at, version }
+    const stamp = { at, ...(version ? { version } : {}) }
     if (['cancel', 'reopen', 'revise', 'paused', 'blocked'].includes(op)) {
       if (pending?.id) closed.add(pending.id)
       invalidated = true
@@ -100,7 +100,7 @@ export function decisionReport(
         role: '用户',
         kind: 'grant',
         title: source + level,
-        scopes: Array.isArray(x.scopes) ? scopes.filter((k) => x.scopes.includes(k)) : undefined,
+        ...(Array.isArray(x.scopes) ? { scopes: scopes.filter((k) => x.scopes.includes(k)) } : {}),
         reason: label(x.note, 320),
       })
     } else if (op === 'resolve-decision') {
@@ -212,7 +212,7 @@ export function decisionReport(
         role: '用户',
         title: req ? choice + ' · ' + req.entry.title : choice,
         reason: label(x.note, 320),
-        outcome: x.choice === 'revise' ? 'rework' : undefined,
+        ...(x.choice === 'revise' ? { outcome: 'rework' as const } : {}),
       })
       if (req) {
         wait(req, at)

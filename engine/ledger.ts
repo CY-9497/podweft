@@ -298,7 +298,7 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
         return {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
-          version: raw.version,
+          ...(raw.version ? { version: raw.version } : {}),
         }
       }),
       asOf: now,
