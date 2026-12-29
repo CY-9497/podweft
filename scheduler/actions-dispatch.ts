@@ -152,6 +152,9 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
       '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。'
   }
 
+  if (t.authority)
+    body +=
+      '\n按 context.authority 处理本岗位可委托决策，超出范围直接回原需求负责人，不扩大本轮操作或验收权限。'
   return body
 }
 function newChat(exe: Executable, role: string, subject: string) {

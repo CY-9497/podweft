@@ -1,17 +1,8 @@
 import { ensure, nonempty } from './collections'
 import type { TransitionTask } from './transition-types'
 
-export const LABELS: Record<string, string> = {
-  requirements: '需求范围',
-  prototype: '交互原型',
-  experience: '需求与原型',
-  architecture: '架构取舍',
-  solution: '技术设计与代码实施计划',
-  change: '增量变更',
-  repair: '新修复方案',
-  operations: '环境更新',
-  workflow: '流程节点确认',
-}
+import { LABELS } from '../engine/authority'
+export { LABELS }
 export const FIELDS = ['size', 'hasUI', 'reviewMode', 'reviewSteps', 'requiredSteps', 'reviewReason']
 interface ReviewOptions {
   size?: string
@@ -57,7 +48,8 @@ export function policy(x: ReviewOptions) {
     ensure(
       Array.isArray(list) &&
         list.every(
-          (k) => Object.hasOwn(LABELS, k) && !['change', 'repair', 'operations', 'workflow'].includes(k),
+          (k) =>
+            Object.hasOwn(LABELS, k) && !['change', 'repair', 'operations', 'workflow', 'choice'].includes(k),
         ),
       '审批节点无效',
     )
@@ -82,6 +74,8 @@ export function policy(x: ReviewOptions) {
     mode,
     steps: Object.keys(LABELS).filter((k) => requested.has(k)),
     required: forced,
+    // An explicit request for human review survives a change in autonomy.
+    manual: [...new Set([...forced, ...chosen, ...(mode === 'staged' ? normal : [])])],
     reason,
     accepted,
   }

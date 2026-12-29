@@ -330,3 +330,41 @@ it('requires confirmed absence and a live recipient before resetting an uncertai
   expect(run('review', { id: 'one', confirmedAbsent: true })).toEqual({ pending: 'one' })
   expect(config('wake:one')).toMatchObject({ status: 'pending' })
 })
+
+it('inherits an explicit single-ticket grant from Home without using the handoff as human approval', async () => {
+  const { coord, p } = await scenario()
+  const decisionGrant = {
+    level: 2 as const,
+    replyRef: 'user_request',
+    note: '本次允许自主决定',
+    verified: true as const,
+  }
+  orca
+    .mockReturnValueOnce({ messageId: 'msg_open' })
+    .mockReturnValueOnce({ item: card })
+    .mockReturnValueOnce({ run: { id: 'run_10' } })
+    .mockReturnValueOnce({})
+  expect(coord.start('fake', entry, { ...request, decisionGrant })).toMatchObject({ sent: true })
+  expect(() => coord.init('fake', owner, { ...init, decisionGrant: { ...decisionGrant, level: 1 } })).toThrow(
+    /入口分级/,
+  )
+  expect(coord.init('fake', owner, init)).toMatchObject({ item: 10, rev: 2 })
+  expect(withDb(p.db, (db) => db.tickets()[0])).toMatchObject({
+    authority: { override: { level: 2, source: 'user' } },
+  })
+  expect(
+    withDb(p.db, (db) => db.all("SELECT token from events WHERE json_extract(data,'$.op')='answer'")),
+  ).toHaveLength(0)
+})
+it('rejects an injected grant in a routed init before adding a native item', async () => {
+  const { coord } = await scenario()
+  orca.mockReturnValueOnce({ messageId: 'msg_open' })
+  expect(coord.start('fake', entry, request)).toMatchObject({ sent: true })
+  expect(() =>
+    coord.init('fake', owner, {
+      ...init,
+      decisionGrant: { level: 2, replyRef: 'msg_open', note: 'not from user', verified: true },
+    }),
+  ).toThrow(/授权/)
+  expect(orca).toHaveBeenCalledTimes(1)
+})

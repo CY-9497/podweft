@@ -1,3 +1,4 @@
+import { delegatedStep, consult } from './delegation'
 import { randomUUID } from 'node:crypto'
 import { checkDispatch, dispatch } from './actions-dispatch'
 import { homePath, load } from './actions-ledger'
@@ -22,6 +23,11 @@ export { dispatch, qa_note } from './actions-dispatch'
 export { service_notice, status, summary } from './actions-status'
 
 export const ACTIONS = {
+  decision: 'request-decision',
+  'resolve-decision': 'resolve-decision',
+  'decision-result': 'decision-result',
+  authority: 'authority',
+  'repair-review': 'repair-review',
   'reconcile-report': 'reconcile-report',
   'reconcile-history': 'reconcile-history',
   guides: 'guides',
@@ -135,8 +141,41 @@ function perform(opt: Options, t: ActionTask, action: Action, x: Fields, execute
     return result
   }
   const event = token()
-  const out = apply(ACTIONS[action], x, t.rev, event)
+  // A default gate may be delegated. An explicit human request always wins.
+  const step =
+    action === 'approve' && typeof x.step === 'string'
+      ? x.step
+      : action === 'repair-review'
+        ? 'repair'
+        : undefined
+  const delegated =
+    step && x.human !== true && x.reversible !== false && x.required !== true
+      ? delegatedStep(t, step)
+      : undefined
+  const directChoice =
+    action === 'decision' && x.human !== true && consult(t, x).route === 'lead' && x.step === undefined
+  if (action === 'decision' && x.human === false) delete x.human
+  const out = directChoice
+    ? apply('resolve-decision', x, t.rev, event)
+    : delegated
+      ? apply(
+          'resolve-decision',
+          {
+            category: delegated,
+            step,
+            artifact: x.artifact,
+            reason: x.reason ?? x.note,
+            impact: x.impact ?? '本单当前版本的' + step + '阶段，验收范围不变',
+            plan: x.plan ?? x.note,
+            risk: x.risk ?? 'normal',
+            reversible: x.reversible ?? true,
+          },
+          t.rev,
+          event,
+        )
+      : apply(ACTIONS[action], x, t.rev, event)
   const visible = [
+    'decisionId',
     'queued',
     'wake',
     'ready',
@@ -203,11 +242,15 @@ function executeRequest(opt: Options, request: Request, execute: Execute) {
   if (opt.action === 'next') return next(home, opt.orca ?? null, t)
   ensure(request && typeof request === 'object' && !Array.isArray(request), '传一个 JSON 对象')
   const { action: requested, rev = t.rev, ...x } = request
+  if (requested === 'consult') {
+    ensure(t.rev === rev, '事项已变化，请核对本单进度')
+    return consult(t, x)
+  }
   if (requested === 'resume-notice') return resumeNotice(opt, t, x)
   if (requested === 'joint') joint(t, x)
   const action = requested === 'joint' ? 'dispatch' : requested
   if (!isAction(action) && action !== 'report' && action !== 'retest')
-    throw new ValueError('可用 joint, retest, report, ' + Object.keys(ACTIONS).join(', '))
+    throw new ValueError('可用 joint, retest, report, consult, ' + Object.keys(ACTIONS).join(', '))
   ensure(!Object.keys(x).some((key) => reserved.has(key)), '勿传底层事件字段')
   ensure(rev === t.rev, '事项已变化，读 next 核对当前进度')
   ensure(t.coordinatorChat && t.run, '先用 coord.cjs init 绑定原卡及 Run')

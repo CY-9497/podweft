@@ -19,6 +19,7 @@ export function withLedger<T>(work: (db: Connection) => T): T {
 }
 
 export interface Planning extends RoutingOptions {
+  decisionGrant?: import('./commands').UserGrant
   environment?: string
   relatedItem?: number
   mode?: string

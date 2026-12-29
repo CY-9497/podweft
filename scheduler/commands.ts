@@ -37,7 +37,44 @@ type LocalOps =
   | 'checkpoint'
   | 'guides'
 type LocalEvent = { [K in LocalOps]: { op: K; job?: string; ref?: string; reviewed?: boolean } }[LocalOps]
-export type LedgerEvent = Envelope & (TransitionEvent | LocalEvent)
+interface Origin {
+  job?: string
+  ref?: string
+  role?: string
+}
+export type ChoiceEvent = Origin & {
+  op: 'resolve-decision'
+  category: import('../engine/authority').Scope
+  step?: string
+  plan: string
+  impact: string
+  reason: string
+  evidence?: string
+  artifact?: string
+  risk: 'low' | 'normal' | 'high'
+  reversible: true
+  kind?: 'lead' | 'auto'
+}
+export type ResultEvent = Origin & {
+  op: 'decision-result'
+  decision: string
+  outcome: 'pass' | 'fail' | 'rework'
+  evidence: string
+}
+export type UserGrant = {
+  level: import('../engine/authority').Level
+  scopes?: import('../engine/authority').Scope[]
+  replyRef: string
+  note: string
+  verified: true
+}
+export type GrantEvent = { op: 'authority' } & UserGrant
+export type ChoiceRequest = Omit<
+  ChoiceEvent,
+  'op' | 'reversible' | 'kind' | 'step' | 'job' | 'role' | 'ref' | 'artifact'
+> & { op: 'request-decision'; reversible: boolean; human?: boolean; avoidable?: boolean }
+export type LedgerEvent = Envelope &
+  (TransitionEvent | LocalEvent | ChoiceEvent | ResultEvent | GrantEvent | ChoiceRequest)
 // The persistence adapter accepts arbitrary rows. Keep that index signature
 // out of the scheduler so a typo in a ticket or job fails at compile time.
 export type LedgerTask = DeliveryTask &
@@ -52,6 +89,7 @@ export type LedgerTask = DeliveryTask &
     coordinatorHistory?: string[]
     requestRef?: string
     jointReasons?: string[]
+    changeDraft?: import('./review-state').Reviewing['changeDraft']
     changes?: ScopeHistory[]
     batches?: (Record<string, unknown> & { criteria: string[] })[]
   }

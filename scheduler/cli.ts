@@ -50,7 +50,7 @@ function options(args: string[]): Options {
 function team(opt: Options) {
   ensure(!opt.apply || opt.action === 'restore-cases', '--apply 仅用于恢复定义')
   const valid =
-    'act next commit test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases'.split(
+    'act next resolve-decision decision-result commit test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases'.split(
       ' ',
     )
   ensure(valid.includes(opt.action), '未知命令，可用 ' + valid.join(', '))

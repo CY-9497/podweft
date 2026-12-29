@@ -1,4 +1,5 @@
 import * as z from 'zod/mini'
+import { scopes } from '../engine/authority'
 import { ValueError } from './collections'
 
 // Parse at the command edge, not on every historical ticket. Business guards
@@ -8,7 +9,33 @@ const bool = z.optional(z.boolean())
 const count = z.optional(z.literal([1, 2]))
 const fields = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count }
 const outcome = z.literal(['PASS', 'FAIL', 'BLOCKED'])
+const choice = {
+  category: z.literal(scopes),
+  reason: text,
+  impact: text,
+  plan: text,
+  risk: z.literal(['low', 'normal', 'high']),
+  reversible: z.literal(true),
+  evidence: z.optional(text),
+}
+const verification = { decision: text, outcome: z.literal(['pass', 'fail', 'rework']), evidence: text }
 const actions = {
+  decision: z.strictObject({
+    ...choice,
+    reversible: z.boolean(),
+    human: bool,
+    action: z.literal('decision'),
+    rev: z.optional(z.int()),
+  }),
+  'resolve-decision': z.looseObject({ action: z.literal('resolve-decision'), ...choice }),
+  'decision-result': z.looseObject({ action: z.literal('decision-result'), ...verification }),
+  authority: z.looseObject({
+    action: z.literal('authority'),
+    level: z.literal([0, 1, 2]),
+    verified: z.literal(true),
+    replyRef: text,
+    note: text,
+  }),
   'resume-notice': z.looseObject({ action: z.literal('resume-notice'), job: text, ref: text }),
   dispatch: z.looseObject({ action: z.literal('dispatch'), role: text, ...fields }),
   review: z.looseObject({
@@ -30,6 +57,8 @@ const action = z.looseObject({ action: text, rev: z.optional(z.int()) })
 const common = { item: z.int().check(z.positive()), event: text }
 const event = z.looseObject({ ...common, op: text })
 const events = {
+  'resolve-decision': z.looseObject({ ...common, op: z.literal('resolve-decision'), ...choice }),
+  'decision-result': z.looseObject({ ...common, op: z.literal('decision-result'), ...verification }),
   reserve: z.looseObject({ ...common, op: z.literal('reserve'), role: text, job: text, ...fields }),
   verdict: z.looseObject({ ...common, op: z.literal('verdict'), candidate: text, result: outcome }),
   release: z.looseObject({
@@ -86,3 +115,9 @@ export function eventInput(raw: unknown) {
   return input
 }
 export const testInput = (raw: unknown) => checked(test, raw)
+
+export function specialistDecision(op: 'resolve-decision' | 'decision-result', value: unknown) {
+  return op === 'resolve-decision'
+    ? { ...checked(z.strictObject(choice), value), op }
+    : { ...checked(z.strictObject(verification), value), op }
+}

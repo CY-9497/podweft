@@ -64,6 +64,12 @@ export function reopen(t: TransitionTask, event: TransitionEvent<'reopen'>): nul
     )
   }
   evolution.reopen(t, event)
+  // Reopening starts another request version. An exception was granted only
+  // to the original request, so restore its frozen role defaults.
+  if (t.authority?.override) {
+    delete t.authority.override
+    t.authority.revision++
+  }
   policy.reset(t, event)
   delete t.reportedFailures
   delete t.reportGaps

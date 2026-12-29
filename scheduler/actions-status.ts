@@ -16,6 +16,7 @@ import * as efficiency from './efficiency'
 import { followup } from './followup'
 import * as maintenance from './git_maintenance'
 import * as handoff from './handoff'
+import { authorityHint } from './delegation'
 import { next_step } from './next-step'
 import { inspectNotification } from './notices'
 import * as projects from './projects'
@@ -253,7 +254,20 @@ export function status(t: Ticket | ActionTask) {
       active: string[]
     }
   } = taskGraph.preview(t)
+  const authority = authorityHint(t)
+  if (
+    authority.delegatedStep &&
+    (n.nextAction === 'prepare-review' || authority.delegatedStep === 'repair') &&
+    !n.awaiting &&
+    n.reviewStep !== 'workflow'
+  ) {
+    hint =
+      authority.delegatedStep === 'repair'
+        ? '核实新方案后 act repair-review，仅自主追加一次，不重置返工计数'
+        : '授权内自主裁决。核对材料后 act approve，传 step、artifact、note；明确要求人工确认时加 human=true'
+  }
   return {
+    authority,
     item: t.item,
     version: t.version,
     rev: t.rev,

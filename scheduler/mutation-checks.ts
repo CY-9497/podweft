@@ -17,6 +17,8 @@ import { requireCoverage } from './case_changes'
 import { card } from './task-card'
 
 const needsActiveCard = new Set<LedgerEvent['op']>([
+  'request-decision',
+  'resolve-decision',
   'graph',
   'ops-review',
   'ops-take',
@@ -66,6 +68,7 @@ function checkSource(t: LedgerTask, x: LedgerEvent, actor: string | null, observ
   } else if (
     t.coordinatorChat &&
     op !== 'checkpoint' &&
+    !((op === 'resolve-decision' || op === 'decision-result') && x.job && x.ref) &&
     !(op === 'observe' && observedRef && observedRef === x.ref)
   ) {
     ensure(actor === t.coordinatorChat, '非本事项负责人聊天，禁止跨单写入')
@@ -88,7 +91,7 @@ function checkAnswer(db: Connection, t: LedgerTask, x: Extract<LedgerEvent, { op
   )
   ensure(
     !store.one(
-      "SELECT 1 FROM events WHERE json_extract(data,'$.op')='answer' AND json_extract(data,'$.replyRef')=? LIMIT 1",
+      "SELECT 1 FROM events WHERE json_extract(data,'$.op') IN ('answer','authority') AND json_extract(data,'$.replyRef')=? LIMIT 1",
       ref,
     ),
     '同一审批答复不能跨单复用',
@@ -167,6 +170,13 @@ export function checkMutation(
   maintenance.guard(t, x)
   approval.guard(t, x)
   ops.guard(t, x)
+  if (op === 'authority') {
+    const native: NativeCard = schedule.native(db, t.item)
+    ensure(
+      !CLOSED.has(native.status ?? '') && (!native.chat || native.chat === t.coordinatorChat),
+      '原生事项已关闭或负责人已变更',
+    )
+  }
   if (op === 'answer') checkAnswer(db, t, x)
   if (nonempty(t.workspaceWait))
     ensure(

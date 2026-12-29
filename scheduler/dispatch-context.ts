@@ -1,4 +1,5 @@
 import * as R from './runtime'
+import { effective } from '../engine/authority'
 import * as restart from './restart'
 import * as retry from './followup'
 import * as casebook from './casebook'
@@ -87,6 +88,11 @@ export function dispatch_context(db: R.Connection, ref: string) {
     out.runtime = info
   }
   out.role = j.role
+  out.authority = {
+    ...effective(t.authority, j.role),
+    escalateTo: '原需求负责人',
+    command: 'rd.cjs resolve-decision <ref>',
+  }
   out.resources = R.at(j, 'resources')
   if (R.nonempty(j.testData)) out.testData = j.testData
   if (j.chat) out.chat = j.chat

@@ -22,7 +22,7 @@ type Verification = 'design' | 'runtime-edit' | 'self'
 type Outcome = 'PASS' | 'FAIL' | 'BLOCKED'
 type Cases = Record<string, Case>
 type Checkpoint = { at: string; done: string; next: string; sideEffects: string; evidence?: string }
-type AcceptedReviews = Record<string, { artifact: string; request: string; version: number }>
+type AcceptedReviews = Record<string, { artifact: string; request: string; version: number; by?: 'bot' }>
 
 export interface Placement {
   jointCheck?: boolean
@@ -120,6 +120,7 @@ export interface TransitionTask
       | 'nativeVersion'
       | 'startedNative'
     > {
+  authority?: import('../engine/authority').AuthorityPolicy
   intakeId?: string
   run: string
   rev: number
@@ -160,7 +161,13 @@ export interface TransitionTask
   rulings?: { plan: string; failed: string[] }[]
   defects?: Record<string, { criterion: string; state: string; attempts: number; failures: number }>
   history?: string[]
-  review?: { steps: string[]; accepted: AcceptedReviews }
+  review?: {
+    steps: string[]
+    accepted: AcceptedReviews
+    required?: string[]
+    manual?: string[]
+    mode?: string
+  }
   priorReviews?: AcceptedReviews[]
   strategy?: { exposure?: Risk; workType?: string }
   independentRequired?: boolean

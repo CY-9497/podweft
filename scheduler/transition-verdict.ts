@@ -1,3 +1,4 @@
+import { delegatedStep } from './delegation'
 import { assignment } from './assignment'
 import { dump, reset_check } from './task-helpers'
 import { names, val } from './fields'
@@ -128,7 +129,9 @@ function fail(t: TransitionTask, event: Verdict): null {
     t.stage = 'decision'
     t.previous = 'escalate'
     t.owner = '研发总负责人'
-    t.next = '三轮返工已用完，待用户决策'
+    t.next = delegatedStep(t, 'repair')
+      ? '三轮返工已用完，负责人核实一次新方案'
+      : '三轮返工已用完，待用户决策'
   } else if (!event.owner || !event.cause) {
     t.stage = 'diagnose'
     t.owner = '架构师'

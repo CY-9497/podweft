@@ -1,3 +1,4 @@
+import { specialistDecision } from './inputs'
 import { Store } from '../engine/store'
 import type { Destination } from '../engine/model'
 import { at, ensure, nonempty, ValueError, Exit, int, str } from './collections'
@@ -46,11 +47,19 @@ function submit(db: Connection, opt: Command, home: FilePath, p: Posted) {
   const t = projects.tickets(db)[ticket.item]
   ensure(t?.coordinatorChat && t.version === ticket.version, '重新核实派工')
   if (op === 'commit') ensure(t.coordinatorChat === ticket.coordinatorChat, '负责人已变更，请重新核实')
-  const e = { ...fields, op, item: t.item, event: uuid4().hex, job, ref, version: t.version, rev: t.rev }
+  const origin = { item: t.item, event: uuid4().hex, job, ref, version: t.version, rev: t.rev }
+  const e =
+    op === 'resolve-decision' || op === 'decision-result'
+      ? { ...origin, ...specialistDecision(op, fields) }
+      : { ...fields, op, ...origin }
   const result =
     op === 'test-results' && isRegistered(t, p) ? t : mutate(db, e, actor, op === 'observe' ? ref : null)
   const rev: number = at(result, 'rev'),
     item = t.item
+  if (op === 'resolve-decision' || op === 'decision-result') {
+    db.commit()
+    return { item, rev, job, ...(op === 'resolve-decision' ? { decisionId: e.event } : { registered: true }) }
+  }
   if (op === 'test-plan') {
     const recorded = projects.tickets(db)[item]
     const out = { item, rev, file: at(recorded.casePlan, 'file'), cases: Object.keys(at(recorded, 'cases')) }

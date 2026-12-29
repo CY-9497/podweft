@@ -77,7 +77,7 @@ export function guard(t: Task, x: Action) {
     throw new ValueError('当前流程确认尚未完成，先提交本步材料并核实用户答复')
   if (nonempty(t.approval)) {
     ensure(
-      ['answer', 'sync', 'note', 'cancel', 'guides'].includes(op),
+      ['answer', 'sync', 'note', 'cancel', 'guides', 'authority'].includes(op),
       '等待本次明确答复，不能代批或直接恢复',
     )
     if (op === 'cancel') ensure(x.wholeTask === true, '需明确取消整单，审批选项使用 answer')
@@ -111,7 +111,7 @@ export function guard(t: Task, x: Action) {
     )
   if (step && op === 'reserve') {
     if (t.stage === 'plan' && ['prototype', 'experience'].includes(step))
-      ensure(x.role !== '测试工程师', '原型由前端自检后直接提交用户确认，不派测试工程师')
+      ensure(x.role !== '测试工程师', '原型由前端自检后交负责人按授权核实，不派测试工程师')
     ensure(
       t.stage === 'plan' &&
         x.dataMode !== 'write' &&
@@ -276,6 +276,17 @@ export function answer(t: Task, x: Reply) {
   t.stage = a.prior
   t.next = note
   if (step === 'operations') return decided(t, a, choice)
+  if (step === 'choice') {
+    t.next =
+      (choice === 'cancel'
+        ? '放弃本方案，原需求保留'
+        : choice === 'revise'
+          ? '按用户意见修订本方案'
+          : '按已确认方案继续') +
+      ' · ' +
+      note
+    return null
+  }
   if (choice === 'cancel') {
     if (step === 'change') {
       delete t.changeDraft
@@ -284,6 +295,9 @@ export function answer(t: Task, x: Reply) {
     return null
   }
   if (choice === 'revise') {
+    // A user who requested changes owns the next review of that material.
+    if (t.review && !t.review.manual?.includes(step)) (t.review.manual ??= []).push(step)
+    if (step === 'repair' && t.authority) t.authority.repairUsed = t.version
     t.next = '原岗位只修订本次材料 · ' + note
     if (step === 'change') {
       if (!a.proposal) throw new ValueError('缺少字段 proposal')

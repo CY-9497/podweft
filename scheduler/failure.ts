@@ -1,6 +1,7 @@
 import { val } from './fields'
 import { ensure, nonempty, at } from './collections'
 import { ENGINEERS, QA } from './roles'
+import { delegatedStep } from './delegation'
 import { retry } from './approval'
 import type { TransitionTask } from './transition-types'
 export function engineer(x: object, t: Pick<TransitionTask, 'verification'>) {
@@ -27,6 +28,7 @@ export function route_failure(t: TransitionTask, x: object) {
       owner: '研发总负责人',
       next: '返工次数耗尽，等待用户决策',
     })
+    if (delegatedStep(t, 'repair')) t.next = '负责人核实一次替代修复方案'
   } else if (
     t.causes[cause] >= 2 ||
     repair!.defects?.some((key) => at(at(t.defects, key), 'failures') >= 2)

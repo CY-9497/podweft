@@ -1,5 +1,7 @@
 import { Path, joinPath, casefold, parse, type Connection } from './runtime'
 import * as approval from './approval'
+import { snapshotAuthority } from '../engine/authority-store'
+import { grantRequest, recordDecision, requestChoice } from './delegation'
 import { checkMutation } from './mutation-checks'
 import * as casebook from './casebook'
 import * as delivery from './delivery'
@@ -58,19 +60,34 @@ export function mutate(
   if (old) {
     const previous = parse<LedgerEvent>(old[0])
     if (op === 'escalation' && previous.op === op) previous.rev = x.rev
+    if (op === 'request-decision' && previous.op === op) {
+      Reflect.deleteProperty(previous, 'artifact')
+      Reflect.deleteProperty(previous, 'note')
+      delete previous.avoidable
+    }
+    if (op === 'authority' && previous.op === op) {
+      Reflect.deleteProperty(previous, 'source')
+      if (x.scopes === undefined) delete previous.scopes
+    }
+    if ((op === 'resolve-decision' || op === 'decision-result') && previous.op === op) {
+      if (!x.role) delete previous.role
+      if (previous.op === 'resolve-decision' && !('kind' in x)) delete previous.kind
+    }
     ensure(equal(previous, x), '事件号已被另一条操作使用')
     return { duplicate: true, item }
   }
   const data = rows(db),
     ts = now()
   let t = data.find((row) => row.item === item)
-  const changesQueue = !['checkpoint', 'sync', 'attach', 'note', 'observe'].includes(op)
+  const recording = op === 'resolve-decision' || op === 'decision-result' || op === 'authority'
+  const changesQueue = !recording && !['checkpoint', 'sync', 'attach', 'note', 'observe'].includes(op)
   const before = changesQueue ? available(db, data) : []
   if (op === 'new') {
     ensure(!nonempty(t), '已登记，禁止重复建单')
     t = fresh(x, ts)
     policy.begin(t, x)
     bindWorkflow(new Store(db.db), t)
+    t.authority = snapshotAuthority(new Store(db.db))
     if (['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data)
     }
@@ -112,7 +129,11 @@ export function mutate(
       if (op === 'checkpoint' && !signal) signal = efficiency.progress_hint(observed)
     }
   }
-  if (op === 'test-results') {
+  let entry: LedgerEvent = x
+  if (op === 'request-decision') entry = requestChoice(t, x, actor)
+  else if (op === 'authority') entry = grantRequest(new Store(db.db), t, x, actor)
+  else if (recording) entry = recordDecision(new Store(db.db), t, x, actor)
+  else if (op === 'test-results') {
     ensure(nonempty(schedule.allowed(db, t)), '原卡已暂停，先核实')
     casebook.submit_results(t, x, actor)
     prepareNotice(t, val(x, 'job'), 'results', val(x, 'ref'))
@@ -238,18 +259,22 @@ export function mutate(
   if (op === 'candidate' && !nonempty(t.verification)) {
     delete t.caseReport
   }
-  if (!['sync', 'checkpoint', 'observe'].includes(op)) {
+  if (
+    (!recording || (op === 'resolve-decision' && x.step)) &&
+    !['sync', 'checkpoint', 'observe'].includes(op)
+  ) {
     t.rev++
     t.updated = ts
   }
   db.execute('INSERT OR REPLACE INTO tickets VALUES(?,?)', [item, dump(t)])
-  db.execute('INSERT INTO events VALUES(?,?,?,?)', [token, item, ts, dump(x)])
+  db.execute('INSERT INTO events VALUES(?,?,?,?)', [token, item, ts, dump(entry)])
   const result: Mutation = {
     item,
     version: t.version,
     rev: t.rev,
     board: card(t),
     pending: !equal(t.rev, t.synced),
+    ...(op === 'resolve-decision' ? { decisionId: token } : {}),
   }
   if (
     (op === 'release' || op === 'checked') &&
@@ -356,7 +381,10 @@ export function mutate(
       singleUse: true,
     }
   }
-  if (nonempty(t.approval) && ['review', 'change', 'repair-review', 'ops-review', 'answer'].includes(op)) {
+  if (
+    nonempty(t.approval) &&
+    ['request-decision', 'review', 'change', 'repair-review', 'ops-review', 'answer'].includes(op)
+  ) {
     result.approval = { ...at(t, 'approval') }
     if (op === 'answer') {
       result.approval.summary = '已暂缓，原请求保留。' + result.approval.summary

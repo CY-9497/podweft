@@ -1,4 +1,5 @@
 import type { LedgerTask } from './commands'
+import { delegatedStep } from './delegation'
 import { PHASES } from './roles'
 import { waits } from './assignment'
 import { HOLD } from '../engine/queue-policy'
@@ -15,7 +16,8 @@ const cardStates: Record<string, string> = {
   canceled: 'canceled',
 }
 export function card(t: LedgerTask) {
-  let status = cardStates[t.stage] ?? 'in-progress'
+  const autoRepair = delegatedStep(t, 'repair')
+  let status = autoRepair ? 'in-progress' : (cardStates[t.stage] ?? 'in-progress')
   const people =
     Object.values(t.jobs)
       .map((j) => j.role)
@@ -30,7 +32,13 @@ export function card(t: LedgerTask) {
   if ((nonempty(waits(t)) || nonempty(t.workspaceWait)) && !nonempty(t.jobs) && !HOLD.has(t.stage))
     status = 'waiting'
   const summary = [t.priority, phase, people, '需求 v' + t.version, '返工 ' + t.rounds].join(' · ')
-  return { status, summary, title: t.title, next: t.next, item: t.item }
+  return {
+    status,
+    summary,
+    title: t.title,
+    next: autoRepair ? '负责人核实一次替代修复方案' : t.next,
+    item: t.item,
+  }
 }
 export function fresh(
   x: {

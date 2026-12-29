@@ -15,8 +15,20 @@ export function ask(
   ensure(Object.hasOwn(LABELS, a.step), '审批节点无效')
   const label = LABELS[a.step]
   const title = '#' + n + ' · v' + a.version + ' · ' + label
-  const cancel = a.step === 'change' ? '放弃本次变更' : a.step === 'operations' ? '本次不更新' : '取消需求'
-  const msg = [title, a.summary, '材料 · ' + a.artifact, '审批编号 · ' + a.id].join('\n')
+  const cancel =
+    a.step === 'choice'
+      ? '放弃本方案'
+      : a.step === 'change'
+        ? '放弃本次变更'
+        : a.step === 'operations'
+          ? '本次不更新'
+          : '取消需求'
+  const msg = [
+    title,
+    a.summary,
+    (a.step === 'choice' ? '建议 · ' : '材料 · ') + a.artifact,
+    '审批编号 · ' + a.id,
+  ].join('\n')
   cli(
     exe,
     'bot',

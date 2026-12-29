@@ -2,6 +2,7 @@ import type { TransitionTask } from './transition-types'
 import { CLOSED, HOLD } from '../engine/queue-policy'
 import { decision } from '../engine/health'
 import { nonempty, at } from './collections'
+import { delegatedStep } from './delegation'
 import { intent } from './approval'
 import { pending_tree } from './delivery'
 import { suggest, unfinished } from './devcheck'
@@ -28,6 +29,7 @@ export function next_step(t: Task): Step {
   if (closed) return {}
   const review: Step = intent(t)
   if (nonempty(review)) return review
+  if (held && delegatedStep(t, 'repair')) return { nextAction: 'prepare-review', reviewStep: 'repair' }
   if (held) return {}
   if (nonempty(t.workspaceWait)) return { awaiting: 'workspace' }
   const attention = Object.keys(t.jobs).filter((k) => nonempty(t.jobs[k].attention))

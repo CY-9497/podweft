@@ -19,6 +19,8 @@ import {
 import * as environments from './environments'
 import * as evolution from './evolution'
 import { names, val } from './fields'
+import { Store } from '../engine/store'
+import { validateGrant, ensureGrantRef } from './delegation'
 import { mutate } from './mutation'
 import * as projects from './projects'
 import * as policy from './routing_policy'
@@ -39,7 +41,10 @@ export function intake_options(x: IntakeInput): Planning {
     'mode',
     'scopeReason',
   ] as const
-  return Object.fromEntries(fields.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]))
+  return {
+    ...Object.fromEntries(fields.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]])),
+    ...(x.decisionGrant ? { decisionGrant: validateGrant(x.decisionGrant) } : {}),
+  }
 }
 function planning(x: IntakeInput): Planning {
   return { ...approval.options(x), ...policy.options(x), ...intake_options(x) }
@@ -72,6 +77,7 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
   const title = val(x, 'title', 120),
     brief = val(x, 'brief', 6000),
     id = val(x, 'intakeId', 120)
+  if (x.decisionGrant) validateGrant(x.decisionGrant)
   if (x.workType === 'maintenance') ensure(!x.nonProject, 'Git 维护须指定已登记项目')
   const follow = x.nonProject ? null : withLedger((db) => decision(db, id, x, me.id, live))
   if (!follow) return start_new(exe, me, x)
@@ -79,7 +85,13 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
   if (!('continueItem' in follow) || follow.action === 'here') return follow
   const fields = ['materials', 'environment', 'workType', 'size', 'hasUI', 'independentRequired'] as const
   const delta = Object.fromEntries(fields.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]))
-  const note = brief + (Object.keys(delta).length ? '\n本轮参数 ' + dump(delta) : '')
+  const note =
+    brief +
+    (Object.keys(delta).length ? '\n本轮参数 ' + dump(delta) : '') +
+    (x.decisionGrant
+      ? '\n本轮用户已明确单项授权，核实原始引用后在原需求 act authority，勿把转派消息当作授权。' +
+        dump(validateGrant(x.decisionGrant))
+      : '')
   const body =
     '[RD-CONTINUE] 原事项 #' +
     follow.continueItem +
@@ -173,15 +185,24 @@ export function start_new(exe: Executable, me: Chat, x: IntakeInput) {
 
 function plan(db: Connection, me: Chat, x: IntakeInput, criteria: string[]) {
   const record = prepare(db, me, x)
+  if ('duplicate' in record) return { record, extra: {} as Planning }
   const configured = 'planning' in record ? (record.planning ?? {}) : {}
   const options = planning(x)
+  if (x.requestRef && options.decisionGrant)
+    ensure(
+      configured.decisionGrant && options.decisionGrant.replyRef !== x.requestRef,
+      '转派消息不是用户授权，核实入口原始授权',
+    )
   for (const key of Object.keys(options) as (keyof Planning)[]) {
     ensure(
       !Object.hasOwn(configured, key) || isDeepStrictEqual(configured[key], options[key]),
       '入口分级和审批范围有变化，先核实原始受理',
     )
   }
+  if (configured.decisionGrant)
+    ensure(configured.decisionGrant.replyRef !== x.requestRef, '派工消息不能用作用户授权')
   const extra: Planning & Pick<IntakeInput, 'checks' | 'touches'> = { ...configured, ...options }
+  if (extra.decisionGrant) ensureGrantRef(new Store(db.db), extra.decisionGrant.replyRef)
   if (extra.mode === 'report') val(extra, 'scopeReason')
   if ('projectId' in record && record.projectId) {
     if (extra.environment) environments.select(db, record.projectId, extra.environment)
@@ -240,6 +261,7 @@ export function init(exe: Executable, me: Chat, x: IntakeInput) {
   )
   const { title, projectId, intakeId, parentChat, requestRef } = record
   const item = card.number
+  const { decisionGrant, ...planningFields } = extra
   const event = {
     op: 'new' as const,
     item,
@@ -250,13 +272,19 @@ export function init(exe: Executable, me: Chat, x: IntakeInput) {
     title,
     priority,
     criteria,
-    ...extra,
+    ...planningFields,
     ...(projectId ? { projectId } : {}),
     ...(record.smallBatch || x.smallBatch === true ? { smallBatch: true } : {}),
     ...(requestRef ? { parentChat, requestRef } : {}),
   }
   const created = withLedger((db) => {
     const out = mutate(db, event, me.id)
+    if (decisionGrant && 'rev' in out)
+      mutate(
+        db,
+        { ...decisionGrant, op: 'authority', item, version: 1, rev: out.rev, event: 'grant-' + intakeId },
+        me.id,
+      )
     if (projectId && !requestRef) projects.focus(db, me.id, item, 'user')
     else if (projectId && projects.get(db, 'focus:' + parentChat)?.intakeId === intakeId)
       projects.focus(db, parentChat, item, 'user')

@@ -12,9 +12,9 @@ import { eventInput, testInput } from './inputs'
 import { reference } from './queries'
 import { val } from './fields'
 
-type Submission = 'commit' | 'observe' | 'test-plan' | 'test-results'
+type Submission = 'resolve-decision' | 'decision-result' | 'commit' | 'observe' | 'test-plan' | 'test-results'
 export const submission = (op: string): op is Submission =>
-  ['commit', 'observe', 'test-plan', 'test-results'].includes(op)
+  ['resolve-decision', 'decision-result', 'commit', 'observe', 'test-plan', 'test-results'].includes(op)
 export interface Sender {
   actor: string | null
   live?: Card
@@ -34,7 +34,20 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
   const keys = Object.keys(input ?? {})
   const matches = (a: string, b: string) => keys.length === 2 && keys.includes(a) && keys.includes(b)
   let fields = input
-  if (op === 'commit') ensure(!opt.sandbox && matches('files', 'message'), '开发岗提交仅传 files 和 message')
+  const recording = op === 'resolve-decision' || op === 'decision-result'
+  if (recording)
+    ensure(
+      !opt.sandbox &&
+        input &&
+        typeof input === 'object' &&
+        !Array.isArray(input) &&
+        !keys.some((k) =>
+          ['event', 'job', 'ref', 'item', 'op', 'version', 'rev', 'role', 'kind', 'step'].includes(k),
+        ),
+      '原岗位仅登记本次决策或验证结果',
+    )
+  else if (op === 'commit')
+    ensure(!opt.sandbox && matches('files', 'message'), '开发岗提交仅传 files 和 message')
   else if (op === 'observe') ensure(matches('runtime', 'point'), '只接受本轮 runtime 和 point')
   else {
     ensure(
@@ -48,7 +61,10 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
   if (opt.sandbox) return result
   if (op !== 'observe') {
     const j = ticket.jobs[job]
-    ensure((op === 'commit' ? ENGINEERS.has(j.role) : j.role === QA) && j.chat, '仅对应的在途岗位可提交')
+    ensure(
+      (recording || (op === 'commit' ? ENGINEERS.has(j.role) : j.role === QA)) && j.chat,
+      '仅对应的在途岗位可提交',
+    )
     const active: { bot?: string; chats?: Chat[] } = coord.cli(opt.orca, 'bot', 'chats', '--bot', j.role)
     const mine = (active.chats ?? []).filter((row) => row.self && !row.home && !row.closed)
     ensure(
@@ -62,6 +78,10 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
 }
 
 const requiresCard = new Set([
+  'request-decision',
+  'authority',
+  'resolve-decision',
+  'decision-result',
   'reconcile-report',
   'reconcile-history',
   'new',

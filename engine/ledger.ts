@@ -1,3 +1,5 @@
+import { authorityView } from './authority'
+import { decisionReport } from './decision-log'
 import { health, pendingNotice } from './health'
 import { workflowNext } from './workflow'
 import { existsSync } from 'node:fs'
@@ -290,11 +292,30 @@ export function readCards(p: Paths, op: 'list' | 'run' | 'detail' | 'snapshot', 
     cards.sort(
       (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || '').localeCompare(a.updated || ''),
     )
-    return { cards: cards.map((c) => Object.fromEntries(listFields.map((k) => [k, c[k]]))), asOf: now }
+    return {
+      cards: cards.map((c) => {
+        const raw = tickets.get(c.item)!
+        return {
+          ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
+          authority: authorityView(raw.authority, !c.closed && !!raw.version),
+          version: raw.version,
+        }
+      }),
+      asOf: now,
+    }
   }
   if (!cards.length) return null
   const card = cards[0]
   const t = tickets.get(card.item)!
+  Object.assign(
+    card,
+    { authority: authorityView(t.authority, !card.closed && !!t.version) },
+    decisionReport(
+      card.closed && t.stage === 'decision' ? { ...t, stage: card.stage } : t,
+      events.get(card.item) ?? [],
+      now,
+    ),
+  )
   // Native holds and closures can arrive ahead of the coordinator's mirror.
   const active =
     !card.closed &&

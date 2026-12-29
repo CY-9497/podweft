@@ -11,9 +11,9 @@ var __export = (target2, all) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key5 of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key5) && key5 !== except)
-        __defProp(to, key5, { get: () => from[key5], enumerable: !(desc = __getOwnPropDesc(from, key5)) || desc.enumerable });
+    for (let key6 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key6) && key6 !== except)
+        __defProp(to, key6, { get: () => from[key6], enumerable: !(desc = __getOwnPropDesc(from, key6)) || desc.enumerable });
   }
   return to;
 };
@@ -33,6 +33,1749 @@ __export(cli_exports, {
   main: () => main2
 });
 module.exports = __toCommonJS(cli_exports);
+
+// node_modules/zod/v4/core/util.js
+function jsonStringifyReplacer(_, value) {
+  if (typeof value === "bigint")
+    return value.toString();
+  return value;
+}
+var Cached = class {
+  constructor(getter) {
+    this._getter = getter;
+    this._value = void 0;
+  }
+  get value() {
+    const getter = this._getter;
+    if (getter !== void 0) {
+      this._value = getter();
+      this._getter = void 0;
+    }
+    return this._value;
+  }
+};
+function cached(getter) {
+  return new Cached(getter);
+}
+function nullish(input) {
+  return input === null || input === void 0;
+}
+function cleanRegex(source2) {
+  const start3 = source2.startsWith("^") ? 1 : 0;
+  const end = source2.endsWith("$") ? source2.length - 1 : source2.length;
+  return source2.slice(start3, end);
+}
+function assignProp(target2, prop, value) {
+  Object.defineProperty(target2, prop, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+}
+var captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {
+};
+function isObject(data) {
+  return typeof data === "object" && data !== null && !Array.isArray(data);
+}
+function isPlainObject(o) {
+  if (isObject(o) === false)
+    return false;
+  const ctor = o.constructor;
+  if (ctor === void 0)
+    return true;
+  if (typeof ctor !== "function")
+    return true;
+  const prot = ctor.prototype;
+  if (isObject(prot) === false)
+    return false;
+  if (Object.prototype.hasOwnProperty.call(prot, "isPrototypeOf") === false) {
+    return false;
+  }
+  return true;
+}
+function escapeRegex(str2) {
+  return str2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function clone(inst, def, params) {
+  const cl = new inst._zod.constr(def ?? inst._zod.def);
+  if (!def || params?.parent)
+    cl._zod.parent = inst;
+  return cl;
+}
+function normalizeParams(_params) {
+  const params = _params;
+  if (!params)
+    return {};
+  if (typeof params === "string")
+    return { error: () => params };
+  if (params?.message !== void 0) {
+    if (params?.error !== void 0)
+      throw new Error("Cannot specify both `message` and `error` params");
+    params.error = params.message;
+  }
+  delete params.message;
+  if (typeof params.error === "string")
+    return { ...params, error: () => params.error };
+  return params;
+}
+function optionalKeys(shape) {
+  return Object.keys(shape).filter((k) => {
+    return shape[k]._zod.optin !== void 0 && shape[k]._zod.optout === "optional";
+  });
+}
+var NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
+  safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+  int32: [-2147483648, 2147483647],
+  uint32: [0, 4294967295],
+  float32: [-34028234663852886e22, 34028234663852886e22],
+  float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
+}))();
+function aborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex; i < x.issues.length; i++) {
+    if (x.issues[i]?.continue !== true) {
+      return true;
+    }
+  }
+  return false;
+}
+function explicitlyAborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex; i < x.issues.length; i++) {
+    if (x.issues[i]?.continue === false) {
+      return true;
+    }
+  }
+  return false;
+}
+function prefixIssues(path2, issues) {
+  return issues.map((iss) => {
+    var _a2;
+    (_a2 = iss).path ?? (_a2.path = []);
+    iss.path.unshift(path2);
+    return iss;
+  });
+}
+function unwrapMessage(message3) {
+  return typeof message3 === "string" ? message3 : message3?.message;
+}
+function attachSchema(issues, start3, inst) {
+  var _a2;
+  for (let i = start3; i < issues.length; i++) {
+    (_a2 = issues[i]).schema ?? (_a2.schema = inst);
+  }
+}
+function finalizeIssue(iss, ctx, config3) {
+  var _a2;
+  const traits = iss.inst?._zod?.traits;
+  if (traits?.has("$ZodType")) {
+    if (traits.has("$ZodCheck"))
+      (_a2 = iss).schema ?? (_a2.schema = iss.inst);
+    else
+      iss.schema = iss.inst;
+  }
+  const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : void 0;
+  const message3 = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(schemaError?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config3.customError?.(iss)) ?? unwrapMessage(config3.localeError?.(iss)) ?? "Invalid input";
+  const full = {};
+  for (const k of Object.keys(iss)) {
+    if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__")
+      continue;
+    full[k] = iss[k];
+  }
+  full.path ?? (full.path = []);
+  full.message = message3;
+  if (ctx?.reportInput) {
+    full.input = iss.input;
+  }
+  return full;
+}
+var highSurrogate = /[\uD800-\uDBFF]/;
+function codePointLength(str2) {
+  const units = str2.length;
+  if (!highSurrogate.test(str2))
+    return units;
+  let count2 = units;
+  for (let i = 0; i < units - 1; i++) {
+    if ((str2.charCodeAt(i) & 64512) === 55296 && (str2.charCodeAt(i + 1) & 64512) === 56320) {
+      count2--;
+      i++;
+    }
+  }
+  return count2;
+}
+function getLengthableOrigin(input) {
+  if (Array.isArray(input))
+    return "array";
+  if (typeof input === "string")
+    return "string";
+  return "unknown";
+}
+function members(proto, table2) {
+  for (const key6 in table2) {
+    const desc = Object.getOwnPropertyDescriptor(table2, key6);
+    if (desc.get)
+      Object.defineProperty(proto, key6, { ...desc, enumerable: false });
+    else
+      defineBound(proto, key6, desc.value);
+  }
+}
+function own(inst, key6, value, enumerable = true) {
+  Object.defineProperty(inst, key6, { configurable: true, writable: true, enumerable, value });
+  return value;
+}
+function hide(inst, key6, value) {
+  return own(inst, key6, value, false);
+}
+function defineBound(proto, key6, fn) {
+  Object.defineProperty(proto, key6, {
+    configurable: true,
+    get() {
+      return this == null ? fn : own(this, key6, fn.bind(this));
+    },
+    set(value) {
+      own(this, key6, value);
+    }
+  });
+}
+function claim(inst, sentinel) {
+  const proto = Object.getPrototypeOf(inst);
+  return sentinel in proto ? void 0 : proto;
+}
+var installing;
+var broke = false;
+var breaker = {
+  configurable: true,
+  get() {
+    broke = true;
+    return void 0;
+  }
+};
+function defineLazyInternal(inst, key6, compute) {
+  const proto = Object.getPrototypeOf(inst._zod);
+  if (key6 in proto && installing !== inst._zod) {
+    installing = void 0;
+    return;
+  }
+  installing = inst._zod;
+  Object.defineProperty(proto, key6, {
+    configurable: true,
+    get() {
+      Object.defineProperty(this, key6, breaker);
+      const outer = broke;
+      broke = false;
+      try {
+        const value = compute(this);
+        if (broke)
+          delete this[key6];
+        else
+          Object.defineProperty(this, key6, { configurable: true, writable: true, value });
+        broke = broke || outer;
+        return value;
+      } catch (err) {
+        delete this[key6];
+        broke = broke || outer;
+        throw err;
+      }
+    },
+    set(value) {
+      Object.defineProperty(this, key6, { configurable: true, writable: true, value });
+    }
+  });
+}
+function installLazyProp(inst, key6, make, enumerable) {
+  const proto = claim(inst, key6);
+  if (!proto)
+    return;
+  Object.defineProperty(proto, key6, {
+    configurable: true,
+    get() {
+      const desc = { configurable: true, writable: true, enumerable, value: void 0 };
+      Object.defineProperty(this, key6, desc);
+      desc.value = make(this);
+      Object.defineProperty(this, key6, desc);
+      return desc.value;
+    },
+    set(value) {
+      Object.defineProperty(this, key6, { configurable: true, writable: true, enumerable, value });
+    }
+  });
+}
+
+// node_modules/zod/v4/core/core.js
+var _a;
+var _zodDesc = { value: void 0, enumerable: false };
+var _E = "captureStackTrace" in Error ? Error : null;
+function newError(Definition) {
+  const E = _E;
+  if (E) {
+    const saved = E.stackTraceLimit;
+    if (typeof saved === "number") {
+      try {
+        E.stackTraceLimit = 0;
+      } catch {
+        _E = null;
+        return new Definition();
+      }
+      try {
+        return new Definition();
+      } finally {
+        E.stackTraceLimit = saved;
+      }
+    }
+  }
+  return new Definition();
+}
+// @__NO_SIDE_EFFECTS__
+function $constructor(name, initializer2, proto, params) {
+  const zodProto = {};
+  function Internals(def) {
+    this.def = def;
+    this.constr = _;
+    this.traits = /* @__PURE__ */ new Set();
+  }
+  Internals.prototype = zodProto;
+  const protoMembers = proto;
+  const initialized = protoMembers && /* @__PURE__ */ new WeakSet();
+  function init2(inst, def) {
+    if (!inst._zod) {
+      _zodDesc.value = new Internals(def);
+      try {
+        Object.defineProperty(inst, "_zod", _zodDesc);
+      } finally {
+        _zodDesc.value = void 0;
+      }
+    } else if (inst._zod.traits.has(name)) {
+      return;
+    }
+    inst._zod.traits.add(name);
+    initializer2(inst, def);
+    if (initialized) {
+      const own2 = Object.getPrototypeOf(inst);
+      const ctorProto = inst._zod.constr.prototype;
+      let up = own2;
+      while (up && up !== ctorProto)
+        up = Object.getPrototypeOf(up);
+      const target2 = up ?? own2;
+      if (!initialized.has(target2)) {
+        initialized.add(target2);
+        members(target2, protoMembers);
+      }
+    }
+    const proto2 = _.prototype;
+    for (const k in proto2) {
+      if (!Object.prototype.hasOwnProperty.call(proto2, k))
+        continue;
+      if (!(k in inst)) {
+        inst[k] = proto2[k].bind(inst);
+      }
+    }
+  }
+  const Parent = params?.Parent ?? Object;
+  class Definition extends Parent {
+  }
+  Object.defineProperty(Definition, "name", { value: name });
+  function _(def) {
+    const inst = params?.Parent ? newError(Definition) : this;
+    init2(inst, def);
+    const deferred = inst._zod.deferred;
+    if (deferred) {
+      for (const fn of deferred) {
+        fn();
+      }
+      inst._zod.deferred = void 0;
+    }
+    const pp = globalThis.__zod_globalConfig?.postProcessor;
+    if (pp)
+      pp(inst);
+    return inst;
+  }
+  Object.defineProperty(_, "init", { value: init2 });
+  Object.defineProperty(_, Symbol.hasInstance, {
+    value: (inst) => {
+      if (params?.Parent && inst instanceof params.Parent)
+        return true;
+      return inst?._zod?.traits?.has(name);
+    }
+  });
+  Object.defineProperty(_, "name", { value: name });
+  return _;
+}
+var $ZodAsyncError = class extends Error {
+  constructor() {
+    super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
+  }
+};
+(_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
+var globalConfig = globalThis.__zod_globalConfig;
+function config(newConfig) {
+  if (newConfig)
+    Object.assign(globalConfig, newConfig);
+  return globalConfig;
+}
+
+// node_modules/zod/v4/core/errors.js
+function _getMessage() {
+  const internals = this._zod;
+  internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
+  return internals.message;
+}
+function _setMessage(value) {
+  this._zod.message = value;
+}
+var _messageDesc = {
+  get: _getMessage,
+  set: _setMessage,
+  enumerable: true,
+  configurable: true
+};
+var _issuesDesc = { value: void 0, enumerable: false };
+var _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+var initializer = (inst, def) => {
+  inst.name = "$ZodError";
+  _issuesDesc.value = def;
+  Object.defineProperty(inst, "issues", _issuesDesc);
+  _issuesDesc.value = void 0;
+  Object.defineProperty(inst, "message", _messageDesc);
+  const proto = Object.getPrototypeOf(inst);
+  if (!_installedToString.has(proto)) {
+    _installedToString.add(proto);
+    Object.defineProperty(proto, "toString", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        const value = () => this.message;
+        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+        return value;
+      },
+      set(value) {
+        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+      }
+    });
+  }
+};
+var $ZodError = $constructor("$ZodError", initializer);
+var $ZodRealError = $constructor("$ZodError", initializer, void 0, {
+  Parent: Error
+});
+
+// node_modules/zod/v4/core/parse.js
+var _parse = (_Err) => {
+  const fn = (schema, value, _ctx, _params) => {
+    const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+    const result3 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result3 instanceof Promise) {
+      throw new $ZodAsyncError();
+    }
+    if (result3.issues.length) {
+      const e = new (_params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      captureStackTrace(e, _params?.callee ?? fn);
+      throw e;
+    }
+    return result3.value;
+  };
+  return fn;
+};
+var parse = /* @__PURE__ */ _parse($ZodRealError);
+var _parseAsync = (_Err) => {
+  const fn = async (schema, value, _ctx, params) => {
+    const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+    let result3 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result3 instanceof Promise)
+      result3 = await result3;
+    if (result3.issues.length) {
+      const e = new (params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      captureStackTrace(e, params?.callee ?? fn);
+      throw e;
+    }
+    return result3.value;
+  };
+  return fn;
+};
+var parseAsync = /* @__PURE__ */ _parseAsync($ZodRealError);
+var _safeParse = (_Err) => (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+  const result3 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result3 instanceof Promise) {
+    throw new $ZodAsyncError();
+  }
+  return result3.issues.length ? failure(_Err, result3.issues, ctx) : { success: true, data: result3.value };
+};
+var safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
+function failure(Err, issues, ctx) {
+  let error;
+  return {
+    success: false,
+    get error() {
+      if (!error) {
+        error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config())));
+        issues = void 0;
+        ctx = void 0;
+      }
+      return error;
+    },
+    set error(e) {
+      error = e;
+      issues = void 0;
+      ctx = void 0;
+    }
+  };
+}
+var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+  let result3 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result3 instanceof Promise)
+    result3 = await result3;
+  return result3.issues.length ? failure(_Err, result3.issues, ctx) : { success: true, data: result3.value };
+};
+var safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
+
+// node_modules/zod/v4/core/regexes.js
+var anyString = /^[\s\S]{0,}$/;
+var number = /^-?\d+(?:\.\d+)?$/;
+var boolean = /^(?:true|false)$/i;
+
+// node_modules/zod/v4/core/checks.js
+var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
+  var _a2;
+  inst._zod ?? (inst._zod = {});
+  inst._zod.def = def;
+  (_a2 = inst._zod).onattach ?? (_a2.onattach = []);
+});
+var _whenHasLength = (payload) => {
+  const val2 = payload.value;
+  return !nullish(val2) && val2.length !== void 0;
+};
+var numericOriginMap = {
+  number: "number",
+  bigint: "bigint",
+  object: "date"
+};
+var $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  const origin2 = numericOriginMap[typeof def.value];
+  inst._zod.check = (payload) => {
+    if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+      return;
+    }
+    payload.issues.push({
+      origin: numericOriginMap[typeof payload.value] ?? origin2,
+      code: "too_small",
+      minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
+      input: payload.value,
+      inclusive: def.inclusive,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  def.format = def.format || "float64";
+  const isInt = def.format?.includes("int");
+  const origin2 = isInt ? "int" : "number";
+  const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    if (isInt) {
+      if (!Number.isInteger(input)) {
+        payload.issues.push({
+          expected: origin2,
+          format: def.format,
+          code: "invalid_type",
+          continue: false,
+          input,
+          inst
+        });
+        return;
+      }
+      if (!Number.isSafeInteger(input)) {
+        if (input > 0) {
+          payload.issues.push({
+            input,
+            code: "too_big",
+            maximum: Number.MAX_SAFE_INTEGER,
+            note: "Integers must be within the safe integer range.",
+            inst,
+            origin: origin2,
+            inclusive: true,
+            continue: !def.abort
+          });
+        } else {
+          payload.issues.push({
+            input,
+            code: "too_small",
+            minimum: Number.MIN_SAFE_INTEGER,
+            note: "Integers must be within the safe integer range.",
+            inst,
+            origin: origin2,
+            inclusive: true,
+            continue: !def.abort
+          });
+        }
+        return;
+      }
+    }
+    if (input < minimum) {
+      payload.issues.push({
+        origin: "number",
+        input,
+        code: "too_small",
+        minimum,
+        inclusive: true,
+        inst,
+        continue: !def.abort
+      });
+    }
+    if (input > maximum) {
+      payload.issues.push({
+        origin: "number",
+        input,
+        code: "too_big",
+        maximum,
+        inclusive: true,
+        inst,
+        continue: !def.abort
+      });
+    }
+  };
+});
+var $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (inst, def) => {
+  var _a2;
+  $ZodCheck.init(inst, def);
+  (_a2 = inst._zod.def).when ?? (_a2.when = _whenHasLength);
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    const units = input.length;
+    const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
+    if (length >= def.minimum)
+      return;
+    const origin2 = getLengthableOrigin(input);
+    payload.issues.push({
+      origin: origin2,
+      code: "too_small",
+      minimum: def.minimum,
+      inclusive: true,
+      input,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+
+// node_modules/zod/v4/core/versions.js
+var version = {
+  major: 4,
+  minor: 6,
+  patch: 7
+};
+
+// node_modules/zod/v4/core/schemas.js
+var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
+  var _a2;
+  inst ?? (inst = {});
+  inst._zod.def = def;
+  inst._zod.bag = inst._zod.bag || {};
+  inst._zod.version = version;
+  const defChecks = inst._zod.def.checks;
+  const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
+  for (const ch of checks) {
+    for (const fn of ch._zod.onattach) {
+      fn(inst);
+    }
+  }
+  if (checks.length === 0) {
+    (_a2 = inst._zod).deferred ?? (_a2.deferred = []);
+    inst._zod.deferred?.push(() => {
+      inst._zod.run = inst._zod.parse;
+    });
+  } else {
+    const runChecks = (payload, checks2, ctx) => {
+      if (payload.memo)
+        return payload;
+      let isAborted = aborted(payload);
+      let asyncResult;
+      for (const ch of checks2) {
+        if (ch._zod.def.when) {
+          if (explicitlyAborted(payload))
+            continue;
+          const shouldRun = ch._zod.def.when(payload);
+          if (!shouldRun)
+            continue;
+        } else if (isAborted) {
+          continue;
+        }
+        const currLen = payload.issues.length;
+        const _ = ch._zod.check(payload);
+        if (_ instanceof Promise && ctx?.async === false) {
+          throw new $ZodAsyncError();
+        }
+        if (asyncResult || _ instanceof Promise) {
+          asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
+            await _;
+            const nextLen = payload.issues.length;
+            if (nextLen === currLen)
+              return;
+            attachSchema(payload.issues, currLen, inst);
+            if (!isAborted)
+              isAborted = aborted(payload, currLen);
+          });
+        } else {
+          const nextLen = payload.issues.length;
+          if (nextLen === currLen)
+            continue;
+          attachSchema(payload.issues, currLen, inst);
+          if (!isAborted)
+            isAborted = aborted(payload, currLen);
+        }
+      }
+      if (asyncResult) {
+        return asyncResult.then(() => {
+          return payload;
+        });
+      }
+      return payload;
+    };
+    const handleCanaryResult = (canary, payload, ctx) => {
+      if (aborted(canary)) {
+        canary.aborted = true;
+        return canary;
+      }
+      const checkResult = runChecks(payload, checks, ctx);
+      if (checkResult instanceof Promise) {
+        if (ctx.async === false)
+          throw new $ZodAsyncError();
+        return checkResult.then((checkResult2) => inst._zod.parse(checkResult2, ctx));
+      }
+      return inst._zod.parse(checkResult, ctx);
+    };
+    inst._zod.run = (payload, ctx) => {
+      if (ctx.skipChecks) {
+        return inst._zod.parse(payload, ctx);
+      }
+      if (ctx.direction === "backward") {
+        const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+        if (canary instanceof Promise) {
+          return canary.then((canary2) => {
+            return handleCanaryResult(canary2, payload, ctx);
+          });
+        }
+        return handleCanaryResult(canary, payload, ctx);
+      }
+      const result3 = inst._zod.parse(payload, ctx);
+      if (result3 instanceof Promise) {
+        if (ctx.async === false)
+          throw new $ZodAsyncError();
+        return result3.then((result4) => runChecks(result4, checks, ctx));
+      }
+      return runChecks(result3, checks, ctx);
+    };
+  }
+}, {
+  // Wrappers extend this by installing a richer factory over it; reading it eagerly would defeat the laziness.
+  get "~standard"() {
+    return hide(this, "~standard", standardProps(this));
+  },
+  set "~standard"(value) {
+    own(this, "~standard", value);
+  }
+});
+var toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value };
+async function validateAsync(inst, value) {
+  const ctx = { async: true };
+  return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
+}
+function standardProps(inst) {
+  return {
+    validate: (value) => {
+      const ctx = { async: false };
+      try {
+        const r = inst._zod.run({ value, issues: [] }, ctx);
+        if (!(r instanceof Promise))
+          return toStandardResult(r, ctx);
+      } catch (_) {
+      }
+      return validateAsync(inst, value);
+    },
+    vendor: "zod",
+    version: 1
+  };
+}
+var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = def.pattern ?? anyString;
+  inst._zod.parse = (payload, _) => {
+    if (def.coerce)
+      try {
+        payload.value = String(payload.value);
+      } catch (_2) {
+      }
+    if (typeof payload.value === "string")
+      return payload;
+    payload.issues.push({
+      expected: "string",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = number;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = Number(payload.value);
+      } catch (_) {
+      }
+    const input = payload.value;
+    if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
+      return payload;
+    }
+    const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : void 0 : void 0;
+    payload.issues.push({
+      expected: "number",
+      code: "invalid_type",
+      input,
+      inst,
+      ...received ? { received } : {}
+    });
+    return payload;
+  };
+});
+var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
+  $ZodCheckNumberFormat.init(inst, def);
+  $ZodNumber.init(inst, def);
+});
+var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = boolean;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = Boolean(payload.value);
+      } catch (_) {
+      }
+    const input = payload.value;
+    if (typeof input === "boolean")
+      return payload;
+    payload.issues.push({
+      expected: "boolean",
+      code: "invalid_type",
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload) => payload;
+});
+var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, _ctx) => {
+    payload.issues.push({
+      expected: "never",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+function handlePropertyResult(result3, final, key6, input, optin, optout) {
+  const isPresent = key6 in input;
+  const isOptionalOut = optout === "optional";
+  if (!isPresent && isOptionalOut && optin === "optional") {
+    return;
+  }
+  if (result3.issues.length) {
+    if (optin !== void 0 && isOptionalOut && !isPresent) {
+      return;
+    }
+    final.issues.push(...prefixIssues(key6, result3.issues));
+  }
+  if (!isPresent && optin === void 0) {
+    if (!result3.issues.length) {
+      final.issues.push({
+        code: "invalid_type",
+        expected: "nonoptional",
+        input: void 0,
+        path: [key6]
+      });
+    }
+    return;
+  }
+  if (result3.value === void 0) {
+    if (isPresent || optin === "defaulted" && !isOptionalOut) {
+      final.value[key6] = void 0;
+    }
+  } else {
+    final.value[key6] = result3.value;
+  }
+}
+var NO_SYMBOL_KEYS = [];
+function normalizeDef(def) {
+  const keys = Object.keys(def.shape);
+  const ownSymbols = Object.getOwnPropertySymbols(def.shape);
+  const symbolKeys = ownSymbols.length ? ownSymbols : NO_SYMBOL_KEYS;
+  const allKeys = symbolKeys.length ? [...keys, ...symbolKeys] : keys;
+  for (const k of allKeys) {
+    if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) {
+      throw new Error(`Invalid element at key "${String(k)}": expected a Zod schema`);
+    }
+  }
+  const okeys = optionalKeys(def.shape);
+  return {
+    ...def,
+    allKeys,
+    symbolKeys,
+    // string-only: handleCatchall matches it against `for...in`, which never yields a symbol
+    keySet: new Set(keys),
+    numKeys: keys.length,
+    optionalKeys: new Set(okeys)
+  };
+}
+function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
+  const unrecognized = [];
+  const keySet = def.keySet;
+  const _catchall = def.catchall._zod;
+  const t = _catchall.def.type;
+  const optin = _catchall.optin;
+  const optout = _catchall.optout;
+  let seen = 0;
+  for (const key6 in input) {
+    if (abortEarly && payload.issues.length !== seen) {
+      if (aborted(payload, seen))
+        break;
+      seen = payload.issues.length;
+    }
+    if (keySet.has(key6))
+      continue;
+    if (key6 === "__proto__") {
+      if (t === "never")
+        unrecognized.push(key6);
+      continue;
+    }
+    if (t === "never") {
+      unrecognized.push(key6);
+      continue;
+    }
+    const r = _catchall.run({ value: input[key6], issues: [] }, ctx);
+    if (r instanceof Promise) {
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+    } else {
+      handlePropertyResult(r, payload, key6, input, optin, optout);
+    }
+  }
+  if (unrecognized.length) {
+    payload.issues.push({
+      code: "unrecognized_keys",
+      keys: unrecognized,
+      input,
+      inst,
+      // Describes the shape of the input, not the validity of the parsed value, so it never aborts. The parse still fails; the schema's own checks just get to run first, and an enclosing intersection can reconcile the key against a sibling operand.
+      continue: true
+    });
+  }
+  if (!proms.length)
+    return payload;
+  return Promise.all(proms).then(() => {
+    return payload;
+  });
+}
+var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
+  $ZodType.init(inst, def);
+  const desc = Object.getOwnPropertyDescriptor(def, "shape");
+  const sh = desc?.get ? desc.get.raw : def.shape ?? {};
+  if (sh) {
+    const get3 = () => {
+      const newSh = { ...sh };
+      Object.defineProperty(def, "shape", { value: newSh });
+      get3.raw = newSh;
+      return newSh;
+    };
+    get3.raw = sh;
+    Object.defineProperty(def, "shape", { get: get3 });
+  }
+  const _normalized = cached(() => normalizeDef(def));
+  defineLazyInternal(inst, "propValues", (zod) => {
+    const shape = zod.def.shape;
+    const propValues = {};
+    for (const key6 in shape) {
+      const field2 = shape[key6]._zod;
+      if (field2.values) {
+        if (!Object.prototype.hasOwnProperty.call(propValues, key6)) {
+          assignProp(propValues, key6, /* @__PURE__ */ new Set());
+        }
+        for (const v of field2.values)
+          propValues[key6].add(v);
+        if (field2.optin !== void 0)
+          propValues[key6].add(void 0);
+      }
+    }
+    return propValues;
+  });
+  const isObject2 = isObject;
+  const catchall = def.catchall;
+  let value;
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    value ?? (value = _normalized.value);
+    const input = payload.value;
+    if (!isObject2(input)) {
+      payload.issues.push({
+        expected: "object",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+    const proms = [];
+    const shape = value.shape;
+    const abortEarly = ctx?.abortEarly;
+    let seen = payload.issues.length;
+    for (const key6 of value.allKeys) {
+      if (abortEarly && payload.issues.length !== seen) {
+        if (aborted(payload, seen))
+          break;
+        seen = payload.issues.length;
+      }
+      if (key6 === "__proto__")
+        continue;
+      const el = shape[key6];
+      const optin = el._zod.optin;
+      const optout = el._zod.optout;
+      const r = el._zod.run({ value: input[key6], issues: [] }, ctx);
+      if (r instanceof Promise) {
+        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+      } else {
+        handlePropertyResult(r, payload, key6, input, optin, optout);
+      }
+    }
+    if (!catchall) {
+      return proms.length ? Promise.all(proms).then(() => payload) : payload;
+    }
+    return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
+  };
+});
+var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
+  $ZodType.init(inst, def);
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!isPlainObject(input)) {
+      payload.issues.push({
+        expected: "record",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    const proms = [];
+    const values2 = def.keyType._zod.values;
+    if (values2 && !def.partial) {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      const recordKeys = /* @__PURE__ */ new Set();
+      for (const key6 of values2) {
+        if (typeof key6 === "string" || typeof key6 === "number" || typeof key6 === "symbol") {
+          recordKeys.add(typeof key6 === "number" ? key6.toString() : key6);
+          if (key6 === "__proto__")
+            continue;
+          const keyResult = def.keyType._zod.run({ value: key6, issues: [] }, ctx);
+          if (keyResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (keyResult.issues.length) {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key6,
+              path: [key6],
+              inst
+            });
+            continue;
+          }
+          const outKey = keyResult.value;
+          if (outKey === "__proto__")
+            continue;
+          const result3 = def.valueType._zod.run({ value: input[key6], issues: [] }, ctx);
+          if (result3 instanceof Promise) {
+            proms.push(result3.then((result4) => {
+              if (result4.issues.length) {
+                payload.issues.push(...prefixIssues(key6, result4.issues));
+              }
+              payload.value[outKey] = result4.value;
+            }));
+          } else {
+            if (result3.issues.length) {
+              payload.issues.push(...prefixIssues(key6, result3.issues));
+            }
+            payload.value[outKey] = result3.value;
+          }
+        }
+      }
+      let unrecognized;
+      for (const key6 in input) {
+        if (!recordKeys.has(key6)) {
+          if (def.mode === "loose") {
+            if (key6 === "__proto__")
+              continue;
+            payload.value[key6] = input[key6];
+          } else {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key6);
+          }
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    } else {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      let unrecognized;
+      for (const key6 of Reflect.ownKeys(input)) {
+        if (key6 === "__proto__")
+          continue;
+        if (!Object.prototype.propertyIsEnumerable.call(input, key6))
+          continue;
+        let keyResult = def.keyType._zod.run({ value: key6, issues: [] }, ctx);
+        if (keyResult instanceof Promise) {
+          throw new Error("Async schemas not supported in object keys currently");
+        }
+        const checkNumericKey = typeof key6 === "string" && number.test(key6) && keyResult.issues.length;
+        if (checkNumericKey) {
+          const retryResult = def.keyType._zod.run({ value: Number(key6), issues: [] }, ctx);
+          if (retryResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (retryResult.issues.length === 0) {
+            keyResult = retryResult;
+          }
+        }
+        if (keyResult.issues.length) {
+          if (def.mode === "loose") {
+            payload.value[key6] = input[key6];
+          } else if (values2) {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key6);
+          } else {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key6,
+              path: [key6],
+              inst
+            });
+          }
+          continue;
+        }
+        const outKey = keyResult.value;
+        if (outKey === "__proto__")
+          continue;
+        const result3 = def.valueType._zod.run({ value: input[key6], issues: [] }, ctx);
+        if (result3 instanceof Promise) {
+          proms.push(result3.then((result4) => {
+            if (result4.issues.length) {
+              payload.issues.push(...prefixIssues(key6, result4.issues));
+            }
+            payload.value[outKey] = result4.value;
+          }));
+        } else {
+          if (result3.issues.length) {
+            payload.issues.push(...prefixIssues(key6, result3.issues));
+          }
+          payload.value[outKey] = result3.value;
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+});
+var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
+  $ZodType.init(inst, def);
+  const values2 = new Set(def.values);
+  inst._zod.values = values2;
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const vals = zod.def.values;
+    return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
+  });
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (values2.has(input)) {
+      return payload;
+    }
+    payload.issues.push({
+      code: "invalid_value",
+      values: def.values,
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+function handleOptionalResult(payload, result3) {
+  payload.value = result3.issues.length ? void 0 : result3.value;
+  return payload;
+}
+var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+  inst._zod.optout = "optional";
+  defineLazyInternal(inst, "values", (zod) => {
+    const values2 = zod.def.innerType._zod.values;
+    return values2 ? /* @__PURE__ */ new Set([...values2, void 0]) : void 0;
+  });
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const pattern = zod.def.innerType._zod.pattern;
+    return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
+  });
+  inst._zod.parse = (payload, ctx) => {
+    if (payload.value === void 0) {
+      if (def.innerType._zod.optin !== "defaulted")
+        return payload;
+      const result3 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+      if (result3 instanceof Promise)
+        return result3.then((result4) => handleOptionalResult(payload, result4));
+      return handleOptionalResult(payload, result3);
+    }
+    return def.innerType._zod.run(payload, ctx);
+  };
+});
+
+// node_modules/zod/v4/core/api.js
+function snapshotChecks(def) {
+  if (def.checks)
+    def.checks = [...def.checks];
+  return def;
+}
+// @__NO_SIDE_EFFECTS__
+function _string(Class, params) {
+  return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
+}
+// @__NO_SIDE_EFFECTS__
+function _int(Class, params) {
+  return new Class({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "safeint",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _boolean(Class, params) {
+  return new Class({
+    type: "boolean",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _unknown(Class) {
+  return new Class({
+    type: "unknown"
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _never(Class, params) {
+  return new Class({
+    type: "never",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _gt(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: false
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _positive(params) {
+  return /* @__PURE__ */ _gt(0, params);
+}
+// @__NO_SIDE_EFFECTS__
+function _minLength(minimum, params) {
+  return new $ZodCheckMinLength({
+    check: "min_length",
+    ...normalizeParams(params),
+    minimum
+  });
+}
+
+// node_modules/zod/v4/mini/schemas.js
+var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
+  if (!inst._zod)
+    throw new Error("Uninitialized schema in ZodMiniType.");
+  $ZodType.init(inst, def);
+  inst.def = def;
+  inst.type = def.type;
+}, {
+  // `with` is an alias for `check`: the same function object, not a wrapper.
+  get with() {
+    return this.check;
+  },
+  set with(value) {
+    own(this, "with", value);
+  },
+  parse(data, params) {
+    return parse(this, data, params, { callee: this.parse });
+  },
+  parseAsync(data, params) {
+    return parseAsync(this, data, params, { callee: this.parseAsync });
+  },
+  safeParse(data, params) {
+    return safeParse(this, data, params);
+  },
+  safeParseAsync(data, params) {
+    return safeParseAsync(this, data, params);
+  },
+  check(...checks) {
+    const def = this.def;
+    return this.clone({
+      ...def,
+      checks: [
+        ...def.checks ?? [],
+        ...checks.map((ch) => typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch)
+      ]
+    }, { parent: true });
+  },
+  clone(_def, params) {
+    return clone(this, _def, params);
+  },
+  brand() {
+    return this;
+  },
+  register(reg, meta2) {
+    reg.add(this, meta2);
+    return this;
+  },
+  apply(fn, ...args) {
+    return args.length === 0 ? fn(this) : fn(this, ...args);
+  }
+});
+var ZodMiniString = /* @__PURE__ */ $constructor("ZodMiniString", (inst, def) => {
+  $ZodString.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function string2(params) {
+  return _string(ZodMiniString, params);
+}
+var ZodMiniNumber = /* @__PURE__ */ $constructor("ZodMiniNumber", (inst, def) => {
+  $ZodNumber.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+var ZodMiniNumberFormat = /* @__PURE__ */ $constructor("ZodMiniNumberFormat", (inst, def) => {
+  $ZodNumberFormat.init(inst, def);
+  ZodMiniNumber.init(inst, def);
+});
+function int(params) {
+  return _int(ZodMiniNumberFormat, params);
+}
+var ZodMiniBoolean = /* @__PURE__ */ $constructor("ZodMiniBoolean", (inst, def) => {
+  $ZodBoolean.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function boolean2(params) {
+  return _boolean(ZodMiniBoolean, params);
+}
+var ZodMiniUnknown = /* @__PURE__ */ $constructor("ZodMiniUnknown", (inst, def) => {
+  $ZodUnknown.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function unknown() {
+  return _unknown(ZodMiniUnknown);
+}
+var ZodMiniNever = /* @__PURE__ */ $constructor("ZodMiniNever", (inst, def) => {
+  $ZodNever.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function never(params) {
+  return _never(ZodMiniNever, params);
+}
+var ZodMiniObject = /* @__PURE__ */ $constructor("ZodMiniObject", (inst, def) => {
+  $ZodObject.init(inst, def);
+  ZodMiniType.init(inst, def);
+  installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+});
+// @__NO_SIDE_EFFECTS__
+function strictObject(shape, params) {
+  return new ZodMiniObject({
+    type: "object",
+    shape,
+    catchall: /* @__PURE__ */ never(),
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function looseObject(shape, params) {
+  return new ZodMiniObject({
+    type: "object",
+    shape,
+    catchall: /* @__PURE__ */ unknown(),
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniRecord = /* @__PURE__ */ $constructor("ZodMiniRecord", (inst, def) => {
+  $ZodRecord.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function record(keyType, valueType, params) {
+  if (!valueType || !valueType._zod) {
+    return new ZodMiniRecord({
+      type: "record",
+      keyType: /* @__PURE__ */ string2(),
+      valueType: keyType,
+      ...normalizeParams(valueType)
+    });
+  }
+  return new ZodMiniRecord({
+    type: "record",
+    keyType,
+    valueType,
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniLiteral = /* @__PURE__ */ $constructor("ZodMiniLiteral", (inst, def) => {
+  $ZodLiteral.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function literal(value, params) {
+  return new ZodMiniLiteral({
+    type: "literal",
+    values: Array.isArray(value) ? value : [value],
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniOptional = /* @__PURE__ */ $constructor("ZodMiniOptional", (inst, def) => {
+  $ZodOptional.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function optional(innerType) {
+  return new ZodMiniOptional({
+    type: "optional",
+    innerType
+  });
+}
+
+// engine/labels.ts
+var LEAD = "研发总负责人";
+var ROLES = /* @__PURE__ */ new Set([
+  LEAD,
+  "需求分析师",
+  "架构师",
+  "前端工程师",
+  "后端工程师",
+  "测试工程师",
+  "文档工程师",
+  "实施运维工程师"
+]);
+
+// engine/authority.ts
+var LABELS = {
+  requirements: "需求范围",
+  prototype: "交互原型",
+  experience: "需求与原型",
+  architecture: "架构取舍",
+  solution: "技术设计与代码实施计划",
+  change: "增量变更",
+  repair: "新修复方案",
+  operations: "环境更新",
+  workflow: "流程节点确认",
+  choice: "方案选择"
+};
+var scopes = [
+  "technical",
+  "planning",
+  "fix",
+  "testing",
+  "recovery",
+  "local",
+  "prototype",
+  "architecture",
+  "solution",
+  "requirements",
+  "repair"
+];
+var names = {
+  technical: ["技术方案选择", "Technical choices"],
+  planning: ["计划与任务调整", "Planning and scheduling"],
+  fix: ["缺陷修复方案", "Fix strategy"],
+  testing: ["测试与补验策略", "Test strategy"],
+  recovery: ["异常恢复处理", "Recovery"],
+  local: ["本机环境更新", "Local services"],
+  prototype: ["交互原型确认", "Prototype review"],
+  architecture: ["重大架构取舍", "Architecture review"],
+  solution: ["技术设计与实施计划", "Solution review"],
+  requirements: ["需求范围确认", "Requirements review"],
+  repair: ["超限返工一次", "One extra repair"]
+};
+var scopeLabel = (s, en = false) => names[s][en ? 1 : 0];
+var routine = ["technical", "planning", "fix", "testing", "recovery", "local"];
+var developer = ["technical", "fix", "testing", "recovery", "local"];
+var byRole = /* @__PURE__ */ new Map([
+  [LEAD, routine],
+  ["前端工程师", developer],
+  ["后端工程师", developer],
+  ["需求分析师", ["planning", "recovery"]],
+  ["架构师", ["technical", "planning", "fix", "recovery"]],
+  ["测试工程师", ["testing", "recovery"]],
+  ["实施运维工程师", ["local", "recovery", "technical"]],
+  ["文档工程师", ["planning", "technical", "recovery"]]
+]);
+function permitted(role, level) {
+  if (level === 0) return [];
+  if (role === LEAD && level === 2) return [...scopes];
+  return [...byRole.get(role) ?? ["planning", "recovery"]];
+}
+function preset(level, role = LEAD) {
+  return { level, scopes: permitted(role, level) };
+}
+function validAuthority(x, role = LEAD) {
+  if (!x || typeof x !== "object" || !("level" in x) || !("scopes" in x) || !Array.isArray(x.scopes))
+    return false;
+  if (x.level !== 0 && x.level !== 1 && x.level !== 2) return false;
+  const valid2 = permitted(role, x.level);
+  return new Set(x.scopes).size === x.scopes.length && x.scopes.every((s) => valid2.includes(s));
+}
+function canDecide(a, category2, risk, reversible) {
+  return reversible === true && a.scopes.includes(category2) && (a.level === 1 ? risk === "low" : a.level === 2 && typeof risk === "string" && ["low", "normal", "high"].includes(risk));
+}
+function effective(policy3, role = LEAD) {
+  const stored = policy3?.roles?.[role];
+  const base = validAuthority(stored, role) ? stored : preset(0);
+  const override = policy3?.override;
+  if (!override) return base;
+  if (!validAuthority(override)) return preset(0);
+  if (role === LEAD) return { level: override.level, scopes: override.scopes };
+  return {
+    level: Math.min(override.level, base.level),
+    scopes: base.scopes.filter((s) => override.scopes.includes(s))
+  };
+}
+
+// scheduler/collections.ts
+var import_node_util = require("node:util");
+var ValueError = class extends Error {
+  constructor(s) {
+    super(s);
+    this.name = "ValueError";
+  }
+};
+var Exit = class extends Error {
+  constructor(status3) {
+    super("exit");
+    this.status = status3;
+  }
+  status;
+};
+var CliError = class extends ValueError {
+  code;
+  constructor(err) {
+    super(
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送"
+    );
+    this.code = err?.code;
+  }
+};
+function ensure(ok, why) {
+  if (!nonempty(ok)) throw new ValueError(why);
+}
+function safeText(v, n = 300) {
+  ensure(
+    typeof v === "string" && !!v.trim() && [...v].length <= n && !/(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i.test(
+      v
+    ),
+    "请用脱敏短文本或本地材料位置"
+  );
+  return String(v).trim();
+}
+var isKind = (v, k) => k === "dict" ? !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Set) && !Buffer.isBuffer(v) : k === "int" ? Number.isSafeInteger(v) || typeof v === "bigint" : k === "bool" ? typeof v === "boolean" : k === "list" ? Array.isArray(v) : k === "str" ? typeof v === "string" : k === "ValueError" ? v instanceof ValueError : typeof v === k;
+function nonempty(v) {
+  if (!v) return false;
+  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
+  if (v instanceof Map || v instanceof Set) return v.size > 0;
+  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
+}
+var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
+var int2 = (n) => {
+  if (typeof n === "string" && !/^[+-]?\d+$/.test(n.trim()) || n == null || !Number.isFinite(Number(n)))
+    throw new ValueError("需要整数");
+  return Math.trunc(Number(n));
+};
+var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
+function at(v, k) {
+  if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
+  throw new ValueError("缺少字段 " + String(k).slice(0, 80));
+}
+var get = (v, k, d = null) => v != null && Object.hasOwn(Object(v), k) ? Reflect.get(Object(v), k) : d;
+function TopologicalSorter(graph) {
+  return {
+    static_order: () => {
+      const pending5 = new Map(Object.entries(graph)), result3 = [];
+      while (pending5.size) {
+        const ready3 = [...pending5].filter(([, deps]) => deps.every((d) => !pending5.has(d)));
+        if (!ready3.length) throw new ValueError("任务之间存在循环依赖");
+        for (const [key6] of ready3) {
+          pending5.delete(key6);
+          result3.push(key6);
+        }
+      }
+      return result3;
+    }
+  };
+}
+
+// scheduler/inputs.ts
+var text = string2().check(_minLength(1));
+var bool = optional(boolean2());
+var count = optional(literal([1, 2]));
+var fields = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count };
+var outcome = literal(["PASS", "FAIL", "BLOCKED"]);
+var choice = {
+  category: literal(scopes),
+  reason: text,
+  impact: text,
+  plan: text,
+  risk: literal(["low", "normal", "high"]),
+  reversible: literal(true),
+  evidence: optional(text)
+};
+var verification = { decision: text, outcome: literal(["pass", "fail", "rework"]), evidence: text };
+var actions = {
+  decision: strictObject({
+    ...choice,
+    reversible: boolean2(),
+    human: bool,
+    action: literal("decision"),
+    rev: optional(int())
+  }),
+  "resolve-decision": looseObject({ action: literal("resolve-decision"), ...choice }),
+  "decision-result": looseObject({ action: literal("decision-result"), ...verification }),
+  authority: looseObject({
+    action: literal("authority"),
+    level: literal([0, 1, 2]),
+    verified: literal(true),
+    replyRef: text,
+    note: text
+  }),
+  "resume-notice": looseObject({ action: literal("resume-notice"), job: text, ref: text }),
+  dispatch: looseObject({ action: literal("dispatch"), role: text, ...fields }),
+  review: looseObject({
+    action: literal("review"),
+    job: text,
+    ref: text,
+    confirmed: boolean2(),
+    completed: boolean2()
+  }),
+  decide: looseObject({
+    action: literal("decide"),
+    result: outcome,
+    candidate: text,
+    reviewed: boolean2()
+  }),
+  approve: looseObject({ action: literal("approve"), step: text, artifact: text })
+};
+var action = looseObject({ action: text, rev: optional(int()) });
+var common = { item: int().check(_positive()), event: text };
+var event = looseObject({ ...common, op: text });
+var events = {
+  "resolve-decision": looseObject({ ...common, op: literal("resolve-decision"), ...choice }),
+  "decision-result": looseObject({ ...common, op: literal("decision-result"), ...verification }),
+  reserve: looseObject({ ...common, op: literal("reserve"), role: text, job: text, ...fields }),
+  verdict: looseObject({ ...common, op: literal("verdict"), candidate: text, result: outcome }),
+  release: looseObject({
+    ...common,
+    op: literal("release"),
+    job: text,
+    ref: string2(),
+    confirmed: boolean2(),
+    completed: bool
+  })
+};
+var result = looseObject({
+  status: literal(["PASS", "FAIL", "BLOCKED", "UNTESTED"]),
+  via: text,
+  actual: text,
+  evidence: text
+});
+var test = looseObject({
+  results: record(text, result),
+  accountStatus: optional(literal(["logged-out", "unused", "unknown"]))
+});
+var InputError = class extends ValueError {
+  constructor(issues) {
+    super("输入格式不完整，请核对 " + issues.map((i) => i.field).join("、"));
+    this.issues = issues;
+  }
+  issues;
+};
+function checked(schema, value) {
+  const parsed = safeParse(schema, value);
+  if (!parsed.success)
+    throw new InputError(
+      parsed.error.issues.slice(0, 6).map((issue2) => ({
+        field: issue2.path.map(
+          (k) => String(k).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)
+        ).join(".") || "JSON",
+        code: issue2.code
+      }))
+    );
+  return parsed.data;
+}
+function actInput(raw) {
+  const input = checked(action, raw);
+  if (Object.hasOwn(actions, input.action)) checked(actions[input.action], raw);
+  return input;
+}
+function eventInput(raw) {
+  const input = checked(event, raw);
+  if (Object.hasOwn(events, input.op)) checked(events[input.op], raw);
+  return input;
+}
+var testInput = (raw) => checked(test, raw);
+function specialistDecision(op, value) {
+  return op === "resolve-decision" ? { ...checked(strictObject(choice), value), op } : { ...checked(strictObject(verification), value), op };
+}
 
 // engine/codec.ts
 function decodeLedger(raw) {
@@ -107,8 +1850,8 @@ var Store = class {
   tickets() {
     return this.all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
   }
-  put(key5, value) {
-    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key5, JSON.stringify(value));
+  put(key6, value) {
+    this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key6, JSON.stringify(value));
   }
 };
 function withDb(path2, work, mode = "read") {
@@ -126,78 +1869,6 @@ function withDb(path2, work, mode = "read") {
   } finally {
     con.close();
   }
-}
-
-// scheduler/collections.ts
-var import_node_util = require("node:util");
-var ValueError = class extends Error {
-  constructor(s) {
-    super(s);
-    this.name = "ValueError";
-  }
-};
-var Exit = class extends Error {
-  constructor(status3) {
-    super("exit");
-    this.status = status3;
-  }
-  status;
-};
-var CliError = class extends ValueError {
-  code;
-  constructor(err) {
-    super(
-      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送"
-    );
-    this.code = err?.code;
-  }
-};
-function ensure(ok, why) {
-  if (!nonempty(ok)) throw new ValueError(why);
-}
-function safeText(v, n = 300) {
-  ensure(
-    typeof v === "string" && !!v.trim() && [...v].length <= n && !/(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i.test(
-      v
-    ),
-    "请用脱敏短文本或本地材料位置"
-  );
-  return String(v).trim();
-}
-var isKind = (v, k) => k === "dict" ? !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Set) && !Buffer.isBuffer(v) : k === "int" ? Number.isSafeInteger(v) || typeof v === "bigint" : k === "bool" ? typeof v === "boolean" : k === "list" ? Array.isArray(v) : k === "str" ? typeof v === "string" : k === "ValueError" ? v instanceof ValueError : typeof v === k;
-function nonempty(v) {
-  if (!v) return false;
-  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
-  if (v instanceof Map || v instanceof Set) return v.size > 0;
-  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
-}
-var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
-var int = (n) => {
-  if (typeof n === "string" && !/^[+-]?\d+$/.test(n.trim()) || n == null || !Number.isFinite(Number(n)))
-    throw new ValueError("需要整数");
-  return Math.trunc(Number(n));
-};
-var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
-function at(v, k) {
-  if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
-  throw new ValueError("缺少字段 " + String(k).slice(0, 80));
-}
-var get = (v, k, d = null) => v != null && Object.hasOwn(Object(v), k) ? Reflect.get(Object(v), k) : d;
-function TopologicalSorter(graph) {
-  return {
-    static_order: () => {
-      const pending5 = new Map(Object.entries(graph)), result3 = [];
-      while (pending5.size) {
-        const ready3 = [...pending5].filter(([, deps]) => deps.every((d) => !pending5.has(d)));
-        if (!ready3.length) throw new ValueError("任务之间存在循环依赖");
-        for (const [key5] of ready3) {
-          pending5.delete(key5);
-          result3.push(key5);
-        }
-      }
-      return result3;
-    }
-  };
 }
 
 // host/cli.ts
@@ -238,7 +1909,7 @@ function argsFor(args) {
     throw new CliError({ message: "只能使用当前实例的本机环境。" });
   return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
 }
-function result(status3, stdout, parse4) {
+function result2(status3, stdout, parse4) {
   if (status3 === null) throw uncertain();
   let doc;
   try {
@@ -267,7 +1938,7 @@ function runOrcaSync(option, args, parse4) {
     throw uncertain();
   }
   if (response.error) throw uncertain();
-  return result(response.status, response.stdout, parse4);
+  return result2(response.status, response.stdout, parse4);
 }
 
 // scheduler/runtime.ts
@@ -281,8 +1952,8 @@ var import_node_child_process2 = require("node:child_process");
 
 // scheduler/strings.ts
 var casefold = (v) => [...v].map((c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
-var encode = (s, _encoding = "utf8") => Buffer.from(s, "utf8");
-var decode = (s, _encoding = "utf8") => s.toString("utf8").replace(/^\uFEFF/, "");
+var encode2 = (s, _encoding = "utf8") => Buffer.from(s, "utf8");
+var decode2 = (s, _encoding = "utf8") => s.toString("utf8").replace(/^\uFEFF/, "");
 var html = {
   escape: (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 };
@@ -317,7 +1988,7 @@ var sys = {
   }
 };
 var print = (text2) => process.stdout.write(text2 + "\n");
-var time = { time: () => Date.now() / 1e3 };
+var time2 = { time: () => Date.now() / 1e3 };
 var Instant = class {
   constructor(ms) {
     this.ms = ms;
@@ -363,10 +2034,10 @@ function fileDigest(paths) {
   }
   return hash.digest("hex");
 }
-var parse2 = (raw) => decodeLedger(raw);
-var json = { loads: parse2, dumps: encodeLedger };
+var parse3 = (raw) => decodeLedger(raw);
+var json = { loads: parse3, dumps: encodeLedger };
 function readUnique(raw) {
-  const doc = parse2(raw), stack = [];
+  const doc = parse3(raw), stack = [];
   for (const m of raw.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
     const token = m[0];
     if (token === "{") stack.push(/* @__PURE__ */ new Set());
@@ -570,7 +2241,7 @@ function git(root, ...args) {
   return gitWithStatus(root, args, [0]);
 }
 function orca(exe, ...args) {
-  return runOrcaSync(exe, args.map(String), parse2);
+  return runOrcaSync(exe, args.map(String), parse3);
 }
 function processUsing(dir) {
   if (process.platform !== "win32") return true;
@@ -634,9 +2305,9 @@ function slotCost(request2, jobs) {
 function selectAccounts(pool, held, busy3, count2 = 1) {
   if (!Number.isInteger(count2) || count2 < 1) return;
   const selected2 = [];
-  for (const key5 of new Set(pool)) {
-    if (held[key5] || busy3.some((group) => group.includes(key5))) continue;
-    selected2.push(key5);
+  for (const key6 of new Set(pool)) {
+    if (held[key6] || busy3.some((group) => group.includes(key6))) continue;
+    selected2.push(key6);
     if (selected2.length === count2) return selected2;
   }
 }
@@ -675,9 +2346,9 @@ function fences(data) {
   );
 }
 function workspaceOwners(t, data, root) {
-  const key5 = pathKey(root);
+  const key6 = pathKey(root);
   return data.filter(
-    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key5) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key6) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
   );
 }
 var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
@@ -746,8 +2417,8 @@ var import_node_fs3 = require("node:fs");
 var import_node_path4 = require("node:path");
 
 // scheduler/fields.ts
-function field(input, key5) {
-  return Object.hasOwn(input, key5) ? Reflect.get(input, key5) : void 0;
+function field(input, key6) {
+  return Object.hasOwn(input, key6) ? Reflect.get(input, key6) : void 0;
 }
 function val(input, k, n = 200) {
   const limit = k === "note" && n === 200 ? 1e3 : n;
@@ -756,7 +2427,7 @@ function val(input, k, n = 200) {
     throw new ValueError(k + " 必填，最多 " + limit + " 字");
   return v.trim();
 }
-function names(input, k) {
+function names2(input, k) {
   const list = field(input, k);
   if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v === "string" && v.trim()))
     throw new ValueError(k + " 需要非空字符串数组");
@@ -861,9 +2532,9 @@ function preflight(exe, t, ev) {
     const target2 = ev.chat || t.handoffs?.[role]?.chat || t.chats?.[role];
     if (target2 && target2 !== "new") verify_chat(exe, role, UUID(target2.replace(/^orca_session_id:/, "")));
   } else if (ev.op === "attach") {
-    const key5 = val(ev, "job");
-    const job = t.jobs[key5];
-    ensure(Object.hasOwn(t.jobs, key5) && job && !job.ref, "请先核实派工预留和已登记的回执");
+    const key6 = val(ev, "job");
+    const job = t.jobs[key6];
+    ensure(Object.hasOwn(t.jobs, key6) && job && !job.ref, "请先核实派工预留和已登记的回执");
     if (Object.hasOwn(job, "target")) {
       ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, "ref")), "需要原始 Bot 派工消息 ID");
       const chat = UUID(val(ev, "chat").replace(/^orca_session_id:/, ""));
@@ -945,7 +2616,7 @@ function update_batch(exe, card2, out, ev) {
   let msg;
   if (ev.op === "append") {
     const label = out.placement === "current" ? "并入本批" : "排入下一批";
-    const changed2 = names(ev, "criteria").join("、");
+    const changed2 = names2(ev, "criteria").join("、");
     msg = label + " · " + changed2 + "。" + ev.note;
     ensure(Object.hasOwn(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
     opts.push("--done-means", (card2.doneMeans || "").trimEnd() + "\n新增验收项 · " + changed2);
@@ -962,17 +2633,6 @@ function update_batch(exe, card2, out, ev) {
 var import_node_util8 = require("node:util");
 
 // scheduler/review-policy.ts
-var LABELS = {
-  requirements: "需求范围",
-  prototype: "交互原型",
-  experience: "需求与原型",
-  architecture: "架构取舍",
-  solution: "技术设计与代码实施计划",
-  change: "增量变更",
-  repair: "新修复方案",
-  operations: "环境更新",
-  workflow: "流程节点确认"
-};
 var FIELDS = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
 function options2(x) {
   return Object.fromEntries(Object.entries(x).filter(([k]) => FIELDS.includes(k)));
@@ -999,7 +2659,7 @@ function policy(x) {
   for (const list of [chosen, forced])
     ensure(
       Array.isArray(list) && list.every(
-        (k) => Object.hasOwn(LABELS, k) && !["change", "repair", "operations", "workflow"].includes(k)
+        (k) => Object.hasOwn(LABELS, k) && !["change", "repair", "operations", "workflow", "choice"].includes(k)
       ),
       "审批节点无效"
     );
@@ -1023,6 +2683,8 @@ function policy(x) {
     mode,
     steps: Object.keys(LABELS).filter((k) => requested.has(k)),
     required: forced,
+    // An explicit request for human review survives a change in autonomy.
+    manual: [.../* @__PURE__ */ new Set([...forced, ...chosen, ...mode === "staged" ? normal : []])],
     reason,
     accepted: accepted2
   };
@@ -1054,15 +2716,269 @@ var dump = (x) => encodeLedger(x, { ensure_ascii: false, sort_keys: true });
 function save_proof(t, job, completed) {
   if (job.jointCheck || job.parentRef || job.role !== assignment(t) || t.stage === "build") return null;
   const target2 = t.stage === "test" ? t : at(t, "repair");
-  const key5 = t.stage + "Ref";
-  Reflect.deleteProperty(target2, key5);
-  if (nonempty(completed)) Reflect.set(target2, key5, at(job, "ref"));
+  const key6 = t.stage + "Ref";
+  Reflect.deleteProperty(target2, key6);
+  if (nonempty(completed)) Reflect.set(target2, key6, at(job, "ref"));
   return null;
 }
 function reset_check(t) {
-  for (const key5 of ["verification", "inlineProof", "testRef", "runtimeProof", "tester"])
-    Reflect.deleteProperty(t, key5);
+  for (const key6 of ["verification", "inlineProof", "testRef", "runtimeProof", "tester"])
+    Reflect.deleteProperty(t, key6);
   return null;
+}
+
+// scheduler/review-state.ts
+function pending(t) {
+  const review4 = t.review;
+  return review4?.steps?.find((step2) => !Object.hasOwn(review4.accepted ?? {}, step2)) ?? null;
+}
+function start(t, x, step2, extra2) {
+  ensure(
+    ![t.approval, t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait].some(nonempty),
+    "请先核实实际执行与未决派工"
+  );
+  ensure(Object.hasOwn(LABELS, step2), "审批节点无效");
+  t.approval = {
+    id: uid(),
+    step: step2,
+    version: t.version,
+    prior: t.stage,
+    artifact: val(x, "artifact", 600),
+    summary: val(x, "note", 800),
+    ...extra2
+  };
+  t.stage = "decision";
+  t.next = "待确认 · " + LABELS[step2];
+  return null;
+}
+
+// scheduler/delegation.ts
+var gates = /* @__PURE__ */ new Map([
+  ["prototype", ["prototype"]],
+  ["requirements", ["requirements"]],
+  ["experience", ["requirements", "prototype"]],
+  ["architecture", ["architecture"]],
+  ["solution", ["solution"]],
+  ["repair", ["repair"]]
+]);
+function delegatedStep(t, step2) {
+  if (!step2 || t.approval || !t.run || [t.jobs, waits(t), t.handoffs, t.workspaceWait, t.recoveryLimit, t.checkStop].some(nonempty))
+    return;
+  const grant = effective(t.authority), categories = gates.get(step2);
+  if (!categories || grant.level !== 2 || !categories.every((s) => grant.scopes.includes(s))) return;
+  if (step2 === "repair") {
+    if (t.stage !== "decision" || t.previous !== "escalate" || !t.repair || t.rounds !== 3 || t.extraRepair || t.authority?.repairUsed === t.version)
+      return;
+  } else {
+    const review4 = t.review;
+    if (t.stage !== "plan" || !review4 || pending(t) !== step2 || review4.mode !== "smart" || !review4.manual)
+      return;
+    if ([...review4.manual, ...review4.required ?? []].some(
+      (key6) => key6 === step2 || gates.get(key6)?.some((s) => categories.includes(s))
+    ))
+      return;
+  }
+  return categories[0];
+}
+function authorityHint(t) {
+  const a = effective(t.authority);
+  const step2 = t.stage === "decision" ? "repair" : pending(t) ?? void 0;
+  const delegated = delegatedStep(t, step2);
+  return {
+    level: a.level,
+    scopes: a.scopes,
+    revision: t.authority?.revision ?? 0,
+    source: t.authority?.override?.source ?? (t.authority?.team ? "team" : "default"),
+    ...delegated ? { delegatedStep: step2 } : {}
+  };
+}
+function actorRole(t, x, actor) {
+  if (!actor || !t.coordinatorChat || !t.run || CLOSED.has(t.stage))
+    throw new ValueError("仅本单在途会话可登记决策");
+  if (x.job === void 0 && x.ref === void 0) {
+    ensure(actor === t.coordinatorChat, "请交原需求负责人裁决");
+    return LEAD;
+  }
+  const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
+  if (!job || !job.ref || job.ref !== x.ref || job.chat !== actor || job.parentRef || t.chats?.[job.role] !== actor || actor === t.coordinatorChat || job.role === LEAD || !ROLES.has(job.role))
+    throw new ValueError("仅本单原岗位及派工引用可登记决策");
+  return job.role;
+}
+var shared = ["item", "event", "op", "rev", "version", "job", "ref", "role", "evidence"];
+function recordDecision(db, t, x, actor) {
+  const role = actorRole(t, x, actor);
+  const keys = x.op === "decision-result" ? ["decision", "outcome"] : ["category", "step", "reason", "impact", "plan", "risk", "reversible", "artifact"];
+  ensure(
+    Object.keys(x).every((k) => shared.includes(k) || keys.includes(k)) && (!Object.hasOwn(x, "role") || x.role === role),
+    "仅记录本次决策字段，不能代替审批、运维或交付"
+  );
+  if (x.op === "decision-result") {
+    const decision3 = val(x, "decision");
+    const original = db.one(
+      "select json_extract(data,'$.role') role,json_extract(data,'$.ref') ref from events where item=? and token=? and json_extract(data,'$.op')='resolve-decision' and json_extract(data,'$.version')=?",
+      t.item,
+      decision3,
+      t.version
+    );
+    ensure(
+      original && (role === LEAD || original.role === role && original.ref === x.ref),
+      "核实原决策、版本和岗位"
+    );
+    ensure(
+      !db.one(
+        "select 1 from events where item=? and json_extract(data,'$.op')='decision-result' and json_extract(data,'$.decision')=?",
+        t.item,
+        decision3
+      ),
+      "本决策已有验证结果"
+    );
+    ensure(["pass", "fail", "rework"].includes(x.outcome), "请核实决策验证结果");
+    return { ...x, role, decision: decision3, evidence: safeText(x.evidence, 500) };
+  }
+  const authority = effective(t.authority, role);
+  ensure(
+    scopes.includes(x.category) && canDecide(authority, x.category, x.risk, x.reversible),
+    role === LEAD ? "超出本单自主决策范围，需用户确认" : "超出岗位授权，交原需求负责人裁决"
+  );
+  const reason = safeText(x.reason, 500), impact = safeText(x.impact, 500), plan5 = safeText(x.plan, 600);
+  if (x.evidence !== void 0) safeText(x.evidence, 500);
+  const kind2 = role === LEAD ? "lead" : "auto";
+  if (x.step !== void 0) {
+    const step2 = val(x, "step");
+    ensure(role === LEAD && delegatedStep(t, step2) === x.category, "该节点需人工确认或并非当前待审项");
+    ensure(
+      ![t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait, t.changeDraft].some(nonempty),
+      "先核实在途工作及待处理的增量"
+    );
+    const artifact = safeText(x.artifact, 600);
+    if (step2 === "repair") {
+      if (!t.authority) throw new ValueError("无追加授权");
+      t.authority.repairUsed = t.version;
+      t.extraRepair = true;
+      t.stage = "escalate";
+      delete t.previous;
+      t.next = "仅追加一次替代方案，核实失败原因后裁决";
+    } else {
+      const review4 = t.review;
+      if (!review4) throw new ValueError("找不到当前待审材料");
+      review4.accepted[step2] = { artifact, request: x.event, version: t.version, by: "bot" };
+      t.next = pending(t) ? "继续准备下一项设计材料" : "已完成授权内的设计裁决，按计划推进";
+    }
+  } else {
+    ensure(
+      !HOLD.has(t.stage) && !t.approval && !t.recoveryLimit && !t.changeDraft,
+      "先核实原单暂停、待确认或恢复条件"
+    );
+    ensure(
+      (!gates.has(x.category) || x.category === "architecture") && x.artifact === void 0,
+      "审批类决策须绑定当前步骤与材料"
+    );
+  }
+  return { ...x, role, kind: kind2, reason, impact, plan: plan5 };
+}
+function validateGrant(x) {
+  if (!x || x.verified !== true || ![0, 1, 2].includes(x.level))
+    throw new ValueError("仅限已核实的用户明确授权");
+  const authority = { level: x.level, scopes: x.scopes === void 0 ? preset(x.level).scopes : x.scopes };
+  ensure(validAuthority(authority), "请核实授权等级与类别");
+  const replyRef = val(x, "replyRef", 240), note = safeText(x.note, 500);
+  return { ...authority, replyRef, note, verified: true };
+}
+function grantRequest(db, t, x, actor) {
+  ensure(
+    t.coordinatorChat && t.coordinatorChat === actor && !CLOSED.has(t.stage),
+    "仅当前负责人可记录本单用户授权"
+  );
+  ensure(
+    Object.keys(x).every(
+      (k) => ["op", "event", "item", "version", "rev", "level", "scopes", "replyRef", "note", "verified"].includes(
+        k
+      )
+    ),
+    "仅记录用户明确授权，不修改审批或验收范围"
+  );
+  const grant = validateGrant(x);
+  ensureGrantRef(db, grant.replyRef, t);
+  const p = t.authority ??= { revision: 0, roles: {} };
+  p.override = { level: grant.level, scopes: grant.scopes, source: "user" };
+  p.revision++;
+  return { ...x, ...grant, source: "user" };
+}
+function ensureGrantRef(db, ref, t) {
+  ensure(
+    ref !== t?.requestRef && !Object.values(t?.jobs ?? {}).some((j) => j.ref === ref) && !db.one(
+      "SELECT 1 FROM events WHERE json_extract(data,'$.replyRef')=? OR json_extract(data,'$.ref')=? OR json_extract(data,'$.requestRef')=? LIMIT 1",
+      ref,
+      ref,
+      ref
+    ) && !db.one(
+      "SELECT 1 FROM config WHERE (name LIKE 'follow:%' OR name LIKE 'intake:%') AND json_extract(data,'$.sentRef')=? LIMIT 1",
+      ref
+    ),
+    "已使用的回执或派工消息不能作为授权"
+  );
+}
+function consult(t, x) {
+  const { step: step2, risk, reversible } = x;
+  const category2 = scopes.find((s) => s === x.category);
+  const user = { route: "user", reason: "未授权、缺少必要信息或必须人工确认" };
+  if (CLOSED.has(t.stage) || t.approval || t.recoveryLimit || t.checkStop || HOLD.has(t.stage) && step2 !== "repair")
+    return { route: "hold", reason: "保留当前暂停、审批或停止状态" };
+  if (!category2 || reversible !== true || typeof risk !== "string" || !["low", "normal", "high"].includes(risk))
+    return user;
+  if (step2 !== void 0 || gates.has(category2) && category2 !== "architecture") {
+    if (typeof step2 !== "string" || delegatedStep(t, step2) !== category2) return user;
+    return { route: "lead", action: step2 === "repair" ? "repair-review" : "approve", step: step2 };
+  }
+  if (typeof x.role === "string" && x.role !== LEAD && ROLES.has(x.role) && Object.values(t.jobs).some((j) => j.role === x.role && j.ref && j.chat && !j.parentRef) && canDecide(effective(t.authority, x.role), category2, risk, reversible))
+    return { route: "role", role: x.role, action: "resolve-decision" };
+  if (canDecide(effective(t.authority), category2, risk, reversible))
+    return { route: "lead", action: "resolve-decision" };
+  return user;
+}
+function requestChoice(t, x, actor) {
+  ensure(
+    actor && t.coordinatorChat === actor && t.run && !CLOSED.has(t.stage) && !HOLD.has(t.stage) && !t.changeDraft && !t.recoveryLimit,
+    "核实负责人及当前在途状态"
+  );
+  ensure(
+    Object.keys(x).every(
+      (k) => [
+        "item",
+        "event",
+        "op",
+        "version",
+        "rev",
+        "category",
+        "reason",
+        "impact",
+        "plan",
+        "risk",
+        "reversible",
+        "human",
+        "evidence"
+      ].includes(k)
+    ),
+    "普通方案选择不能执行其他操作"
+  );
+  ensure(
+    scopes.includes(x.category) && (!gates.has(x.category) || x.category === "architecture"),
+    "正式审批按当前节点提审"
+  );
+  ensure(
+    typeof x.reversible === "boolean" && ["low", "normal", "high"].includes(x.risk),
+    "标明实际风险与可撤销性"
+  );
+  const note = scopeLabel(x.category) + " · " + safeText(x.reason, 350) + "。影响范围 · " + safeText(x.impact, 300);
+  const artifact = safeText(x.plan, 550);
+  if (x.evidence !== void 0) safeText(x.evidence, 500);
+  start(t, { artifact, note }, "choice");
+  return {
+    ...x,
+    note,
+    artifact,
+    avoidable: !x.human && canDecide(effective(t.authority), x.category, x.risk, x.reversible)
+  };
 }
 
 // scheduler/git-baseline.ts
@@ -1145,14 +3061,14 @@ function home(db) {
   db = requireConnection(db);
   return Path(db.execute("PRAGMA database_list").fetchone()[2]).parent;
 }
-function config(db, file = "projects") {
+function config2(db, file = "projects") {
   const path2 = joinPath(home(db), file + ".json");
-  return path2.is_file() ? parse2(path2.read_text()) : {};
+  return path2.is_file() ? parse3(path2.read_text()) : {};
 }
 function match(db, name) {
   if (typeof name !== "string") throw new ValueError("请明确项目或使用登记的完整目录");
   const norm = (s) => casefold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
-  const candidates3 = config(db).projects ?? {};
+  const candidates3 = config2(db).projects ?? {};
   if (Object.hasOwn(candidates3, name)) return name;
   const ids = Object.keys(candidates3).filter((id) => {
     const p = candidates3[id];
@@ -1162,22 +3078,22 @@ function match(db, name) {
   return ids[0];
 }
 function project(db, pid) {
-  const p = config(db).projects;
+  const p = config2(db).projects;
   if (!p || !Object.hasOwn(p, pid)) throw new ValueError("未登记该项目");
   return p[pid];
 }
 function registry(db, pid) {
   const p = project(db, pid);
-  const runtime = config(db, "environments").environments?.[p.environment];
+  const runtime = config2(db, "environments").environments?.[p.environment];
   if (!runtime || runtime.mode !== "single") throw new ValueError("未登记单实例环境");
   ensure(p.personalBranch !== p.integrationBranch, "个人分支和公共分支必须分开");
   ensure(/^[a-zA-Z0-9_.-]+$/.test(pid) && pid !== "." && pid !== "..", "项目 ID 无效");
   return { ...p, id: pid, runtime };
 }
 function select(db, pid, name) {
-  const main3 = project(db, pid).environment, key5 = name || main3;
-  const runtime = config(db, "environments").environments?.[key5];
-  if (!runtime || (runtime.projects?.length || key5 !== main3) && !runtime.projects?.includes(pid))
+  const main3 = project(db, pid).environment, key6 = name || main3;
+  const runtime = config2(db, "environments").environments?.[key6];
+  if (!runtime || (runtime.projects?.length || key6 !== main3) && !runtime.projects?.includes(pid))
     throw new ValueError("环境未登记或与项目不符");
   ensure(runtime.mode === "single" && runtime.services?.length, "环境必须有可协调的服务");
   return runtime;
@@ -1185,33 +3101,33 @@ function select(db, pid, name) {
 
 // scheduler/projects.ts
 var require2 = ensure;
-function get2(db, key5, fallback = null) {
-  const row = new Store(db.db).one("SELECT data FROM config WHERE name=?", key5);
-  return row ? parse2(row.data) : fallback;
+function get2(db, key6, fallback = null) {
+  const row = new Store(db.db).one("SELECT data FROM config WHERE name=?", key6);
+  return row ? parse3(row.data) : fallback;
 }
-function put(db, key5, value) {
-  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key5, json.dumps(value, { ensure_ascii: false })]);
+function put(db, key6, value) {
+  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key6, json.dumps(value, { ensure_ascii: false })]);
   return null;
 }
 function tickets(db) {
   return Object.fromEntries(
-    new Store(db.db).all("SELECT id,data FROM tickets").map(({ id, data }) => [id, parse2(data)])
+    new Store(db.db).all("SELECT id,data FROM tickets").map(({ id, data }) => [id, parse3(data)])
   );
 }
-function bind(db, chat, key5) {
+function bind(db, chat, key6) {
   require2(!Object.values(tickets(db)).some((t) => t.coordinatorChat === chat), "需求协调会话不能改为项目入口");
   const records = new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'");
   require2(!records.some(
-    (r) => parse2(r.data).coordinatorChat === chat
+    (r) => parse3(r.data).coordinatorChat === chat
   ), "此会话正在受理需求");
-  const projectId = nonempty(key5) ? match(db, key5) : null;
+  const projectId = nonempty(key6) ? match(db, key6) : null;
   put(db, "entry:" + chat, projectId);
   put(db, "focus:" + chat, null);
   return { projectId };
 }
 function focus(db, chat, n, source2) {
   require2(source2 === "user", "只有用户明确指向的消息才改变焦点");
-  const t = tickets(db)[int(n)];
+  const t = tickets(db)[int2(n)];
   require2(t?.projectId, "未绑定项目的历史单须先核实");
   const fixed = get2(db, "entry:" + chat);
   require2(fixed === null || fixed === t.projectId, "不能改变项目专属入口的归属");
@@ -1330,7 +3246,7 @@ function assign(db, t, x, data) {
   return null;
 }
 function fingerprint2(p) {
-  return hashlib.sha256(encode(json.dumps(p, { sort_keys: true }))).hexdigest();
+  return hashlib.sha256(encode2(json.dumps(p, { sort_keys: true }))).hexdigest();
 }
 function bound(db, t) {
   const id = at(t, "projectId");
@@ -1372,9 +3288,9 @@ function inspect(p) {
   };
 }
 function file_states(path2, files) {
-  const names2 = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files);
+  const names3 = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files);
   const states = {};
-  for (const name of names2.sort()) {
+  for (const name of names3.sort()) {
     const file = joinPath(path2, name);
     ensure(
       !file.is_symlink() && file.resolve().is_relative_to(path2) && !file.is_dir(),
@@ -1575,7 +3491,7 @@ function commit(db, t, x) {
       "先完成同版自测，修改后重新核验"
     );
   }
-  const files = names(x, "files");
+  const files = names2(x, "files");
   const message3 = val(x, "message", 500);
   ensure(p.autoCommit && /[一-鿿]/.test(message3), "请核对本项目提交策略及中文说明");
   ensure(!git(path2, "diff", "--cached", "--name-only"), "已有暂存，请先核实归属");
@@ -1643,7 +3559,7 @@ function isWorkType(work) {
 }
 function options3(x) {
   const fields2 = x.workType === "maintenance" ? [...FIELDS2, "operation", "branch", "newBranch"] : FIELDS2;
-  return Object.fromEntries(Object.entries(x).filter(([key5]) => fields2.includes(key5)));
+  return Object.fromEntries(Object.entries(x).filter(([key6]) => fields2.includes(key6)));
 }
 function route(x) {
   const { materials: docs = {}, workType = "delivery", exposure = "normal" } = x;
@@ -1724,8 +3640,8 @@ function extra(x) {
   const { deliverySummary: data = {} } = x;
   if (!isRecord(data) || !Object.keys(data).every((k) => columns.has(k)))
     throw new ValueError("交付摘要字段无效");
-  for (const [key5, value] of Object.entries(data)) {
-    if (key5 === "files") {
+  for (const [key6, value] of Object.entries(data)) {
+    if (key6 === "files") {
       if (!Array.isArray(value) || value.length > 16) throw new ValueError("只交关键文件");
       for (const name of value) {
         const file = safeText(name, 240);
@@ -1752,7 +3668,7 @@ function references(t) {
   return [...parents].filter((n) => Number.isSafeInteger(n) && n > 0 && n < t.item).sort((a, b) => a - b);
 }
 var key3 = (item, version2) => "delivery:" + item + ":" + version2;
-function record(db, t, x, ts, legacy = false) {
+function record2(db, t, x, ts, legacy = false) {
   const version2 = x.version || t.version;
   const id = key3(t.item, version2);
   if (!t.projectId || get2(db, id)) return null;
@@ -1798,7 +3714,7 @@ function tickets2(db) {
   return tickets(db);
 }
 function versions(db, item) {
-  return new Store(db.db).all("SELECT data FROM config WHERE name LIKE ?", "delivery:" + int(item) + ":%").map((r) => decodeLedger(r.data)).sort((a, b) => a.version - b.version);
+  return new Store(db.db).all("SELECT data FROM config WHERE name LIKE ?", "delivery:" + int2(item) + ":%").map((r) => decodeLedger(r.data)).sort((a, b) => a.version - b.version);
 }
 function brief(db, item) {
   const latest = versions(db, item).at(-1);
@@ -1925,7 +3841,7 @@ function decide(db, pid, x, live, caller) {
 }
 function reopen(t, x) {
   if (Object.hasOwn(x, "criteria")) {
-    t.criteria = names(x, "criteria");
+    t.criteria = names2(x, "criteria");
     for (const field2 of ["touches", "sourceImpact", "jointReasons", "assessment", "comparison"])
       Reflect.deleteProperty(t, field2);
     t.checks = {};
@@ -2024,19 +3940,19 @@ function queueSnapshot(db, tickets3, request2) {
   }
   return { native: native2, needsPool };
 }
-var pending = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
+var pending2 = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
 function notifications(db, before, after, local) {
-  const records = pending(db), wake2 = [];
+  const records = pending2(db), wake2 = [];
   const keys = new Set(before.map(canonicalJson)), active2 = new Set(after.map(canonicalJson));
   for (const r of records) {
-    const key5 = canonicalJson(r.target);
-    if (!active2.has(key5)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
-    keys.add(key5);
+    const key6 = canonicalJson(r.target);
+    if (!active2.has(key6)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
+    keys.add(key6);
   }
   for (const target2 of after) {
-    const key5 = canonicalJson(target2);
-    if (!target2.coordinatorChat || target2.item === local || keys.has(key5)) continue;
-    keys.add(key5);
+    const key6 = canonicalJson(target2);
+    if (!target2.coordinatorChat || target2.item === local || keys.has(key6)) continue;
+    keys.add(key6);
     const id = uid();
     db.put("wake:" + id, { id, target: target2, status: "pending", since: Date.now() / 1e3 });
     wake2.push(target2);
@@ -2106,8 +4022,8 @@ function load(db, requested) {
       const [site, alias] = requested;
       const index = sites.get(site)?.indexOf(alias) ?? -1;
       if (index !== -1 && site.includes("://")) {
-        const key5 = Object.keys(doc.pools).find((k) => canonical(k) === site);
-        const pair = doc.pools[key5][index];
+        const key6 = Object.keys(doc.pools).find((k) => canonical(k) === site);
+        const pair = doc.pools[key6][index];
         const split = pair.indexOf("/");
         selected2 = { origin: site, user: pair.slice(0, split), password: pair.slice(split + 1) };
       }
@@ -2143,9 +4059,9 @@ function snapshot(db, tickets3, request2) {
     native: native2,
     request: request2,
     inventory: inventory4,
-    projects: config(db),
+    projects: config2(db),
     held: holds(db),
-    now: time.time()
+    now: time2.time()
   });
 }
 var plan = (db, tickets3, request2) => snapshot(db, tickets3, request2).grants;
@@ -2238,9 +4154,9 @@ function status(db, data) {
   const pools = inventory2(db), pending5 = holds(db), taken = busy(data);
   const keys = /* @__PURE__ */ new Set([...Object.keys(pending5), ...Object.keys(taken), ...Object.values(pools).flat()]);
   const accounts = Object.fromEntries(
-    [...keys].sort().map((key5) => [
-      key5,
-      taken[key5] ? { state: "busy", ...taken[key5] } : pending5[key5] ? { state: "verify", hold: pending5[key5] } : { state: "free" }
+    [...keys].sort().map((key6) => [
+      key6,
+      taken[key6] ? { state: "busy", ...taken[key6] } : pending5[key6] ? { state: "verify", hold: pending5[key6] } : { state: "free" }
     ])
   );
   return {
@@ -2298,7 +4214,7 @@ function depend(t, x, data) {
   return null;
 }
 function policy2(db) {
-  return { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30, ...config(db).policy };
+  return { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30, ...config2(db).policy };
 }
 function request(db, data, t, x, job, role, resources) {
   const conn = requireConnection(db), old = waits(t)[job], local = policy2(conn).localHosts ?? [];
@@ -2310,7 +4226,7 @@ function request(db, data, t, x, job, role, resources) {
     role,
     resources: [...resources],
     note: val(x, "note"),
-    since: old?.since ?? time.time()
+    since: old?.since ?? time2.time()
   };
   for (const k of [
     "jointCheck",
@@ -2341,8 +4257,8 @@ function request(db, data, t, x, job, role, resources) {
         "该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用"
       );
   }
-  const choice = plan(conn, data, [t.item, job, w]).find(([d]) => d.item === t.item && d.job === job);
-  if (!choice) {
+  const choice2 = plan(conn, data, [t.item, job, w]).find(([d]) => d.item === t.item && d.job === job);
+  if (!choice2) {
     const queue = w.pool ? "accountWait" : "slotWait";
     (t[queue] ??= {})[job] = w;
     const deps = prerequisites(t, data);
@@ -2350,15 +4266,15 @@ function request(db, data, t, x, job, role, resources) {
     return [false, null];
   }
   if (nonempty(old)) t.waitingGrant = true;
-  return [true, choice[1]];
+  return [true, choice2[1]];
 }
-var pending2 = (db) => pending(new Store(db.db));
+var pending3 = (db) => pending2(new Store(db.db));
 function notifications2(db, before, after, local = null) {
   return notifications(new Store(db.db), before, after, local);
 }
 function deliver(home2, exe, dest) {
   const record7 = withLedger(home2, true, (db) => {
-    const record8 = pending2(db).find((r) => r.status === "pending" && equal(r.target, dest));
+    const record8 = pending3(db).find((r) => r.status === "pending" && equal(r.target, dest));
     if (!record8) return;
     record8.status = "verify";
     put(db, "wake:" + record8.id, record8);
@@ -2367,27 +4283,27 @@ function deliver(home2, exe, dest) {
   if (!record7) return "已由其他事件处理";
   const answer2 = signal(exe, dest, (db) => available(db, readTasks(db)));
   withLedger(home2, true, (db) => {
-    const key5 = "wake:" + record7.id;
-    if (get2(db, key5)) put(db, key5, { ...record7, status: "sent" });
+    const key6 = "wake:" + record7.id;
+    if (get2(db, key6)) put(db, key6, { ...record7, status: "sent" });
   });
   return answer2;
 }
 function reconcile(db) {
   const data = readTasks(db), before = available(db, data);
   const ttl = policy2(db).offerSeconds;
-  for (const record7 of pending2(db)) {
-    if (record7.status !== "sent" || time.time() - record7.since < ttl) continue;
+  for (const record7 of pending3(db)) {
+    if (record7.status !== "sent" || time2.time() - record7.since < ttl) continue;
     const target2 = record7.target, t = data.find((t2) => t2.item === target2.item);
     if (!t) continue;
     const w = waits(t)[target2.job];
     if (w && !w.deferred) {
-      Object.assign(w, { since: time.time(), deferred: true });
+      Object.assign(w, { since: time2.time(), deferred: true });
       db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), t.item]);
       put(db, "wake:" + record7.id, { ...record7, status: "verify" });
     }
   }
   notifications2(db, before, available(db, data));
-  return pending2(db);
+  return pending3(db);
 }
 
 // scheduler/git_maintenance.ts
@@ -2495,7 +4411,7 @@ function complete(db, t, x, ts) {
     build: { head: after, validation: "git" },
     verification: { kind: "maintenance", label: "Git 维护核验" }
   });
-  record(db, t, { version: at(t, "version"), result: "PASS", candidate: after, evidence }, ts);
+  record2(db, t, { version: at(t, "version"), result: "PASS", candidate: after, evidence }, ts);
   return null;
 }
 function supersedeDecision(t, x) {
@@ -2581,7 +4497,8 @@ var cardStates = {
   canceled: "canceled"
 };
 function card(t) {
-  let status3 = cardStates[t.stage] ?? "in-progress";
+  const autoRepair = delegatedStep(t, "repair");
+  let status3 = autoRepair ? "in-progress" : cardStates[t.stage] ?? "in-progress";
   const people = Object.values(t.jobs).map((j) => j.role).join("、") || t.owner;
   let phase = t.stage === "done" && nonempty(t.reportedFailures) ? "报告完成，产品未通过" : PHASES[t.stage];
   if (nonempty(active(t)) && t.stage === "plan") phase = "本地 Git 维护";
@@ -2593,10 +4510,16 @@ function card(t) {
   if ((nonempty(waits(t)) || nonempty(t.workspaceWait)) && !nonempty(t.jobs) && !HOLD.has(t.stage))
     status3 = "waiting";
   const summary3 = [t.priority, phase, people, "需求 v" + t.version, "返工 " + t.rounds].join(" · ");
-  return { status: status3, summary: summary3, title: t.title, next: t.next, item: t.item };
+  return {
+    status: status3,
+    summary: summary3,
+    title: t.title,
+    next: autoRepair ? "负责人核实一次替代修复方案" : t.next,
+    item: t.item
+  };
 }
 function fresh(x, ts) {
-  const criteria = names(x, "criteria");
+  const criteria = names2(x, "criteria");
   const mode = x.mode === void 0 ? "delivery" : x.mode;
   ensure(mode === "delivery" || mode === "report", "mode 为 delivery 或 report");
   const scopeReason = mode === "report" ? val(x, "scopeReason") : "";
@@ -2679,7 +4602,7 @@ function import_native(db, x) {
     };
     db.execute(
       "INSERT INTO native VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version",
-      [n, dump(value), int(at(row, "version"))]
+      [n, dump(value), int2(at(row, "version"))]
     );
   }
   return { read: x.items.length };
@@ -2716,7 +4639,7 @@ function copyFields(target2, source2, keys) {
   for (const k of keys) if (Object.hasOwn(source2, k)) Reflect.set(target2, k, Reflect.get(source2, k));
 }
 function lookup(db, x) {
-  const projectId = match(db, at(x, "projectId")), cfg = config(db, "environments"), main3 = project(db, projectId).environment;
+  const projectId = match(db, at(x, "projectId")), cfg = config2(db, "environments"), main3 = project(db, projectId).environment;
   const ids = Object.entries(cfg.environments ?? {}).filter(([k, v]) => k === main3 || v.projects?.includes(projectId)).map(([k]) => k);
   let name = x.environment;
   const entry = (k) => origin(select(db, projectId, k).entry);
@@ -2743,17 +4666,17 @@ function lookup(db, x) {
   };
   if (cfg.upstreams && Object.hasOwn(cfg.upstreams, name)) result3.upstream = cfg.upstreams[name];
   copyFields(result3, runtime, ["localAI", "nginx", "fallback", "note"]);
-  for (const [key5, source2] of Object.entries(runtime.systems ?? {})) {
-    if (x.system && key5 !== x.system) continue;
+  for (const [key6, source2] of Object.entries(runtime.systems ?? {})) {
+    if (x.system && key6 !== x.system) continue;
     const sys2 = cfg.systems?.[source2.site];
     if (!sys2) throw new Error("此环境未登记该系统，核实后再查");
     const item = { entry: origin(sys2.url) };
-    if (key5 === "jenkins" || key5 === "k8s") {
+    if (key6 === "jenkins" || key6 === "k8s") {
       item.policy = POLICY;
       item.access = sys2.access === void 0 ? "read-only" : sys2.access;
       item.mutation = sys2.mutation === void 0 ? "ask-each-time" : sys2.mutation;
       copyFields(item, sys2, ["cluster", "workspace"]);
-      if (key5 === "jenkins") copyFields(item, source2, ["branchParameter", "release"]);
+      if (key6 === "jenkins") copyFields(item, source2, ["branchParameter", "release"]);
     }
     if (sys2.poolRef) item.accountPool = origin(sys2.poolRef);
     copyFields(item, source2, [
@@ -2768,7 +4691,7 @@ function lookup(db, x) {
       "routes",
       "project"
     ]);
-    (result3.systems ??= {})[key5] = item;
+    (result3.systems ??= {})[key6] = item;
   }
   if (x.system) ensure(result3.systems, "此环境未登记该系统，核实后再查");
   return result3;
@@ -2845,9 +4768,9 @@ function aggregate(rows) {
     calls++;
     if (state === "running" || state === "cancelled" || state === "canceled") continue;
     if (typeof ms === "number" && ms >= 2e4) {
-      const key5 = build_key(cmd);
-      if (key5) {
-        const id = JSON.stringify(key5);
+      const key6 = build_key(cmd);
+      if (key6) {
+        const id = JSON.stringify(key6);
         const cost = costly.get(id) ?? { count: 0, ms: 0 };
         cost.count++;
         cost.ms += ms;
@@ -3004,11 +4927,11 @@ function lookup2(opt, home2, context) {
     }
     if (opt.action === "efficiency") {
       ensure(!opt.sandbox, "真实用量诊断不读模拟会话");
-      const t = tickets(db)[int(opt.arg)];
+      const t = tickets(db)[int2(opt.arg)];
       ensure(t, "找不到该事项");
       return report(db, t);
     }
-    if (opt.action === "deliveries") return versions(db, int(opt.arg));
+    if (opt.action === "deliveries") return versions(db, int2(opt.arg));
     const input = json.loads(
       sys.stdin.read()
     );
@@ -3032,7 +4955,7 @@ function reference(db, ref, missing) {
 function withLedger2(work) {
   return withLedger(HOME, true, work);
 }
-function claim(db, id, parentChat, title) {
+function claim2(db, id, parentChat, title) {
   ensure(/^[\p{L}\p{N}_.-]{1,120}$/u.test(id), "受理号只含文字、数字、点、短横或下划线");
   const result3 = new Store(db.db).run(
     "INSERT OR IGNORE INTO config VALUES(?,?)",
@@ -3084,7 +5007,7 @@ function routes(db, entry = null) {
   };
 }
 function hasProjects(db) {
-  return Object.keys(config(db).projects ?? {}).length > 0;
+  return Object.keys(config2(db).projects ?? {}).length > 0;
 }
 function prepare(db, me, x) {
   const chat = me.id;
@@ -3093,7 +5016,7 @@ function prepare(db, me, x) {
   const old = readTasks(db).find((t) => t.intakeId === id || t.coordinatorChat === chat);
   if (old) return { duplicate: true, item: old.item, coordinatorChat: old.coordinatorChat };
   ensure(!get2(db, "entry:" + chat), "项目入口只用 open");
-  if (!ref) claim(db, id, chat, title);
+  if (!ref) claim2(db, id, chat, title);
   const record7 = intake(db, id);
   if (record7.sentRef) ensure(ref === record7.sentRef, "原交接消息不符");
   if (hasProjects(db) && !record7.nonProject && (ref || x.nonProject !== true)) {
@@ -3127,7 +5050,7 @@ function prepare(db, me, x) {
   return record7;
 }
 function transfer(db, me, live, x, card2) {
-  const item = int(x.item), chat = me.id, data = readTasks(db);
+  const item = int2(x.item), chat = me.id, data = readTasks(db);
   const ticket = data.find((t) => t.item === item);
   const old = ticket?.coordinatorChat;
   if (!ticket || !old || old !== x.previous || live.has(old) || x.stopped !== true || me.home)
@@ -3161,9 +5084,6 @@ function transfer(db, me, live, x, card2) {
 
 // scheduler/approval.ts
 var import_node_util6 = require("node:util");
-
-// engine/labels.ts
-var LEAD = "研发总负责人";
 
 // engine/workflow.ts
 var activeKey = "podweft:workflow";
@@ -3416,7 +5336,7 @@ function reset(t, nodes) {
     ensure(!Object.hasOwn(graph, job) && SPECIALISTS.has(row.role), "节点重复或岗位无效");
     const { minutes = 1, after = [] } = row;
     ensure(Array.isArray(after), "前置任务使用数组");
-    const deps = after.length ? names(row, "after") : [];
+    const deps = after.length ? names2(row, "after") : [];
     ensure(Number.isSafeInteger(minutes) && minutes > 0, "耗时估计使用正整数");
     const node = {
       role: row.role,
@@ -3431,20 +5351,20 @@ function reset(t, nodes) {
     Object.values(graph).every((n) => n.after.every((k) => Object.hasOwn(graph, k))),
     "找不到前置任务"
   );
-  const edges = Object.fromEntries(Object.entries(graph).map(([key5, node]) => [key5, node.after]));
+  const edges = Object.fromEntries(Object.entries(graph).map(([key6, node]) => [key6, node.after]));
   const order = TopologicalSorter(edges).static_order();
   const old = t.graph;
   if (old?.version === t.version) {
     const changed2 = /* @__PURE__ */ new Set();
-    for (const key5 of order) {
-      const node = graph[key5], prev = old.nodes[key5];
+    for (const key6 of order) {
+      const node = graph[key6], prev = old.nodes[key6];
       if (!prev || prev.role !== node.role || prev.artifact !== node.artifact || !(0, import_node_util3.isDeepStrictEqual)(prev.after, node.after) || node.after.some((dep) => changed2.has(dep)))
-        changed2.add(key5);
+        changed2.add(key6);
       else if (prev.proof) node.proof = prev.proof;
     }
   }
-  for (const key5 of [...order].reverse()) {
-    const node = graph[key5];
+  for (const key6 of [...order].reverse()) {
+    const node = graph[key6];
     for (const id of node.after) {
       const parent = graph[id];
       parent.remaining = Math.max(parent.remaining, parent.minutes + node.remaining);
@@ -3453,7 +5373,7 @@ function reset(t, nodes) {
   t.graph = { nodes: graph, order, version: t.version };
   return null;
 }
-function record2(t, x, active2) {
+function record3(t, x, active2) {
   const g = t.graph;
   if (!g) return null;
   if (g.version !== t.version || ["done", "canceled", "test", "fix", "integrate"].includes(t.stage)) {
@@ -3489,19 +5409,19 @@ function preview2(t) {
   ].some(nonempty);
   const roles = new Set(Object.values(held).map((j) => j.role));
   const ready3 = [], done = [], needsProof = [], waiting = {};
-  for (const key5 of g.order) {
-    const node = g.nodes[key5];
-    if (node.proof) done.push(key5);
-    else if (node.needsProof) needsProof.push(key5);
-    else if (!Object.hasOwn(held, key5)) {
+  for (const key6 of g.order) {
+    const node = g.nodes[key6];
+    if (node.proof) done.push(key6);
+    else if (node.needsProof) needsProof.push(key6);
+    else if (!Object.hasOwn(held, key6)) {
       const need = node.after.filter((k) => !g.nodes[k].proof);
-      if (need.length) waiting[key5] = need;
-      else if (!blocked && !roles.has(node.role)) ready3.push(key5);
+      if (need.length) waiting[key6] = need;
+      else if (!blocked && !roles.has(node.role)) ready3.push(key6);
     }
   }
   ready3.sort((a, b) => g.nodes[b].remaining - g.nodes[a].remaining);
-  const selected2 = ready3.filter((key5) => {
-    const role = g.nodes[key5].role;
+  const selected2 = ready3.filter((key6) => {
+    const role = g.nodes[key6].role;
     if (roles.has(role)) return false;
     roles.add(role);
     return true;
@@ -3519,9 +5439,9 @@ function hasRuntimeCases(t) {
 }
 function configure(t, x) {
   if (!Object.hasOwn(x, "integration")) return null;
-  const { integration, verification = "independent" } = x;
+  const { integration, verification: verification2 = "independent" } = x;
   ensure(
-    ["ui", "api", "source"].includes(integration ?? "") && t.workspace?.mode === "write" && verification === "independent",
+    ["ui", "api", "source"].includes(integration ?? "") && t.workspace?.mode === "write" && verification2 === "independent",
     "integration 仅用于独立验收前的代码任务，填 ui、api 或 source"
   );
   ensure(
@@ -3584,7 +5504,7 @@ function transfer_self(t) {
   t.lastSmoke = { status: "同版自测", role, evidence, ref };
   return null;
 }
-function pending3(t) {
+function pending4(t) {
   return eligible2(t) && changed(t) && kind(t) !== "source" && !fresh2(t);
 }
 function failed(t) {
@@ -3594,7 +5514,7 @@ function awaitingRepair(t) {
   return t.stage === "fix" && nonempty(t.repair) && !t.repair?.fixRef;
 }
 function suggest(t) {
-  if (nonempty(at(t, "jobs")) || !pending3(t) || nonempty(t.checkStop) || nonempty(t.handoffs) || nonempty(waits(t)) || nonempty(t.workspaceWait) || awaitingRepair(t))
+  if (nonempty(at(t, "jobs")) || !pending4(t) || nonempty(t.checkStop) || nonempty(t.handoffs) || nonempty(waits(t)) || nonempty(t.workspaceWait) || awaitingRepair(t))
     return null;
   const role = owner(t);
   const gaps2 = unfinished(t);
@@ -3624,7 +5544,7 @@ function prepare2(t, x, prior) {
   if (!x.jointCheck) return null;
   ensure(changed(t), "先核对本次开发交付，纯测试请按 verify 办理");
   ensure(
-    x.jointCheck === true && pending3(t) && at(x, "role") === owner(t) && t.coordinatorChat && !nonempty(at(t, "jobs")) && !nonempty(t.checkStop) && Object.keys(waits(t)).every((id) => id === x.job) && !x.parentRef && !x.system && !x.buildTool && !x.sharedLogic,
+    x.jointCheck === true && pending4(t) && at(x, "role") === owner(t) && t.coordinatorChat && !nonempty(at(t, "jobs")) && !nonempty(t.checkStop) && Object.keys(waits(t)).every((id) => id === x.job) && !x.parentRef && !x.system && !x.buildTool && !x.sharedLogic,
     "联调须待开发交付后由对应原岗单独实测，不改代码或构建"
   );
   ensure(!awaitingRepair(t), "先取得本轮修复回执");
@@ -3693,7 +5613,7 @@ function recordRegression(t, role, rows) {
   const merged2 = [...regressions[role] ?? [], ...rows];
   regressions[role] = Object.values(Object.fromEntries(merged2.map((row) => [row.scenario.trim(), row])));
 }
-function record3(t, j, x) {
+function record4(t, j, x) {
   const role = at(j, "role");
   if (x.navigation != null) {
     ensure(role === "架构师" && j.ref && x.completed, "改动导航只接收架构师的交付");
@@ -3787,18 +5707,18 @@ function exact(value, keys) {
 }
 function validateCases(t, cases) {
   if (!dictionary(cases) || !cases || !nonempty(cases)) throw new ValueError("用例按稳定编号提供");
-  for (const [key5, c] of Object.entries(cases)) {
-    safeText(key5, 64);
+  for (const [key6, c] of Object.entries(cases)) {
+    safeText(key6, 64);
     if (!exact(c, ["ac", "via", "action", "expect"]) || typeof c.ac !== "string" || !t.criteria.includes(c.ac))
       throw new ValueError("用例需要 ac、via、action、expect 并关联本批验收项");
     ensure(
       typeof c.via === "string" && CHANNELS.has(c.via),
-      key5 + " 的 via 可选 " + [...CHANNELS].sort().join(", ")
+      key6 + " 的 via 可选 " + [...CHANNELS].sort().join(", ")
     );
     safeText(c.action);
     safeText(c.expect);
-    if (t.cases && Object.hasOwn(t.cases, key5))
-      ensure((0, import_node_util4.isDeepStrictEqual)(t.cases[key5], c), "已冻结的用例变更走需求变更");
+    if (t.cases && Object.hasOwn(t.cases, key6))
+      ensure((0, import_node_util4.isDeepStrictEqual)(t.cases[key6], c), "已冻结的用例变更走需求变更");
   }
 }
 function define(t, x) {
@@ -3823,8 +5743,8 @@ function prepare3(t, x) {
   );
   safeText(x.channelReason);
   if (!x.channels) throw new ValueError("请核实更正渠道");
-  for (const [key5, via] of Object.entries(x.channels)) {
-    const c = t.cases?.[key5];
+  for (const [key6, via] of Object.entries(x.channels)) {
+    const c = t.cases?.[key6];
     if (!c || !(0, import_node_util4.isDeepStrictEqual)(t.checks?.[c.ac], ["result"]) || !["ops", "manual"].includes(via))
       throw new ValueError("仅更正运维或人工核查的结果项，不能替代页面、逻辑或布局实测");
     c.via = via;
@@ -3838,9 +5758,9 @@ function usage_text(value) {
 function validateRows(t, results) {
   if (!results || !dictionary(results) || !nonempty(results) || !Object.keys(results).every((k) => Object.hasOwn(t.cases ?? {}, k)))
     throw new ValueError("用例编号不属于本轮");
-  for (const [key5, row] of Object.entries(results)) {
+  for (const [key6, row] of Object.entries(results)) {
     if (!exact(row, ["via", "status", "actual", "evidence"]) || typeof row.via !== "string" || !CHANNELS.has(row.via) || typeof row.status !== "string" || !["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(row.status))
-      throw new ValueError(key5 + " 需带 via、status、actual、evidence");
+      throw new ValueError(key6 + " 需带 via、status、actual、evidence");
     safeText(row.actual, 500);
     safeText(row.evidence, 500);
   }
@@ -3856,14 +5776,14 @@ function recordCases(t, j, x) {
   const old = t.caseReport;
   const previous = old && inherits(t, j) ? Object.fromEntries(
     Object.entries(old.results).filter(
-      ([key5, row]) => row.status === "PASS" && old.refs?.[key5] && t.cases?.[key5]?.via === row.via
+      ([key6, row]) => row.status === "PASS" && old.refs?.[key6] && t.cases?.[key6]?.via === row.via
     )
   ) : {};
   const retested = {};
   if (old && old.candidate === t.candidate && old.version === t.version) {
     Object.assign(retested, old.retested);
-    for (const key5 of Object.keys(results))
-      if (Object.hasOwn(old.results ?? {}, key5)) retested[key5] = old.results[key5].status;
+    for (const key6 of Object.keys(results))
+      if (Object.hasOwn(old.results ?? {}, key6)) retested[key6] = old.results[key6].status;
   }
   const merged2 = { ...previous, ...results };
   const refs = Object.fromEntries(
@@ -3919,7 +5839,7 @@ function serviceRecord(t, j, component, r) {
   if (!t.environment) throw new ValueError("缺少字段 environment");
   return { ...r, state, stamp, ref: j.ref, environment: t.environment, at: now() };
 }
-function record4(t, job, x) {
+function record5(t, job, x) {
   const j = { ...job, resources: job.resources ?? [] };
   if (Object.hasOwn(x, "usage")) {
     ensure(
@@ -3933,7 +5853,7 @@ function record4(t, job, x) {
   if (Object.hasOwn(x, "fixture")) fixture(t, j, x);
   const updates = x.services;
   if (updates != null) ensure(isKind(updates, "dict") && nonempty(updates), "services 按组件填写");
-  record3(t, j, x);
+  record4(t, j, x);
   if (updates == null) {
     ensure(
       !(j.role === OPS && j.environmentMode === "exclusive" && x.completed),
@@ -3951,7 +5871,7 @@ function record4(t, job, x) {
 }
 function services(t) {
   const out = {};
-  for (const [key5, r] of Object.entries(t.services ?? {})) {
+  for (const [key6, r] of Object.entries(t.services ?? {})) {
     let live = false;
     if (r.stamp && r.environment === t.environment && (!r.head || r.head === t.workspace?.head)) {
       try {
@@ -3962,7 +5882,7 @@ function services(t) {
     }
     const state = /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? "") ? "down" : r.state ?? "unknown";
     const advice2 = live && state === "ready" ? "核对当前就绪及实际产物一致后复用" : "先核对版本、健康和影响范围，禁止直接重启";
-    out[key5] = { ...r, state, advice: advice2 };
+    out[key6] = { ...r, state, advice: advice2 };
   }
   return out;
 }
@@ -3971,10 +5891,10 @@ function gaps(t) {
   const ref = t.stage === "test" ? t.testRef : t.inlineProof?.ref;
   const results = ref && report2?.ref === ref && report2.version === t.version ? report2.results : {};
   const missing = {};
-  for (const [key5, c] of Object.entries(t.cases ?? {})) {
-    const row = results[key5];
-    if (row?.status !== "PASS") missing[key5] = row?.status ?? "缺结果";
-    else if (row.via !== c.via) missing[key5] = "需 " + c.via + "，实测 " + row.via;
+  for (const [key6, c] of Object.entries(t.cases ?? {})) {
+    const row = results[key6];
+    if (row?.status !== "PASS") missing[key6] = row?.status ?? "缺结果";
+    else if (row.via !== c.via) missing[key6] = "需 " + c.via + "，实测 " + row.via;
   }
   return missing;
 }
@@ -4022,7 +5942,7 @@ function merged(t, p) {
   }
   return candidate4;
 }
-function validate(t, p) {
+function validate2(t, p) {
   const next2 = merged(t, p);
   if (p.cases && !t.verification && t.integration !== "source" && t.build?.validation !== "source")
     requireCoverage(next2);
@@ -4134,33 +6054,6 @@ function recoverCases(db, item, rev, apply3 = false) {
 
 // scheduler/ops_guard.ts
 var import_node_util5 = require("node:util");
-
-// scheduler/review-state.ts
-function pending4(t) {
-  const review4 = t.review;
-  return review4?.steps?.find((step2) => !Object.hasOwn(review4.accepted ?? {}, step2)) ?? null;
-}
-function start(t, x, step2, extra2) {
-  ensure(
-    ![t.approval, t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait].some(nonempty),
-    "请先核实实际执行与未决派工"
-  );
-  ensure(Object.hasOwn(LABELS, step2), "审批节点无效");
-  t.approval = {
-    id: uid(),
-    step: step2,
-    version: t.version,
-    prior: t.stage,
-    artifact: val(x, "artifact", 600),
-    summary: val(x, "note", 800),
-    ...extra2
-  };
-  t.stage = "decision";
-  t.next = "待确认 · " + LABELS[step2];
-  return null;
-}
-
-// scheduler/ops_guard.ts
 var OPS2 = ["ops-review", "ops-take", "ops-result", "ops-drop"];
 var ACTS = {
   jenkins: { deploy: "构建并部署", rebuild: "重新构建并部署", configure: "修改流水线" },
@@ -4270,7 +6163,7 @@ function ready2(t, data) {
 }
 function ask(db, t, x) {
   ensure(
-    t.projectId && t.coordinatorChat && t.run && t.mode === "delivery" && ["plan", "build", "fix", "test"].includes(t.stage) && ![t.changeDraft, t.recoveryLimit, t.verification, pending4(t)].some(nonempty) && ready2(t, readTasks(db)),
+    t.projectId && t.coordinatorChat && t.run && t.mode === "delivery" && ["plan", "build", "fix", "test"].includes(t.stage) && ![t.changeDraft, t.recoveryLimit, t.verification, pending(t)].some(nonempty) && ready2(t, readTasks(db)),
     "实际环境变更需绑定交付事项、项目和协调人，先处理依赖、待审事项及单岗验证"
   );
   ensure(!busy2(t), "已有本次授权或未核实的操作，先对账");
@@ -4285,10 +6178,10 @@ function ask(db, t, x) {
     candidate: t.candidate ?? ""
   });
 }
-function decided(t, a, choice) {
+function decided(t, a, choice2) {
   if (!a.coordinator || a.coordinator !== t.coordinatorChat || !a.run || a.run !== t.run)
     throw new ValueError("负责人或 Run 变化，重新确认");
-  if (choice === "approve") {
+  if (choice2 === "approve") {
     if (!a.target || a.candidate == null) throw new ValueError("目标、版本或执行现场变化，禁止沿用批准");
     t.opsGrant = {
       request: a.id,
@@ -4385,18 +6278,18 @@ function track_scope(t, j) {
 }
 function joint(t) {
   const groups = /* @__PURE__ */ new Map();
-  const add = (key5, ids) => {
-    const entries2 = groups.get(key5) ?? /* @__PURE__ */ new Set();
+  const add = (key6, ids) => {
+    const entries2 = groups.get(key6) ?? /* @__PURE__ */ new Set();
     for (const id of ids) entries2.add(id);
-    groups.set(key5, entries2);
+    groups.set(key6, entries2);
   };
   if (t.smallBatch) {
     for (const [ac, areas] of Object.entries(t.touches ?? {})) for (const area of areas) add(area, [ac]);
     for (const [path2, ids] of Object.entries(t.sourceImpact ?? {}))
       if (ids.length > 1) add("共同文件 · " + path2.split("/").at(-1), ids);
   }
-  const shared = [...groups].filter(([, ids]) => ids.size > 1).map(([key5, ids]) => [key5, [...ids]]);
-  return Object.fromEntries([...shared, ...(t.jointReasons ?? []).map((k) => [k, [...t.criteria]])]);
+  const shared2 = [...groups].filter(([, ids]) => ids.size > 1).map(([key6, ids]) => [key6, [...ids]]);
+  return Object.fromEntries([...shared2, ...(t.jointReasons ?? []).map((k) => [k, [...t.criteria]])]);
 }
 var dimensions = /* @__PURE__ */ new Set(["logic", "layout", "flow", "result"]);
 var dictionary2 = (v) => !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Set) && !Buffer.isBuffer(v);
@@ -4418,12 +6311,12 @@ function assess(t, x) {
   for (const text2 of Object.values(jointEvidence)) safeText(text2, 500);
   if (result3 === "PASS") {
     const checks = Object.entries(t.checks ?? {});
-    for (const [key5, required3] of checks) {
+    for (const [key6, required3] of checks) {
       const dimensions2 = [...new Set(required3)].filter((k) => k !== "result");
-      const missing2 = dimensions2.filter((k) => !Object.hasOwn(observations2[key5] ?? {}, k));
-      ensure(!missing2.length, key5 + " 尚缺 " + missing2.sort().join(","));
+      const missing2 = dimensions2.filter((k) => !Object.hasOwn(observations2[key6] ?? {}, k));
+      ensure(!missing2.length, key6 + " 尚缺 " + missing2.sort().join(","));
       if (checks.length > 1 && !dimensions2.length)
-        ensure(Object.hasOwn(observations2, key5), key5 + " 缺可核实结果");
+        ensure(Object.hasOwn(observations2, key6), key6 + " 缺可核实结果");
     }
     const missing = Object.keys(groups).filter((k) => !Object.hasOwn(jointEvidence, k));
     ensure(!missing.length, "待补本轮关联验证 · " + missing.join("、"));
@@ -4449,14 +6342,14 @@ function compare2(x) {
   const { metrics, options: options5 } = x;
   if (!Array.isArray(metrics) || metrics.length < 1 || metrics.length > 6 || !Array.isArray(options5) || options5.length !== 2)
     throw new ValueError("小试只比较两个可行方案和 1 至 6 个可测维度");
-  const names2 = /* @__PURE__ */ new Set();
+  const names3 = /* @__PURE__ */ new Set();
   const weights = metrics.map((m) => {
     if (!dictionary2(m) || typeof m.weight !== "number" || !Number.isSafeInteger(m.weight) || m.weight < 1 || m.weight > 100)
       throw new ValueError("维度名称须唯一、权重为 1 至 100 整数");
-    names2.add(safeText(m.name));
+    names3.add(safeText(m.name));
     return m.weight;
   });
-  ensure(names2.size === metrics.length, "维度名称须唯一、权重为 1 至 100 整数");
+  ensure(names3.size === metrics.length, "维度名称须唯一、权重为 1 至 100 整数");
   const scores = /* @__PURE__ */ new Map();
   for (const option of options5) {
     if (!dictionary2(option) || !Array.isArray(option.scores) || option.scores.length !== weights.length)
@@ -4628,23 +6521,23 @@ function defaults(t, criteria) {
 }
 function configure2(t, x, criteria) {
   const ids = criteria?.length ? criteria : t.criteria ?? [];
-  for (const key5 of ["checks", "touches"]) {
-    const values2 = Object.hasOwn(x, key5) ? x[key5] : {};
+  for (const key6 of ["checks", "touches"]) {
+    const values2 = Object.hasOwn(x, key6) ? x[key6] : {};
     if (!dictionary2(values2) || !Object.keys(values2).every((ac) => ids.includes(ac)))
-      throw new ValueError("按本次验收编号登记 " + key5);
+      throw new ValueError("按本次验收编号登记 " + key6);
     for (const [ac, list] of Object.entries(values2)) {
       ensure(
         Array.isArray(list) && list.length && list.every((i) => typeof i === "string"),
         "验收维度或影响点需要非空数组"
       );
-      if (key5 === "checks")
+      if (key6 === "checks")
         ensure(
           list.every((i) => dimensions.has(i)),
           "可用 logic、layout、flow 或 result"
         );
-      const target2 = t[key5] ??= {};
+      const target2 = t[key6] ??= {};
       const current3 = Object.hasOwn(target2, ac) ? target2[ac] : [];
-      const prior = key5 === "checks" && current3.length === 1 && current3[0] === "result" ? [] : current3;
+      const prior = key6 === "checks" && current3.length === 1 && current3[0] === "result" ? [] : current3;
       target2[ac] = [.../* @__PURE__ */ new Set([...prior, ...list.map((k) => safeText(k, 100))])];
     }
   }
@@ -4698,13 +6591,13 @@ function reset2(t, x, nextBatch = false) {
       t.sourceImpact = Object.fromEntries(
         Object.entries(t.sourceImpact).map(([k, ids]) => [k, ids.filter((id) => current3.has(id))])
       );
-    for (const key5 of ["touches", "checks"])
-      if (t[key5]) t[key5] = Object.fromEntries(Object.entries(t[key5]).filter(([ac]) => current3.has(ac)));
+    for (const key6 of ["touches", "checks"])
+      if (t[key6]) t[key6] = Object.fromEntries(Object.entries(t[key6]).filter(([ac]) => current3.has(ac)));
     configure2(t, x);
   }
   return null;
 }
-function extend(t, x, queued2) {
+function extend2(t, x, queued2) {
   const target2 = queued2 ? t.nextPolicy ??= t.intakeId ? { checks: {} } : {} : t;
   configure2(target2, x, x.criteria);
   defaults(target2, queued2 ? t.nextBatch ?? [] : t.criteria);
@@ -4716,8 +6609,13 @@ function ask2(cli2, exe, n, a, version2) {
   ensure(Object.hasOwn(LABELS, a.step), "审批节点无效");
   const label = LABELS[a.step];
   const title = "#" + n + " · v" + a.version + " · " + label;
-  const cancel2 = a.step === "change" ? "放弃本次变更" : a.step === "operations" ? "本次不更新" : "取消需求";
-  const msg = [title, a.summary, "材料 · " + a.artifact, "审批编号 · " + a.id].join("\n");
+  const cancel2 = a.step === "choice" ? "放弃本方案" : a.step === "change" ? "放弃本次变更" : a.step === "operations" ? "本次不更新" : "取消需求";
+  const msg = [
+    title,
+    a.summary,
+    (a.step === "choice" ? "建议 · " : "材料 · ") + a.artifact,
+    "审批编号 · " + a.id
+  ].join("\n");
   cli2(
     exe,
     "bot",
@@ -4777,7 +6675,7 @@ function intent(t) {
   if ([t.handoffs, t.recoveryLimit, t.slotWait, t.accountWait, t.jobs].some(nonempty)) return {};
   if (nonempty(t.changeDraft) && !HOLD.has(t.stage) && !CLOSED.has(t.stage))
     return { awaiting: "change-review" };
-  const step2 = pending4(t);
+  const step2 = pending(t);
   if (t.stage === "plan" && step2 && !nonempty(t.workspaceWait))
     return { nextAction: "prepare-review", reviewStep: step2 };
   if (["plan", "build", "test", "fix"].includes(t.stage) && !step2 && !t.workspaceWait && !busy2(t) && workflowNext(t.workflow)?.reviewStep)
@@ -4786,12 +6684,12 @@ function intent(t) {
 }
 function guard3(t, x) {
   const { op } = x;
-  const step2 = pending4(t);
+  const step2 = pending(t);
   if (workflowNext(t.workflow)?.reviewStep && (["build", "candidate", "commit", "integrate", "adopt"].includes(op) || op === "verdict" && x.result === "PASS"))
     throw new ValueError("当前流程确认尚未完成，先提交本步材料并核实用户答复");
   if (nonempty(t.approval)) {
     ensure(
-      ["answer", "sync", "note", "cancel", "guides"].includes(op),
+      ["answer", "sync", "note", "cancel", "guides", "authority"].includes(op),
       "等待本次明确答复，不能代批或直接恢复"
     );
     if (op === "cancel") ensure(x.wholeTask === true, "需明确取消整单，审批选项使用 answer");
@@ -4822,7 +6720,7 @@ function guard3(t, x) {
     );
   if (step2 && op === "reserve") {
     if (t.stage === "plan" && ["prototype", "experience"].includes(step2))
-      ensure(x.role !== "测试工程师", "原型由前端自检后直接提交用户确认，不派测试工程师");
+      ensure(x.role !== "测试工程师", "原型由前端自检后交负责人按授权核实，不派测试工程师");
     ensure(
       t.stage === "plan" && x.dataMode !== "write" && !x.buildTool && !(x.resources ?? []).some((k) => k.trim().toLowerCase().startsWith("file:")),
       "待审时只做分析、设计和独立原型，不写业务源码"
@@ -4842,12 +6740,12 @@ function review(t, x) {
   if (step2 === "workflow") {
     const stage = workflowNext(t.workflow);
     ensure(
-      stage?.reviewStep === "workflow" && !pending4(t) && t.run && ["plan", "build", "test", "fix"].includes(t.stage),
+      stage?.reviewStep === "workflow" && !pending(t) && t.run && ["plan", "build", "test", "fix"].includes(t.stage),
       "核对当前流程的待确认步骤和原有审批"
     );
     return start(t, x, step2, { workflowIndex: stage?.index, workflowRevision: stage?.revision });
   }
-  ensure(step2 === pending4(t) && t.stage === "plan" && t.run, "审批阶段不符或已确认");
+  ensure(step2 === pending(t) && t.stage === "plan" && t.run, "审批阶段不符或已确认");
   return start(t, x, step2);
 }
 function delta(t, x) {
@@ -4855,13 +6753,13 @@ function delta(t, x) {
     t.projectId && ["build", "test", "fix", "plan", "diagnose", "escalate"].includes(t.stage) && ![t.recoveryLimit, t.integrationOwner, t.workspaceWait].some(nonempty),
     "当前不能应用新范围，先记录影响并核实执行现场"
   );
-  const criteria = names(x, "criteria");
+  const criteria = names2(x, "criteria");
   ensure(!criteria.some((k) => t.nextBatch?.includes(k)), "下一批项目不能重复计入");
   const proposal = {
     criteria,
     impact: val(x, "impact", 500),
     note: val(x, "note", 600),
-    affected: names(x, "affected"),
+    affected: names2(x, "affected"),
     origin: val(x, "origin", 240)
   };
   const original = new Set(t.criteria);
@@ -4883,7 +6781,7 @@ function delta(t, x) {
   ))
     proposal.cases = draft.proposal.cases;
   configure2({ criteria }, proposal);
-  validate(t, proposal);
+  validate2(t, proposal);
   const needsReview = !(x.risk === "low" && x.reviewed === true && !x.required && !nonempty(t.review?.accepted) && t.criteria.every((k) => incoming.has(k)));
   if ([t.jobs, t.checkStop, waits(t), t.handoffs].some(nonempty)) {
     ensure(!nonempty(draft), "已有待决变更，核对后合并");
@@ -4941,14 +6839,14 @@ function answer(t, x) {
   const a = t.approval;
   if (!a || x.request !== a.id || a.version !== t.version || t.stage !== "decision")
     throw new ValueError("找不到对应的待审版本，迟到答复不执行");
-  const choice = val(x, "choice");
-  ensure(["approve", "revise", "hold", "cancel"].includes(choice), "答复无效");
+  const choice2 = val(x, "choice");
+  ensure(["approve", "revise", "hold", "cancel"].includes(choice2), "答复无效");
   const replyRef = val(x, "replyRef", 240);
   const decisions = t.decisions ??= [];
   ensure(!decisions.some((d) => d.replyRef === replyRef), "答复已经处理");
   const note = val(x, "note", 600);
-  decisions.push({ ...a, replyRef, choice, feedback: note, at: now() });
-  if (choice === "hold") {
+  decisions.push({ ...a, replyRef, choice: choice2, feedback: note, at: now() });
+  if (choice2 === "hold") {
     t.next = "暂缓，保留当前审批与已完成工作";
     return null;
   }
@@ -4956,15 +6854,21 @@ function answer(t, x) {
   const { step: step2 } = a;
   t.stage = a.prior;
   t.next = note;
-  if (step2 === "operations") return decided(t, a, choice);
-  if (choice === "cancel") {
+  if (step2 === "operations") return decided(t, a, choice2);
+  if (step2 === "choice") {
+    t.next = (choice2 === "cancel" ? "放弃本方案，原需求保留" : choice2 === "revise" ? "按用户意见修订本方案" : "按已确认方案继续") + " · " + note;
+    return null;
+  }
+  if (choice2 === "cancel") {
     if (step2 === "change") {
       delete t.changeDraft;
       t.next = "本次增量已取消，原计划继续";
     } else t.stage = "canceled";
     return null;
   }
-  if (choice === "revise") {
+  if (choice2 === "revise") {
+    if (t.review && !t.review.manual?.includes(step2)) (t.review.manual ??= []).push(step2);
+    if (step2 === "repair" && t.authority) t.authority.repairUsed = t.version;
     t.next = "原岗位只修订本次材料 · " + note;
     if (step2 === "change") {
       if (!a.proposal) throw new ValueError("缺少字段 proposal");
@@ -4992,7 +6896,7 @@ function answer(t, x) {
   } else {
     if (!t.review?.accepted) throw new ValueError("缺少字段 accepted");
     t.review.accepted[step2] = { artifact: a.artifact, request: a.id, version: a.version };
-    const next2 = pending4(t);
+    const next2 = pending(t);
     t.next = next2 ? "准备 · " + LABELS[next2] : "已核实审批，按计划推进";
   }
   return null;
@@ -5000,32 +6904,43 @@ function answer(t, x) {
 function track(t, _x, failed2) {
   const bugs = t.defects ??= {};
   return failed2.map((ac) => {
-    let key5 = Object.keys(bugs).find((k) => bugs[k].criterion === ac && bugs[k].state !== "passed");
-    if (!key5) {
-      key5 = "BUG-" + String(Object.keys(bugs).length + 1).padStart(2, "0");
-      bugs[key5] = { criterion: ac, attempts: 0, failures: 0, state: "open" };
+    let key6 = Object.keys(bugs).find((k) => bugs[k].criterion === ac && bugs[k].state !== "passed");
+    if (!key6) {
+      key6 = "BUG-" + String(Object.keys(bugs).length + 1).padStart(2, "0");
+      bugs[key6] = { criterion: ac, attempts: 0, failures: 0, state: "open" };
     }
-    const bug = bugs[key5];
+    const bug = bugs[key6];
     Object.assign(bug, {
       state: "open",
       candidate: t.candidate,
       version: t.version,
       failures: bug.failures + 1
     });
-    return key5;
+    return key6;
   });
 }
 function retry(t) {
-  for (const key5 of t.repair?.defects ?? []) {
-    const bug = t.defects?.[key5];
-    if (!bug) throw new ValueError("缺少字段 " + key5);
+  for (const key6 of t.repair?.defects ?? []) {
+    const bug = t.defects?.[key6];
+    if (!bug) throw new ValueError("缺少字段 " + key6);
     bug.attempts++;
   }
   return null;
 }
 
+// engine/authority-store.ts
+var key4 = "podweft:authority";
+function published(db) {
+  const row = db.one("SELECT data FROM config WHERE name=?", key4);
+  return row ? JSON.parse(row.data) : { revision: 0, roles: {} };
+}
+function snapshotAuthority(db) {
+  const current3 = published(db);
+  return { revision: 0, roles: current3.roles, ...current3.team ? { team: current3.team } : {} };
+}
+
 // scheduler/casebook-model.ts
-function required(t) {
+function required2(t) {
   return !!t.build?.caseDesign && !nonempty(t.verification);
 }
 function valid(t) {
@@ -5133,7 +7048,7 @@ function block(id, c, row) {
 function catalog(path2, t, p) {
   ensure(equal(path2.resolve(), path2), "用例文件路径异常");
   const old = path2.exists() ? path2.read_bytes() : null;
-  let text2 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode(old);
+  let text2 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode2(old);
   const cases = at(t, "cases");
   for (const [id, c] of Object.entries(cases)) {
     const [start3, end] = markers(id);
@@ -5363,33 +7278,33 @@ var stepHelp = "steps 按编号填 priority（" + priorities2.join("/") + "）�
 function validateSteps(ids, steps) {
   if (!isRecord2(steps)) throw new ValueError("steps 需要对象。" + stepHelp);
   const errors = /* @__PURE__ */ new Map();
-  const add = (msg, key5) => {
+  const add = (msg, key6) => {
     const list = errors.get(msg) ?? [];
-    list.push(key5.slice(0, 24));
+    list.push(key6.slice(0, 24));
     errors.set(msg, list);
   };
   const allowed4 = new Set(ids);
   let lostEncoding = false;
-  for (const key5 of ids) if (!Object.hasOwn(steps, key5)) add("缺少步骤", key5);
-  for (const [key5, row] of Object.entries(steps)) {
-    if (!allowed4.has(key5)) {
-      add("多余步骤，请核对编号或 extra", key5);
+  for (const key6 of ids) if (!Object.hasOwn(steps, key6)) add("缺少步骤", key6);
+  for (const [key6, row] of Object.entries(steps)) {
+    if (!allowed4.has(key6)) {
+      add("多余步骤，请核对编号或 extra", key6);
       continue;
     }
     if (!isRecord2(row) || Object.keys(row).some((f) => !["priority", "kind", "input"].includes(f))) {
-      add("每项只能有 priority、kind、input 三个字段", key5);
+      add("每项只能有 priority、kind、input 三个字段", key6);
       continue;
     }
     if (typeof row.priority !== "string" || !priorities2.includes(row.priority))
-      add("priority 可选 " + priorities2.join("/"), key5);
+      add("priority 可选 " + priorities2.join("/"), key6);
     if (typeof row.kind !== "string" || !kinds.includes(row.kind)) {
       if (typeof row.kind === "string" && /[?�]/.test(row.kind)) lostEncoding = true;
-      add("kind 可选 " + kinds.join("、"), key5);
+      add("kind 可选 " + kinds.join("、"), key6);
     }
     try {
       safeText(row.input, 2e3);
     } catch {
-      add("input 需要 1 至 2000 字脱敏文本", key5);
+      add("input 需要 1 至 2000 字脱敏文本", key6);
     }
   }
   if (errors.size) {
@@ -5416,7 +7331,7 @@ function planSpec(t, input) {
   }
   const fields2 = ["module", "feature", "scope", "changed", "preconditions", "steps", "limits", "extra"];
   ensure(
-    Object.keys(spec).every((key5) => fields2.includes(key5)),
+    Object.keys(spec).every((key6) => fields2.includes(key6)),
     message3
   );
   if (Object.hasOwn(spec, "extra")) {
@@ -5460,7 +7375,7 @@ function validateScope(cases, steps, scope2) {
 }
 function submit(db, t, x, actor) {
   const job = t.jobs[at(x, "job")];
-  if (!required(t) || at(t, "stage") !== "test" || !allowed(db, t) || job?.role !== QA || !actor || job.chat !== actor || job.ref !== at(x, "ref") || nonempty(job.before)) {
+  if (!required2(t) || at(t, "stage") !== "test" || !allowed(db, t) || job?.role !== QA || !actor || job.chat !== actor || job.ref !== at(x, "ref") || nonempty(job.before)) {
     throw new ValueError("仅已绑定的测试工程师在实测前登记用例");
   }
   ensure(!nonempty(t.casePlan), "本候选已有用例，请读 context.casePlan，不重复写入");
@@ -5500,7 +7415,7 @@ function submit(db, t, x, actor) {
 }
 function submit_results(t, x, actor) {
   const job = t.jobs[at(x, "job")];
-  if (!required(t) || !valid(t) || at(t, "stage") !== "test" || job?.role !== QA || !actor || job.chat !== actor || job.ref !== at(x, "ref") || !nonempty(job.after) || !validPair(job)) {
+  if (!required2(t) || !valid(t) || at(t, "stage") !== "test" || job?.role !== QA || !actor || job.chat !== actor || job.ref !== at(x, "ref") || !nonempty(job.after) || !validPair(job)) {
     throw new ValueError("需原测试岗完成同版本前后观测");
   }
   const data = at(x, "receipt");
@@ -5516,7 +7431,7 @@ function submit_results(t, x, actor) {
     ensure(!Object.hasOwn(data, "accountStatus"), "未分配账号，无须传退出状态");
   }
   validateResults(t, job, receipt2.results);
-  record4(structuredClone(t), job, { ...receipt2, completed: true });
+  record5(structuredClone(t), job, { ...receipt2, completed: true });
   ensure(!nonempty(job.receipt) || equal(job.receipt, data), "已提交，不能覆盖原回执");
   job.receipt = receipt2;
   job.progressAt = now();
@@ -5532,7 +7447,7 @@ function blocked_report(t) {
   const { assessment, caseReport: report2, runtimeProof: proof2 } = t;
   const ref = report2?.ref;
   ensure(t.strategy?.workType === "verify" || t.mode === "report", "研发交付的阻塞仍需复验，不能仅凭报告关闭");
-  if (!required(t) || !valid(t) || assessment?.result !== "BLOCKED" || assessment.candidate !== t.candidate || report2?.candidate !== t.candidate || assessment.version !== report2.version || report2.version !== t.version || !ref || ref !== assessment.testRef || proof2?.ref !== ref || proof2.candidate !== t.candidate || !equal(new Set(Object.keys(report2.results ?? {})), new Set(Object.keys(at(t, "cases")))) || !Path(report2.file ?? "").is_file()) {
+  if (!required2(t) || !valid(t) || assessment?.result !== "BLOCKED" || assessment.candidate !== t.candidate || report2?.candidate !== t.candidate || assessment.version !== report2.version || report2.version !== t.version || !ref || ref !== assessment.testRef || proof2?.ref !== ref || proof2.candidate !== t.candidate || !equal(new Set(Object.keys(report2.results ?? {})), new Set(Object.keys(at(t, "cases")))) || !Path(report2.file ?? "").is_file()) {
     throw new ValueError("仅核对有完整逐项结果、实测版本和报告的阻塞交付");
   }
   const issues = gaps({ ...t, stage: "test", testRef: ref });
@@ -5568,7 +7483,7 @@ function reconcile3(db, t, x, ts) {
   t.scopeReason = val(x, "note");
   t.synced = at(t, "rev") + 1;
   t.nativeVersion = at(rec, "nativeVersion");
-  record(
+  record2(
     db,
     t,
     {
@@ -5584,6 +7499,8 @@ function reconcile3(db, t, x, ts) {
 
 // scheduler/mutation-checks.ts
 var needsActiveCard = /* @__PURE__ */ new Set([
+  "request-decision",
+  "resolve-decision",
   "graph",
   "ops-review",
   "ops-take",
@@ -5609,7 +7526,7 @@ function checkSource(t, x, actor, observedRef) {
     ensure(t.coordinatorChat && actor === t.coordinatorChat, "只有本单负责人能处理更新");
   if (Object.hasOwn(x, "deliverySummary")) extra(x);
   if (op === "reserve") {
-    if (t.stage === "test" && x.role === QA && required(t)) requireCoverage(t);
+    if (t.stage === "test" && x.role === QA && required2(t)) requireCoverage(t);
     ensure(!Object.hasOwn(x, "receipt"), "测试结果由原岗在实测后登记");
     ensure(!["独立评审员", "技术裁决专家"].includes(x.role), "评审和裁决由本单负责人完成");
   }
@@ -5621,7 +7538,7 @@ function checkSource(t, x, actor, observedRef) {
     );
   } else if (op === "test-plan" || op === "test-results") {
     ensure(t.coordinatorChat && actor !== t.coordinatorChat, "请由原测试岗提交用例");
-  } else if (t.coordinatorChat && op !== "checkpoint" && !(op === "observe" && observedRef && observedRef === x.ref)) {
+  } else if (t.coordinatorChat && op !== "checkpoint" && !((op === "resolve-decision" || op === "decision-result") && x.job && x.ref) && !(op === "observe" && observedRef && observedRef === x.ref)) {
     ensure(actor === t.coordinatorChat, "非本事项负责人聊天，禁止跨单写入");
   }
 }
@@ -5641,7 +7558,7 @@ function checkAnswer(db, t, x) {
   );
   ensure(
     !store.one(
-      "SELECT 1 FROM events WHERE json_extract(data,'$.op')='answer' AND json_extract(data,'$.replyRef')=? LIMIT 1",
+      "SELECT 1 FROM events WHERE json_extract(data,'$.op') IN ('answer','authority') AND json_extract(data,'$.replyRef')=? LIMIT 1",
       ref
     ),
     "同一审批答复不能跨单复用"
@@ -5702,6 +7619,13 @@ function checkMutation(db, t, x, data, actor, observedRef) {
   guard(t, x);
   guard3(t, x);
   guard2(t, x);
+  if (op === "authority") {
+    const native2 = native(db, t.item);
+    ensure(
+      !CLOSED.has(native2.status ?? "") && (!native2.chat || native2.chat === t.coordinatorChat),
+      "原生事项已关闭或负责人已变更"
+    );
+  }
   if (op === "answer") checkAnswer(db, t, x);
   if (nonempty(t.workspaceWait))
     ensure(
@@ -5731,7 +7655,7 @@ function append_small(t, x) {
     t.smallBatch && t.projectId === x.projectId && t.mode === "delivery" && x.risk === "low" && x.exposure !== "high" && !x.independentRequired && !HOLD.has(t.stage) && !CLOSED.has(t.stage) && !nonempty(t.checkStop) && !nonempty(t.recoveryLimit),
     "仅允许同项目、同授权、同验收边界的小项加入活动批次"
   );
-  const added = names(x, "criteria");
+  const added = names2(x, "criteria");
   const prior = /* @__PURE__ */ new Set([
     ...(t.batches ?? []).flatMap((b) => b.criteria),
     ...t.criteria,
@@ -5743,7 +7667,7 @@ function append_small(t, x) {
   const deferred = !(early || safe2) || nonempty(t.nextBatch) || !!x.defer;
   if (deferred) (t.nextBatch ??= []).push(...added);
   else t.criteria.push(...added);
-  extend(t, x, deferred);
+  extend2(t, x, deferred);
   if (!deferred && !early) t.batchExtended = true;
   val(x, "note");
   return null;
@@ -6221,11 +8145,11 @@ var stopFields = [
   "parentRef",
   ...PLACEMENT_FIELDS
 ];
-function record_stop(t, key5, j) {
+function record_stop(t, key6, j) {
   const stop = { role: j.role, ref: j.ref, resources: j.resources };
   for (const field2 of stopFields) if (Object.hasOwn(j, field2)) Object.assign(stop, { [field2]: j[field2] });
   const stops = t.checkStop ??= {};
-  Object.defineProperty(stops, key5, { value: stop, writable: true, enumerable: true, configurable: true });
+  Object.defineProperty(stops, key6, { value: stop, writable: true, enumerable: true, configurable: true });
   return null;
 }
 function recover(t, x, job, stop) {
@@ -6381,8 +8305,8 @@ function due(db, rows, now2, claim3 = false) {
     const { item, rev, stage, jobs } = t;
     if (["done", "canceled", "decision", "paused"].includes(stage) || nonempty(t.recoveryLimit) && !nonempty(jobs))
       continue;
-    const slow = Object.entries(jobs).map(([key5, j]) => ({
-      key: key5,
+    const slow = Object.entries(jobs).map(([key6, j]) => ({
+      key: key6,
       ref: j.ref,
       at: j.progressAt ?? j.since,
       seconds: age(j.progressAt ?? j.since)
@@ -6408,9 +8332,9 @@ function due(db, rows, now2, claim3 = false) {
 }
 
 // scheduler/transition-reserve.ts
-function inherit(request2, key5, fallback) {
-  if (!Object.hasOwn(request2, key5)) request2[key5] = fallback;
-  return request2[key5];
+function inherit(request2, key6, fallback) {
+  if (!Object.hasOwn(request2, key6)) request2[key6] = fallback;
+  return request2[key6];
 }
 function inheritRequest(request2, prior) {
   if (!prior) return;
@@ -6520,7 +8444,7 @@ function routeRequest({ t, role, queued: queued2 }, request2) {
 function resourceKeys({ t, job, role, db, queued: queued2, handoff }, request2, creating) {
   let resources;
   if (Object.hasOwn(request2, "resources")) {
-    const requested = names(request2, "resources");
+    const requested = names2(request2, "resources");
     resources = requested.map((id) => key2(id));
   } else {
     resources = queued2 ? [...queued2.resources] : ["slot:" + t.item + "/" + job];
@@ -6623,7 +8547,7 @@ function register({ t, rows, db, job, role }, request2, resources, allocation) {
     ref: "",
     since: now(),
     instruction: val(request2, "note"),
-    engine: engine(t, role, role === "Worker" ? config(db, "models") : {})
+    engine: engine(t, role, role === "Worker" ? config2(db, "models") : {})
   };
   t.jobs[job] = entry;
   if (request2.restartFor) {
@@ -6661,7 +8585,7 @@ function register({ t, rows, db, job, role }, request2, resources, allocation) {
   t.next = val(request2, "note");
 }
 function reserve(t, event2, rows, db) {
-  if (t.stage === "test" && event2.role === QA && required(t)) requireCoverage(t);
+  if (t.stage === "test" && event2.role === QA && required2(t)) requireCoverage(t);
   ensure(
     ["plan", "build", "test", "fix", "diagnose"].includes(t.stage),
     "当前阶段不可派工，裁决由本单负责人处理"
@@ -6854,7 +8778,7 @@ function componentProof(obj) {
   if (typeof obj.deployment !== "string" || !obj.deployment.trim()) throw new ValueError("缺运行版本核实依据");
   const record7 = { deployment: obj.deployment.slice(0, 240) };
   if (Object.hasOwn(obj, "pid")) {
-    const pid = int(obj.pid);
+    const pid = int2(obj.pid);
     ensure(0 < pid && pid <= 4294967295, "无效 PID");
     const stamp = processStamp(pid);
     if (!stamp) throw new ValueError("运行进程不可用");
@@ -6920,7 +8844,7 @@ function recordBefore(t, j, current3) {
   j.before = current3;
 }
 function observe2(db, t, x) {
-  if (at(t, "stage") === "test" && required(t)) {
+  if (at(t, "stage") === "test" && required2(t)) {
     ensure(valid(t), "先由测试工程师执行 rd.cjs test-plan <本次消息ID>，登记全量用例再进行实测");
   }
   const id = x.job ?? "";
@@ -6957,24 +8881,24 @@ function observe2(db, t, x) {
 }
 
 // scheduler/transition-receipt.ts
-function checked(t, event2) {
-  const key5 = val(event2, "job");
+function checked2(t, event2) {
+  const key6 = val(event2, "job");
   const stops = t.checkStop;
-  ensure(stops && Object.hasOwn(stops, key5), "缺少对应中断记录");
-  const job = at(stops, key5);
+  ensure(stops && Object.hasOwn(stops, key6), "缺少对应中断记录");
+  const job = at(stops, key6);
   ensure(job.ref === val(event2, "ref"), "原派工引用不符");
   t.next = val(event2, "note");
-  if (Object.hasOwn(event2, "recover")) recover(t, event2, key5, job);
+  if (Object.hasOwn(event2, "recover")) recover(t, event2, key6, job);
   if (event2.completed === true) {
     ensure(!HOLD.has(t.stage), "暂停或阻塞期间不得补记交付，恢复后重新核验");
     if (nonempty(t.verification) && (t.stage === "build" || t.stage === "fix")) {
       inline_release(t, job, event2);
     }
-    record4(t, job, event2);
+    record5(t, job, event2);
     if (job.restartFor) complete2(t, job, { completed: true, services: event2.services ?? {} });
     save_proof(t, job, true);
   }
-  delete stops?.[key5];
+  delete stops?.[key6];
   if (!nonempty(stops)) delete t.checkStop;
   return null;
 }
@@ -6992,13 +8916,13 @@ var escalationFields = /* @__PURE__ */ new Set([
 ]);
 function escalation(t, event2) {
   ensure(
-    Object.keys(event2).every((key6) => escalationFields.has(key6)),
+    Object.keys(event2).every((key7) => escalationFields.has(key7)),
     "异常事件只登记关联标识和原因，不收原始输出"
   );
-  const key5 = val(event2, "job");
-  const job = t.jobs[key5];
+  const key6 = val(event2, "job");
+  const job = t.jobs[key6];
   ensure(
-    Object.hasOwn(t.jobs, key5) && nonempty(job) && !Object.hasOwn(job, "chat") && job.ref === val(event2, "ref") && val(event2, "run") === t.run && val(event2, "taskId") === job.taskId,
+    Object.hasOwn(t.jobs, key6) && nonempty(job) && !Object.hasOwn(job, "chat") && job.ref === val(event2, "ref") && val(event2, "run") === t.run && val(event2, "taskId") === job.taskId,
     "非本次在途 Worker 事件，先核实原 Run、任务和派工"
   );
   const stopReason = val(event2, "stopReason", 64);
@@ -7024,9 +8948,9 @@ function attachChat(t, event2, rows, job) {
   t.usedChats = [.../* @__PURE__ */ new Set([...t.usedChats ?? [], chat])].sort();
 }
 function attach2(t, event2, rows) {
-  const key5 = val(event2, "job");
-  ensure(Object.hasOwn(t.jobs, key5), "找不到该任务，核对旧回执");
-  const job = t.jobs[key5];
+  const key6 = val(event2, "job");
+  ensure(Object.hasOwn(t.jobs, key6), "找不到该任务，核对旧回执");
+  const job = t.jobs[key6];
   const ref = val(event2, "ref");
   ensure(
     !job.ref && !rows.some((row) => Object.values(row.jobs).some((other) => other.ref === ref)),
@@ -7057,7 +8981,7 @@ function attach2(t, event2, rows) {
   }
   return null;
 }
-function requireStopped(t, event2, key5, job) {
+function requireStopped(t, event2, key6, job) {
   ensure(
     typeof job.ref === "string" && job.ref === event2.ref && event2.confirmed === true,
     "核对派工引用及实际停止证据"
@@ -7072,7 +8996,7 @@ function requireStopped(t, event2, key5, job) {
       "先核实并结束关联辅助任务，再释放岗位派工"
     );
   }
-  assertFree(t, key5);
+  assertFree(t, key6);
   if (job.restartFor) currentTarget(t, job);
 }
 function recordCompleted(t, event2, job) {
@@ -7083,35 +9007,35 @@ function recordCompleted(t, event2, job) {
   }
   if (job.receipt) {
     ensure(
-      Object.entries(job.receipt).every(([key5, value]) => equal(get(event2, key5), value)),
+      Object.entries(job.receipt).every(([key6, value]) => equal(get(event2, key6), value)),
       "必须沿用原测试岗已登记的逐项回执"
     );
   }
-  if (t.stage === "test" && job.role === QA && required(t)) {
+  if (t.stage === "test" && job.role === QA && required2(t)) {
     ensure(valid(t) && nonempty(event2.results), "需已冻结用例和逐项 results，未执行用 UNTESTED");
   }
-  record4(t, job, event2);
+  record5(t, job, event2);
   if (job.restartFor) complete2(t, job, { completed: true, services: event2.services ?? {} });
   if (runtimeTest && job.after) {
     t.runtimeProof = { ref: job.ref, observed: job.after, candidate: t.candidate };
   }
 }
 function release2(t, event2, db) {
-  const key5 = val(event2, "job");
-  ensure(Object.hasOwn(t.jobs, key5), "找不到该任务，核对旧回执");
-  const job = t.jobs[key5];
-  requireStopped(t, event2, key5, job);
+  const key6 = val(event2, "job");
+  ensure(Object.hasOwn(t.jobs, key6), "找不到该任务，核对旧回执");
+  const job = t.jobs[key6];
+  requireStopped(t, event2, key6, job);
   t.next = val(event2, "note");
   const completed = Object.hasOwn(event2, "completed") ? event2.completed : false;
   ensure(typeof completed === "boolean" && (!completed || job.ref), "交付必须有实际派工引用和布尔完成标记");
   if (completed) recordCompleted(t, event2, job);
-  else record4(t, job, event2);
+  else record5(t, job, event2);
   release(db, t, job, event2);
   if (job.ref) {
     if (!completed && !(job.accountPool && event2.accountStatus === "online"))
-      record_stop(t, key5, job);
+      record_stop(t, key6, job);
     t.lastStep = {
-      job: key5,
+      job: key6,
       role: job.role,
       ref: job.ref,
       stage: t.stage,
@@ -7122,11 +9046,11 @@ function release2(t, event2, db) {
     };
   }
   save_proof(t, job, completed);
-  if (completed && t.stage === "test" && job.role === QA && required(t)) {
+  if (completed && t.stage === "test" && job.role === QA && required2(t)) {
     const report2 = at(t, "caseReport");
     report2.file = publish(db, t, true);
   }
-  delete t.jobs[key5];
+  delete t.jobs[key6];
   return null;
 }
 
@@ -7153,7 +9077,8 @@ function route_failure(t, x) {
       owner: "研发总负责人",
       next: "返工次数耗尽，等待用户决策"
     });
-  } else if (t.causes[cause] >= 2 || repair.defects?.some((key5) => at(at(t.defects, key5), "failures") >= 2)) {
+    if (delegatedStep(t, "repair")) t.next = "负责人核实一次替代修复方案";
+  } else if (t.causes[cause] >= 2 || repair.defects?.some((key6) => at(at(t.defects, key6), "failures") >= 2)) {
     Object.assign(t, { stage: "escalate", owner: "研发总负责人", next: "本单负责人核对失败证据并裁决" });
   } else {
     retry(t);
@@ -7192,7 +9117,7 @@ function candidate3(t, event2) {
   return null;
 }
 function requirePassEvidence(t) {
-  if (!nonempty(t.verification) && required(t)) {
+  if (!nonempty(t.verification) && required2(t)) {
     ensure(valid(t) && t.caseReport?.file, "缺少测试设计或结果文档");
   }
   if (nonempty(t.cases)) {
@@ -7203,7 +9128,7 @@ function requirePassEvidence(t) {
   ensure(!nonempty(gaps2), "必验场景缺证或验证方式不符 " + dump(gaps2));
 }
 function pass(t, event2) {
-  const passed = names(event2, "passed");
+  const passed = names2(event2, "passed");
   ensure(equal(new Set(passed), new Set(t.criteria)), "用例不全或未匹配");
   ensure(!nonempty(event2.failed) && !nonempty(event2.blocked), "仍有失败或阻塞");
   if (nonempty(t.verification)) {
@@ -7221,7 +9146,7 @@ function pass(t, event2) {
   return null;
 }
 function block2(t, event2) {
-  if (t.mode === "report" && required(t) && t.testRef && equal(new Set(Object.keys(t.caseReport?.results ?? {})), new Set(Object.keys(at(t, "cases")))) && Object.values(gaps(t)).includes("BLOCKED")) {
+  if (t.mode === "report" && required2(t) && t.testRef && equal(new Set(Object.keys(t.caseReport?.results ?? {})), new Set(Object.keys(at(t, "cases")))) && Object.values(gaps(t)).includes("BLOCKED")) {
     return blocked_report(t);
   }
   if (nonempty(t.verification)) {
@@ -7236,7 +9161,7 @@ function block2(t, event2) {
   return null;
 }
 function fail(t, event2) {
-  const failed2 = names(event2, "failed");
+  const failed2 = names2(event2, "failed");
   ensure(
     failed2.every((ac) => t.criteria.includes(ac)),
     "未定义的失败项"
@@ -7261,7 +9186,7 @@ function fail(t, event2) {
     t.stage = "decision";
     t.previous = "escalate";
     t.owner = "研发总负责人";
-    t.next = "三轮返工已用完，待用户决策";
+    t.next = delegatedStep(t, "repair") ? "三轮返工已用完，负责人核实一次新方案" : "三轮返工已用完，待用户决策";
   } else if (!event2.owner || !event2.cause) {
     t.stage = "diagnose";
     t.owner = "架构师";
@@ -7322,6 +9247,10 @@ function reopen2(t, event2) {
     );
   }
   reopen(t, event2);
+  if (t.authority?.override) {
+    delete t.authority.override;
+    t.authority.revision++;
+  }
   reset2(t, event2);
   delete t.reportedFailures;
   delete t.reportGaps;
@@ -7406,7 +9335,7 @@ function revise(t, event2) {
   delete t.slotWait;
   if (nonempty(t.accountWait)) {
     t.scopeChange = val(event2, "scopeChange");
-    ensure(!equal(new Set(names(event2, "criteria")), new Set(t.criteria)), "验收未变，不重置返工");
+    ensure(!equal(new Set(names2(event2, "criteria")), new Set(t.criteria)), "验收未变，不重置返工");
   }
   delete t.repair;
   delete t.testRef;
@@ -7416,7 +9345,7 @@ function revise(t, event2) {
   delete t.handoffs;
   delete t.lastStep;
   reset_check(t);
-  const criteria = names(event2, "criteria");
+  const criteria = names2(event2, "criteria");
   const next2 = val(event2, "note");
   t.stage = "plan";
   t.version++;
@@ -7619,7 +9548,7 @@ function apply2(task, event2, rows, db) {
       return null;
     }
     case "checked":
-      return checked(task, event2);
+      return checked2(task, event2);
     case "depend":
       ensure(["queued", "plan", "build", "blocked"].includes(task.stage), "候选验收后先分析变更再调整依赖");
       depend(task, event2, rows);
@@ -7639,7 +9568,7 @@ function apply2(task, event2, rows, db) {
     case "revise":
       if (task.nextBatch?.length) {
         const pending5 = new Set(task.nextBatch);
-        const criteria = names(event2, "criteria");
+        const criteria = names2(event2, "criteria");
         ensure(!criteria.some((id) => pending5.has(id)), "不得把已排入下一批的项重复计入本批");
       }
   }
@@ -7648,7 +9577,7 @@ function apply2(task, event2, rows, db) {
 }
 
 // scheduler/delivery.ts
-function merge(root, head, target2, item) {
+function merge2(root, head, target2, item) {
   if (git(root, "merge-base", head, target2) !== target2) {
     git(root, "merge-tree", "--write-tree", head, target2);
     ensure(git(root, "rev-parse", "HEAD") === head && clean(root), "主分支已更新");
@@ -7678,7 +9607,7 @@ function integrate(db, t, data) {
   const [root, , head] = primary(p);
   ensure(clean(root) && !holders(t, data, root).length, "主工作区有其他需求或修改，留在集成队列");
   ensure(w.kind === "temporary" && at(at(t, "build"), "head") === w.head, "待集成版本不一致");
-  const merged2 = merge(root, head, w.head, t.item);
+  const merged2 = merge2(root, head, w.head, t.item);
   Object.assign(t, { temporary: w });
   t.workspace = {
     kind: "primary",
@@ -7698,7 +9627,7 @@ function integrate(db, t, data) {
     candidate: "integrated-" + t.item + "-" + merged2 + "-" + t.version,
     validation: at(t.build, "validation")
   };
-  if (event2.validation === "runtime" && pending3(t)) {
+  if (event2.validation === "runtime" && pending4(t)) {
     t.next = "集成后提交或工作区已变，原岗重验主路径再提交验收";
     t.candidate = "";
     t.evidence = "";
@@ -7823,6 +9752,7 @@ function next_step(t) {
   if (closed) return {};
   const review4 = intent(t);
   if (nonempty(review4)) return review4;
+  if (held && delegatedStep(t, "repair")) return { nextAction: "prepare-review", reviewStep: "repair" };
   if (held) return {};
   if (nonempty(t.workspaceWait)) return { awaiting: "workspace" };
   const attention = Object.keys(t.jobs).filter((k) => nonempty(t.jobs[k].attention));
@@ -7981,20 +9911,35 @@ function mutate(db, x, actor = null, observedRef = null) {
   ensure(Number.isSafeInteger(item) && item > 0, "item 必须是本机正整数事项编号");
   const old = db.execute("SELECT data FROM events WHERE token=?", [token]).fetchone();
   if (old) {
-    const previous = parse2(old[0]);
+    const previous = parse3(old[0]);
     if (op === "escalation" && previous.op === op) previous.rev = x.rev;
+    if (op === "request-decision" && previous.op === op) {
+      Reflect.deleteProperty(previous, "artifact");
+      Reflect.deleteProperty(previous, "note");
+      delete previous.avoidable;
+    }
+    if (op === "authority" && previous.op === op) {
+      Reflect.deleteProperty(previous, "source");
+      if (x.scopes === void 0) delete previous.scopes;
+    }
+    if ((op === "resolve-decision" || op === "decision-result") && previous.op === op) {
+      if (!x.role) delete previous.role;
+      if (previous.op === "resolve-decision" && !("kind" in x)) delete previous.kind;
+    }
     ensure(equal(previous, x), "事件号已被另一条操作使用");
     return { duplicate: true, item };
   }
   const data = readTasks(db), ts = now();
   let t = data.find((row) => row.item === item);
-  const changesQueue = !["checkpoint", "sync", "attach", "note", "observe"].includes(op);
+  const recording = op === "resolve-decision" || op === "decision-result" || op === "authority";
+  const changesQueue = !recording && !["checkpoint", "sync", "attach", "note", "observe"].includes(op);
   const before = changesQueue ? available(db, data) : [];
   if (op === "new") {
     ensure(!nonempty(t), "已登记，禁止重复建单");
     t = fresh(x, ts);
     begin(t, x);
     bindWorkflow(new Store(db.db), t);
+    t.authority = snapshotAuthority(new Store(db.db));
     if (["coordinatorChat", "requestRef", "parentChat", "intakeId"].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data);
     }
@@ -8027,7 +9972,11 @@ function mutate(db, x, actor = null, observedRef = null) {
       if (op === "checkpoint" && !signal2) signal2 = progress_hint(observed);
     }
   }
-  if (op === "test-results") {
+  let entry = x;
+  if (op === "request-decision") entry = requestChoice(t, x, actor);
+  else if (op === "authority") entry = grantRequest(new Store(db.db), t, x, actor);
+  else if (recording) entry = recordDecision(new Store(db.db), t, x, actor);
+  else if (op === "test-results") {
     ensure(nonempty(allowed(db, t)), "原卡已暂停，先核实");
     submit_results(t, x, actor);
     prepareNotice(t, val(x, "job"), "results", val(x, "ref"));
@@ -8103,7 +10052,7 @@ function mutate(db, x, actor = null, observedRef = null) {
         Object.assign(t, { stage: "integrate", next: "进入个人分支集成队列，集成后独立回归" });
       }
       if (["verdict", "cancel"].includes(op) && CLOSED.has(t.stage)) {
-        record(db, t, x, ts);
+        record2(db, t, x, ts);
       }
       if (op === "verdict" && x.result === "PASS") {
         advance_batch(t);
@@ -8128,23 +10077,24 @@ function mutate(db, x, actor = null, observedRef = null) {
     if (tracked && (op === "release" || op === "checked")) completePinned(t.workflow, x, tracked);
     if (op === "plan" || op === "verdict") recordStep(t.workflow, x);
   }
-  record2(t, x, tracked);
+  record3(t, x, tracked);
   ensure(["P0", "P1", "P2", "P3"].includes(t.priority), "优先级要求 P0 至 P3");
   if (op === "candidate" && !nonempty(t.verification)) {
     delete t.caseReport;
   }
-  if (!["sync", "checkpoint", "observe"].includes(op)) {
+  if ((!recording || op === "resolve-decision" && x.step) && !["sync", "checkpoint", "observe"].includes(op)) {
     t.rev++;
     t.updated = ts;
   }
   db.execute("INSERT OR REPLACE INTO tickets VALUES(?,?)", [item, dump(t)]);
-  db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, item, ts, dump(x)]);
+  db.execute("INSERT INTO events VALUES(?,?,?,?)", [token, item, ts, dump(entry)]);
   const result3 = {
     item,
     version: t.version,
     rev: t.rev,
     board: card(t),
-    pending: !equal(t.rev, t.synced)
+    pending: !equal(t.rev, t.synced),
+    ...op === "resolve-decision" ? { decisionId: token } : {}
   };
   if ((op === "release" || op === "checked") && tracked?.restartFor && t.jobs[tracked.restartFor]?.notice?.ref === x.ref)
     result3.resumeJob = tracked.restartFor;
@@ -8244,7 +10194,7 @@ function mutate(db, x, actor = null, observedRef = null) {
       singleUse: true
     };
   }
-  if (nonempty(t.approval) && ["review", "change", "repair-review", "ops-review", "answer"].includes(op)) {
+  if (nonempty(t.approval) && ["request-decision", "review", "change", "repair-review", "ops-review", "answer"].includes(op)) {
     result3.approval = { ...at(t, "approval") };
     if (op === "answer") {
       result3.approval.summary = "已暂缓，原请求保留。" + result3.approval.summary;
@@ -8285,7 +10235,10 @@ function intake_options(x) {
     "mode",
     "scopeReason"
   ];
-  return Object.fromEntries(fields2.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]));
+  return {
+    ...Object.fromEntries(fields2.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]])),
+    ...x.decisionGrant ? { decisionGrant: validateGrant(x.decisionGrant) } : {}
+  };
 }
 function planning(x) {
   return { ...options2(x), ...options3(x), ...intake_options(x) };
@@ -8308,6 +10261,7 @@ function decision2(db, id, x, chat, live) {
 }
 function start2(exe, me, x, live = null) {
   const title = val(x, "title", 120), brief4 = val(x, "brief", 6e3), id = val(x, "intakeId", 120);
+  if (x.decisionGrant) validateGrant(x.decisionGrant);
   if (x.workType === "maintenance") ensure(!x.nonProject, "Git 维护须指定已登记项目");
   const follow = x.nonProject ? null : withLedger2((db) => decision2(db, id, x, me.id, live));
   if (!follow) return start_new(exe, me, x);
@@ -8315,7 +10269,7 @@ function start2(exe, me, x, live = null) {
   if (!("continueItem" in follow) || follow.action === "here") return follow;
   const fields2 = ["materials", "environment", "workType", "size", "hasUI", "independentRequired"];
   const delta2 = Object.fromEntries(fields2.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]));
-  const note = brief4 + (Object.keys(delta2).length ? "\n本轮参数 " + dump(delta2) : "");
+  const note = brief4 + (Object.keys(delta2).length ? "\n本轮参数 " + dump(delta2) : "") + (x.decisionGrant ? "\n本轮用户已明确单项授权，核实原始引用后在原需求 act authority，勿把转派消息当作授权。" + dump(validateGrant(x.decisionGrant)) : "");
   const body = "[RD-CONTINUE] 原事项 #" + follow.continueItem + " v" + follow.version + "。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执。\n" + note;
   const receipt2 = mail(exe, follow.coordinatorChat, title, body);
   withLedger2(
@@ -8343,7 +10297,7 @@ function reserve2(db, me, x, id, title) {
     const checkBatch = mine2.routes.filter((r) => r.smallBatch && r.projectId === projectId && !CLOSED.has(r.stage)).map(({ item, coordinatorChat, stage }) => ({ item, coordinatorChat, stage }));
     if (checkBatch.length) return { checkBatch };
   }
-  if (!claim(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) };
+  if (!claim2(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) };
   const record7 = {
     ...intake(db, id),
     ...target2,
@@ -8385,15 +10339,24 @@ function start_new(exe, me, x) {
 }
 function plan3(db, me, x, criteria) {
   const record7 = prepare(db, me, x);
+  if ("duplicate" in record7) return { record: record7, extra: {} };
   const configured = "planning" in record7 ? record7.planning ?? {} : {};
   const options5 = planning(x);
-  for (const key5 of Object.keys(options5)) {
+  if (x.requestRef && options5.decisionGrant)
     ensure(
-      !Object.hasOwn(configured, key5) || (0, import_node_util8.isDeepStrictEqual)(configured[key5], options5[key5]),
+      configured.decisionGrant && options5.decisionGrant.replyRef !== x.requestRef,
+      "转派消息不是用户授权，核实入口原始授权"
+    );
+  for (const key6 of Object.keys(options5)) {
+    ensure(
+      !Object.hasOwn(configured, key6) || (0, import_node_util8.isDeepStrictEqual)(configured[key6], options5[key6]),
       "入口分级和审批范围有变化，先核实原始受理"
     );
   }
+  if (configured.decisionGrant)
+    ensure(configured.decisionGrant.replyRef !== x.requestRef, "派工消息不能用作用户授权");
   const extra2 = { ...configured, ...options5 };
+  if (extra2.decisionGrant) ensureGrantRef(new Store(db.db), extra2.decisionGrant.replyRef);
   if (extra2.mode === "report") val(extra2, "scopeReason");
   if ("projectId" in record7 && record7.projectId) {
     if (extra2.environment) select(db, record7.projectId, extra2.environment);
@@ -8413,7 +10376,7 @@ function plan3(db, me, x, criteria) {
   return { record: record7, extra: extra2 };
 }
 function nativeItem(exe, record7, x, project2, done) {
-  if (x.existing) return cli(exe, "bot", "item", "show", int(x.existing)).item;
+  if (x.existing) return cli(exe, "bot", "item", "show", int2(x.existing)).item;
   const destination = record7.requestRef ? "最初提出需求的聊天" : "当前聊天";
   const description = project2 + " · " + record7.title + "\n\n进度和验收结论见本事项评论。最终答复回到" + destination + "。";
   const result3 = cli(
@@ -8433,7 +10396,7 @@ function nativeItem(exe, record7, x, project2, done) {
   return result3.item ?? result3;
 }
 function init(exe, me, x) {
-  const criteria = names(x, "criteria"), project2 = val(x, "project"), done = val(x, "doneMeans", 3e3);
+  const criteria = names2(x, "criteria"), project2 = val(x, "project"), done = val(x, "doneMeans", 3e3);
   const { priority = "P2", mode = "delivery" } = x;
   ensure(["P0", "P1", "P2", "P3"].includes(priority), "无效优先级");
   ensure(["delivery", "report"].includes(mode), "mode 仅支持 delivery 或 report");
@@ -8447,6 +10410,7 @@ function init(exe, me, x) {
   );
   const { title, projectId, intakeId, parentChat, requestRef } = record7;
   const item = card2.number;
+  const { decisionGrant, ...planningFields } = extra2;
   const event2 = {
     op: "new",
     item,
@@ -8457,13 +10421,19 @@ function init(exe, me, x) {
     title,
     priority,
     criteria,
-    ...extra2,
+    ...planningFields,
     ...projectId ? { projectId } : {},
     ...record7.smallBatch || x.smallBatch === true ? { smallBatch: true } : {},
     ...requestRef ? { parentChat, requestRef } : {}
   };
   const created = withLedger2((db) => {
     const out2 = mutate(db, event2, me.id);
+    if (decisionGrant && "rev" in out2)
+      mutate(
+        db,
+        { ...decisionGrant, op: "authority", item, version: 1, rev: out2.rev, event: "grant-" + intakeId },
+        me.id
+      );
     if (projectId && !requestRef) focus(db, me.id, item, "user");
     else if (projectId && get2(db, "focus:" + parentChat)?.intakeId === intakeId)
       focus(db, parentChat, item, "user");
@@ -8773,11 +10743,11 @@ function probe2(exe, t, j) {
   const card2 = manager_item(exe, t, true);
   return card2.title === t.title ? { card: card2, reply } : null;
 }
-function retire(db, expected, key5, proof2) {
+function retire(db, expected, key6, proof2) {
   const t = tickets(db)[expected.item];
   if (!t || !(0, import_node_util11.isDeepStrictEqual)(t, expected) || CLOSED.has(t.stage) || HOLD.has(t.stage) || nonempty(t.approval))
     return false;
-  const j = t.jobs[key5];
+  const j = t.jobs[key6];
   if (!j || !readonly(t, j) || !j.chat || !j.ref) return false;
   const queued2 = waits(t);
   const groups = [t.jobs, queued2, t.handoffs ?? {}, t.checkStop ?? {}];
@@ -8796,7 +10766,7 @@ function retire(db, expected, key5, proof2) {
   const ts = now();
   const event2 = {
     op: "release",
-    job: key5,
+    job: key6,
     item: t.item,
     rev: t.rev,
     version: t.version,
@@ -8838,11 +10808,11 @@ function snapshot2(home2, pressure) {
     db.finish(false);
   }
 }
-function release3(home2, t, key5, proof2) {
+function release3(home2, t, key6, proof2) {
   const db = transaction(home2);
   let success = false;
   try {
-    const released = retire(db, t, key5, proof2);
+    const released = retire(db, t, key6, proof2);
     success = true;
     return released;
   } finally {
@@ -8853,9 +10823,9 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
   const out = [];
   for (const t of snapshot2(home2, pressure)) {
     if (only && only !== t.item || !t.coordinatorChat) continue;
-    for (const [key5, j] of Object.entries(t.jobs)) {
+    for (const [key6, j] of Object.entries(t.jobs)) {
       if (!j.ref || !j.chat) continue;
-      const info = { item: t.item, job: key5 };
+      const info = { item: t.item, job: key6 };
       try {
         if (pressure) {
           const start3 = Date.parse(j.progressAt || j.since || "");
@@ -8865,7 +10835,7 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
         const proof2 = probe2(exe, t, j);
         if (!proof2) continue;
         if ("inspect" in proof2) info.inspect = proof2.inspect;
-        else if (apply3) info.released = release3(home2, t, key5, proof2);
+        else if (apply3) info.released = release3(home2, t, key6, proof2);
         else {
           info.eligible = true;
           info.native = proof2.card.status;
@@ -8884,7 +10854,7 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
 function registeredProjects() {
   const db = ledger(HOME);
   try {
-    const configured = config(db).projects ?? {};
+    const configured = config2(db).projects ?? {};
     return Object.keys(configured).map((id) => inspect(registry(db, id)));
   } finally {
     db.finish(false);
@@ -8931,13 +10901,13 @@ function reconcile5(exe, me) {
   return { ...state, turns, manualReleased: endings.released, manualHeld: endings.held };
 }
 function review2(db, me, live, x) {
-  const key5 = "wake:" + val(x, "id");
-  const record7 = get2(db, key5);
+  const key6 = "wake:" + val(x, "id");
+  const record7 = get2(db, key6);
   const target2 = record7?.target.coordinatorChat;
   if (!record7 || record7.status !== "verify" || x.confirmedAbsent !== true || !target2 || !live.has(target2) || target2 === me.id)
     throw new ValueError("请先核实未送达及收件人");
   record7.status = "pending";
-  put(db, key5, record7);
+  put(db, key6, record7);
   return { pending: record7.id };
 }
 function open(exe, me, live, input) {
@@ -8985,7 +10955,7 @@ function main({ action: action2, orca: orca2 }) {
     case "resolve":
       return withLedger2((db) => resolve4(db, me.id, input));
     case "recover": {
-      const { item } = cli(orca2, "bot", "item", "show", int(input.item));
+      const { item } = cli(orca2, "bot", "item", "show", int2(input.item));
       return withLedger2((db) => transfer(db, me, live, input, item));
     }
     default:
@@ -8993,1523 +10963,24 @@ function main({ action: action2, orca: orca2 }) {
   }
 }
 
-// node_modules/zod/v4/core/util.js
-function jsonStringifyReplacer(_, value) {
-  if (typeof value === "bigint")
-    return value.toString();
-  return value;
-}
-var Cached = class {
-  constructor(getter) {
-    this._getter = getter;
-    this._value = void 0;
-  }
-  get value() {
-    const getter = this._getter;
-    if (getter !== void 0) {
-      this._value = getter();
-      this._getter = void 0;
-    }
-    return this._value;
-  }
-};
-function cached(getter) {
-  return new Cached(getter);
-}
-function nullish(input) {
-  return input === null || input === void 0;
-}
-function cleanRegex(source2) {
-  const start3 = source2.startsWith("^") ? 1 : 0;
-  const end = source2.endsWith("$") ? source2.length - 1 : source2.length;
-  return source2.slice(start3, end);
-}
-function assignProp(target2, prop, value) {
-  Object.defineProperty(target2, prop, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true
-  });
-}
-var captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {
-};
-function isObject(data) {
-  return typeof data === "object" && data !== null && !Array.isArray(data);
-}
-function isPlainObject(o) {
-  if (isObject(o) === false)
-    return false;
-  const ctor = o.constructor;
-  if (ctor === void 0)
-    return true;
-  if (typeof ctor !== "function")
-    return true;
-  const prot = ctor.prototype;
-  if (isObject(prot) === false)
-    return false;
-  if (Object.prototype.hasOwnProperty.call(prot, "isPrototypeOf") === false) {
-    return false;
-  }
-  return true;
-}
-function escapeRegex(str2) {
-  return str2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function clone(inst, def, params) {
-  const cl = new inst._zod.constr(def ?? inst._zod.def);
-  if (!def || params?.parent)
-    cl._zod.parent = inst;
-  return cl;
-}
-function normalizeParams(_params) {
-  const params = _params;
-  if (!params)
-    return {};
-  if (typeof params === "string")
-    return { error: () => params };
-  if (params?.message !== void 0) {
-    if (params?.error !== void 0)
-      throw new Error("Cannot specify both `message` and `error` params");
-    params.error = params.message;
-  }
-  delete params.message;
-  if (typeof params.error === "string")
-    return { ...params, error: () => params.error };
-  return params;
-}
-function optionalKeys(shape) {
-  return Object.keys(shape).filter((k) => {
-    return shape[k]._zod.optin !== void 0 && shape[k]._zod.optout === "optional";
-  });
-}
-var NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
-  safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
-  int32: [-2147483648, 2147483647],
-  uint32: [0, 4294967295],
-  float32: [-34028234663852886e22, 34028234663852886e22],
-  float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
-}))();
-function aborted(x, startIndex = 0) {
-  if (x.aborted === true)
-    return true;
-  for (let i = startIndex; i < x.issues.length; i++) {
-    if (x.issues[i]?.continue !== true) {
-      return true;
-    }
-  }
-  return false;
-}
-function explicitlyAborted(x, startIndex = 0) {
-  if (x.aborted === true)
-    return true;
-  for (let i = startIndex; i < x.issues.length; i++) {
-    if (x.issues[i]?.continue === false) {
-      return true;
-    }
-  }
-  return false;
-}
-function prefixIssues(path2, issues) {
-  return issues.map((iss) => {
-    var _a2;
-    (_a2 = iss).path ?? (_a2.path = []);
-    iss.path.unshift(path2);
-    return iss;
-  });
-}
-function unwrapMessage(message3) {
-  return typeof message3 === "string" ? message3 : message3?.message;
-}
-function attachSchema(issues, start3, inst) {
-  var _a2;
-  for (let i = start3; i < issues.length; i++) {
-    (_a2 = issues[i]).schema ?? (_a2.schema = inst);
-  }
-}
-function finalizeIssue(iss, ctx, config3) {
-  var _a2;
-  const traits = iss.inst?._zod?.traits;
-  if (traits?.has("$ZodType")) {
-    if (traits.has("$ZodCheck"))
-      (_a2 = iss).schema ?? (_a2.schema = iss.inst);
-    else
-      iss.schema = iss.inst;
-  }
-  const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : void 0;
-  const message3 = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(schemaError?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config3.customError?.(iss)) ?? unwrapMessage(config3.localeError?.(iss)) ?? "Invalid input";
-  const full = {};
-  for (const k of Object.keys(iss)) {
-    if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__")
-      continue;
-    full[k] = iss[k];
-  }
-  full.path ?? (full.path = []);
-  full.message = message3;
-  if (ctx?.reportInput) {
-    full.input = iss.input;
-  }
-  return full;
-}
-var highSurrogate = /[\uD800-\uDBFF]/;
-function codePointLength(str2) {
-  const units = str2.length;
-  if (!highSurrogate.test(str2))
-    return units;
-  let count2 = units;
-  for (let i = 0; i < units - 1; i++) {
-    if ((str2.charCodeAt(i) & 64512) === 55296 && (str2.charCodeAt(i + 1) & 64512) === 56320) {
-      count2--;
-      i++;
-    }
-  }
-  return count2;
-}
-function getLengthableOrigin(input) {
-  if (Array.isArray(input))
-    return "array";
-  if (typeof input === "string")
-    return "string";
-  return "unknown";
-}
-function members(proto, table2) {
-  for (const key5 in table2) {
-    const desc = Object.getOwnPropertyDescriptor(table2, key5);
-    if (desc.get)
-      Object.defineProperty(proto, key5, { ...desc, enumerable: false });
-    else
-      defineBound(proto, key5, desc.value);
-  }
-}
-function own(inst, key5, value, enumerable = true) {
-  Object.defineProperty(inst, key5, { configurable: true, writable: true, enumerable, value });
-  return value;
-}
-function hide(inst, key5, value) {
-  return own(inst, key5, value, false);
-}
-function defineBound(proto, key5, fn) {
-  Object.defineProperty(proto, key5, {
-    configurable: true,
-    get() {
-      return this == null ? fn : own(this, key5, fn.bind(this));
-    },
-    set(value) {
-      own(this, key5, value);
-    }
-  });
-}
-function claim2(inst, sentinel) {
-  const proto = Object.getPrototypeOf(inst);
-  return sentinel in proto ? void 0 : proto;
-}
-var installing;
-var broke = false;
-var breaker = {
-  configurable: true,
-  get() {
-    broke = true;
-    return void 0;
-  }
-};
-function defineLazyInternal(inst, key5, compute) {
-  const proto = Object.getPrototypeOf(inst._zod);
-  if (key5 in proto && installing !== inst._zod) {
-    installing = void 0;
-    return;
-  }
-  installing = inst._zod;
-  Object.defineProperty(proto, key5, {
-    configurable: true,
-    get() {
-      Object.defineProperty(this, key5, breaker);
-      const outer = broke;
-      broke = false;
-      try {
-        const value = compute(this);
-        if (broke)
-          delete this[key5];
-        else
-          Object.defineProperty(this, key5, { configurable: true, writable: true, value });
-        broke = broke || outer;
-        return value;
-      } catch (err) {
-        delete this[key5];
-        broke = broke || outer;
-        throw err;
-      }
-    },
-    set(value) {
-      Object.defineProperty(this, key5, { configurable: true, writable: true, value });
-    }
-  });
-}
-function installLazyProp(inst, key5, make, enumerable) {
-  const proto = claim2(inst, key5);
-  if (!proto)
-    return;
-  Object.defineProperty(proto, key5, {
-    configurable: true,
-    get() {
-      const desc = { configurable: true, writable: true, enumerable, value: void 0 };
-      Object.defineProperty(this, key5, desc);
-      desc.value = make(this);
-      Object.defineProperty(this, key5, desc);
-      return desc.value;
-    },
-    set(value) {
-      Object.defineProperty(this, key5, { configurable: true, writable: true, enumerable, value });
-    }
-  });
-}
-
-// node_modules/zod/v4/core/core.js
-var _a;
-var _zodDesc = { value: void 0, enumerable: false };
-var _E = "captureStackTrace" in Error ? Error : null;
-function newError(Definition) {
-  const E = _E;
-  if (E) {
-    const saved = E.stackTraceLimit;
-    if (typeof saved === "number") {
-      try {
-        E.stackTraceLimit = 0;
-      } catch {
-        _E = null;
-        return new Definition();
-      }
-      try {
-        return new Definition();
-      } finally {
-        E.stackTraceLimit = saved;
-      }
-    }
-  }
-  return new Definition();
-}
-// @__NO_SIDE_EFFECTS__
-function $constructor(name, initializer2, proto, params) {
-  const zodProto = {};
-  function Internals(def) {
-    this.def = def;
-    this.constr = _;
-    this.traits = /* @__PURE__ */ new Set();
-  }
-  Internals.prototype = zodProto;
-  const protoMembers = proto;
-  const initialized = protoMembers && /* @__PURE__ */ new WeakSet();
-  function init2(inst, def) {
-    if (!inst._zod) {
-      _zodDesc.value = new Internals(def);
-      try {
-        Object.defineProperty(inst, "_zod", _zodDesc);
-      } finally {
-        _zodDesc.value = void 0;
-      }
-    } else if (inst._zod.traits.has(name)) {
-      return;
-    }
-    inst._zod.traits.add(name);
-    initializer2(inst, def);
-    if (initialized) {
-      const own2 = Object.getPrototypeOf(inst);
-      const ctorProto = inst._zod.constr.prototype;
-      let up = own2;
-      while (up && up !== ctorProto)
-        up = Object.getPrototypeOf(up);
-      const target2 = up ?? own2;
-      if (!initialized.has(target2)) {
-        initialized.add(target2);
-        members(target2, protoMembers);
-      }
-    }
-    const proto2 = _.prototype;
-    for (const k in proto2) {
-      if (!Object.prototype.hasOwnProperty.call(proto2, k))
-        continue;
-      if (!(k in inst)) {
-        inst[k] = proto2[k].bind(inst);
-      }
-    }
-  }
-  const Parent = params?.Parent ?? Object;
-  class Definition extends Parent {
-  }
-  Object.defineProperty(Definition, "name", { value: name });
-  function _(def) {
-    const inst = params?.Parent ? newError(Definition) : this;
-    init2(inst, def);
-    const deferred = inst._zod.deferred;
-    if (deferred) {
-      for (const fn of deferred) {
-        fn();
-      }
-      inst._zod.deferred = void 0;
-    }
-    const pp = globalThis.__zod_globalConfig?.postProcessor;
-    if (pp)
-      pp(inst);
-    return inst;
-  }
-  Object.defineProperty(_, "init", { value: init2 });
-  Object.defineProperty(_, Symbol.hasInstance, {
-    value: (inst) => {
-      if (params?.Parent && inst instanceof params.Parent)
-        return true;
-      return inst?._zod?.traits?.has(name);
-    }
-  });
-  Object.defineProperty(_, "name", { value: name });
-  return _;
-}
-var $ZodAsyncError = class extends Error {
-  constructor() {
-    super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
-  }
-};
-(_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
-var globalConfig = globalThis.__zod_globalConfig;
-function config2(newConfig) {
-  if (newConfig)
-    Object.assign(globalConfig, newConfig);
-  return globalConfig;
-}
-
-// node_modules/zod/v4/core/errors.js
-function _getMessage() {
-  const internals = this._zod;
-  internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
-  return internals.message;
-}
-function _setMessage(value) {
-  this._zod.message = value;
-}
-var _messageDesc = {
-  get: _getMessage,
-  set: _setMessage,
-  enumerable: true,
-  configurable: true
-};
-var _issuesDesc = { value: void 0, enumerable: false };
-var _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
-var initializer = (inst, def) => {
-  inst.name = "$ZodError";
-  _issuesDesc.value = def;
-  Object.defineProperty(inst, "issues", _issuesDesc);
-  _issuesDesc.value = void 0;
-  Object.defineProperty(inst, "message", _messageDesc);
-  const proto = Object.getPrototypeOf(inst);
-  if (!_installedToString.has(proto)) {
-    _installedToString.add(proto);
-    Object.defineProperty(proto, "toString", {
-      configurable: true,
-      enumerable: false,
-      get() {
-        const value = () => this.message;
-        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
-        return value;
-      },
-      set(value) {
-        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
-      }
-    });
-  }
-};
-var $ZodError = $constructor("$ZodError", initializer);
-var $ZodRealError = $constructor("$ZodError", initializer, void 0, {
-  Parent: Error
-});
-
-// node_modules/zod/v4/core/parse.js
-var _parse = (_Err) => {
-  const fn = (schema, value, _ctx, _params) => {
-    const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-    const result3 = schema._zod.run({ value, issues: [] }, ctx);
-    if (result3 instanceof Promise) {
-      throw new $ZodAsyncError();
-    }
-    if (result3.issues.length) {
-      const e = new (_params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config2())));
-      captureStackTrace(e, _params?.callee ?? fn);
-      throw e;
-    }
-    return result3.value;
-  };
-  return fn;
-};
-var parse3 = /* @__PURE__ */ _parse($ZodRealError);
-var _parseAsync = (_Err) => {
-  const fn = async (schema, value, _ctx, params) => {
-    const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-    let result3 = schema._zod.run({ value, issues: [] }, ctx);
-    if (result3 instanceof Promise)
-      result3 = await result3;
-    if (result3.issues.length) {
-      const e = new (params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config2())));
-      captureStackTrace(e, params?.callee ?? fn);
-      throw e;
-    }
-    return result3.value;
-  };
-  return fn;
-};
-var parseAsync = /* @__PURE__ */ _parseAsync($ZodRealError);
-var _safeParse = (_Err) => (schema, value, _ctx) => {
-  const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
-  const result3 = schema._zod.run({ value, issues: [] }, ctx);
-  if (result3 instanceof Promise) {
-    throw new $ZodAsyncError();
-  }
-  return result3.issues.length ? failure(_Err, result3.issues, ctx) : { success: true, data: result3.value };
-};
-var safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
-function failure(Err, issues, ctx) {
-  let error;
-  return {
-    success: false,
-    get error() {
-      if (!error) {
-        error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config2())));
-        issues = void 0;
-        ctx = void 0;
-      }
-      return error;
-    },
-    set error(e) {
-      error = e;
-      issues = void 0;
-      ctx = void 0;
-    }
-  };
-}
-var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
-  const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
-  let result3 = schema._zod.run({ value, issues: [] }, ctx);
-  if (result3 instanceof Promise)
-    result3 = await result3;
-  return result3.issues.length ? failure(_Err, result3.issues, ctx) : { success: true, data: result3.value };
-};
-var safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
-
-// node_modules/zod/v4/core/regexes.js
-var anyString = /^[\s\S]{0,}$/;
-var number = /^-?\d+(?:\.\d+)?$/;
-var boolean = /^(?:true|false)$/i;
-
-// node_modules/zod/v4/core/checks.js
-var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
-  var _a2;
-  inst._zod ?? (inst._zod = {});
-  inst._zod.def = def;
-  (_a2 = inst._zod).onattach ?? (_a2.onattach = []);
-});
-var _whenHasLength = (payload) => {
-  const val2 = payload.value;
-  return !nullish(val2) && val2.length !== void 0;
-};
-var numericOriginMap = {
-  number: "number",
-  bigint: "bigint",
-  object: "date"
-};
-var $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
-  $ZodCheck.init(inst, def);
-  const origin2 = numericOriginMap[typeof def.value];
-  inst._zod.check = (payload) => {
-    if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
-      return;
-    }
-    payload.issues.push({
-      origin: numericOriginMap[typeof payload.value] ?? origin2,
-      code: "too_small",
-      minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
-      input: payload.value,
-      inclusive: def.inclusive,
-      inst,
-      continue: !def.abort
-    });
-  };
-});
-var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat", (inst, def) => {
-  $ZodCheck.init(inst, def);
-  def.format = def.format || "float64";
-  const isInt = def.format?.includes("int");
-  const origin2 = isInt ? "int" : "number";
-  const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
-  inst._zod.check = (payload) => {
-    const input = payload.value;
-    if (isInt) {
-      if (!Number.isInteger(input)) {
-        payload.issues.push({
-          expected: origin2,
-          format: def.format,
-          code: "invalid_type",
-          continue: false,
-          input,
-          inst
-        });
-        return;
-      }
-      if (!Number.isSafeInteger(input)) {
-        if (input > 0) {
-          payload.issues.push({
-            input,
-            code: "too_big",
-            maximum: Number.MAX_SAFE_INTEGER,
-            note: "Integers must be within the safe integer range.",
-            inst,
-            origin: origin2,
-            inclusive: true,
-            continue: !def.abort
-          });
-        } else {
-          payload.issues.push({
-            input,
-            code: "too_small",
-            minimum: Number.MIN_SAFE_INTEGER,
-            note: "Integers must be within the safe integer range.",
-            inst,
-            origin: origin2,
-            inclusive: true,
-            continue: !def.abort
-          });
-        }
-        return;
-      }
-    }
-    if (input < minimum) {
-      payload.issues.push({
-        origin: "number",
-        input,
-        code: "too_small",
-        minimum,
-        inclusive: true,
-        inst,
-        continue: !def.abort
-      });
-    }
-    if (input > maximum) {
-      payload.issues.push({
-        origin: "number",
-        input,
-        code: "too_big",
-        maximum,
-        inclusive: true,
-        inst,
-        continue: !def.abort
-      });
-    }
-  };
-});
-var $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (inst, def) => {
-  var _a2;
-  $ZodCheck.init(inst, def);
-  (_a2 = inst._zod.def).when ?? (_a2.when = _whenHasLength);
-  inst._zod.check = (payload) => {
-    const input = payload.value;
-    const units = input.length;
-    const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
-    if (length >= def.minimum)
-      return;
-    const origin2 = getLengthableOrigin(input);
-    payload.issues.push({
-      origin: origin2,
-      code: "too_small",
-      minimum: def.minimum,
-      inclusive: true,
-      input,
-      inst,
-      continue: !def.abort
-    });
-  };
-});
-
-// node_modules/zod/v4/core/versions.js
-var version = {
-  major: 4,
-  minor: 6,
-  patch: 7
-};
-
-// node_modules/zod/v4/core/schemas.js
-var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
-  var _a2;
-  inst ?? (inst = {});
-  inst._zod.def = def;
-  inst._zod.bag = inst._zod.bag || {};
-  inst._zod.version = version;
-  const defChecks = inst._zod.def.checks;
-  const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
-  for (const ch of checks) {
-    for (const fn of ch._zod.onattach) {
-      fn(inst);
-    }
-  }
-  if (checks.length === 0) {
-    (_a2 = inst._zod).deferred ?? (_a2.deferred = []);
-    inst._zod.deferred?.push(() => {
-      inst._zod.run = inst._zod.parse;
-    });
-  } else {
-    const runChecks = (payload, checks2, ctx) => {
-      if (payload.memo)
-        return payload;
-      let isAborted = aborted(payload);
-      let asyncResult;
-      for (const ch of checks2) {
-        if (ch._zod.def.when) {
-          if (explicitlyAborted(payload))
-            continue;
-          const shouldRun = ch._zod.def.when(payload);
-          if (!shouldRun)
-            continue;
-        } else if (isAborted) {
-          continue;
-        }
-        const currLen = payload.issues.length;
-        const _ = ch._zod.check(payload);
-        if (_ instanceof Promise && ctx?.async === false) {
-          throw new $ZodAsyncError();
-        }
-        if (asyncResult || _ instanceof Promise) {
-          asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
-            await _;
-            const nextLen = payload.issues.length;
-            if (nextLen === currLen)
-              return;
-            attachSchema(payload.issues, currLen, inst);
-            if (!isAborted)
-              isAborted = aborted(payload, currLen);
-          });
-        } else {
-          const nextLen = payload.issues.length;
-          if (nextLen === currLen)
-            continue;
-          attachSchema(payload.issues, currLen, inst);
-          if (!isAborted)
-            isAborted = aborted(payload, currLen);
-        }
-      }
-      if (asyncResult) {
-        return asyncResult.then(() => {
-          return payload;
-        });
-      }
-      return payload;
-    };
-    const handleCanaryResult = (canary, payload, ctx) => {
-      if (aborted(canary)) {
-        canary.aborted = true;
-        return canary;
-      }
-      const checkResult = runChecks(payload, checks, ctx);
-      if (checkResult instanceof Promise) {
-        if (ctx.async === false)
-          throw new $ZodAsyncError();
-        return checkResult.then((checkResult2) => inst._zod.parse(checkResult2, ctx));
-      }
-      return inst._zod.parse(checkResult, ctx);
-    };
-    inst._zod.run = (payload, ctx) => {
-      if (ctx.skipChecks) {
-        return inst._zod.parse(payload, ctx);
-      }
-      if (ctx.direction === "backward") {
-        const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
-        if (canary instanceof Promise) {
-          return canary.then((canary2) => {
-            return handleCanaryResult(canary2, payload, ctx);
-          });
-        }
-        return handleCanaryResult(canary, payload, ctx);
-      }
-      const result3 = inst._zod.parse(payload, ctx);
-      if (result3 instanceof Promise) {
-        if (ctx.async === false)
-          throw new $ZodAsyncError();
-        return result3.then((result4) => runChecks(result4, checks, ctx));
-      }
-      return runChecks(result3, checks, ctx);
-    };
-  }
-}, {
-  // Wrappers extend this by installing a richer factory over it; reading it eagerly would defeat the laziness.
-  get "~standard"() {
-    return hide(this, "~standard", standardProps(this));
-  },
-  set "~standard"(value) {
-    own(this, "~standard", value);
-  }
-});
-var toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config2())) } : { value: r.value };
-async function validateAsync(inst, value) {
-  const ctx = { async: true };
-  return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
-}
-function standardProps(inst) {
-  return {
-    validate: (value) => {
-      const ctx = { async: false };
-      try {
-        const r = inst._zod.run({ value, issues: [] }, ctx);
-        if (!(r instanceof Promise))
-          return toStandardResult(r, ctx);
-      } catch (_) {
-      }
-      return validateAsync(inst, value);
-    },
-    vendor: "zod",
-    version: 1
-  };
-}
-var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.pattern = def.pattern ?? anyString;
-  inst._zod.parse = (payload, _) => {
-    if (def.coerce)
-      try {
-        payload.value = String(payload.value);
-      } catch (_2) {
-      }
-    if (typeof payload.value === "string")
-      return payload;
-    payload.issues.push({
-      expected: "string",
-      code: "invalid_type",
-      input: payload.value,
-      inst
-    });
-    return payload;
-  };
-});
-var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.pattern = number;
-  inst._zod.parse = (payload, _ctx) => {
-    if (def.coerce)
-      try {
-        payload.value = Number(payload.value);
-      } catch (_) {
-      }
-    const input = payload.value;
-    if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
-      return payload;
-    }
-    const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : void 0 : void 0;
-    payload.issues.push({
-      expected: "number",
-      code: "invalid_type",
-      input,
-      inst,
-      ...received ? { received } : {}
-    });
-    return payload;
-  };
-});
-var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
-  $ZodCheckNumberFormat.init(inst, def);
-  $ZodNumber.init(inst, def);
-});
-var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.pattern = boolean;
-  inst._zod.parse = (payload, _ctx) => {
-    if (def.coerce)
-      try {
-        payload.value = Boolean(payload.value);
-      } catch (_) {
-      }
-    const input = payload.value;
-    if (typeof input === "boolean")
-      return payload;
-    payload.issues.push({
-      expected: "boolean",
-      code: "invalid_type",
-      input,
-      inst
-    });
-    return payload;
-  };
-});
-var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
-  $ZodType.init(inst, def);
-  inst._zod.parse = (payload) => payload;
-});
-function handlePropertyResult(result3, final, key5, input, optin, optout) {
-  const isPresent = key5 in input;
-  const isOptionalOut = optout === "optional";
-  if (!isPresent && isOptionalOut && optin === "optional") {
-    return;
-  }
-  if (result3.issues.length) {
-    if (optin !== void 0 && isOptionalOut && !isPresent) {
-      return;
-    }
-    final.issues.push(...prefixIssues(key5, result3.issues));
-  }
-  if (!isPresent && optin === void 0) {
-    if (!result3.issues.length) {
-      final.issues.push({
-        code: "invalid_type",
-        expected: "nonoptional",
-        input: void 0,
-        path: [key5]
-      });
-    }
-    return;
-  }
-  if (result3.value === void 0) {
-    if (isPresent || optin === "defaulted" && !isOptionalOut) {
-      final.value[key5] = void 0;
-    }
-  } else {
-    final.value[key5] = result3.value;
-  }
-}
-var NO_SYMBOL_KEYS = [];
-function normalizeDef(def) {
-  const keys = Object.keys(def.shape);
-  const ownSymbols = Object.getOwnPropertySymbols(def.shape);
-  const symbolKeys = ownSymbols.length ? ownSymbols : NO_SYMBOL_KEYS;
-  const allKeys = symbolKeys.length ? [...keys, ...symbolKeys] : keys;
-  for (const k of allKeys) {
-    if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) {
-      throw new Error(`Invalid element at key "${String(k)}": expected a Zod schema`);
-    }
-  }
-  const okeys = optionalKeys(def.shape);
-  return {
-    ...def,
-    allKeys,
-    symbolKeys,
-    // string-only: handleCatchall matches it against `for...in`, which never yields a symbol
-    keySet: new Set(keys),
-    numKeys: keys.length,
-    optionalKeys: new Set(okeys)
-  };
-}
-function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
-  const unrecognized = [];
-  const keySet = def.keySet;
-  const _catchall = def.catchall._zod;
-  const t = _catchall.def.type;
-  const optin = _catchall.optin;
-  const optout = _catchall.optout;
-  let seen = 0;
-  for (const key5 in input) {
-    if (abortEarly && payload.issues.length !== seen) {
-      if (aborted(payload, seen))
-        break;
-      seen = payload.issues.length;
-    }
-    if (keySet.has(key5))
-      continue;
-    if (key5 === "__proto__") {
-      if (t === "never")
-        unrecognized.push(key5);
-      continue;
-    }
-    if (t === "never") {
-      unrecognized.push(key5);
-      continue;
-    }
-    const r = _catchall.run({ value: input[key5], issues: [] }, ctx);
-    if (r instanceof Promise) {
-      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key5, input, optin, optout)));
-    } else {
-      handlePropertyResult(r, payload, key5, input, optin, optout);
-    }
-  }
-  if (unrecognized.length) {
-    payload.issues.push({
-      code: "unrecognized_keys",
-      keys: unrecognized,
-      input,
-      inst,
-      // Describes the shape of the input, not the validity of the parsed value, so it never aborts. The parse still fails; the schema's own checks just get to run first, and an enclosing intersection can reconcile the key against a sibling operand.
-      continue: true
-    });
-  }
-  if (!proms.length)
-    return payload;
-  return Promise.all(proms).then(() => {
-    return payload;
-  });
-}
-var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
-  $ZodType.init(inst, def);
-  const desc = Object.getOwnPropertyDescriptor(def, "shape");
-  const sh = desc?.get ? desc.get.raw : def.shape ?? {};
-  if (sh) {
-    const get3 = () => {
-      const newSh = { ...sh };
-      Object.defineProperty(def, "shape", { value: newSh });
-      get3.raw = newSh;
-      return newSh;
-    };
-    get3.raw = sh;
-    Object.defineProperty(def, "shape", { get: get3 });
-  }
-  const _normalized = cached(() => normalizeDef(def));
-  defineLazyInternal(inst, "propValues", (zod) => {
-    const shape = zod.def.shape;
-    const propValues = {};
-    for (const key5 in shape) {
-      const field2 = shape[key5]._zod;
-      if (field2.values) {
-        if (!Object.prototype.hasOwnProperty.call(propValues, key5)) {
-          assignProp(propValues, key5, /* @__PURE__ */ new Set());
-        }
-        for (const v of field2.values)
-          propValues[key5].add(v);
-        if (field2.optin !== void 0)
-          propValues[key5].add(void 0);
-      }
-    }
-    return propValues;
-  });
-  const isObject2 = isObject;
-  const catchall = def.catchall;
-  let value;
-  const memo = globalConfig.memoizer;
-  memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
-    value ?? (value = _normalized.value);
-    const input = payload.value;
-    if (!isObject2(input)) {
-      payload.issues.push({
-        expected: "object",
-        code: "invalid_type",
-        input,
-        inst
-      });
-      return payload;
-    }
-    payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
-    const proms = [];
-    const shape = value.shape;
-    const abortEarly = ctx?.abortEarly;
-    let seen = payload.issues.length;
-    for (const key5 of value.allKeys) {
-      if (abortEarly && payload.issues.length !== seen) {
-        if (aborted(payload, seen))
-          break;
-        seen = payload.issues.length;
-      }
-      if (key5 === "__proto__")
-        continue;
-      const el = shape[key5];
-      const optin = el._zod.optin;
-      const optout = el._zod.optout;
-      const r = el._zod.run({ value: input[key5], issues: [] }, ctx);
-      if (r instanceof Promise) {
-        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key5, input, optin, optout)));
-      } else {
-        handlePropertyResult(r, payload, key5, input, optin, optout);
-      }
-    }
-    if (!catchall) {
-      return proms.length ? Promise.all(proms).then(() => payload) : payload;
-    }
-    return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
-  };
-});
-var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
-  $ZodType.init(inst, def);
-  const memo = globalConfig.memoizer;
-  memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
-    const input = payload.value;
-    if (!isPlainObject(input)) {
-      payload.issues.push({
-        expected: "record",
-        code: "invalid_type",
-        input,
-        inst
-      });
-      return payload;
-    }
-    const proms = [];
-    const values2 = def.keyType._zod.values;
-    if (values2 && !def.partial) {
-      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
-      const recordKeys = /* @__PURE__ */ new Set();
-      for (const key5 of values2) {
-        if (typeof key5 === "string" || typeof key5 === "number" || typeof key5 === "symbol") {
-          recordKeys.add(typeof key5 === "number" ? key5.toString() : key5);
-          if (key5 === "__proto__")
-            continue;
-          const keyResult = def.keyType._zod.run({ value: key5, issues: [] }, ctx);
-          if (keyResult instanceof Promise) {
-            throw new Error("Async schemas not supported in object keys currently");
-          }
-          if (keyResult.issues.length) {
-            payload.issues.push({
-              code: "invalid_key",
-              origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config2())),
-              input: key5,
-              path: [key5],
-              inst
-            });
-            continue;
-          }
-          const outKey = keyResult.value;
-          if (outKey === "__proto__")
-            continue;
-          const result3 = def.valueType._zod.run({ value: input[key5], issues: [] }, ctx);
-          if (result3 instanceof Promise) {
-            proms.push(result3.then((result4) => {
-              if (result4.issues.length) {
-                payload.issues.push(...prefixIssues(key5, result4.issues));
-              }
-              payload.value[outKey] = result4.value;
-            }));
-          } else {
-            if (result3.issues.length) {
-              payload.issues.push(...prefixIssues(key5, result3.issues));
-            }
-            payload.value[outKey] = result3.value;
-          }
-        }
-      }
-      let unrecognized;
-      for (const key5 in input) {
-        if (!recordKeys.has(key5)) {
-          if (def.mode === "loose") {
-            if (key5 === "__proto__")
-              continue;
-            payload.value[key5] = input[key5];
-          } else {
-            unrecognized = unrecognized ?? [];
-            unrecognized.push(key5);
-          }
-        }
-      }
-      if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
-          code: "unrecognized_keys",
-          input,
-          inst,
-          keys: unrecognized,
-          continue: true
-        });
-      }
-    } else {
-      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
-      let unrecognized;
-      for (const key5 of Reflect.ownKeys(input)) {
-        if (key5 === "__proto__")
-          continue;
-        if (!Object.prototype.propertyIsEnumerable.call(input, key5))
-          continue;
-        let keyResult = def.keyType._zod.run({ value: key5, issues: [] }, ctx);
-        if (keyResult instanceof Promise) {
-          throw new Error("Async schemas not supported in object keys currently");
-        }
-        const checkNumericKey = typeof key5 === "string" && number.test(key5) && keyResult.issues.length;
-        if (checkNumericKey) {
-          const retryResult = def.keyType._zod.run({ value: Number(key5), issues: [] }, ctx);
-          if (retryResult instanceof Promise) {
-            throw new Error("Async schemas not supported in object keys currently");
-          }
-          if (retryResult.issues.length === 0) {
-            keyResult = retryResult;
-          }
-        }
-        if (keyResult.issues.length) {
-          if (def.mode === "loose") {
-            payload.value[key5] = input[key5];
-          } else if (values2) {
-            unrecognized = unrecognized ?? [];
-            unrecognized.push(key5);
-          } else {
-            payload.issues.push({
-              code: "invalid_key",
-              origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config2())),
-              input: key5,
-              path: [key5],
-              inst
-            });
-          }
-          continue;
-        }
-        const outKey = keyResult.value;
-        if (outKey === "__proto__")
-          continue;
-        const result3 = def.valueType._zod.run({ value: input[key5], issues: [] }, ctx);
-        if (result3 instanceof Promise) {
-          proms.push(result3.then((result4) => {
-            if (result4.issues.length) {
-              payload.issues.push(...prefixIssues(key5, result4.issues));
-            }
-            payload.value[outKey] = result4.value;
-          }));
-        } else {
-          if (result3.issues.length) {
-            payload.issues.push(...prefixIssues(key5, result3.issues));
-          }
-          payload.value[outKey] = result3.value;
-        }
-      }
-      if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
-          code: "unrecognized_keys",
-          input,
-          inst,
-          keys: unrecognized,
-          continue: true
-        });
-      }
-    }
-    if (proms.length) {
-      return Promise.all(proms).then(() => payload);
-    }
-    return payload;
-  };
-});
-var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
-  $ZodType.init(inst, def);
-  const values2 = new Set(def.values);
-  inst._zod.values = values2;
-  defineLazyInternal(inst, "pattern", (zod) => {
-    const vals = zod.def.values;
-    return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
-  });
-  inst._zod.parse = (payload, _ctx) => {
-    const input = payload.value;
-    if (values2.has(input)) {
-      return payload;
-    }
-    payload.issues.push({
-      code: "invalid_value",
-      values: def.values,
-      input,
-      inst
-    });
-    return payload;
-  };
-});
-function handleOptionalResult(payload, result3) {
-  payload.value = result3.issues.length ? void 0 : result3.value;
-  return payload;
-}
-var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
-  $ZodType.init(inst, def);
-  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
-  inst._zod.optout = "optional";
-  defineLazyInternal(inst, "values", (zod) => {
-    const values2 = zod.def.innerType._zod.values;
-    return values2 ? /* @__PURE__ */ new Set([...values2, void 0]) : void 0;
-  });
-  defineLazyInternal(inst, "pattern", (zod) => {
-    const pattern = zod.def.innerType._zod.pattern;
-    return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
-  });
-  inst._zod.parse = (payload, ctx) => {
-    if (payload.value === void 0) {
-      if (def.innerType._zod.optin !== "defaulted")
-        return payload;
-      const result3 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
-      if (result3 instanceof Promise)
-        return result3.then((result4) => handleOptionalResult(payload, result4));
-      return handleOptionalResult(payload, result3);
-    }
-    return def.innerType._zod.run(payload, ctx);
-  };
-});
-
-// node_modules/zod/v4/core/api.js
-function snapshotChecks(def) {
-  if (def.checks)
-    def.checks = [...def.checks];
-  return def;
-}
-// @__NO_SIDE_EFFECTS__
-function _string(Class, params) {
-  return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
-}
-// @__NO_SIDE_EFFECTS__
-function _int(Class, params) {
-  return new Class({
-    type: "number",
-    check: "number_format",
-    abort: false,
-    format: "safeint",
-    ...normalizeParams(params)
-  });
-}
-// @__NO_SIDE_EFFECTS__
-function _boolean(Class, params) {
-  return new Class({
-    type: "boolean",
-    ...normalizeParams(params)
-  });
-}
-// @__NO_SIDE_EFFECTS__
-function _unknown(Class) {
-  return new Class({
-    type: "unknown"
-  });
-}
-// @__NO_SIDE_EFFECTS__
-function _gt(value, params) {
-  return new $ZodCheckGreaterThan({
-    check: "greater_than",
-    ...normalizeParams(params),
-    value,
-    inclusive: false
-  });
-}
-// @__NO_SIDE_EFFECTS__
-function _positive(params) {
-  return /* @__PURE__ */ _gt(0, params);
-}
-// @__NO_SIDE_EFFECTS__
-function _minLength(minimum, params) {
-  return new $ZodCheckMinLength({
-    check: "min_length",
-    ...normalizeParams(params),
-    minimum
-  });
-}
-
-// node_modules/zod/v4/mini/schemas.js
-var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
-  if (!inst._zod)
-    throw new Error("Uninitialized schema in ZodMiniType.");
-  $ZodType.init(inst, def);
-  inst.def = def;
-  inst.type = def.type;
-}, {
-  // `with` is an alias for `check`: the same function object, not a wrapper.
-  get with() {
-    return this.check;
-  },
-  set with(value) {
-    own(this, "with", value);
-  },
-  parse(data, params) {
-    return parse3(this, data, params, { callee: this.parse });
-  },
-  parseAsync(data, params) {
-    return parseAsync(this, data, params, { callee: this.parseAsync });
-  },
-  safeParse(data, params) {
-    return safeParse(this, data, params);
-  },
-  safeParseAsync(data, params) {
-    return safeParseAsync(this, data, params);
-  },
-  check(...checks) {
-    const def = this.def;
-    return this.clone({
-      ...def,
-      checks: [
-        ...def.checks ?? [],
-        ...checks.map((ch) => typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch)
-      ]
-    }, { parent: true });
-  },
-  clone(_def, params) {
-    return clone(this, _def, params);
-  },
-  brand() {
-    return this;
-  },
-  register(reg, meta2) {
-    reg.add(this, meta2);
-    return this;
-  },
-  apply(fn, ...args) {
-    return args.length === 0 ? fn(this) : fn(this, ...args);
-  }
-});
-var ZodMiniString = /* @__PURE__ */ $constructor("ZodMiniString", (inst, def) => {
-  $ZodString.init(inst, def);
-  ZodMiniType.init(inst, def);
-});
-// @__NO_SIDE_EFFECTS__
-function string2(params) {
-  return _string(ZodMiniString, params);
-}
-var ZodMiniNumber = /* @__PURE__ */ $constructor("ZodMiniNumber", (inst, def) => {
-  $ZodNumber.init(inst, def);
-  ZodMiniType.init(inst, def);
-});
-var ZodMiniNumberFormat = /* @__PURE__ */ $constructor("ZodMiniNumberFormat", (inst, def) => {
-  $ZodNumberFormat.init(inst, def);
-  ZodMiniNumber.init(inst, def);
-});
-function int2(params) {
-  return _int(ZodMiniNumberFormat, params);
-}
-var ZodMiniBoolean = /* @__PURE__ */ $constructor("ZodMiniBoolean", (inst, def) => {
-  $ZodBoolean.init(inst, def);
-  ZodMiniType.init(inst, def);
-});
-// @__NO_SIDE_EFFECTS__
-function boolean2(params) {
-  return _boolean(ZodMiniBoolean, params);
-}
-var ZodMiniUnknown = /* @__PURE__ */ $constructor("ZodMiniUnknown", (inst, def) => {
-  $ZodUnknown.init(inst, def);
-  ZodMiniType.init(inst, def);
-});
-// @__NO_SIDE_EFFECTS__
-function unknown() {
-  return _unknown(ZodMiniUnknown);
-}
-var ZodMiniObject = /* @__PURE__ */ $constructor("ZodMiniObject", (inst, def) => {
-  $ZodObject.init(inst, def);
-  ZodMiniType.init(inst, def);
-  installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
-});
-// @__NO_SIDE_EFFECTS__
-function looseObject(shape, params) {
-  return new ZodMiniObject({
-    type: "object",
-    shape,
-    catchall: /* @__PURE__ */ unknown(),
-    ...normalizeParams(params)
-  });
-}
-var ZodMiniRecord = /* @__PURE__ */ $constructor("ZodMiniRecord", (inst, def) => {
-  $ZodRecord.init(inst, def);
-  ZodMiniType.init(inst, def);
-});
-// @__NO_SIDE_EFFECTS__
-function record5(keyType, valueType, params) {
-  if (!valueType || !valueType._zod) {
-    return new ZodMiniRecord({
-      type: "record",
-      keyType: /* @__PURE__ */ string2(),
-      valueType: keyType,
-      ...normalizeParams(valueType)
-    });
-  }
-  return new ZodMiniRecord({
-    type: "record",
-    keyType,
-    valueType,
-    ...normalizeParams(params)
-  });
-}
-var ZodMiniLiteral = /* @__PURE__ */ $constructor("ZodMiniLiteral", (inst, def) => {
-  $ZodLiteral.init(inst, def);
-  ZodMiniType.init(inst, def);
-});
-// @__NO_SIDE_EFFECTS__
-function literal(value, params) {
-  return new ZodMiniLiteral({
-    type: "literal",
-    values: Array.isArray(value) ? value : [value],
-    ...normalizeParams(params)
-  });
-}
-var ZodMiniOptional = /* @__PURE__ */ $constructor("ZodMiniOptional", (inst, def) => {
-  $ZodOptional.init(inst, def);
-  ZodMiniType.init(inst, def);
-});
-// @__NO_SIDE_EFFECTS__
-function optional(innerType) {
-  return new ZodMiniOptional({
-    type: "optional",
-    innerType
-  });
-}
-
-// scheduler/inputs.ts
-var text = string2().check(_minLength(1));
-var bool = optional(boolean2());
-var count = optional(literal([1, 2]));
-var fields = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count };
-var outcome = literal(["PASS", "FAIL", "BLOCKED"]);
-var actions = {
-  "resume-notice": looseObject({ action: literal("resume-notice"), job: text, ref: text }),
-  dispatch: looseObject({ action: literal("dispatch"), role: text, ...fields }),
-  review: looseObject({
-    action: literal("review"),
-    job: text,
-    ref: text,
-    confirmed: boolean2(),
-    completed: boolean2()
-  }),
-  decide: looseObject({
-    action: literal("decide"),
-    result: outcome,
-    candidate: text,
-    reviewed: boolean2()
-  }),
-  approve: looseObject({ action: literal("approve"), step: text, artifact: text })
-};
-var action = looseObject({ action: text, rev: optional(int2()) });
-var common = { item: int2().check(_positive()), event: text };
-var event = looseObject({ ...common, op: text });
-var events = {
-  reserve: looseObject({ ...common, op: literal("reserve"), role: text, job: text, ...fields }),
-  verdict: looseObject({ ...common, op: literal("verdict"), candidate: text, result: outcome }),
-  release: looseObject({
-    ...common,
-    op: literal("release"),
-    job: text,
-    ref: string2(),
-    confirmed: boolean2(),
-    completed: bool
-  })
-};
-var result2 = looseObject({
-  status: literal(["PASS", "FAIL", "BLOCKED", "UNTESTED"]),
-  via: text,
-  actual: text,
-  evidence: text
-});
-var test = looseObject({
-  results: record5(text, result2),
-  accountStatus: optional(literal(["logged-out", "unused", "unknown"]))
-});
-var InputError = class extends ValueError {
-  constructor(issues) {
-    super("输入格式不完整，请核对 " + issues.map((i) => i.field).join("、"));
-    this.issues = issues;
-  }
-  issues;
-};
-function checked2(schema, value) {
-  const parsed = safeParse(schema, value);
-  if (!parsed.success)
-    throw new InputError(
-      parsed.error.issues.slice(0, 6).map((issue2) => ({
-        field: issue2.path.map(
-          (k) => String(k).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)
-        ).join(".") || "JSON",
-        code: issue2.code
-      }))
-    );
-  return parsed.data;
-}
-function actInput(raw) {
-  const input = checked2(action, raw);
-  if (Object.hasOwn(actions, input.action)) checked2(actions[input.action], raw);
-  return input;
-}
-function eventInput(raw) {
-  const input = checked2(event, raw);
-  if (Object.hasOwn(events, input.op)) checked2(events[input.op], raw);
-  return input;
-}
-var testInput = (raw) => checked2(test, raw);
-
 // scheduler/command-source.ts
-var submission = (op) => ["commit", "observe", "test-plan", "test-results"].includes(op);
+var submission = (op) => ["resolve-decision", "decision-result", "commit", "observe", "test-plan", "test-results"].includes(op);
 function preflightSubmission(db, opt, op) {
   const ref = val({ ref: opt.arg }, "ref");
-  const input = parse2(sys.stdin.read());
+  const input = parse3(sys.stdin.read());
   const keys = Object.keys(input ?? {});
   const matches = (a, b) => keys.length === 2 && keys.includes(a) && keys.includes(b);
   let fields2 = input;
-  if (op === "commit") ensure(!opt.sandbox && matches("files", "message"), "开发岗提交仅传 files 和 message");
+  const recording = op === "resolve-decision" || op === "decision-result";
+  if (recording)
+    ensure(
+      !opt.sandbox && input && typeof input === "object" && !Array.isArray(input) && !keys.some(
+        (k) => ["event", "job", "ref", "item", "op", "version", "rev", "role", "kind", "step"].includes(k)
+      ),
+      "原岗位仅登记本次决策或验证结果"
+    );
+  else if (op === "commit")
+    ensure(!opt.sandbox && matches("files", "message"), "开发岗提交仅传 files 和 message");
   else if (op === "observe") ensure(matches("runtime", "point"), "只接受本轮 runtime 和 point");
   else {
     ensure(
@@ -10523,7 +10994,10 @@ function preflightSubmission(db, opt, op) {
   if (opt.sandbox) return result3;
   if (op !== "observe") {
     const j = ticket.jobs[job];
-    ensure((op === "commit" ? ENGINEERS.has(j.role) : j.role === QA) && j.chat, "仅对应的在途岗位可提交");
+    ensure(
+      (recording || (op === "commit" ? ENGINEERS.has(j.role) : j.role === QA)) && j.chat,
+      "仅对应的在途岗位可提交"
+    );
     const active2 = cli(opt.orca, "bot", "chats", "--bot", j.role);
     const mine2 = (active2.chats ?? []).filter((row) => row.self && !row.home && !row.closed);
     ensure(
@@ -10536,6 +11010,10 @@ function preflightSubmission(db, opt, op) {
   return result3;
 }
 var requiresCard = /* @__PURE__ */ new Set([
+  "request-decision",
+  "authority",
+  "resolve-decision",
+  "decision-result",
   "reconcile-report",
   "reconcile-history",
   "new",
@@ -10568,7 +11046,7 @@ var requiresCard = /* @__PURE__ */ new Set([
 ]);
 function preflightEvent(db, opt, home2) {
   const raw = opt.arg && opt.arg !== "-" ? opt.arg : sys.stdin.read();
-  const ev = eventInput(parse2(raw.replace(/^\uFEFF/, "")));
+  const ev = eventInput(parse3(raw.replace(/^\uFEFF/, "")));
   const { item, op } = ev;
   ensure(
     !["commit", "test-plan", "test-results"].includes(op),
@@ -10595,7 +11073,7 @@ function preflightEvent(db, opt, home2) {
   if (requiresCard.has(op)) {
     const native2 = at(cli(opt.orca, "bot", "item", "show", item), "item");
     ensure(native2.chat?.id === me.id && native2.number === item, "原生卡已切换归属");
-    if (op === "new" && nonempty(config(db).projects))
+    if (op === "new" && nonempty(config2(db).projects))
       ensure(nonempty(ev.projectId) || ev.nonProject === true, "新项目须经 coord.cjs init 受理");
     sender.live = native2;
   }
@@ -10630,13 +11108,13 @@ var OPS3 = [
   "release"
 ];
 var prefix = (t) => "action-errors:" + t.item + ":";
-function key4(t, ev, actor) {
+function key5(t, ev, actor) {
   if (!t || !actor || t.coordinatorChat !== actor || t.rev !== ev.rev || !ev.op || !OPS3.includes(ev.op))
     return null;
   return prefix(t) + ev.op;
 }
 function check2(db, t, ev, actor) {
-  const name = key4(t, ev, actor);
+  const name = key5(t, ev, actor);
   if (!name || !t) return null;
   const seen = get2(db, name);
   if (seen?.rev === t.rev && seen.count >= 2) {
@@ -10724,11 +11202,16 @@ function dispatch_context(db, ref) {
       "note"
     ]);
     if (nonempty(runtime.systems)) info.systems = Object.keys(runtime.systems);
-    const upstream = config(db, "environments").upstreams?.[at(t, "environment")];
+    const upstream = config2(db, "environments").upstreams?.[at(t, "environment")];
     if (nonempty(upstream)) info.upstream = upstream;
     out.runtime = info;
   }
   out.role = j.role;
+  out.authority = {
+    ...effective(t.authority, j.role),
+    escalateTo: "原需求负责人",
+    command: "rd.cjs resolve-decision <ref>"
+  };
   out.resources = at(j, "resources");
   if (nonempty(j.testData)) out.testData = j.testData;
   if (j.chat) out.chat = j.chat;
@@ -10738,7 +11221,7 @@ function dispatch_context(db, ref) {
     if (task) out.workflowTask = { label: task.label, work: task.work };
   }
   if (j.restartFor) out.localRestart = pinned(t, j);
-  if (at(t, "stage") === "test" && equal(at(j, "role"), QA) && nonempty(required(t))) {
+  if (at(t, "stage") === "test" && equal(at(j, "role"), QA) && nonempty(required2(t))) {
     if (nonempty(get(t, "caseSource"))) {
       out["caseSource"] = at(t, "caseSource");
     }
@@ -10788,9 +11271,14 @@ function submit2(db, opt, home2, p) {
   const t = tickets(db)[ticket.item];
   ensure(t?.coordinatorChat && t.version === ticket.version, "重新核实派工");
   if (op === "commit") ensure(t.coordinatorChat === ticket.coordinatorChat, "负责人已变更，请重新核实");
-  const e = { ...fields2, op, item: t.item, event: uuid4().hex, job, ref, version: t.version, rev: t.rev };
+  const origin2 = { item: t.item, event: uuid4().hex, job, ref, version: t.version, rev: t.rev };
+  const e = op === "resolve-decision" || op === "decision-result" ? { ...origin2, ...specialistDecision(op, fields2) } : { ...fields2, op, ...origin2 };
   const result3 = op === "test-results" && isRegistered(t, p) ? t : mutate(db, e, actor, op === "observe" ? ref : null);
   const rev = at(result3, "rev"), item = t.item;
+  if (op === "resolve-decision" || op === "decision-result") {
+    db.commit();
+    return { item, rev, job, ...op === "resolve-decision" ? { decisionId: e.event } : { registered: true } };
+  }
   if (op === "test-plan") {
     const recorded = tickets(db)[item];
     const out = { item, rev, file: at(recorded.casePlan, "file"), cases: Object.keys(at(recorded, "cases")) };
@@ -10912,7 +11400,7 @@ function applyRequest(db, opt, home2) {
 function checkpoint(db, opt) {
   const ref = val({ ref: opt.arg }, "ref");
   const [t, job] = reference(db, ref, "仅允许当前在途派工更新自己的检查点");
-  const fields2 = parse2(sys.stdin.read());
+  const fields2 = parse3(sys.stdin.read());
   ensure(
     fields2 && typeof fields2 === "object" && !Array.isArray(fields2) && Object.keys(fields2).every(
       (k) => ["done", "next", "sideEffects", "evidence", "restartReady"].includes(k)
@@ -10936,11 +11424,11 @@ function inspectLedger(db, opt, board) {
   const store = new Store(db.db);
   switch (opt.action) {
     case "import-native":
-      return import_native(db, parse2(sys.stdin.read()));
+      return import_native(db, parse3(sys.stdin.read()));
     case "accounts":
       return status(db, readTasks(db));
     case "stats":
-      return statistics(readTasks(db), opt.arg ? int(opt.arg) : null, now());
+      return statistics(readTasks(db), opt.arg ? int2(opt.arg) : null, now());
     case "checkpoint":
       return checkpoint(db, opt);
     case "patrol": {
@@ -10958,12 +11446,12 @@ function inspectLedger(db, opt, board) {
     case "routes":
       return routes(db);
     case "history":
-      return store.all("SELECT ts,data FROM events WHERE item=? ORDER BY rowid", int(opt.arg)).map((row) => ({ time: row.ts, event: parse2(row.data) }));
+      return store.all("SELECT ts,data FROM events WHERE item=? ORDER BY rowid", int2(opt.arg)).map((row) => ({ time: row.ts, event: parse3(row.data) }));
     case "show":
     case "handover": {
-      const row = store.one("SELECT data FROM tickets WHERE id=?", int(opt.arg));
+      const row = store.one("SELECT data FROM tickets WHERE id=?", int2(opt.arg));
       if (!row) throw new ValueError("事项未登记");
-      const t = parse2(row.data);
+      const t = parse3(row.data);
       const prior = carry(db, t);
       const out = opt.action === "handover" ? handover(t) : { ...t };
       if (nonempty(prior)) out.priorDelivery = prior;
@@ -10988,7 +11476,7 @@ function inspectLedger(db, opt, board) {
 }
 function execute(opt) {
   if (opt.action === "strategy" || opt.action === "compare") {
-    const req = parse2(
+    const req = parse3(
       sys.stdin.read()
     );
     print(dump(opt.action === "strategy" ? preview(req) : compare2(req)));
@@ -11020,7 +11508,7 @@ function execute(opt) {
     }
     startWrite(db);
     if (opt.action === "account-clear") {
-      const req = parse2(sys.stdin.read());
+      const req = parse3(sys.stdin.read());
       ensure(req?.confirmedOffline === true, "请先核实专用测试账号确已离线");
       const data = readTasks(db), before = available(db, data);
       clear(db, val(req, "account"), val(req, "event"));
@@ -11118,7 +11606,7 @@ function qa_note(t) {
     return "";
   }
   let msg = "无需查调度脚本、数据库或全量历史。先验业务主路径，工具报错按提示修正一次仍阻塞就反馈。";
-  if (required(t)) {
+  if (required2(t)) {
     if (t.mode === "report" && t.strategy?.workType === "verify") {
       msg += "实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。";
     }
@@ -11173,6 +11661,8 @@ function question(t, x, role, out, subject) {
   } else if (role === OPS) {
     body += '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。';
   }
+  if (t.authority)
+    body += "\n按 context.authority 处理本岗位可委托决策，超出范围直接回原需求负责人，不扩大本轮操作或验收权限。";
   return body;
 }
 function newChat(exe, role, subject) {
@@ -11309,7 +11799,7 @@ function closeReport(t, x, run2) {
   ensure(!t.assessment || t.assessment.result === result3, "上轮裁决不一致");
   const summaryText = [
     result3,
-    Object.entries(counts).map(([key5, count2]) => key5 + " " + count2).join(", "),
+    Object.entries(counts).map(([key6, count2]) => key6 + " " + count2).join(", "),
     note
   ].join(" · ");
   function step2(action2, fields2) {
@@ -11354,14 +11844,14 @@ function summary2(t, value) {
 }
 function jobStatus(t) {
   return Object.fromEntries(
-    Object.entries(t.jobs).map(([key5, j]) => {
+    Object.entries(t.jobs).map(([key6, j]) => {
       const fields2 = ["role", "ref", "checkpoint", "commits", "attention", "testData"];
       const state = {};
       for (const field2 of fields2) if (Object.hasOwn(j, field2)) Object.assign(state, { [field2]: j[field2] });
       if (nonempty(j.receipt)) state.receipt = j.receipt;
       const progress2 = progress_hint(j);
       if (progress2) state.progressHint = progress2;
-      return [key5, state];
+      return [key6, state];
     })
   );
 }
@@ -11398,7 +11888,7 @@ function addContext(t, n, build3) {
   if (t.caseReport?.ref && t.caseReport.ref === t.testRef) n.results = t.caseReport.results;
   if (active(t) || nonempty(t.maintenance)) {
     n.maintenance = Object.fromEntries(
-      Object.entries(t.maintenance ?? t.strategy ?? {}).filter(([key5]) => key5 !== "index")
+      Object.entries(t.maintenance ?? t.strategy ?? {}).filter(([key6]) => key6 !== "index")
     );
   }
   if (nonempty(t.reportGaps)) n.reportGaps = t.reportGaps;
@@ -11481,7 +11971,12 @@ function status2(t) {
     hint = assist.action;
   }
   const preview3 = preview2(t);
+  const authority = authorityHint(t);
+  if (authority.delegatedStep && (n.nextAction === "prepare-review" || authority.delegatedStep === "repair") && !n.awaiting && n.reviewStep !== "workflow") {
+    hint = authority.delegatedStep === "repair" ? "核实新方案后 act repair-review，仅自主追加一次，不重置返工计数" : "授权内自主裁决。核对材料后 act approve，传 step、artifact、note；明确要求人工确认时加 human=true";
+  }
   return {
+    authority,
     item: t.item,
     version: t.version,
     rev: t.rev,
@@ -11546,10 +12041,10 @@ function build2(home2, t, x) {
 function review3(t, x) {
   const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
   if (job?.receipt && x.completed) {
-    for (const [key5, value] of Object.entries(job.receipt)) {
-      if (!Object.hasOwn(x, key5))
-        Object.defineProperty(x, key5, { value, writable: true, configurable: true, enumerable: true });
-      ensure((0, import_node_util13.isDeepStrictEqual)(x[key5], value), "原岗已登记回执，禁止重新转录或覆盖");
+    for (const [key6, value] of Object.entries(job.receipt)) {
+      if (!Object.hasOwn(x, key6))
+        Object.defineProperty(x, key6, { value, writable: true, configurable: true, enumerable: true });
+      ensure((0, import_node_util13.isDeepStrictEqual)(x[key6], value), "原岗已登记回执，禁止重新转录或覆盖");
     }
   }
   if (Object.hasOwn(x, "usage")) usage_text(x.usage);
@@ -11566,11 +12061,11 @@ function observations(t) {
   const records = /* @__PURE__ */ Object.create(null);
   const report2 = t.caseReport;
   if (!report2) throw new ValueError("缺少字段 caseReport");
-  for (const [key5, c] of Object.entries(t.cases ?? {})) {
-    const row = report2.results[key5];
+  for (const [key6, c] of Object.entries(t.cases ?? {})) {
+    const row = report2.results[key6];
     const dim = row.via === "ui" ? "flow" : row.via === "api" || row.via === "data" ? "logic" : "result";
     const parts = records[c.ac] ??= {};
-    const text2 = [parts[dim] ?? "", key5, row.actual, row.evidence].join(" ").trim();
+    const text2 = [parts[dim] ?? "", key6, row.actual, row.evidence].join(" ").trim();
     parts[dim] = [...text2].length > 500 ? "详见本次逐项实测回执 " + report2.ref : text2;
   }
   return records;
@@ -11652,6 +12147,11 @@ function plan4(exe, t, x) {
 
 // scheduler/actions.ts
 var ACTIONS = {
+  decision: "request-decision",
+  "resolve-decision": "resolve-decision",
+  "decision-result": "decision-result",
+  authority: "authority",
+  "repair-review": "repair-review",
   "reconcile-report": "reconcile-report",
   "reconcile-history": "reconcile-history",
   guides: "guides",
@@ -11755,8 +12255,27 @@ function perform(opt, t, action2, x, execute2) {
     return result4;
   }
   const event2 = token();
-  const out = apply3(ACTIONS[action2], x, t.rev, event2);
+  const step2 = action2 === "approve" && typeof x.step === "string" ? x.step : action2 === "repair-review" ? "repair" : void 0;
+  const delegated = step2 && x.human !== true && x.reversible !== false && x.required !== true ? delegatedStep(t, step2) : void 0;
+  const directChoice = action2 === "decision" && x.human !== true && consult(t, x).route === "lead" && x.step === void 0;
+  if (action2 === "decision" && x.human === false) delete x.human;
+  const out = directChoice ? apply3("resolve-decision", x, t.rev, event2) : delegated ? apply3(
+    "resolve-decision",
+    {
+      category: delegated,
+      step: step2,
+      artifact: x.artifact,
+      reason: x.reason ?? x.note,
+      impact: x.impact ?? "本单当前版本的" + step2 + "阶段，验收范围不变",
+      plan: x.plan ?? x.note,
+      risk: x.risk ?? "normal",
+      reversible: x.reversible ?? true
+    },
+    t.rev,
+    event2
+  ) : apply3(ACTIONS[action2], x, t.rev, event2);
   const visible = [
+    "decisionId",
     "queued",
     "wake",
     "ready",
@@ -11769,7 +12288,7 @@ function perform(opt, t, action2, x, execute2) {
     "tab"
   ];
   const result3 = {};
-  for (const key5 of visible) if (Object.hasOwn(out, key5)) Object.assign(result3, { [key5]: out[key5] });
+  for (const key6 of visible) if (Object.hasOwn(out, key6)) Object.assign(result3, { [key6]: out[key6] });
   if (action2 === "plan" && !out.approval) {
     const sync2 = plan4(exe, t, x);
     if (sync2) apply3("sync", sync2, out.rev);
@@ -11791,7 +12310,7 @@ function perform(opt, t, action2, x, execute2) {
 }
 function step(opt, execute2) {
   return (request2) => {
-    const t = load2(homePath(), int(opt.arg));
+    const t = load2(homePath(), int2(opt.arg));
     const { action: action2, rev, ...fields2 } = request2;
     if (!isAction(action2)) throw new ValueError("请核对本次操作");
     ensure(t.rev === rev, "事项已变化，读 next 核对当前进度");
@@ -11808,16 +12327,20 @@ function close_report(opt, t, x, execute2) {
 function executeRequest(opt, request2, execute2) {
   ensure(!opt.sandbox, "现场操作由真实协调聊天执行，沙盒用离线模拟");
   const home2 = homePath();
-  const t = load2(home2, int(opt.arg));
+  const t = load2(home2, int2(opt.arg));
   if (opt.action === "next") return next(home2, opt.orca ?? null, t);
   ensure(request2 && typeof request2 === "object" && !Array.isArray(request2), "传一个 JSON 对象");
   const { action: requested, rev = t.rev, ...x } = request2;
+  if (requested === "consult") {
+    ensure(t.rev === rev, "事项已变化，请核对本单进度");
+    return consult(t, x);
+  }
   if (requested === "resume-notice") return resumeNotice(opt, t, x);
   if (requested === "joint") joint2(t, x);
   const action2 = requested === "joint" ? "dispatch" : requested;
   if (!isAction(action2) && action2 !== "report" && action2 !== "retest")
-    throw new ValueError("可用 joint, retest, report, " + Object.keys(ACTIONS).join(", "));
-  ensure(!Object.keys(x).some((key5) => reserved2.has(key5)), "勿传底层事件字段");
+    throw new ValueError("可用 joint, retest, report, consult, " + Object.keys(ACTIONS).join(", "));
+  ensure(!Object.keys(x).some((key6) => reserved2.has(key6)), "勿传底层事件字段");
   ensure(rev === t.rev, "事项已变化，读 next 核对当前进度");
   ensure(t.coordinatorChat && t.run, "先用 coord.cjs init 绑定原卡及 Run");
   if (action2 === "retest") return retest(opt, t, x, execute2);
@@ -11944,8 +12467,8 @@ function discover(owner2, cards, live) {
       const intake2 = decodeLedger(row.data);
       if (bound2.has(intake2.intakeId)) continue;
       const entry = { intakeId: intake2.intakeId };
-      for (const key5 of ["delivery", "coordinatorChat", "sentRef"])
-        if (Object.hasOwn(intake2, key5)) entry[key5] = intake2[key5];
+      for (const key6 of ["delivery", "coordinatorChat", "sentRef"])
+        if (Object.hasOwn(intake2, key6)) entry[key6] = intake2[key6];
       starting.push(entry);
     }
     const items = [];
@@ -12009,7 +12532,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
   ensure(actor.home && actor.id === home2, "入口已变更");
   live.delete(home2);
   const card2 = show2(exe, n);
-  const key5 = PREFIX + n;
+  const key6 = PREFIX + n;
   const { row, rec } = withLedger(HOME, true, (db) => {
     check_owner(db, owner2);
     const data = readTasks(db);
@@ -12027,7 +12550,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
       nativeVersion: card2.version,
       at: now()
     };
-    put(db, key5, rec2);
+    put(db, key6, rec2);
     return { row: row2, rec: rec2 };
   });
   if (!rec) return row;
@@ -12044,7 +12567,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
     if (current3.status === "verify") {
       current3.status = "notified";
       current3.message = message3;
-      put(db, key5, current3);
+      put(db, key6, current3);
     }
     if (current3.outcome) row.outcome = current3.outcome;
     return { ...row, status: current3.status, notice: rec.notice, message: message3, reason: "原协调者回执为准" };
@@ -12188,17 +12711,17 @@ var import_node_path10 = require("node:path");
 function options4(args) {
   const fields2 = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
-    const key5 = args[i];
-    if (!key5.startsWith("--")) pos.push(key5);
-    else if (key5 === "--precheck" || key5 === "--apply") fields2[key5.slice(2)] = true;
+    const key6 = args[i];
+    if (!key6.startsWith("--")) pos.push(key6);
+    else if (key6 === "--precheck" || key6 === "--apply") fields2[key6.slice(2)] = true;
     else {
       ensure(
         ["--orca", "--sandbox", "--item", "--notice", "--message", "--outcome", "--proof", "--rev"].includes(
-          key5
+          key6
         ) && args[i + 1],
         "请检查命令参数"
       );
-      fields2[key5.slice(2)] = args[++i];
+      fields2[key6.slice(2)] = args[++i];
     }
   }
   ensure(pos.length > 0 && pos.length <= 2, "请指定调度命令与事项或原消息编号");
@@ -12213,7 +12736,7 @@ function options4(args) {
 }
 function team(opt) {
   ensure(!opt.apply || opt.action === "restore-cases", "--apply 仅用于恢复定义");
-  const valid2 = "act next commit test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases".split(
+  const valid2 = "act next resolve-decision decision-result commit test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handover patrol restore-cases".split(
     " "
   );
   ensure(valid2.includes(opt.action), "未知命令，可用 " + valid2.join(", "));

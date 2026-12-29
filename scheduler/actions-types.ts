@@ -61,6 +61,7 @@ export interface Request extends Fields {
 export interface Applied
   extends Partial<Pick<Mutation, 'queued' | 'wake' | 'ready' | 'route' | 'account' | 'approval'>> {
   rev: number
+  decisionId?: string
   tab?: unknown
   testData?: Placement['testData']
   brief?: { jointCheck?: boolean; regressionRequired?: boolean }
