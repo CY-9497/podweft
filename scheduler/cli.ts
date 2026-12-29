@@ -99,7 +99,7 @@ function recover(opt: Options) {
   ensure(!['take', 'confirm'].includes(opt.action) || opt.message, '请指定消息编号')
   ensure(opt.action !== 'finish' || recovery.OUTCOMES.includes(opt.outcome), '恢复结果无效')
   ensure(
-    opt.action !== 'resolve' || ['absent', 'stopped', 'settled', 'stale'].includes(opt.proof??''),
+    opt.action !== 'resolve' || ['absent', 'stopped', 'settled', 'stale'].includes(opt.proof ?? ''),
     '缺少复核结论',
   )
   return recovery.transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null })

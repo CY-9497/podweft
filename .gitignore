@@ -16,4 +16,4 @@ podweft-usage.json
 *.pem
 *.key
 *.pfx
-
+/coverage/

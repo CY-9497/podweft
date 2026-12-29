@@ -116,7 +116,9 @@ export class FilePath {
   toString() {
     return this.value
   }
-  toJSON() { return this.value }
+  toJSON() {
+    return this.value
+  }
   valueOf() {
     return this.value
   }

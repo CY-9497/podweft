@@ -1,4 +1,4 @@
-import type {TransitionEvent} from '../scheduler/transition-types'
+import type { TransitionEvent } from '../scheduler/transition-types'
 import { it, expect, afterEach } from 'vitest'
 import { start, deactivate } from '../worker.js'
 import { sandbox } from './fixture'
@@ -123,7 +123,10 @@ it('advances parallel stages only with matching completed handoffs, and waits fo
   const db = new Connection(p.db)
   try {
     db.execute('UPDATE tickets SET data=? WHERE id=1', [JSON.stringify(t)])
-    const update = (event: string, x: Omit<TransitionEvent<'review'>,'note'>|Omit<TransitionEvent<'answer'>,'note'>) => {
+    const update = (
+      event: string,
+      x: Omit<TransitionEvent<'review'>, 'note'> | Omit<TransitionEvent<'answer'>, 'note'>,
+    ) => {
       const { version, rev } = JSON.parse(db.execute('SELECT data FROM tickets WHERE id=1').fetchone()[0])
       return mutate(db, { event, item: 1, version, rev, note: '测试确认', ...x })
     }

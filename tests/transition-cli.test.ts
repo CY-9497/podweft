@@ -1,9 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { main } from '../scheduler/cli'
 import { mutate, execute } from '../scheduler/rd'
-import {Path} from '../scheduler/runtime'
-import {Store} from '../engine/store'
-import {sample,insert} from './fixture'
+import { Path } from '../scheduler/runtime'
+import { Store } from '../engine/store'
+import { sample, insert } from './fixture'
 import { Connection } from '../scheduler/runtime'
 import { sandbox } from './fixture'
 
@@ -31,14 +31,21 @@ it('loads the scheduler through its CLI and re-reads committed transitions in a 
     output.mockRestore()
   }
 })
-it('computes stats from one ordered ticket snapshot, including versioned dependencies',()=>{
-  const p=sandbox()
-  insert(p,...Array.from({length:50},(_,i)=>sample(i+1,{priority:'P2',rounds:0,dependsOn:i?[1]:[],dependencyVersions:{1:1}})))
-  const query=vi.spyOn(Store.prototype,'all')
-  try{
-    const stats=execute({action:'stats',arg:null,orca:null,sandbox:Path(p.base)})
+it('computes stats from one ordered ticket snapshot, including versioned dependencies', () => {
+  const p = sandbox()
+  insert(
+    p,
+    ...Array.from({ length: 50 }, (_, i) =>
+      sample(i + 1, { priority: 'P2', rounds: 0, dependsOn: i ? [1] : [], dependencyVersions: { 1: 1 } }),
+    ),
+  )
+  const query = vi.spyOn(Store.prototype, 'all')
+  try {
+    const stats = execute({ action: 'stats', arg: null, orca: null, sandbox: Path(p.base) })
     expect(stats).toHaveLength(50)
-    expect(stats[2]).toMatchObject({waitingFor:[1]})
-    expect(query.mock.calls.filter(([sql])=>sql==='SELECT data FROM tickets')).toHaveLength(1)
-  }finally{query.mockRestore()}
+    expect(stats[2]).toMatchObject({ waitingFor: [1] })
+    expect(query.mock.calls.filter(([sql]) => sql === 'SELECT data FROM tickets')).toHaveLength(1)
+  } finally {
+    query.mockRestore()
+  }
 })

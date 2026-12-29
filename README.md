@@ -156,7 +156,9 @@ Orca 若返回 approval_required，请本人核对本次权限和目录指纹，
 
 源码构建使用 Node.js 22.16 及以上。安装包随附 `worker.mjs`、`src/panel.js` 与 `skills/rd-orchestrator/scripts/engine.cjs`。改动源码后用 `npm run build` 重新生成。
 
-`npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 持续集成会检查类型、构建一致性、调度规则与面板交互。
+`npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 持续集成会检查类型、Prettier 格式、构建一致性、调度规则与面板交互。
+
+运行 `npm run format` 统一源码格式，`npm run format:check` 仅检查。运行 `npm run test:coverage` 可查看调度器逐文件的行、分支和函数覆盖率，摘要写入 `coverage/coverage-summary.json`。统计范围为 Vitest 执行的 `scheduler/**/*.ts`，不含独立进程运行的打包脚本及浏览器界面。
 
 ```powershell
 npm ci
