@@ -3,9 +3,17 @@ import { tr } from './i18n'
 import { skillGuide, skillLabel } from './guides'
 import type { state } from './state'
 import type { Role } from '../../host/types'
+import type { Parity } from '../../host/diagnostics'
 export type SkillsState = Pick<
   typeof state,
-  'capTab' | 'capabilityQuery' | 'skillDetail' | 'skillDraft' | 'allSkills' | 'mountStatus' | 'botList'
+  | 'capTab'
+  | 'capabilityQuery'
+  | 'skillDetail'
+  | 'skillDraft'
+  | 'allSkills'
+  | 'mountStatus'
+  | 'botList'
+  | 'diagnostics'
 > & { roles: Role[]; language: string; affected: string; reset: string }
 const button = (a: string, label: string, cls = '') => h('button', { 'data-a': a, class: cls }, tr(label))
 const badge = (label: string, cls = '') =>
@@ -149,6 +157,27 @@ function library(s: SkillsState) {
     ]),
   ])
 }
+const parityLabels: Record<Parity, [string, string]> = {
+  match: ['一致', 'Match'],
+  different: ['有差异', 'Different'],
+  missing: ['缺失', 'Missing'],
+  unknown: ['待核实', 'Unknown'],
+}
+function versions(s: SkillsState) {
+  const data = s.diagnostics
+  if (!data) return null
+  const en = s.language === 'en'
+  const item = (name: string, value: Parity) =>
+    badge(
+      name + ' · ' + (parityLabels[value] ?? parityLabels.unknown)[en ? 1 : 0],
+      value === 'match' ? 'ok' : 'warn',
+    )
+  return h('section', { class: 'skillVersions line' }, [
+    h('b', en ? 'rd-orchestrator · Local vs bundled' : 'rd-orchestrator · 本机与内置版本'),
+    item('SKILL.md', data.skill),
+    item(en ? 'Scripts' : '配套脚本', data.scripts),
+  ])
+}
 export const Skills = defineComponent({
   name: 'SkillCenter',
   props: { state: { type: Object as PropType<SkillsState>, required: true } },
@@ -169,6 +198,7 @@ export const Skills = defineComponent({
             tr(s.capTab ? '刷新' : '恢复默认'),
           ]),
         ]),
+        versions(s),
         s.capTab === 2 ? library(s) : matrix(s),
       ])
     }

@@ -1,3 +1,5 @@
+import type { LegacyTeam, Team as PanelTeam } from './ui/contracts'
+
 export interface BoardItem {
   item: number
   stage: string
@@ -25,14 +27,14 @@ type Team = {
   groups: Group[]
 }
 type Incoming = { id: string; name: string; bot: string; state: string }
-type Event = {
+export type FlowEvent = {
   kind: 'send' | 'reply' | 'alert' | 'unknown' | 'stopped' | 'verdict'
   ts: string
-  send?: number
+  send?: number | null
   role?: string
   task?: string
-  chat?: string
-  result?: string
+  chat?: string | null
+  result?: string | null
   note?: string
 }
 interface Activity {
@@ -40,21 +42,22 @@ interface Activity {
   sent: boolean
   index: number
   sendIndex?: number
-  kind: Event['kind']
+  kind: FlowEvent['kind']
 }
 export const Model = {
-  timeline(card: { flow: Event[]; coordinator?: string }) {
+  timeline(card: { flow: FlowEvent[]; coordinator?: string | null }) {
     const list = [],
-      bySend = new Map(),
-      sessions = new Map(),
-      rounds = new Map()
+      bySend = new Map<number, FlowEvent>(),
+      sessions = new Map<string, number>(),
+      rounds = new Map<string, number>()
     for (const [index, e] of card.flow.entries()) {
       const sent = e.kind === 'send'
-      const source = sent ? e : bySend.get(e.send)
+      const source = sent ? e : e.send == null ? undefined : bySend.get(e.send)
       if (!source && e.kind !== 'verdict') continue
       if (sent) bySend.set(index, e)
-      const key = e.kind === 'verdict' ? 'lead' : source.chat || 'missing-' + (sent ? index : e.send)
-      if (!sessions.has(key)) sessions.set(key, sessions.size + 1)
+      const key = e.kind === 'verdict' ? 'lead' : source?.chat || 'missing-' + (sent ? index : e.send)
+      const id = sessions.get(key) ?? sessions.size + 1
+      sessions.set(key, id)
       if (sent) rounds.set(key, (rounds.get(key) || 0) + 1)
       const issue =
         ['alert', 'unknown', 'stopped'].includes(e.kind) || ['FAIL', 'BLOCKED'].includes(e.result || '')
@@ -69,16 +72,16 @@ export const Model = {
       if (!label) continue
       list.push({
         key,
-        id: sessions.get(key),
+        id,
         index,
-        sendIndex: sent ? index : e.send,
-        role: e.kind === 'verdict' ? '研发总负责人' : source.role,
+        sendIndex: sent ? index : (e.send ?? undefined),
+        role: e.kind === 'verdict' ? '研发总负责人' : source?.role || '',
         round: rounds.get(key) || 0,
         ts: e.ts,
         task: source?.task,
-        work: source?.note,
+        work: source?.note || '',
         note: e.note,
-        chat: e.kind === 'verdict' ? card.coordinator : source.chat,
+        chat: e.kind === 'verdict' ? card.coordinator : source?.chat,
         kind: e.kind,
         sent,
         issue,
@@ -164,13 +167,8 @@ export const Model = {
           : 1
   },
   palette: ['#7553ce', '#365dda', '#038676', '#bc691f', '#c24881', '#476278'],
-  upgrade(
-    saved: Record<string, any>,
-    names: string[],
-    icons: string[],
-    labels: string[],
-  ): import('./ui/state').Team {
-    if (saved.schema === 2) return saved as import('./ui/state').Team
+  upgrade(saved: LegacyTeam | PanelTeam, names: string[], icons: string[], labels: string[]): PanelTeam {
+    if (saved.schema === 2) return saved
     const { groups, owners, enabled, duties, skills, flows, defaultsByRole, ...rest } = structuredClone(saved)
     const nodes = labels.slice(1).map((name, i) => ({
       id: 'g' + (i + 1),
@@ -190,13 +188,18 @@ export const Model = {
       skills: skills[i] || [],
       icon: icons[i],
     }))
-    for (const flow of rest.defs)
-      for (const step of flow.steps.flat()) {
-        if (typeof step.owner === 'number') step.owner = 'r' + step.owner
-      }
-    return { ...rest, defs: rest.defs, schema: 2, groups: nodes, roles }
+    const defs = rest.defs.map((flow) => ({
+      ...flow,
+      steps: flow.steps.map((row) =>
+        row.map((step) => ({
+          ...step,
+          owner: typeof step.owner === 'number' ? 'r' + step.owner : step.owner,
+        })),
+      ),
+    }))
+    return { ...rest, defs, schema: 2, groups: nodes, roles }
   },
-  starter(current: { teams: string[]; templates: Team[] }, rows: Incoming[], create: () => Team) {
+  starter<T extends Team>(current: { teams: string[]; templates: T[] }, rows: Incoming[], create: () => T) {
     const settings = structuredClone(current)
     let index = settings.templates.findIndex((t) => t.starter === true)
     if (index < 0) {

@@ -25,7 +25,7 @@ const tabs = (names: string[], index: number, prefix: string) =>
     names.map((name, i) => button(prefix + ':' + i, name, index === i ? 'sel' : '')),
   )
 const empty = (s: string) => h('div', { class: 'emptyrow' }, tr(s))
-function pager(view: ReturnType<typeof Model.slice>, key: string, total: number) {
+export function pager(view: ReturnType<typeof Model.slice>, key: string, total: number) {
   const { pageCount, index, start, rows } = view
   if (pageCount <= 1) return null
   const go = (s: string, i: number, disabled: boolean) =>

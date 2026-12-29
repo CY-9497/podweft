@@ -9,6 +9,7 @@ import {
   empty,
   dialog,
   $,
+  find,
   stroke,
   I,
   face,
@@ -21,22 +22,24 @@ import {
 } from './shared'
 import { ui } from './setup'
 import { render } from './app'
-import { Model } from './model'
+import { Model, type BoardItem } from './model'
+import type { RunRole, ActivityCount, UsageCount } from './ui/contracts'
 import { tr, language } from './ui/i18n'
-const stageBadge = (t) =>
+const stageBadge = (t: BoardItem) =>
   chip(esc(tr(t.phase)), ['dim', '', 'warn', t.stage === 'done' ? 'ok' : 'dim'][Model.bucket(t)])
-const fmt = (s) => (Number.isFinite(s) ? s.toLocaleString('zh-CN') : tr('未采集'))
+const fmt = (s?: number | null) =>
+  s != null && Number.isFinite(s) ? s.toLocaleString('zh-CN') : tr('未采集')
 const stop = () => {
-  clearInterval(state.timer)
+  if (state.timer != null) clearInterval(state.timer)
   state.timer = null
 }
 const recent = () => state.feed.slice(0, state.step + 1)
 
-const positions = new Map()
-function part<T extends Record<string, any>>(rows: T[], key: string, limit = 15) {
+const positions = new Map<string, number>()
+function part<T>(rows: T[], key: string, limit = 15) {
   const result = Model.slice(rows, positions.get(key) || 0, limit)
   const { start, pageCount, index } = result
-  const control = (label, i, disabled) =>
+  const control = (label: string, i: number, disabled: boolean) =>
     `<button type="button" class="tiny ghost" data-a="turn:${i}:${key}" ${disabled ? 'disabled' : ''}>${tr(label)}</button>`
   const pager =
     pageCount <= 1
@@ -109,6 +112,8 @@ function replay() {
     title: c.title,
     language,
     history: c.history,
+    health: c.health,
+    workflow: c.workflow,
     date: dt,
     duration,
     symbol: I,
@@ -122,21 +127,23 @@ function replay() {
 function report() {
   return empty('从看板选择一项需求查看协作记录。')
 }
-function details(n) {
+function details(n: number) {
+  const selected = state.selected
+  if (!selected) return
   const e = state.feed.find((e) => e.index === n),
-    d = $('#drawer')
+    d = $<HTMLDialogElement>('#drawer')
   state.sel = n
-  const p = state.selected.roles.find((r) => r.chat && r.chat === (e ? e.chat : state.selected.coordinator))
+  const p = selected.roles.find((r) => r.chat && r.chat === (e ? e.chat : selected.coordinator))
   const rows = e ? (state.view === 2 ? state.feed : recent()).filter((x) => x.id === e.id) : []
   d.innerHTML = `<div class="bar line pad15"><h2>${tr(e ? '会话与交付' : '需求详情')}</h2>${B('关闭', 'dismiss', 'ghost')}</div>
- <div class="inspect"><h2>${esc(e?.role || state.selected.title)}</h2>${
+ <div class="inspect"><h2>${esc(e?.role || selected.title)}</h2>${
    e
      ? `<div class="note">${dt(e.ts)} · ${esc(tr(e.label))}<p>${esc(e.work)}</p><p>${esc(e.note)}</p></div>`
      : facts([
-         ['当前阶段', esc(tr(state.selected.phase))],
-         ['最近更新', dt(state.selected.updated)],
-         ['验收', esc(state.selected.verdict || '暂无结论')],
-       ]) + `<p>${esc(state.selected.next)}</p>`
+         ['当前阶段', esc(tr(selected.phase))],
+         ['最近更新', dt(selected.updated)],
+         ['验收', esc(selected.verdict || '暂无结论')],
+       ]) + `<p>${esc(selected.next)}</p>`
  }
  ${p?.openable ? B('打开原会话', 'chat', 'primary', 'bot') : chip('原会话不可定位', 'dim')}
  ${e ? B('在协作图中定位', 'locate:' + n, 'tiny') : ''}
@@ -154,11 +161,13 @@ function metrics() {
   if (!state.selected) return empty('请先选择需求')
   const s = state.selected,
     roles = s.roles || [],
-    indexed = roles.filter((r) => r.activity),
+    indexed = roles.filter(
+      (r): r is RunRole & { activity: NonNullable<RunRole['activity']> } => !!r.activity,
+    ),
     used = roles.filter((r) => r.usage)
-  const sum = (arr, k, field) => arr.reduce((n, r) => n + (r[field]?.[k] || 0), 0)
-  const tools = sum(indexed, 'tools', 'activity'),
-    turns = sum(indexed, 'turns', 'activity')
+  const sum = (arr: RunRole[], k: ActivityCount) => arr.reduce((n, r) => n + (r.activity?.[k] || 0), 0)
+  const tools = sum(indexed, 'tools'),
+    turns = sum(indexed, 'turns')
   const longest = roles.filter((r) => r.seconds > 0).sort((a, b) => b.seconds - a.seconds)[0]
   const busiest = indexed
     .filter((r) => r.activity.tools)
@@ -167,12 +176,21 @@ function metrics() {
   const count = s.known || 0,
     partial = s.partial || used.length < count || s.unlinked
   const tips = []
-  const totals = (rows, k) =>
-    rows.length && rows.every((r) => Number.isFinite(r.usage[k])) ? sum(rows, k, 'usage') : null
-  const byRole = new Map()
+  const totals = (rows: RunRole[], k: UsageCount) => {
+    if (!rows.length) return null
+    let total = 0
+    for (const row of rows) {
+      const value = row.usage?.[k]
+      if (value == null || !Number.isFinite(value)) return null
+      total += value
+    }
+    return total
+  }
+  const byRole = new Map<string, RunRole[]>()
   for (const r of roles) {
-    if (!byRole.has(r.role)) byRole.set(r.role, [])
-    byRole.get(r.role).push(r)
+    const values = byRole.get(r.role) ?? []
+    values.push(r)
+    byRole.set(r.role, values)
   }
   const groups = [...byRole]
     .map(([role, rows]) => {
@@ -182,16 +200,17 @@ function metrics() {
         rows,
         measured,
         total: totals(measured, 'total'),
-        failed: sum(rows, 'failed', 'activity'),
-        repeat: sum(rows, 'repeat', 'activity'),
-        tools: sum(rows, 'tools', 'activity'),
+        failed: sum(rows, 'failed'),
+        repeat: sum(rows, 'repeat'),
+        tools: sum(rows, 'tools'),
       }
     })
-    .sort((a, b) => b.total - a.total)
-  const pct = (a, b) => (Number.isFinite(a) && b ? ((a * 100) / b).toFixed(1) + '%' : '—')
+    .sort((a, b) => (b.total ?? 0) - (a.total ?? 0))
+  const pct = (a: number | null, b: number | null) =>
+    a != null && Number.isFinite(a) && b ? ((a * 100) / b).toFixed(1) + '%' : '—'
   const inputs = totals(used, 'inputs'),
     cached = totals(used, 'cached')
-  const snapshots = used.filter((r) => r.usage.snapshot).length
+  const snapshots = used.filter((r) => r.usage?.snapshot).length
   const failure = [...groups].sort((a, b) => b.failed - a.failed)[0]
   const repeat = [...groups].sort((a, b) => b.repeat - a.repeat)[0]
   if (language !== 'en') {
@@ -284,8 +303,11 @@ function metrics() {
     [
       '需求跨度',
       duration(s.timing?.seconds),
-      s.timing?.seconds == null ? '无可归属的执行时段' :
-        s.timing.partial ? '不含等待时间 · 部分记录' : '不含等待时间 · 并行去重',
+      s.timing?.seconds == null
+        ? '无可归属的执行时段'
+        : s.timing.partial
+          ? '不含等待时间 · 部分记录'
+          : '不含等待时间 · 并行去重',
     ],
     ['派工次数', s.attempts, ui('验收未通过 ' + s.fails + ' 次', s.fails + ' failed checks')],
     [
@@ -312,12 +334,14 @@ function metrics() {
  <div class="bar"><h2>${tr('岗位用量占比')}</h2><small>${tr('按已统计 Token 排序')}</small></div>
  ${
    used.length
-     ? `<div class="usageSplit">${[
-         ['输入', inputs],
-         [ui('其中缓存 · ', 'Cached · ') + pct(cached, inputs), cached],
-         ['输出', totals(used, 'outputs')],
-         ['其中推理', totals(used, 'reasoning')],
-       ]
+     ? `<div class="usageSplit">${(
+         [
+           ['输入', inputs],
+           [ui('其中缓存 · ', 'Cached · ') + pct(cached, inputs), cached],
+           ['输出', totals(used, 'outputs')],
+           ['其中推理', totals(used, 'reasoning')],
+         ] as const
+       )
          .map(([label, n]) => `<div class="insight"><small>${tr(label)}</small><b>${fmt(n)}</b></div>`)
          .join('')}</div>
  ${groups
@@ -325,7 +349,7 @@ function metrics() {
      (
        g,
      ) => `<div class="metricsRow"><div class="bar"><b>${esc(tr(g.role))}</b><span>${fmt(g.total)} · ${pct(g.total, s.tokens)}</span></div>
- ${g.total ? progress((100 * g.total) / s.tokens) : ''}
+ ${g.total && s.tokens ? progress((100 * g.total) / s.tokens) : ''}
  <small>${ui('覆盖 ', 'Coverage ')}${g.measured.length} / ${g.rows.length}${ui(' 个会话 · 工具调用 ', ' chats · Calls ')}${g.rows.some((r) => r.activity) ? fmt(g.tools) : '—'} · ${ui('失败', 'Failures')} ${g.rows.some((r) => Number.isFinite(r.activity?.failed)) ? fmt(g.failed) : '—'} · ${ui('重复读取', 'Repeated reads')} ${g.rows.some((r) => Number.isFinite(r.activity?.repeat)) ? fmt(g.repeat) : '—'}</small></div>`,
    )
    .join('')}
@@ -351,20 +375,27 @@ function metrics() {
  }${list.pager}</section></div>`
 }
 function edges() {
-  const c = $('.loom')
+  const c = find('.loom')
   if (!c || innerWidth <= 855) return
   const svg = c.querySelector('.paths'),
-    lead = c.querySelector('.leadbox'),
-    rect = (b) => [b.offsetLeft, b.offsetTop + b.offsetHeight / 2, b.offsetWidth, b.offsetHeight],
-    nodes = [...c.querySelectorAll('.member')],
+    lead = c.querySelector<HTMLElement>('.leadbox'),
+    rect = (b: HTMLElement) => [
+      b.offsetLeft,
+      b.offsetTop + b.offsetHeight / 2,
+      b.offsetWidth,
+      b.offsetHeight,
+    ],
+    nodes = [...c.querySelectorAll<HTMLElement>('.member')],
     n = nodes.length
-  if (!lead) return
+  if (!lead || !svg) return
   let [x, y, w, h] = rect(lead)
   svg.querySelectorAll('.route,.bead').forEach((e) => e.remove())
   for (let [i, b] of nodes.entries()) {
-    const r = +b.dataset.rid,
-      [u, v, l] = rect(b),
-      [X] = rect(c.querySelector('.artifact[data-rid="' + r + '"]')),
+    const r = Number(b.dataset.rid)
+    const artifact = c.querySelector<HTMLElement>('.artifact[data-rid="' + r + '"]')
+    if (!artifact) continue
+    const [u, v, l] = rect(b),
+      [X] = rect(artifact),
       s = Number(b.dataset.state),
       p = x + w,
       mid = y + (i - (n - 1) / 2) * Math.min(39, h / (n + 1)),
@@ -383,15 +414,22 @@ function edges() {
     )
   }
 }
-function highlight(r) {
-  const c = $('.loom')
+function highlight(r?: string) {
+  const c = find('.loom')
   if (!c || innerWidth <= 570) return
   c.classList.toggle('filtered', !!r)
-  c.querySelectorAll('[data-rid]').forEach((el) => el.classList.toggle('lit', el.dataset.rid === r))
+  c.querySelectorAll<HTMLElement>('[data-rid]').forEach((el) =>
+    el.classList.toggle('lit', el.dataset.rid === r),
+  )
 }
 for (const name of ['mouseover', 'focusin', 'mouseout', 'focusout'])
   document.addEventListener(name, (e) => {
-    const el = name === 'mouseover' || name === 'focusin' ? e.target : (e as FocusEvent).relatedTarget
+    const el =
+      name === 'mouseover' || name === 'focusin'
+        ? e.target
+        : e instanceof FocusEvent || e instanceof MouseEvent
+          ? e.relatedTarget
+          : null
     highlight(el instanceof Element ? el.closest<HTMLElement>('[data-rid]')?.dataset.rid : undefined)
   })
 export {

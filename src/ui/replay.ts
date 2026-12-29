@@ -1,8 +1,9 @@
-import { defineComponent, h, Fragment, type PropType } from 'vue'
+import { defineComponent, h, Fragment, type PropType, type VNodeChild } from 'vue'
 import { Model } from '../model'
 import { tr } from './i18n'
+import type { RunStatus, HandoffCode } from './contracts'
 type Round = ReturnType<typeof Model.timeline>[number]
-export interface ReplayState {
+export interface ReplayState extends RunStatus {
   feed: Round[]
   step: number
   view: number
@@ -27,7 +28,7 @@ export interface ReplayState {
   themes: string[]
   stroke: string[]
 }
-const div = (cls: string, children: any) => h('div', { class: cls }, children)
+const div = (cls: string, children: string | VNodeChild[]) => h('div', { class: cls }, children)
 const raw = (svg: string) => h('span', { style: 'display:contents', innerHTML: svg })
 const button = (a: string, label: string, cls = 'ghost') =>
   h('button', { 'data-a': a, class: cls }, tr(label))
@@ -268,6 +269,47 @@ function log(s: ReplayState) {
     events.length ? null : div('emptyrow', tr('暂无记录')),
   ])
 }
+const handoffLabels: Record<HandoffCode, [string, string]> = {
+  registered: ['实测结果已登记，待负责人复核', 'Results recorded, awaiting lead review'],
+  pending: ['等待投递通知', 'Notification queued'],
+  unknown: ['投递结果待核实，请勿重派', 'Delivery unconfirmed. Do not reassign.'],
+  notified: ['通知已发出，待接手', 'Notification sent, awaiting takeover'],
+  delivered: ['已送达原会话，待处理', 'Delivered to the original chat, awaiting action'],
+  unbound: ['派工消息待关联', 'Assignment message not linked'],
+  attention: ['岗位需要协助', 'Assistance needed'],
+  restart: ['等待本机重启交接', 'Awaiting local restart handoff'],
+  blocked: ['验证条件未满足', 'Verification conditions unmet'],
+  reviewed: ['负责人已处理回执', 'Reply reviewed by lead'],
+}
+function runStatus(s: ReplayState) {
+  const { workflow, health } = s
+  if (!workflow && !health?.length) return null
+  const en = s.language === 'en'
+  return h(
+    'section',
+    { class: 'handoffStatus line', 'aria-label': en ? 'Current handoffs' : '当前交接状态' },
+    [
+      workflow
+        ? h('span', [
+            h('b', en ? 'Workflow · ' : '流程 · '),
+            [workflow.team, tr(workflow.name), workflow.revision, workflow.step ? tr(workflow.step) : '']
+              .filter(Boolean)
+              .join(' / '),
+          ])
+        : null,
+      health?.length ? h('b', en ? 'Latest handoffs' : '最新交接') : null,
+      ...(health ?? []).map(({ code, role }) => {
+        const label = (handoffLabels[code] ?? handoffLabels.unknown)[en ? 1 : 0]
+        const warning = ['unknown', 'unbound', 'attention', 'restart', 'blocked'].includes(code)
+        return h('span', { class: ['chip', { warn: warning }], 'data-health': code }, [
+          h('i', { class: 'light' }),
+          (role ? tr(role) + ' · ' : '') + label,
+        ])
+      }),
+    ],
+  )
+}
+
 export const Replay = defineComponent({
   name: 'RunReplay',
   props: { state: { type: Object as PropType<ReplayState>, required: true } },
@@ -296,6 +338,7 @@ export const Replay = defineComponent({
                 ]),
               ]),
             ]),
+            runStatus(s),
             s.view === 2 ? receipts(s) : s.view === 1 ? lanes(s, rows) : graph(s, rows),
             s.view === 2 ? null : playback(s),
           ]),

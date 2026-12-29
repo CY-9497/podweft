@@ -1,4 +1,4 @@
-export {}
+import type { PanelEvents, PanelRequests } from './ui/contracts'
 declare global {
   interface Window {
     orca: OrcaPanel
@@ -6,8 +6,11 @@ declare global {
   interface OrcaPanel {
     on(event: 'theme', fn: (theme: { colorScheme: string }) => void): void
     plugin: {
-      on(key: string, fn: (value: any) => unknown): void
-      request(key: string, values: object): Promise<any>
+      on<K extends keyof PanelEvents>(key: K, fn: (value: PanelEvents[K]) => unknown): void
+      request<K extends keyof PanelRequests>(
+        key: `pw.${K}`,
+        values: object,
+      ): Promise<ReturnType<PanelRequests[K]>>
     }
   }
   const orca: OrcaPanel

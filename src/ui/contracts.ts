@@ -1,0 +1,280 @@
+import type { Bot, Mount, Role } from '../../host/types'
+import type { roleProfiles } from '../../host/profiles'
+import type { Diagnostics } from '../../host/diagnostics'
+import type { activeSpan } from '../../engine/ledger'
+import type { BoardItem, FlowEvent } from '../model'
+
+export type Language = 'zh' | 'en'
+export type RoleTemplates = Record<Language, ReturnType<typeof roleProfiles>>
+export interface Skill {
+  id: string
+  name: string
+  custom?: boolean
+  local: string
+}
+export interface SkillDetail {
+  id: string
+  rev: string
+  builtin: string
+  text: string
+  local: string | null
+  custom: boolean
+}
+
+export type TeamRole = Role & { delivery?: string; peers?: string[] }
+export type Group = { id: string; name: string; parent: string; color: string }
+export interface Step<Owner = string> {
+  label: string
+  owner: Owner
+  kind: number
+  work: string
+  fail: number
+}
+export interface Workflow<Owner = string> {
+  name: string
+  steps: Step<Owner>[][]
+}
+export interface Team {
+  schema: 2
+  starter?: boolean
+  profileLanguage?: Language
+  roles: TeamRole[]
+  defs: Workflow[]
+  groups: Group[]
+}
+export interface LegacyTeam {
+  schema?: 1
+  profileLanguage?: Language
+  groups: number[]
+  owners: (string | null)[]
+  enabled: boolean[]
+  duties: string[]
+  skills: string[][]
+  flows?: number[][]
+  defaultsByRole?: RoleTemplates[Language]
+  defs: Workflow<number | string>[]
+}
+export type Settings<T = Team> = { teams: string[]; templates: T[] }
+export interface SetupPreview {
+  rows: {
+    id: string
+    name: string
+    en: string
+    bot: string
+    state: 'missing' | 'ready' | 'paused' | 'ambiguous'
+  }[]
+  hosts: Pick<Bot, 'name' | 'id'>[]
+  pending: boolean
+}
+
+export type Pool = { key: string; name: string; domain: string; web: boolean; browsers: number; idle: number }
+export interface Account {
+  key: string
+  login: string
+  pool: string
+  domain: string
+  web: boolean
+  state: '占用中' | '待核实' | '停用' | '可用'
+  enabled: boolean
+  pending: boolean
+  reason: string
+  shared?: number
+  alias: string
+  role: string
+  title: string
+  since: string | null
+}
+export interface Project {
+  key: string
+  name: string
+  repo: string
+  branch: string
+  mine: string
+  remote: string
+  aliases: string
+  env: string
+  pool: string
+}
+export interface Environment {
+  key: string
+  entry: string
+  services: string
+  projects: string
+  nginx: string
+  fallback: string
+  note: string
+  jenkins: string
+  front: string
+  back: string
+  branchParameter: string
+  k8s: string
+  cluster: string
+  workspace: string
+  ns: string
+  kproject: string
+  deployFront: string
+  deployBack: string
+  nacos: string
+  space: string
+  group: string
+  dataIds: string
+}
+export interface Resources {
+  rev: string
+  envs: Environment[]
+  projects: Project[]
+  pools: Pool[]
+  accounts: Account[]
+  jobs: {
+    role: string
+    title: string
+    project: string
+    account: string
+    pool: string
+    since: string | null
+  }[]
+  domain: string
+  limit: number
+}
+
+export type HandoffCode =
+  | 'registered'
+  | 'pending'
+  | 'unknown'
+  | 'notified'
+  | 'delivered'
+  | 'unbound'
+  | 'attention'
+  | 'restart'
+  | 'blocked'
+  | 'reviewed'
+export interface RunStatus {
+  health?: { code: HandoffCode; role: string }[]
+  workflow?: { team: string; name: string; revision: string; step?: string }
+}
+export type UsageCount = 'inputs' | 'outputs' | 'cached' | 'reasoning' | 'total'
+export type ActivityCount = 'tools' | 'turns' | 'failed' | 'repeat'
+export interface RunRole {
+  role: string
+  chat: string | null
+  openable?: boolean
+  attempts: number
+  seconds: number
+  gap?: string
+  usage?:
+    | (Partial<Record<UsageCount, number>> & { snapshot?: string; partial?: boolean; sources?: string[] })
+    | null
+  activity?: (Record<ActivityCount, number> & { peak?: number }) | null
+}
+export interface RunCard extends BoardItem, RunStatus {
+  coordinator: string | null
+  flow: FlowEvent[]
+  roles: RunRole[]
+  verdict?: string | null
+  history: Record<string, string>[]
+  fails: number
+  known: number
+  partial: boolean
+  unlinked: number
+  issues?: string[]
+  tokens: number | null
+  timing?: ReturnType<typeof activeSpan>
+}
+
+type SkillWrite = SkillDetail | { conflict: true } | { busy: true }
+type SkillInput = {
+  id: string
+  rev: string
+  confirmed: boolean
+  op: 'apply' | 'reset' | 'save'
+  text: string | null
+}
+type DutyInput = { team: number; role: string; botId: string; version: number } & (
+  | { action: 'preview' }
+  | { action: 'apply'; rev: string; confirmed: true }
+)
+type DutyResult =
+  | { conflict: true }
+  | { busy: true }
+  | { saved: boolean }
+  | { name: string; duty: string; rev: string; paused: boolean }
+type ResourceInput = {
+  kind: 'project' | 'pool' | 'account' | 'env'
+  create: boolean
+  fields: Record<string, string | boolean>
+  rev: string
+  confirmed: true
+}
+type Selection = { item: number; force: boolean }
+
+export interface WorkflowStatus {
+  revision: string
+  active: null | { team: string; name: string; revision: string }
+  error?: string
+}
+// Keep worker and SQLite implementation details out of the webview.
+export interface PanelRequests {
+  workflow(input?: {
+    version: number
+    revision: string
+    team: number
+    flow: number
+    confirmed: true
+    enabled: boolean
+  }): WorkflowStatus
+  settings(): {
+    version: number
+    selected: number
+    profiles?: RoleTemplates
+    settings?: Settings<LegacyTeam | Team>
+  }
+  save(input: { version: number; settings: Settings }): { version: number } | { conflict: true }
+  language(input?: { language: Language }): { language: Language }
+  chooseTeam(input: { index: number }): { selected: number }
+  setupPreview(): SetupPreview
+  setupOffer(input: {
+    host: string
+    language: Language
+    missing: string[]
+    retry?: boolean
+    confirmed: true
+  }): {
+    sent?: number
+    uncertain?: boolean
+    body?: string
+    pending?: boolean
+    changed?: boolean
+  }
+  setupSkills(input: {
+    team: number
+    version: number
+    confirmed: true
+  }): { busy: true } | { installed: number; linked: number; existing: number; failed: string[] }
+  initialize(): { created: boolean }
+  bots(input: { refresh: boolean }): Bot[]
+  directory(): Bot[]
+  shared(): Pick<Bot, 'name' | 'shared'>[]
+  list(input?: { force: boolean }): { cards: BoardItem[]; missing?: boolean }
+  run(input: Selection): RunCard | null
+  detail(input: Selection): RunCard | null
+  chat(input: { item: number; chat: string }): { opened: boolean }
+  resources(): Resources | { error: string }
+  'resource-save'(input: ResourceInput): { saved: true } | { error: string }
+  catalog(): Skill[]
+  read(input: { id: string }): SkillDetail
+  update(input: SkillInput): SkillWrite
+  apply(input: SkillInput): SkillWrite
+  mount(input: Mount & { team: number; role: string; version: number }): {
+    changed?: boolean
+    busy?: boolean
+    conflict?: boolean
+  }
+  roleDuty(input: DutyInput): DutyResult
+  diagnostics(): Diagnostics
+}
+export interface PanelEvents {
+  'pw.showTeam': { section: 'organization' | 'roles' | 'skills' | 'metrics' }
+  'pw.showBoard': object
+  'pw.resourcesChanged': object
+  'pw.changed': object
+}

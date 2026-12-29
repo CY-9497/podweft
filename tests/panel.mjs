@@ -4,8 +4,7 @@ import { start, deactivate } from '../worker.mjs'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { randomUUID } from 'node:crypto'
+import { seedPanel } from './panel-data.mjs'
 import assert from 'node:assert/strict'
 const home = mkdtempSync(join(tmpdir(), 'podweft-panel-')),
   base = join(home, '.orca-rd'),
@@ -56,47 +55,7 @@ try {
   await page.goto(new URL('../src/sidebar.html', import.meta.url).href)
   await click('initialize')
   await page.getByText('台账已就绪', { exact: true }).waitFor()
-  const db = new DatabaseSync(paths.db)
-  const id = randomUUID(),
-    startAt = Date.now() - 7 * 86400000,
-    at = (i) => new Date(startAt + i).toISOString()
-  try {
-    db.exec('begin immediate')
-    for (let item = 1; item <= 45; item++) {
-      const stage = item % 3 === 0 ? 'canceled' : item % 2 === 0 ? 'done' : 'build'
-      db.prepare('INSERT INTO tickets VALUES(?,?)').run(
-        item,
-        JSON.stringify({
-          item,
-          version: 1,
-          stage,
-          coordinatorChat: randomUUID(),
-          title: '测试任务 ' + item,
-          updated: at(2000 - item),
-          created: at(1),
-          project: 'Example',
-          jobs: {},
-        }),
-      )
-    }
-    for (let i = 0; i < 12; i++) {
-      const rows = [
-        { op: 'reserve', role: '测试工程师', note: 'Check ' + i },
-        { op: 'attach', chat: id, ref: 'run' + i },
-        { op: 'release', ref: 'run' + i, confirmed: true, completed: true, note: 'Done ' + i },
-      ]
-      let n = 0
-      for (const e of rows)
-        db.prepare('INSERT INTO events VALUES(?,1,?,?)').run(
-          randomUUID(),
-          at(Math.floor(i / 6) * 5 * 86400000 + (i % 6) * 600000 + [0, 1000, 60000 * (1 + (i % 6))][n++]),
-          JSON.stringify({ ...e, job: 'qa' }),
-        )
-    }
-    db.exec('commit')
-  } finally {
-    db.close()
-  }
+  seedPanel(paths)
   const count = el('[data-a="status:-1"] strong')
   await count.waitFor()
   assert.equal(await count.innerText(), '30')
@@ -118,6 +77,7 @@ try {
   await page.fill('#findTask', '测试任务 1')
   await click('open:1')
   await el('.member').waitFor()
+  assert.match(await el('.handoffStatus').innerText(), /已处理回执/)
   assert.match(await el('.member .turn').innerText(), /12/)
   assert.equal(await el('svg.paths .route').count(), 2)
   await click('restart')
@@ -162,6 +122,16 @@ try {
   await go(3)
   await el('[data-act="profile"]').waitFor()
   await go(4)
+  await el('.workflowStatus').waitFor()
+  await click('activateFlow')
+  await click('confirmActivateFlow')
+  await el('[data-a="deactivateFlow"]').waitFor()
+  const active = await request('pw.workflow')
+  assert.ok(active.active?.revision)
+  await click('deactivateFlow')
+  await click('confirmDeactivateFlow')
+  await el('[data-a="deactivateFlow"]').waitFor({ state: 'hidden' })
+  assert.equal((await request('pw.workflow')).active, null)
   await click('newFlow')
   await page.fill('#flowName', '自定义冒烟流程')
   await el('#newFlow button[type=submit]').click()
@@ -169,6 +139,8 @@ try {
   await page.getByText('自定义冒烟流程', { exact: true }).first().waitFor()
   await go(5)
   await el('#capQuery').waitFor()
+  await el('.skillVersions').waitFor()
+  assert.match(await el('.skillVersions').innerText(), /缺失|未安装/)
   assert.equal(await el('.capGrid tbody tr').count(), 15)
   await click('capTab:1')
   await el('#syncHint').waitFor()
@@ -202,6 +174,7 @@ try {
   await count.waitFor()
   await go(4)
   await page.getByText('自定义冒烟流程', { exact: true }).first().waitFor()
+  assert.match(await el('.workflowStatus').innerText(), /Activate this workflow/)
   assert.equal(await el('html').getAttribute('lang'), 'en')
   await page.evaluate(() => window.handlers.theme({ colorScheme: 'dark' }))
   assert.equal(await el('body.dark').count(), 1)

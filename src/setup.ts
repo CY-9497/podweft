@@ -1,12 +1,13 @@
-import { state } from './ui/state'
-import { modal, templates, dialog, ask, esc, B, chip, $, teams, seed } from './shared'
+import { state, Page } from './ui/state'
+import { modal, templates, dialog, ask, esc, B, chip, $, find, teams, seed } from './shared'
 import { getBots, getCatalog, render, upgradeTeam, refresh } from './app'
 import { defaults, showFlow } from './team'
 import { Org } from './organization'
 import { Model } from './model'
 import { language } from './ui/i18n'
-const ui = (zh, en) => (language === 'en' ? en : zh)
-let setupInfo,
+import type { SetupPreview } from './ui/contracts'
+const ui = (zh: string, en: string) => (language === 'en' ? en : zh)
+let setupInfo: SetupPreview | undefined,
   setupBusy = false
 modal.addEventListener('cancel', (event) => {
   if (setupBusy && modal.querySelector('button:disabled')) event.preventDefault()
@@ -74,7 +75,7 @@ async function setupTeam(message = '', fallback = '') {
   )
   modal.scrollTop = 0
 }
-async function setupAction(action) {
+async function setupAction(action: string) {
   if (setupBusy) return
   setupBusy = true
   try {
@@ -82,11 +83,12 @@ async function setupAction(action) {
     const buttons = modal.querySelectorAll('button')
     for (const b of buttons) b.disabled = true
     const info = setupInfo
+    if (!info) return await setupTeam()
     if (action === 'starterOffer') {
-      const retry = $('#retryOffers')?.checked
+      const retry = find<HTMLInputElement>('#retryOffers')?.checked
       if (info.pending && !retry)
         return await setupTeam(ui('请先核对已有申请', 'Check the previous request first'))
-      const host = $('#setupHost').value
+      const host = $<HTMLSelectElement>('#setupHost').value
       const out = await ask('setupOffer', {
         host,
         language: templates[starterIndex()]?.profileLanguage || language,
@@ -112,7 +114,7 @@ async function setupAction(action) {
         version: state.version,
         confirmed: true,
       })
-      if (result.busy)
+      if ('busy' in result)
         return await setupTeam(ui('有在途任务，请稍后安装', 'Wait for running tasks to finish'))
       await Promise.all([getBots(true), getCatalog(true)])
       render()
@@ -137,12 +139,13 @@ async function setupAction(action) {
       return upgradeTeam(t)
     })
     const result = await ask('save', { version: state.version, settings: next.settings })
-    if (result.conflict) {
+    if ('conflict' in result) {
       state.stale = true
       render()
       throw Error('conflict')
     }
     state.version = result.version
+    state.teamMigrationPending = false
     templates.splice(0, templates.length, ...next.settings.templates)
     teams.splice(0, teams.length, ...next.settings.teams)
     state.team = next.index
@@ -150,7 +153,7 @@ async function setupAction(action) {
     state.cfg = templates[state.team]
     Org.sync()
     showFlow(0)
-    state.page = 2
+    state.page = Page.Organization
     await refresh(true)
     await setupTeam(
       ui('已保存团队。已绑定核心岗位 ', 'Team saved. Core roles linked: ') + next.bound + ' / 8',

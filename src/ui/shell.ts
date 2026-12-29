@@ -4,9 +4,12 @@ import { Board, type BoardState } from './board'
 import { Replay, type ReplayState } from './replay'
 import { Skills, type SkillsState } from './skills'
 import { tr } from './i18n'
+import { Page, pages, type PageId } from './state'
+import { Workflows, type WorkflowState } from './workflow'
+import { ResourceCenter, type ResourcesState } from './resources'
 
 interface PanelState {
-  page: number
+  page: PageId
   language: string
   team: string
   title: string
@@ -14,21 +17,21 @@ interface PanelState {
   loading: boolean
   stale: boolean
   notice: string
-  nav: string[]
-  icons: string[]
   symbol: (name: string) => string
   brand: string
   skills: number
   board?: BoardState
   run?: ReplayState
   skillsPage?: SkillsState
+  workflows?: WorkflowState
+  resources?: ResourcesState
   body?: string
 }
 function icon(svg: string) {
   return h('span', { style: 'display:contents', innerHTML: svg })
 }
 function navigation(s: PanelState) {
-  const items = [8, 1, 2, 3, 4, 5, 6, 7]
+  const items = Object.values(Page)
   const teamButton = (cls: string) =>
     h('button', { class: cls, 'data-a': 'teams' }, [tr(s.team), icon(s.symbol('chev'))])
   return {
@@ -36,7 +39,8 @@ function navigation(s: PanelState) {
       icon(s.brand),
       teamButton('team'),
       ...items.flatMap((i) => {
-        const title = tr(s.nav[i])
+        const { section, icon: symbol } = pages[i]
+        const title = tr(pages[i].title)
         const link = h(
           'button',
           {
@@ -47,10 +51,9 @@ function navigation(s: PanelState) {
             'data-a': 'go:' + i,
             class: s.page === i ? 'current' : '',
           },
-          [icon(s.symbol(s.icons[i])), h('span', title)],
+          [icon(s.symbol(symbol)), h('span', title)],
         )
-        if (![8, 2, 6].includes(i)) return [link]
-        return [h('label', tr(i === 8 ? '工作空间' : i === 2 ? '团队设计' : '管理')), link]
+        return section ? [h('label', tr(section)), link] : [link]
       }),
       h('div', { class: 'grow' }),
       h('div', { class: 'foot' }, [
@@ -61,7 +64,7 @@ function navigation(s: PanelState) {
     header: h('header', { class: 'bar line' }, [
       h('div', { class: 'row' }, [
         teamButton('ghost'),
-        h('span', { class: 'pathtext' }, ' / ' + tr(s.nav[s.page])),
+        h('span', { class: 'pathtext' }, ' / ' + tr(pages[s.page].title)),
       ]),
       h('div', { class: 'controls' }, [
         h('button', { class: 'ghost', 'data-a': 'language' }, s.language === 'zh' ? 'EN' : '中文'),
@@ -75,8 +78,12 @@ function content(s: PanelState) {
     return h(
       'div',
       { class: 'box pad', role: 'status' },
-      s.language === 'en' ? 'Loading ' + tr(s.nav[s.page]) + '…' : '正在加载「' + tr(s.nav[s.page]) + '」…',
+      s.language === 'en'
+        ? 'Loading ' + tr(pages[s.page].title) + '…'
+        : '正在加载「' + tr(pages[s.page].title) + '」…',
     )
+  if (s.workflows) return h(Workflows, { state: s.workflows })
+  if (s.resources) return h(ResourceCenter, { state: s.resources })
   if (s.skillsPage) return h(Skills, { state: s.skillsPage })
   if (s.run) return h(Replay, { state: s.run })
   if (s.board) return h(Board, { state: s.board })
@@ -106,12 +113,12 @@ const Panel = defineComponent({
             h('div', { class: 'bar intro' }, [
               h('div', [h('h1', s.title), h('p', tr(s.subtitle))]),
               h('div', { class: 'controls' }, [
-                s.page === 1 || s.page === 7
+                s.page === Page.Run || s.page === Page.Metrics
                   ? h('button', { class: 'tiny', 'data-a': 'pickTicketMenu' }, [
                       icon(s.symbol('chev')),
                       tr('切换需求'),
                     ])
-                  : s.page === 5
+                  : s.page === Page.Skills
                     ? h('span', { class: 'chip ok' }, [
                         h('i', { class: 'light' }),
                         s.skills + (s.language === 'en' ? ' bundled Skills' : ' 个内置 Skill'),

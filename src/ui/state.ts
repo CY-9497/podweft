@@ -1,36 +1,49 @@
 import type { BoardItem, Model } from '../model'
-import type { Bot, Template } from '../../host/types'
-import type { Card } from '../../engine/trace'
-import type { activeSpan } from '../../engine/ledger'
-import type { resourceView } from '../../engine/resources'
-interface Skill {
-  id: string
-  name: string
-  custom: boolean
-  local: string
+import type { Bot } from '../../host/types'
+import type { Diagnostics } from '../../host/diagnostics'
+import type {
+  Team,
+  Workflow,
+  WorkflowStatus,
+  RoleTemplates,
+  Skill,
+  SkillDetail,
+  RunCard,
+  Resources,
+} from './contracts'
+export type { Team, Workflow } from './contracts'
+
+// IDs are part of the panel action protocol. Navigation order is independent of their values.
+export const Page = {
+  Board: 8,
+  Run: 1,
+  Organization: 2,
+  Roles: 3,
+  Workflows: 4,
+  Skills: 5,
+  Resources: 6,
+  Metrics: 7,
+} as const
+export type PageId = (typeof Page)[keyof typeof Page]
+export const pages: Record<PageId, { title: string; icon: string; section?: string }> = {
+  [Page.Board]: { title: '任务看板', icon: 'board', section: '工作空间' },
+  [Page.Run]: { title: '运行工作台', icon: 'run' },
+  [Page.Organization]: { title: '组织架构', icon: 'tree', section: '团队设计' },
+  [Page.Roles]: { title: '岗位配置', icon: 'bot' },
+  [Page.Workflows]: { title: '流程编排', icon: 'flow' },
+  [Page.Skills]: { title: '能力中心', icon: 'skill' },
+  [Page.Resources]: { title: '资源中心', icon: 'res', section: '管理' },
+  [Page.Metrics]: { title: '效能分析', icon: 'data' },
 }
-interface SkillDetail {
-  id: string
-  rev: string
-  builtin: string
-  text: string
-  local: string | null
-  custom: boolean
-}
-interface Flow {
-  name: string
-  steps: { label: string; owner: string; kind: number; work: string; fail: number }[][]
-  idx?: number
-}
-export interface Team extends Template {
-  schema: number
-  defs: Flow[]
-  groups: { id: string; name: string; parent: string; color: string }[]
-}
+export const isPage = (id: number): id is PageId => Object.hasOwn(pages, id)
+export const among = (id: PageId, ...others: PageId[]) => others.includes(id)
+
 export const state = {
-  page: 8,
+  page: Page.Board as PageId,
   team: 0,
   flow: 0,
+  workflow: null as WorkflowStatus | null,
+  workflowBusy: false,
   view: 0,
   fullAxis: false,
   step: 0,
@@ -39,17 +52,16 @@ export const state = {
   zoom: 1,
   full: false,
   more: false,
-  roleTemplates: { zh: [], en: [] } as Record<
-    string,
-    ReturnType<typeof import('../../host/profiles').roleProfiles>
-  >,
+  roleTemplates: { zh: [], en: [] } as RoleTemplates,
   cfg: undefined as Team | undefined,
   botList: [] as Bot[],
   allSkills: [] as Skill[],
   data: [] as BoardItem[],
-  selected: null as (Card & { metricsReady: boolean; timing?: ReturnType<typeof activeSpan> }) | null,
-  resourceData: null as (ReturnType<typeof resourceView> & { error?: string }) | null,
+  selected: null as (RunCard & { metricsReady: boolean }) | null,
+  resourceData: null as Resources | { error: string } | null,
+  diagnostics: null as Diagnostics | null,
   version: 0,
+  teamMigrationPending: false,
   capTab: 0,
   resourceTab: 0,
   skillDetail: null as SkillDetail | null,
@@ -65,7 +77,7 @@ export const state = {
   logType: 0,
   pickQuery: '',
   pickStatus: 0,
-  draft: null as Flow | null,
+  draft: null as (Workflow & { idx: number }) | null,
   capabilityQuery: '',
   readSeq: 0,
   poolFilter: '',
@@ -79,4 +91,9 @@ export const state = {
   saving: 0,
   sharedMounts: null as Pick<Bot, 'shared' | 'name'>[] | null,
   mountStatus: '正在读取本机目录',
+}
+
+export function currentTeam(): Team {
+  if (!state.cfg) throw new Error('Team settings are not loaded')
+  return state.cfg
 }

@@ -1,5 +1,6 @@
-export let language = 'zh'
-export function setLanguage(next: string) {
+import type { Language } from './contracts'
+export let language: Language = 'zh'
+export function setLanguage(next?: string) {
   language = next === 'en' ? 'en' : 'zh'
 }
 const englishLabels = new Map(
@@ -448,7 +449,8 @@ const englishLabels = new Map(
     各轮执行区间: 'Execution windows',
     分段: 'Segments',
     全程: 'Full span',
-    '空档处分段，段内共用时间轴。点击各轮查看派工与回执。': 'Each segment has its own time scale. Select a row to inspect the assignment.',
+    '空档处分段，段内共用时间轴。点击各轮查看派工与回执。':
+      'Each segment has its own time scale. Select a row to inspect the assignment.',
     '全程共用时间轴，包含空档。': 'All rounds share one time scale, including gaps.',
     '岗位 · 轮次': 'Role · round',
     执行时长: 'Duration',

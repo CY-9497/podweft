@@ -1,14 +1,14 @@
-import { state } from './ui/state'
+import { state, currentTeam, Page, pages, isPage, among, type PageId } from './ui/state'
+import type { LegacyTeam, Team } from './ui/contracts'
 import {
   teams,
   templates,
   ask,
   toast,
-  nav,
   dt,
   I,
   $,
-  ico,
+  find,
   brand,
   names,
   kind,
@@ -36,7 +36,7 @@ import {
 } from './runs'
 import { Org } from './organization'
 import {
-  wf,
+  workflowPage,
   affectedBots,
   dirtySkill,
   loadSkill,
@@ -48,7 +48,6 @@ import {
   compareSkill,
   editSkill,
   openFlow,
-  draftUpdate,
   defaults,
 } from './team'
 import { resourceView, resourceAction, resetAccounts } from './resources'
@@ -74,8 +73,9 @@ async function persist() {
     .then(async () => {
       if (state.stale) return
       const result = await ask('save', { version: state.version, settings })
-      if (result.conflict) throw Error('conflict')
+      if ('conflict' in result) throw Error('conflict')
       state.version = result.version
+      state.teamMigrationPending = false
       toast('已保存到插件的团队配置')
     })
     .catch(() => {
@@ -85,27 +85,46 @@ async function persist() {
     .finally(() => state.saving--)
   return state.saveQueue
 }
+// Navigation IDs are also used by host commands. Match by name so adding a
+// Vue view cannot shift one of the remaining editor callbacks by an index.
+function editorBody(page: PageId) {
+  switch (page) {
+    case Page.Run:
+      return report()
+    case Page.Organization:
+    case Page.Roles:
+      return Org.screen()
+    case Page.Metrics:
+      return metrics()
+    case Page.Board:
+      return emptyBoard()
+  }
+}
 function render() {
   document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN'
-  document.body.classList.toggle('isrun', state.page === 1)
-  document.body.classList.toggle('enlarge', state.page === 1 && state.full)
-  const title = [1, 7].includes(state.page) && state.selected ? state.selected.title : tr(nav[state.page])
-  const subtitle = [
-    '本机协调台账 · 各团队共用当前事项记录',
-    state.selected
+  document.body.classList.toggle('isrun', state.page === Page.Run)
+  document.body.classList.toggle('enlarge', state.page === Page.Run && state.full)
+  const title =
+    among(state.page, Page.Run, Page.Metrics) && state.selected
+      ? state.selected.title
+      : tr(pages[state.page].title)
+  const subtitles: Record<PageId, string> = {
+    [Page.Run]: state.selected
       ? `${state.selected.project} · ${tr(state.selected.phase)} · ${dt(state.selected.updated)}`
       : '暂无选择',
-    '分组不转发任务 · 绑定只保存在插件',
-    '保存团队的目标岗位与现有 Bot 绑定',
-    '编辑团队流程模板 · 不触发实际派工',
-    '团队配置、本机挂载和内置 Skill 版本',
-    '本机项目、账号池与资源占用',
-    state.selected ? state.selected.project + ' · ' + tr('效能分析') : '按真实派工与本机可归属用量统计',
-    '跨项目查看任务状态与执行时间',
-  ][state.page]
+    [Page.Organization]: '分组不转发任务 · 绑定只保存在插件',
+    [Page.Roles]: '保存团队的目标岗位与现有 Bot 绑定',
+    [Page.Workflows]: '编辑团队流程模板 · 不触发实际派工',
+    [Page.Skills]: '团队配置、本机挂载和内置 Skill 版本',
+    [Page.Resources]: '本机项目、账号池与资源占用',
+    [Page.Metrics]: state.selected
+      ? state.selected.project + ' · ' + tr('效能分析')
+      : '按真实派工与本机可归属用量统计',
+    [Page.Board]: '跨项目查看任务状态与执行时间',
+  }
 
   const board =
-    state.page === 8 && !loading && !state.firstRun && (state.data.length || state.loadNotice)
+    state.page === Page.Board && !loading && !state.firstRun && (state.data.length || state.loadNotice)
       ? {
           cards: state.data,
           mode: state.mode,
@@ -120,11 +139,12 @@ function render() {
           overviewIcon: I('overview'),
         }
       : undefined
-  const run = state.page === 1 && !loading ? replay() : undefined
+  const run = state.page === Page.Run && !loading ? replay() : undefined
   const skillsPage =
-    state.page === 5 && !loading
+    state.page === Page.Skills && !loading
       ? {
-          roles: state.cfg.roles,
+          roles: currentTeam().roles,
+          diagnostics: state.diagnostics,
           language,
           capTab: state.capTab,
           capabilityQuery: state.capabilityQuery,
@@ -137,18 +157,15 @@ function render() {
           reset: I('reset'),
         }
       : undefined
-  const body =
-    loading || board || run || skillsPage
-      ? undefined
-      : [null, report, Org.screen, Org.screen, wf, null, resourceView, metrics, emptyBoard][state.page]()
+  const workflows = state.page === Page.Workflows && !loading ? workflowPage() : undefined
+  const resources = state.page === Page.Resources && !loading ? resourceView() : undefined
+  const body = loading || board || run ? undefined : editorBody(state.page)
   paint($('#app'), {
     page: state.page,
     language,
-    nav,
-    icons: ico,
     team: teams[state.team],
     title,
-    subtitle,
+    subtitle: subtitles[state.page],
     stale: state.stale,
     notice: state.loadNotice,
     brand,
@@ -159,19 +176,30 @@ function render() {
     body,
     run,
     skillsPage,
+    workflows,
+    resources,
   })
-  if (state.page === 1) edges()
-  if (state.page === 6) {
-    const tab = $('.resbox .tabs .sel')
-    if (tab) tab.parentNode.scrollLeft = Math.max(0, tab.offsetLeft - tab.parentNode.offsetLeft - 10)
+  if (state.page === Page.Run) edges()
+  if (state.page === Page.Resources) {
+    const tab = find('.resbox .tabs .sel')
+    if (tab?.parentElement)
+      tab.parentElement.scrollLeft = Math.max(0, tab.offsetLeft - tab.parentElement.offsetLeft - 10)
   }
-  if (state.page === 5 && state.capTab === 2) $('.skillmenu .pick')?.scrollIntoView({ block: 'nearest' })
-  if (state.page === 2 || state.page === 3) Org.paint()
+  if (state.page === Page.Skills && state.capTab === 2)
+    find('.skillmenu .pick')?.scrollIntoView({ block: 'nearest' })
+  if (state.page === Page.Organization || state.page === Page.Roles) Org.paint()
   document.querySelectorAll<HTMLButtonElement>('button:not([title])').forEach((b) => {
     b.title =
       b.textContent.trim() ||
-      { play: state.timer ? '暂停' : '播放', restart: '从头开始' }[b.dataset.a] ||
-      '查看'
+      tr(
+        b.dataset.a === 'play'
+          ? state.timer
+            ? '暂停'
+            : '播放'
+          : b.dataset.a === 'restart'
+            ? '从头开始'
+            : '查看',
+      )
   })
 }
 function handleError() {
@@ -183,14 +211,14 @@ function handleError() {
   toast('操作未完成，请检查本机配置、文件和权限后再试。')
 }
 let loading = false,
-  botsPromise,
+  botsPromise: Promise<void> | null = null,
   rosterReady = false
 function loadMountNames() {
   return ask('shared')
     .then((rows) => {
       state.sharedMounts = rows
-      const tag = $('.affected')
-      if (state.page === 5 && state.capTab === 2 && tag)
+      const tag = find('.affected')
+      if (state.page === Page.Skills && state.capTab === 2 && tag)
         tag.textContent = tr('已挂载') + ' ' + tr(affectedBots())
     })
     .catch(() => {
@@ -204,7 +232,7 @@ function defaultOwners() {
   })
   return owners
 }
-function getBots(force = false) {
+function getBots(force = false): Promise<void> {
   if (!force && rosterReady) return Promise.resolve()
   if (force && botsPromise) return botsPromise.then(() => getBots(true))
   if (!botsPromise)
@@ -226,7 +254,7 @@ function getBots(force = false) {
       .finally(() => (botsPromise = null))
   return botsPromise
 }
-const upgradeTeam = (t): NonNullable<typeof state.cfg> => {
+const upgradeTeam = (t: Team | LegacyTeam): Team => {
   // Preserve previously saved advisor rows, but do not seed them in new teams.
   if (t.schema !== 2 && t.owners?.length > names.length) {
     return Model.upgrade(
@@ -238,7 +266,8 @@ const upgradeTeam = (t): NonNullable<typeof state.cfg> => {
   }
   return Model.upgrade(t, names, kind, groups)
 }
-let mountCheck, catalogPending
+let mountCheck: Promise<boolean> | null = null,
+  catalogPending: Promise<void> | null = null
 function getCatalog(force = false) {
   if (!force && state.allSkills.length) return Promise.resolve()
   if (!catalogPending)
@@ -252,7 +281,7 @@ function getCatalog(force = false) {
 function checkRoster(force = false) {
   if (mountCheck) return mountCheck
   state.mountStatus = '本机目录已加载 · 后台核对 Orca 状态'
-  const hint = $('#syncHint')
+  const hint = find('#syncHint')
   if (hint) hint.textContent = state.mountStatus
   mountCheck = ask('bots', { refresh: force })
     .then((rows) => {
@@ -268,19 +297,21 @@ function checkRoster(force = false) {
     })
     .finally(() => {
       mountCheck = null
-      if (state.page === 5 && state.capTab === 1 && !modal.open && !loading) {
-        const box = $('.capGrid'),
+      if (state.page === Page.Skills && state.capTab === 1 && !modal.open && !loading) {
+        const box = find('.capGrid'),
           scroll = box?.scrollLeft,
           top = box?.scrollTop
         const search =
-          document.activeElement?.id === 'capQuery' ? (document.activeElement as HTMLInputElement) : null
+          document.activeElement instanceof HTMLInputElement && document.activeElement.id === 'capQuery'
+            ? document.activeElement
+            : null
         const caret = search?.selectionStart
         render()
         if (search) {
           $('#capQuery').focus({ preventScroll: true })
-          $('#capQuery').setSelectionRange(caret, caret)
+          $<HTMLInputElement>('#capQuery').setSelectionRange(caret ?? null, caret ?? null)
         }
-        if ($('.capGrid')) {
+        if (find('.capGrid')) {
           $('.capGrid').scrollLeft = scroll || 0
           $('.capGrid').scrollTop = top || 0
         }
@@ -288,7 +319,7 @@ function checkRoster(force = false) {
     })
   return mountCheck
 }
-async function openTicket(id, force = false, seq = ++activeRequest) {
+async function openTicket(id: number, force = false, seq = ++activeRequest) {
   const prior = state.selected?.item === id
   if (!prior) {
     state.selected = null
@@ -299,7 +330,7 @@ async function openTicket(id, force = false, seq = ++activeRequest) {
     }
   }
   try {
-    const c = await ask(state.page === 7 ? 'detail' : 'run', { item: id, force }).catch(() => null)
+    const c = await ask(state.page === Page.Metrics ? 'detail' : 'run', { item: id, force }).catch(() => null)
     if (seq !== activeRequest) return
     if (!c || c.item !== id) {
       state.selected = null
@@ -307,7 +338,7 @@ async function openTicket(id, force = false, seq = ++activeRequest) {
       state.loadNotice = '暂时无法读取当前事项，请刷新或重新选择'
       return
     }
-    state.selected = { ...c, metricsReady: state.page === 7 }
+    state.selected = { ...c, metricsReady: state.page === Page.Metrics }
     state.feed = Model.timeline(c)
     state.step = Math.max(0, state.feed.length - 1)
     if (!prior) {
@@ -323,7 +354,7 @@ async function flushBoard() {
   if (
     !boardDirty ||
     !state.cfg ||
-    state.page !== 8 ||
+    state.page !== Page.Board ||
     pendingRefresh ||
     loading ||
     document.querySelector('dialog[open]') ||
@@ -335,7 +366,7 @@ async function flushBoard() {
   const seq = activeRequest
   try {
     const list = await ask('list', { force: true })
-    if (state.page !== 8 || seq !== activeRequest) return
+    if (state.page !== Page.Board || seq !== activeRequest) return
     if (document.querySelector('dialog[open]') || document.activeElement?.tagName === 'INPUT') {
       boardDirty = true
       return
@@ -345,7 +376,7 @@ async function flushBoard() {
     state.loadNotice = ''
     render()
   } catch {
-    if (state.page === 8 && seq === activeRequest) handleError()
+    if (state.page === Page.Board && seq === activeRequest) handleError()
   } finally {
     pendingRefresh = false
     if (boardDirty) void flushBoard()
@@ -357,16 +388,16 @@ async function refresh(force = true) {
     seq = ++activeRequest
   state.loadNotice = ''
   const current = () => seq === activeRequest && state.page === target
-  if (target === 8) boardDirty = false
-  if ([1, 7, 8].includes(target)) {
-    if (force || !state.data.length || target === 8) {
+  if (target === Page.Board) boardDirty = false
+  if (among(target, Page.Run, Page.Metrics, Page.Board)) {
+    if (force || !state.data.length || target === Page.Board) {
       const list = await ask('list', { force }).catch(() => null)
       if (!current()) return
       if (list) state.data = list.cards
       if (list) state.firstRun = Boolean(list.missing)
       if (!list) state.loadNotice = '本机台账不可用，请检查本机调度目录和 SQLite 文件。'
     }
-    if ([1, 7].includes(target)) {
+    if (among(target, Page.Run, Page.Metrics)) {
       const id =
         state.selected?.item ||
         state.data.find((t) => t.active)?.item ||
@@ -377,12 +408,23 @@ async function refresh(force = true) {
         if (!current()) return
       }
     }
-  } else if (target === 6) {
+  } else if (target === Page.Workflows) {
+    const status = await ask('workflow').catch(() => null)
+    if (!current()) return
+    if (!state.workflowBusy) state.workflow = status
+  } else if (target === Page.Resources) {
     const result = await ask('resources').catch(() => null)
     if (!current()) return
     state.resourceData = result
-  } else if (target === 5) {
-    const tasks = [getCatalog(force)]
+  } else if (target === Page.Skills) {
+    const tasks = [
+      getCatalog(force),
+      ask('diagnostics')
+        .catch(() => null)
+        .then((value) => {
+          if (current()) state.diagnostics = value
+        }),
+    ]
     if (state.capTab === 1) tasks.push(getBots(false))
     if (state.capTab === 2) loadMountNames()
     await Promise.all(tasks)
@@ -396,15 +438,15 @@ async function refresh(force = true) {
           state.allSkills.findIndex((s) => s.id === state.skillDetail?.id),
         ),
       )
-  } else if ([2, 3].includes(target)) {
+  } else if (among(target, Page.Organization, Page.Roles)) {
     await Promise.all([getBots(force), getCatalog(force)])
     if (!current()) return
   }
   loading = false
   render()
-  if (target === 8 && boardDirty) void flushBoard()
+  if (target === Page.Board && boardDirty) void flushBoard()
 }
-function guard(action) {
+function guard(action: string) {
   if (Org.dirty() && ['team', 'teams', 'go', 'refresh'].includes(action)) {
     toast('请先保存或取消当前编辑')
     return true
@@ -422,9 +464,10 @@ function guard(action) {
   }
   return false
 }
-async function click(e) {
-  const b = e.target.closest('[data-a]')
-  if (!b) return
+async function click(e: MouseEvent) {
+  if (!(e.target instanceof Element)) return
+  const b = e.target.closest<HTMLElement>('[data-a]')
+  if (!b?.dataset.a) return
   const [a, raw, arg] = b.dataset.a.split(':'),
     n = Number(raw)
   if (guard(a === 'language' ? 'refresh' : a)) return
@@ -439,35 +482,16 @@ async function click(e) {
     return
   }
   if (a === 'close') return state.formBusy ? undefined : modal.close()
-  if (a === 'dismiss') return $('#drawer').close()
-  if (state.page === 6 && resourceAction(a, n) !== false) return
+  if (a === 'dismiss') return $<HTMLDialogElement>('#drawer').close()
+  if (state.page === Page.Resources && resourceAction(a, n) !== false) return
   if (a !== 'play') stop()
-  if (
-    state.page === 4 &&
-    [
-      'flow',
-      'newFlow',
-      'cloneFlow',
-      'editFlow',
-      'dropFlow',
-      'confirmDrop',
-      'choose',
-      'cancelFlow',
-      'saveFlow',
-      'addStep',
-      'peerStep',
-      'rmStep',
-      'upStep',
-      'downStep',
-    ].includes(a)
-  )
-    return flowAction(a, n, +arg)
+  if (state.page === Page.Workflows && flowAction(a, n, +arg) !== false) return
   switch (a) {
     case 'reloadConfig':
       return boot()
     case 'initialize':
       if (!state.firstRun) return
-      b.disabled = true
+      if (b instanceof HTMLButtonElement) b.disabled = true
       try {
         await ask('initialize')
         return await refresh()
@@ -477,18 +501,26 @@ async function click(e) {
         return
       }
     case 'refresh':
-      if ([2, 3, 5].includes(state.page) && !state.saving && !state.stale) {
+      if (
+        among(state.page, Page.Organization, Page.Roles, Page.Workflows, Page.Skills) &&
+        !state.draft &&
+        !state.saving &&
+        !state.stale
+      ) {
         const current = await ask('settings')
         if (current.version !== state.version && current.settings) {
           teams.splice(0, teams.length, ...current.settings.teams)
           templates.splice(0, templates.length, ...current.settings.templates.map(upgradeTeam))
           state.version = current.version
+          state.teamMigrationPending = current.settings.templates.some((team) => team.schema !== 2)
           state.team = Math.min(state.team, teams.length - 1)
           state.cfg = templates[state.team]
+          showFlow(0)
         }
       }
       return refresh()
     case 'go':
+      if (!isPage(n)) return
       ++state.readSeq
       state.full = false
       if (state.page !== n) Org.sync()
@@ -497,17 +529,20 @@ async function click(e) {
       activeRequest++
       state.loadNotice = ''
       loading =
-        (n === 7 && !state.selected?.metricsReady) ||
-        ([1, 7].includes(n) && !state.selected) ||
-        (n === 6 && !state.resourceData) ||
-        ([2, 3].includes(n) && (!rosterReady || !state.allSkills.length))
-      if (loading || [1, 5, 6, 7, 8].includes(n)) {
+        (n === Page.Metrics && !state.selected?.metricsReady) ||
+        (among(n, Page.Run, Page.Metrics) && !state.selected) ||
+        (n === Page.Resources && !state.resourceData) ||
+        (among(n, Page.Organization, Page.Roles) && (!rosterReady || !state.allSkills.length))
+      if (
+        loading ||
+        among(n, Page.Run, Page.Workflows, Page.Skills, Page.Resources, Page.Metrics, Page.Board)
+      ) {
         render()
         return refresh(false)
       }
       break
     case 'open':
-      state.page = 1
+      state.page = Page.Run
       state.view = 0
       window.scrollTo(0, 0)
       await openTicket(n)
@@ -606,16 +641,17 @@ async function click(e) {
     case 'event':
       return details(n)
     case 'locate':
-      $('#drawer').close()
+      $<HTMLDialogElement>('#drawer').close()
       state.view = 0
       state.step = state.feed.findIndex((e) => e.index === n)
       break
     case 'chat': {
+      if (!state.selected) return
       const chat =
         state.sel < 0 ? state.selected.coordinator : state.feed.find((e) => e.index === state.sel)?.chat
-      const res = await ask('chat', { item: state.selected.item, chat })
-      if (!res.opened) {
-        $('#drawer').close()
+      const res = chat && (await ask('chat', { item: state.selected.item, chat }))
+      if (!res || !res.opened) {
+        $<HTMLDialogElement>('#drawer').close()
         toast('原会话不可用或已关闭')
       }
       return
@@ -641,7 +677,7 @@ async function click(e) {
       if (!state.stale) {
         const target = state.cfg
         const [, verified] = await Promise.all([getCatalog(true), checkRoster(true)])
-        if (state.page !== 5 || state.capTab !== 1 || state.cfg !== target) return
+        if (state.page !== Page.Skills || state.capTab !== 1 || state.cfg !== target) return
         if (!verified) return toast('核对失败，请稍后重试')
         showMounts()
       }
@@ -656,21 +692,22 @@ async function click(e) {
         `<p>${language === 'en' ? 'Reset default role assignments for this team? Custom roles, Skill files and Bot folders stay unchanged.' : `仅重置「${esc(tr(teams[state.team]))}」的内置岗位勾选，保留自定义岗位、Skill 正文、Bot 目录或其他团队。`}</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'resetMatrixYes', 'primary')}</div>`,
       )
     case 'resetMatrixYes':
-      Model.reset(state.cfg, grants)
+      Model.reset(currentTeam(), grants)
       modal.close()
       persist()
       break
     case 'compare':
       return compareSkill()
     case 'useLocal':
-      state.skillDraft = state.skillDetail.local
+      if (state.skillDetail?.local != null) state.skillDraft = state.skillDetail.local
       break
     case 'discard':
-      state.skillDraft = state.skillDetail.text
+      if (state.skillDetail) state.skillDraft = state.skillDetail.text
       break
     case 'saveSkill':
       return editSkill('save')
     case 'resetSkill':
+      if (!state.skillDetail) return
       return dialog(
         '恢复单个 Skill',
         `<p>${language === 'en' ? 'Reset this plugin Skill and discard unsaved edits? Local files remain unchanged.' : `仅还原插件内的 ${esc(state.skillDetail.id)}，将丢弃该项自定义内容及未保存编辑。本机共享文件和其他 Skill 不变。`}</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'restore', 'primary')}</div>`,
@@ -681,6 +718,7 @@ async function click(e) {
     case 'applySkill':
       if (dirtySkill()) return toast('请先保存或放弃编辑')
       await loadMountNames()
+      if (!state.skillDetail) return
       if (!state.sharedMounts) return toast('未能读取共享目录，请刷新后重试')
       return dialog(
         '应用到本机共享目录',
@@ -701,7 +739,7 @@ document.addEventListener('submit', (e) => {
     const name = String(new FormData(e.target).get('name') || '').trim()
     if (!name || teams.includes(name)) return
     teams.push(name)
-    state.cfg = structuredClone(state.cfg)
+    state.cfg = structuredClone(currentTeam())
     delete state.cfg.starter
     templates.push(state.cfg)
     state.team = teams.length - 1
@@ -717,14 +755,12 @@ document.addEventListener('submit', (e) => {
   }
 })
 document.addEventListener('compositionend', (e) => {
-  if (
-    e.target instanceof HTMLInputElement &&
-    ['accountSearch', 'filterProject', 'findTask'].includes(e.target.id)
-  )
+  if (e.target instanceof HTMLInputElement && ['filterProject', 'findTask'].includes(e.target.id))
     e.target.dispatchEvent(new Event('input', { bubbles: true }))
 })
 document.addEventListener('input', (e) => {
-  const el = e.target as HTMLInputElement
+  const el = e.target
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return
   if (el.id === 'capQuery') {
     state.capabilityQuery = el.value
     document
@@ -738,7 +774,7 @@ document.addEventListener('input', (e) => {
     positions.delete('pick')
     $('#pickRows').innerHTML = pickerRows()
   }
-  if (['findTask', 'filterProject'].includes(el.id) && !(e as InputEvent).isComposing) {
+  if (['findTask', 'filterProject'].includes(el.id) && !(e instanceof InputEvent && e.isComposing)) {
     if (el.id === 'findTask') state.query = el.value
     else state.filterProject = el.value
     resetPages()
@@ -746,11 +782,7 @@ document.addEventListener('input', (e) => {
       id = '#' + el.id
     render()
     $(id).focus()
-    $(id).setSelectionRange(k, k)
-  }
-  if (state.page === 4 && state.draft) {
-    draftUpdate()
-    if (el.id === 'nodeName') $('.stage.activecard b').textContent = el.value || '未命名'
+    $<HTMLInputElement>(id).setSelectionRange(k, k)
   }
   if (el.id === 'range') {
     stop()
@@ -759,7 +791,8 @@ document.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('change', (e) => {
-  const el = e.target as HTMLInputElement
+  const el = e.target
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return
   if (el.id === 'range') {
     stop()
     state.step = +el.value
@@ -769,11 +802,11 @@ document.addEventListener('change', (e) => {
     state.speed = +el.value
     if (running) play()
   } else if (el.id === 'logType') state.logType = +el.value
-  else if (el.id === 'nodeKind' || el.id === 'nodeOwner') return flowAction('nodeChange')
-  else if (el.dataset.k) {
-    const row = state.cfg.roles[+el.dataset.r].skills,
-      key = state.allSkills[+el.dataset.k].id
-    state.cfg.roles[+el.dataset.r].skills = el.checked ? [...row, key] : row.filter((v) => v !== key)
+  else if (el.dataset.k && el.dataset.r && el instanceof HTMLInputElement) {
+    const role = currentTeam().roles[+el.dataset.r]
+    const skill = state.allSkills[+el.dataset.k]
+    if (!role || !skill || !role.on) return
+    role.skills = el.checked ? [...role.skills, skill.id] : role.skills.filter((v) => v !== skill.id)
     persist()
   } else return
   render()
@@ -791,6 +824,7 @@ async function boot() {
   setLanguage(pref?.language)
   if (!saved.version) rosterReady = false
   state.version = saved.version
+  state.teamMigrationPending = !!saved.settings?.templates.some((team) => team.schema !== 2)
   Org.sync()
   state.roleTemplates = saved.profiles || { zh: [], en: [] }
   const first = seed()
@@ -812,7 +846,7 @@ async function showTaskBoard() {
     state.draft ||
     state.formBusy ||
     document.querySelector('dialog[open] form') ||
-    (state.page === 5 && dirtySkill())
+    (state.page === Page.Skills && dirtySkill())
   ) {
     toast('请保存或取消编辑后再打开看板')
     return
@@ -821,7 +855,7 @@ async function showTaskBoard() {
   ++state.readSeq
   for (const d of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) d.close()
   Org.sync()
-  state.page = 8
+  state.page = Page.Board
   state.mode = 0
   state.full = false
   state.week = 0
@@ -851,12 +885,17 @@ async function init() {
       state.formBusy
     )
       return
-    const target = { organization: 2, roles: 3, skills: 5, metrics: 7 }[section]
+    const target = {
+      organization: Page.Organization,
+      roles: Page.Roles,
+      skills: Page.Skills,
+      metrics: Page.Metrics,
+    }[section]
     document.querySelector<HTMLButtonElement>('[data-a="go:' + target + '"]')?.click()
   })
   orca.plugin.on('pw.showBoard', () => showTaskBoard().catch(handleError))
   orca.plugin.on('pw.resourcesChanged', () => {
-    if (state.page === 6 && !state.formBusy && !document.querySelector('dialog[open]'))
+    if (state.page === Page.Resources && !state.formBusy && !document.querySelector('dialog[open]'))
       refresh(false).catch(handleError)
   })
   document.addEventListener('focusout', () => {
@@ -864,7 +903,7 @@ async function init() {
   })
   document.addEventListener('close', flushBoard, true)
   orca.plugin.on('pw.changed', () => {
-    if (state.page === 8) {
+    if (state.page === Page.Board) {
       boardDirty = true
       void flushBoard()
       return
@@ -874,13 +913,13 @@ async function init() {
       loading ||
       state.timer ||
       pendingRefresh ||
-      ![1, 6, 7].includes(state.page) ||
+      !among(state.page, Page.Run, Page.Resources, Page.Metrics) ||
       document.querySelector('dialog[open]') ||
       document.activeElement?.tagName === 'INPUT'
     )
       return
-    if (state.page === 1 && state.step < state.feed.length - 1) return
-    if (state.page === 6) {
+    if (state.page === Page.Run && state.step < state.feed.length - 1) return
+    if (state.page === Page.Resources) {
       if (state.formBusy) return
       pendingRefresh = true
       refresh(false)
@@ -897,13 +936,14 @@ async function init() {
         if (
           loading ||
           state.timer ||
-          state.page === 8 ||
-          (state.page === 1 && state.step < state.feed.length - 1)
+          state.page === Page.Board ||
+          (state.page === Page.Run && state.step < state.feed.length - 1)
         )
           return
         state.data = result.cards
-        if ((state.page === 1 || state.page === 7) && state.selected) await openTicket(state.selected.item)
-        if ([1, 7].includes(state.page)) render()
+        if ((state.page === Page.Run || state.page === Page.Metrics) && state.selected)
+          await openTicket(state.selected.item)
+        if (among(state.page, Page.Run, Page.Metrics)) render()
       })
       .catch(handleError)
       .finally(() => {

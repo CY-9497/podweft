@@ -1,5 +1,6 @@
-import { state } from './ui/state'
-import { icons, esc, I, toast, dialog, B, modal, ask, seed } from './shared'
+import { state, currentTeam, Page } from './ui/state'
+import type { Team, TeamRole, Group } from './ui/contracts'
+import { $ as required, icons, esc, I, toast, dialog, B, modal, ask, seed } from './shared'
 import { persist, handleError, upgradeTeam } from './app'
 import { ui } from './setup'
 import { Model } from './model'
@@ -20,34 +21,38 @@ const Org = (() => {
   })
 
   const pal = Model.palette
-  let db,
-    view,
-    kind,
-    chosen,
-    draft,
+  let displayed: Team | null = null,
+    view: number,
+    chosen: string,
+    draft: TeamRole | Group,
     sub = 0,
     drawer = false,
-    collapsed = new Set(),
+    collapsed = new Set<string>(),
     zoom = 1,
-    customMode = null,
+    customMode: number | null = null,
     query = '',
-    drag,
-    pan
+    drag: string | undefined,
+    pan: [HTMLElement, number, number] | null = null
   const mobile = matchMedia('(max-width:930px)')
   const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>('#orgDesign ' + s)
-  const botName = (id) => state.botList.find((b) => b.id === id)?.name || (id ? '原绑定未找到' : '暂不绑定')
+  const control = <T extends Element = HTMLElement>(s: string) => required<T>('#orgDesign ' + s)
+  const botName = (id: string) =>
+    state.botList.find((b) => b.id === id)?.name || (id ? '原绑定未找到' : '暂不绑定')
   const saveTeam = () => {
     persist().catch(handleError)
   }
-  const clone = (x) => JSON.parse(JSON.stringify(x)),
-    group = (id) => db.groups.find((g) => g.id === id),
-    role = (id) => db.roles.find((r) => r.id === id),
-    child = (id) => db.groups.filter((g) => g.parent === id),
-    members = (id) => db.roles.filter((r) => r.group === id)
-  const path = (id) => (group(id) ? [...path(group(id).parent), group(id).name] : [])
-  const contains = (id, ancestor) => !!id && (id === ancestor || contains(group(id)?.parent, ancestor))
-  const count = (id) => db.roles.filter((r) => contains(r.group, id)).length
-  const btn = (s, a, c = '', i = '', title = '') =>
+  const group = (id: string) => currentTeam().groups.find((g) => g.id === id),
+    role = (id: string) => currentTeam().roles.find((r) => r.id === id),
+    child = (id: string) => currentTeam().groups.filter((g) => g.parent === id),
+    members = (id: string) => currentTeam().roles.filter((r) => r.group === id)
+  const path = (id: string): string[] => {
+    const parent = group(id)
+    return parent ? [...path(parent.parent), parent.name] : []
+  }
+  const contains = (id: string | undefined, ancestor: string): boolean =>
+    !!id && (id === ancestor || contains(group(id)?.parent, ancestor))
+  const count = (id: string) => currentTeam().roles.filter((r) => contains(r.group, id)).length
+  const btn = (s: string, a: string, c = '', i = '', title = '') =>
     '<button type="button" data-act="' +
     a +
     '" class="' +
@@ -58,10 +63,10 @@ const Org = (() => {
     (i ? I(i) : '') +
     tr(s) +
     '</button>'
-  const avatar = (r) =>
+  const avatar = (r: TeamRole) =>
     '<span class="avatar" style="--c:' + (group(r.group)?.color || '#3559d8') + '">' + I(r.icon) + '</span>'
-  const dot = (r) => '<i class="dot ' + (r.on && r.bot ? '' : 'off') + '"></i>'
-  const search = (id, hint, v = '') =>
+  const dot = (r: TeamRole) => '<i class="dot ' + (r.on && r.bot ? '' : 'off') + '"></i>'
+  const search = (id: string, hint: string, v = '') =>
     '<div class="search">' +
     I('search') +
     '<input type="search" id="' +
@@ -73,27 +78,31 @@ const Org = (() => {
     '" value="' +
     esc(v) +
     '"></div>'
-  const tabs = (list, n, cmd, style = 'tabs') =>
+  const tabs = (list: string[], n: number, cmd: string, style = 'tabs') =>
     '<div class="' +
     style +
     '">' +
     list.map((s, i) => btn(s, cmd + ':' + i, i === n ? 'on' : '')).join('') +
     '</div>'
-  const empty = (t) => '<div class="empty">' + t + '</div>'
+  const empty = (t: string) => '<div class="empty">' + t + '</div>'
 
-  function choose(k, id, open = true) {
-    kind = k
+  function choose(k: 'role' | 'group', id: string, open = true) {
+    const selected = k === 'role' ? role(id) : group(id)
+    if (!selected) return
     chosen = id
-    draft = clone(k === 'role' ? role(id) : group(id))
+    draft = structuredClone(selected)
     sub = 0
     drawer = open
   }
 
   function dirty() {
-    return !!draft && JSON.stringify(draft) !== JSON.stringify(kind === 'role' ? role(chosen) : group(chosen))
+    return (
+      !!draft && JSON.stringify(draft) !== JSON.stringify('parent' in draft ? group(chosen) : role(chosen))
+    )
   }
   function root() {
-    let r = role('r0')
+    const r = role('r0')
+    if (!r) return ''
     return btn(
       avatar(r) +
         '<span><b>' +
@@ -108,7 +117,7 @@ const Org = (() => {
       'root ' + (chosen === r.id ? 'chosen' : ''),
     )
   }
-  function orgRole(r) {
+  function orgRole(r: TeamRole) {
     return (
       '<button draggable="true" data-id="' +
       r.id +
@@ -128,7 +137,7 @@ const Org = (() => {
       '</button>'
     )
   }
-  function cluster(g) {
+  function cluster(g: Group): string {
     const folded = collapsed.has(g.id),
       items = [...child(g.id).map(cluster), ...members(g.id).map(orgRole)]
     return (
@@ -168,16 +177,17 @@ const Org = (() => {
   }
   function wires() {
     let d = $('.drawing')
-    if (!d) return
+    const lead = $('.root')
+    if (!d || !lead) return
     let rect = d.getBoundingClientRect(),
-      r = $('.root').getBoundingClientRect(),
+      r = lead.getBoundingClientRect(),
       x = (r.left + r.width / 2 - rect.left) / zoom,
       y = (r.bottom - rect.top) / zoom
     let points = [...document.querySelectorAll('#orgDesign .branches>.cluster>.group')].map((e) => {
       let b = e.getBoundingClientRect()
       return [(b.left + b.width / 2 - rect.left) / zoom, (b.top - rect.top) / zoom]
     })
-    $('.wire').innerHTML = points
+    control<SVGSVGElement>('.wire').innerHTML = points
       .map(
         ([a, b]) =>
           '<path d="M' +
@@ -216,7 +226,8 @@ const Org = (() => {
   }
   function directory() {
     let q = query.trim().toLowerCase()
-    function row(r, depth) {
+    function row(r: TeamRole | undefined, depth: number) {
+      if (!r) return ''
       return (
         '<button ' +
         (r.id !== 'r0' ? 'draggable="true" data-id="' + r.id + '"' : '') +
@@ -234,7 +245,7 @@ const Org = (() => {
         '</span></button>'
       )
     }
-    function branch(g, d) {
+    function branch(g: Group, d: number): string {
       let folded = collapsed.has(g.id)
       return (
         '<div class="row" data-to="' +
@@ -273,12 +284,14 @@ const Org = (() => {
     return (
       '<div class="list">' +
       (q
-        ? db.groups
-            .filter((g) => (g.name + ' ' + tr(g.name)).toLowerCase().includes(q))
+        ? currentTeam()
+            .groups.filter((g) => (g.name + ' ' + tr(g.name)).toLowerCase().includes(q))
             .map((g) => btn(esc(path(g.id).map(tr).join(' / ')), 'group:' + g.id, 'ghost', 'folder'))
             .join('') +
-            db.roles
-              .filter((r) => (r.name + ' ' + tr(r.name) + ' ' + botName(r.bot)).toLowerCase().includes(q))
+            currentTeam()
+              .roles.filter((r) =>
+                (r.name + ' ' + tr(r.name) + ' ' + botName(r.bot)).toLowerCase().includes(q),
+              )
               .map((r) => row(r, 0))
               .join('') || empty('没有匹配项')
         : row(role('r0'), 0) +
@@ -289,12 +302,12 @@ const Org = (() => {
     )
   }
   function details() {
-    let d = draft,
-      g = kind === 'group',
+    const d = draft,
+      g = 'parent' in d,
       lead = chosen === 'r0'
-    const field = (name, content, wide = '') =>
+    const field = (name: string, content: string, wide = '') =>
       '<div class="field ' + wide + '"><span>' + tr(name) + '</span>' + content + '</div>'
-    const inp = (id, v, ph = '') =>
+    const inp = (id: string, v: string, ph = '') =>
       '<input data-bind="' +
       id +
       '" maxlength="42" value="' +
@@ -302,7 +315,7 @@ const Org = (() => {
       '" placeholder="' +
       tr(ph) +
       '">'
-    const picker = (id, label, ic) =>
+    const picker = (id: string, label: string, ic: string) =>
       btn('<span>' + I(ic) + esc(tr(label)) + '</span>' + I('chev'), 'pick:' + id, 'chooser')
     let body = ''
     if (g) {
@@ -418,8 +431,8 @@ const Org = (() => {
         field(
           '协作岗位',
           '<div class="checks">' +
-            db.roles
-              .filter((r) => r.id !== chosen)
+            currentTeam()
+              .roles.filter((r) => r.id !== chosen)
               .map(
                 (r) =>
                   '<label><input type="checkbox" data-peer="' +
@@ -489,21 +502,22 @@ const Org = (() => {
   icons.trash = 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7'
 
   function screen() {
-    if (db !== state.cfg) {
-      db = state.cfg
+    if (displayed !== state.cfg) {
+      displayed = currentTeam()
       query = ''
       collapsed.clear()
       zoom = 1
       customMode = null
       choose('role', role('r2') ? 'r2' : 'r0', false)
     } else if (!drawer && !dirty()) {
-      choose(kind, chosen, false)
+      choose('parent' in draft ? 'group' : 'role', chosen, false)
     }
-    view = state.page - 2
+    view = state.page === Page.Roles ? 1 : 0
     return '<div id="orgDesign"></div>'
   }
   function paint() {
-    if (!db || !document.getElementById('orgDesign')) return
+    const root = document.getElementById('orgDesign')
+    if (!displayed || !root) return
     const last = $('.scene'),
       left = last?.scrollLeft || 0,
       top = last?.scrollTop || 0,
@@ -511,11 +525,11 @@ const Org = (() => {
 
     const treeMode = customMode ?? (mobile.matches ? 1 : 0)
     const stats =
-      db.groups.length +
+      currentTeam().groups.length +
       ui(' 个分组　·　', ' groups · ') +
-      db.roles.length +
+      currentTeam().roles.length +
       ui(' 个岗位　·　', ' roles · ') +
-      db.roles.filter((r) => r.on).length +
+      currentTeam().roles.filter((r) => r.on).length +
       ui(' 个启用', ' active')
     let head =
       '<div class="bar headline"><small>' +
@@ -526,7 +540,7 @@ const Org = (() => {
       btn('新增岗位', 'newrole:', 'primary', 'plus') +
       '</div></div>'
     let listMode = treeMode || query
-    document.getElementById('orgDesign').innerHTML =
+    root.innerHTML =
       '<div id="pop"></div>' +
       head +
       '<div class="' +
@@ -567,28 +581,31 @@ const Org = (() => {
       '</div></section>' +
       details() +
       '</div>'
-    if ($('.scene')) {
-      $('.scene').scrollLeft = left
-      $('.scene').scrollTop = top
+    const scene = $('.scene'),
+      list = $('.list')
+    if (scene) {
+      scene.scrollLeft = left
+      scene.scrollTop = top
       wires()
     }
-    if ($('.list')) $('.list').scrollTop = oldList
+    if (list) list.scrollTop = oldList
   }
   icons.list = 'M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1'
-  function picker(id, target) {
-    let p = $('#pop'),
+  function picker(id: string, target: HTMLElement) {
+    const selected = 'parent' in draft ? draft.parent : id === 'group' ? draft.group : draft.bot
+    let p = control('#pop'),
       rect = target.getBoundingClientRect()
     p.innerHTML =
       '<section class="picker">' +
       search('filter', id === 'bot' ? '搜索 Bot' : '搜索分组') +
       '<div id="options"></div></section>'
-    let menu = $('.picker'),
+    let menu = control('.picker'),
       w = Math.min(innerWidth - 20, Math.max(255, rect.width))
     menu.style.width = w + 'px'
     menu.style.left = Math.max(10, Math.min(innerWidth - w - 10, rect.left)) + 'px'
     function options() {
-      let q = $<HTMLInputElement>('#filter').value.trim().toLowerCase()
-      let option = (v, name, depth = 0) =>
+      let q = control<HTMLInputElement>('#filter').value.trim().toLowerCase()
+      let option = (v: string, name: string, depth = 0) =>
         '<button data-act="set:' +
         id +
         ':' +
@@ -596,13 +613,13 @@ const Org = (() => {
         '" style="padding-left:' +
         Math.min(depth * 16 + 8, 80) +
         'px" class="' +
-        (draft[id] === v ? 'selected' : '') +
+        (selected === v ? 'selected' : '') +
         '">' +
         I(id === 'bot' ? 'bot' : 'folder') +
         esc(name) +
-        (draft[id] === v ? I('check') : '') +
+        (selected === v ? I('check') : '') +
         '</button>'
-      let branch = (k, level) =>
+      let branch = (k: string, level: number): string =>
         child(k)
           .filter((g) => g.id !== chosen)
           .map(
@@ -620,21 +637,21 @@ const Org = (() => {
               .map((b) => option(b.id, b.name + (b.paused ? ' · 暂停' : '')))
               .join('')
           : (id === 'parent' && !q ? option('', '团队根节点') : '') + branch('', 0)
-      $('#options').innerHTML = html || empty('无匹配项')
+      control('#options').innerHTML = html || empty('无匹配项')
       let h = menu.offsetHeight
       menu.style.top =
         Math.max(6, rect.bottom + h + 10 > innerHeight ? rect.top - h - 5 : rect.bottom + 5) + 'px'
     }
     options()
-    $('#filter').focus()
-    $('#filter').oninput = options
+    control('#filter').focus()
+    control('#filter').oninput = options
     $('.picker .selected')?.scrollIntoView({ block: 'nearest' })
   }
   function save() {
     if (state.stale) return toast('团队配置已变化，请重新读取后再编辑')
-    let d = draft,
-      g = kind === 'group',
-      arr = g ? db.groups : db.roles
+    const d = draft,
+      g = 'parent' in d,
+      arr = g ? child(d.parent) : currentTeam().roles
     d.name = d.name.trim()
     if (!g && !d.duty.trim()) {
       sub = 0
@@ -646,18 +663,21 @@ const Org = (() => {
       paint()
       return toast('请填写名称')
     }
-    if (arr.some((x) => x.id !== chosen && x.name === d.name && (!g || x.parent === d.parent)))
-      return toast('名称已存在，请换一个名称')
+    if (arr.some((x) => x.id !== chosen && x.name === d.name)) return toast('名称已存在，请换一个名称')
 
     if (!g && chosen !== 'r0' && !group(d.group)) return toast('请选择所属分组')
-    if (g && !Model.canMove(db.groups, d.id, d.parent)) return toast('分组不能移入自身或下级')
-    let i = arr.findIndex((x) => x.id === chosen)
-    if (i < 0) arr.push(clone(d))
-    else arr[i] = clone(d)
+    if (g && !Model.canMove(currentTeam().groups, d.id, d.parent)) return toast('分组不能移入自身或下级')
+    function upsert<T extends TeamRole | Group>(rows: T[], value: T) {
+      const i = rows.findIndex((x) => x.id === chosen)
+      if (i < 0) rows.push(structuredClone(value))
+      else rows[i] = structuredClone(value)
+    }
+    if (g) upsert(currentTeam().groups, d)
+    else upsert(currentTeam().roles, d)
     let k = g ? d.parent : d.group
     while (k) {
       collapsed.delete(k)
-      k = group(k).parent
+      k = group(k)?.parent || ''
     }
     saveTeam()
     drawer = false
@@ -667,9 +687,9 @@ const Org = (() => {
 
   function remove() {
     let g = group(chosen)
-    if (g && db.groups.length === 1) return toast('至少保留一个分组')
+    if (g && currentTeam().groups.length === 1) return toast('至少保留一个分组')
     if (!g) {
-      const used = db.defs.filter((flow) =>
+      const used = currentTeam().defs.filter((flow) =>
         flow.steps.flat().some((step) => step.kind !== 1 && step.owner === chosen),
       )
       if (used.length)
@@ -681,31 +701,32 @@ const Org = (() => {
         )
     }
     const to = g
-      ? g.parent || db.groups.find((x) => x.id !== chosen && !x.parent)?.id || child(chosen)[0]?.id
-      : null
+      ? g.parent || currentTeam().groups.find((x) => x.id !== chosen && !x.parent)?.id || child(chosen)[0]?.id
+      : ''
+    if (g && !group(to)) return toast('请选择所属分组')
     if (
       g &&
       child(chosen).some((n) => child(g.parent).some((other) => other.id !== g.id && other.name === n.name))
     )
       return toast('上一级已有同名分组，请先改名')
     const msg = g
-      ? '删除「' + g.name + '」并将直属岗位移至「' + group(to).name + '」？子分组将提升一级。'
-      : '从团队移除「' + role(chosen).name + '」？原生 Bot 和本机挂载会保留。'
+      ? '删除「' + g.name + '」并将直属岗位移至「' + group(to)?.name + '」？子分组将提升一级。'
+      : '从团队移除「' + role(chosen)?.name + '」？原生 Bot 和本机挂载会保留。'
     confirmAction('确认删除', msg, () => {
       if (g) {
         members(chosen).forEach((r) => (r.group = to))
         child(chosen).forEach((c) => (c.parent = g.parent))
-        db.groups = db.groups.filter((x) => x !== g)
+        currentTeam().groups = currentTeam().groups.filter((x) => x !== g)
       } else {
-        db.roles = db.roles.filter((r) => r.id !== chosen)
-        db.roles.forEach((r) => (r.peers = r.peers?.filter((p) => p !== chosen)))
+        currentTeam().roles = currentTeam().roles.filter((r) => r.id !== chosen)
+        currentTeam().roles.forEach((r) => (r.peers = r.peers?.filter((p) => p !== chosen)))
       }
       choose('role', 'r0', false)
       saveTeam()
       paint()
     })
   }
-  function confirmAction(title, msg, fn) {
+  function confirmAction(title: string, msg: string, fn: () => void) {
     dialog(
       title,
       '<p>' +
@@ -716,12 +737,13 @@ const Org = (() => {
         tr('确认') +
         '</button></div>',
     )
-    document.getElementById('confirmOrg').onclick = () => {
+    required('#confirmOrg').onclick = () => {
       modal.close()
       fn()
     }
   }
-  async function compareDuty(mode) {
+  async function compareDuty(mode: string) {
+    if (!('bot' in draft)) return
     const target = draft
     const request = { team: state.team, role: chosen, botId: target.bot, version: state.version }
     const title = ui('岗位职责对比', 'Compare responsibilities')
@@ -739,10 +761,11 @@ const Org = (() => {
     try {
       const result = await ask('roleDuty', { ...request, action: 'preview' })
       if (!modal.open || target !== draft) return
-      if (result.conflict) return conflict()
+      if ('conflict' in result) return conflict()
+      if (!('duty' in result)) return error()
       const local = target.duty.replaceAll('\r\n', '\n').trim()
       const same = result.duty === local
-      const column = (name, text, other) => {
+      const column = (name: string, text: string, other: string) => {
         const lines = new Set(other.split('\n'))
         const html = text
           .split('\n')
@@ -768,7 +791,7 @@ const Org = (() => {
                 '高亮对方没有的行。仅对比职责，不包含后续章节。',
                 'Highlighted lines are absent from the other side. Later sections are excluded.',
               )
-      const button = (label, action) =>
+      const button = (label: string, action: string) =>
         '<button type="button" class="primary" id="' + action + '">' + label + '</button>'
       dialog(
         title,
@@ -823,10 +846,10 @@ const Org = (() => {
               confirmed: true,
               rev: result.rev,
             })
-            if (out.conflict) return conflict()
-            if (out.busy)
+            if ('conflict' in out) return conflict()
+            if ('busy' in out)
               return dialog(title, ui('有在途任务，请在任务结束后应用。', 'Wait for active work to finish.'))
-            if (!out.saved) return error()
+            if (!('saved' in out) || !out.saved) return error()
             modal.close()
             toast(ui('Bot 职责已更新并回读核对', 'Bot responsibilities updated and verified'))
           } catch {
@@ -837,7 +860,7 @@ const Org = (() => {
       error()
     }
   }
-  function act(a: string, b?: string, c?: string, target?: HTMLElement, discard = false) {
+  function act(a: string, b = '', c = '', target?: HTMLElement, discard = false) {
     if (a === 'profile') {
       const profile = state.roleTemplates[language].find((p) => p.id === chosen)
       if (!profile) return
@@ -860,7 +883,7 @@ const Org = (() => {
           '</div><h3>' +
           tr('协作岗位') +
           '</h3><p>' +
-          esc(peers.map((id) => tr(role(id).name)).join(', ')) +
+          esc(peers.map((id) => tr(role(id)?.name || '')).join(', ')) +
           '</p><p>' +
           ui(
             '将替换编辑框中的职责、交付标准和协作岗位。保存后生效，不会写入 Bot 或更改能力挂载。',
@@ -870,7 +893,7 @@ const Org = (() => {
           ui('载入编辑框', 'Load into editor') +
           '</button>',
       )
-      document.getElementById('applyProfile').onclick = () => {
+      required('#applyProfile').onclick = () => {
         if (target !== draft) return
         Object.assign(draft, { duty: profile.duty, delivery: profile.delivery, peers })
         modal.close()
@@ -893,20 +916,20 @@ const Org = (() => {
         ),
         () => {
           const base = upgradeTeam({ ...seed(), defs: [] })
-          const advisors = db.roles.filter((r) => ['r8', 'r9'].includes(r.id))
+          const advisors = currentTeam().roles.filter((r) => ['r8', 'r9'].includes(r.id))
           if (advisors.length) {
             base.groups.push({ id: 'g4', name: '项目顾问', parent: '', color: pal[3] })
-            base.roles.push(...advisors.map((r) => ({ id: r.id, group: 'g4' })))
+            base.roles.push(...advisors.map((r) => ({ ...r, group: 'g4' })))
           }
-          db.groups = db.starter
+          currentTeam().groups = currentTeam().starter
             ? base.groups.filter((g) =>
-                db.roles.some((r) => base.roles.find((o) => o.id === r.id)?.group === g.id),
+                currentTeam().roles.some((r) => base.roles.find((o) => o.id === r.id)?.group === g.id),
               )
             : base.groups
           const extra = { id: 'g-custom', name: '待分组', color: pal[5], parent: '' }
-          for (const r of db.roles) {
+          for (const r of currentTeam().roles) {
             const orig = base.roles.find((o) => o.id === r.id)
-            if (!orig && !group(extra.id)) db.groups.push(extra)
+            if (!orig && !group(extra.id)) currentTeam().groups.push(extra)
             r.group = orig ? orig.group : extra.id
           }
           collapsed.clear()
@@ -921,13 +944,14 @@ const Org = (() => {
     if (a === 'order') {
       if (dirty()) return toast('请先保存或取消修改')
       const current = group(chosen)
+      if (!current) return
       const siblings = child(current.parent)
       const other = siblings[siblings.indexOf(current) + Number(b)]
       if (!other) return toast('已到同级分组边界')
-      const x = db.groups.indexOf(current),
-        y = db.groups.indexOf(other)
-      db.groups[x] = other
-      db.groups[y] = current
+      const x = currentTeam().groups.indexOf(current),
+        y = currentTeam().groups.indexOf(other)
+      currentTeam().groups[x] = other
+      currentTeam().groups[y] = current
       saveTeam()
       paint()
       return
@@ -948,7 +972,8 @@ const Org = (() => {
     if (a === 'fold') {
       collapsed.has(b) ? collapsed.delete(b) : collapsed.add(b)
     }
-    if (a === 'foldall') collapsed = collapsed.size ? new Set() : new Set(db.groups.map((g) => g.id))
+    if (a === 'foldall')
+      collapsed = collapsed.size ? new Set() : new Set(currentTeam().groups.map((g) => g.id))
     if (a === 'plus' || a === 'minus')
       zoom = Math.max(0.35, Math.min(1.65, zoom + (a === 'plus' ? 0.1 : -0.1)))
     if (a === 'fit') {
@@ -958,15 +983,15 @@ const Org = (() => {
         0.25,
         Math.min(
           1,
-          ($('.scene').clientWidth - 4) / $('.drawing').scrollWidth,
-          ($('.scene').clientHeight - 4) / $('.drawing').scrollHeight,
+          (control('.scene').clientWidth - 4) / control('.drawing').scrollWidth,
+          (control('.scene').clientHeight - 4) / control('.drawing').scrollHeight,
         ),
       )
     }
     if (a === 'sub') sub = +b
 
-    if (a === 'switch') draft.on = !draft.on
-    if (a === 'color') draft.color = pal[b]
+    if (a === 'switch' && 'on' in draft) draft.on = !draft.on
+    if (a === 'color' && 'color' in draft) draft.color = pal[Number(b)]
     if (a === 'cancel') {
       if (group(chosen)) choose('group', chosen, false)
       else choose('role', role(chosen) ? chosen : 'r0', false)
@@ -976,53 +1001,71 @@ const Org = (() => {
     if (a === 'newgroup' || a === 'newrole' || a === 'copy') {
       const old = draft
       chosen = (a === 'newgroup' ? 'g' : 'r') + (crypto.randomUUID?.() ?? Date.now().toString(36))
-      kind = a === 'newgroup' ? 'group' : 'role'
       draft =
-        kind === 'group'
-          ? { name: '', parent: b || '', color: pal[db.groups.length % pal.length] }
-          : a === 'copy'
-            ? { ...clone(old), name: old.name + ' 副本', bot: '' }
-            : { name: '', group: b || db.groups[0].id, bot: '', duty: '', skills: [], icon: 'bot', on: true }
-      draft.id = chosen
+        a === 'newgroup'
+          ? { id: chosen, name: '', parent: b || '', color: pal[currentTeam().groups.length % pal.length] }
+          : a === 'copy' && 'bot' in old
+            ? { ...structuredClone(old), id: chosen, name: old.name + ' 副本', bot: '' }
+            : {
+                id: chosen,
+                name: '',
+                group: b || currentTeam().groups[0].id,
+                bot: '',
+                duty: '',
+                skills: [],
+                icon: 'bot',
+                on: true,
+              }
       sub = 0
       drawer = true
     }
-    if (a === 'pick') return picker(b, target)
-    if (a === 'set') draft[b] = decodeURIComponent(c)
+    if (a === 'pick' && target) return picker(b, target)
+    if (a === 'set') {
+      if (b === 'parent' && 'parent' in draft) draft.parent = decodeURIComponent(c)
+      if ((b === 'bot' || b === 'group') && 'bot' in draft) draft[b] = decodeURIComponent(c)
+    }
 
     paint()
   }
+  const closest = (e: Event, selector: string) =>
+    e.target instanceof Element ? e.target.closest<HTMLElement>(selector) : null
   document.addEventListener('click', (e) => {
-    const t = (e.target as Element).closest<HTMLElement>('[data-act]')
-    if (!$('#pop')) return
-    if (!(e.target as Element).closest<HTMLElement>('.picker')) $('#pop').innerHTML = ''
-    if (t && t.closest('#orgDesign')) {
+    const t = closest(e, '[data-act]')
+    const pop = $('#pop')
+    if (!pop) return
+    if (!closest(e, '.picker')) pop.innerHTML = ''
+    if (t?.dataset.act && t.closest('#orgDesign')) {
       const [a, b, c] = t.dataset.act.split(':')
       act(a, b, c, t)
     }
   })
   document.addEventListener('compositionend', (e) => {
-    if ((e.target as Element).id === 'q') e.target.dispatchEvent(new Event('input', { bubbles: true }))
+    if (e.target instanceof HTMLInputElement && e.target.id === 'q')
+      e.target.dispatchEvent(new Event('input', { bubbles: true }))
   })
   document.addEventListener('input', (e) => {
-    let t = e.target as HTMLInputElement
-    if ((e as InputEvent).isComposing && t.id === 'q') return
+    const t = e.target
+    if (!(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)) return
+    if (e instanceof InputEvent && e.isComposing && t.id === 'q') return
     if (!t.closest('#orgDesign')) return
-    if (t.dataset.bind) draft[t.dataset.bind] = t.value
+    const key = t.dataset.bind
+    if (key === 'name') draft.name = t.value
+    if ((key === 'duty' || key === 'delivery') && 'duty' in draft) draft[key] = t.value
     if (t.id === 'q') {
       let caret = t.selectionStart
       query = t.value
       paint()
-      $('#q').focus()
-      $<HTMLInputElement>('#q').setSelectionRange(caret, caret)
+      const input = control<HTMLInputElement>('#q')
+      input.focus()
+      input.setSelectionRange(caret, caret)
     }
   })
   document.addEventListener('change', (e) => {
-    if (!(e.target as Element).closest<HTMLElement>('#orgDesign')) return
-    let t = e.target as HTMLInputElement,
-      k = t.dataset.skill ? 'skills' : 'peers',
+    if (!(e.target instanceof HTMLInputElement) || !closest(e, '#orgDesign')) return
+    const t = e.target,
+      k: 'skills' | 'peers' = t.dataset.skill ? 'skills' : 'peers',
       v = t.dataset.skill || t.dataset.peer
-    if (v) {
+    if (v && 'skills' in draft) {
       let a = (draft[k] ??= [])
       draft[k] = t.checked ? [...a, v] : a.filter((x) => x !== v)
     }
@@ -1030,31 +1073,30 @@ const Org = (() => {
   document.addEventListener('keydown', (e) => {
     if (!$('#pop') || modal.open) return
     if (e.key === 'Escape') {
-      if ($('.picker')) $('#pop').innerHTML = ''
+      if ($('.picker')) control('#pop').innerHTML = ''
       else if (drawer) act('cancel')
     }
-    if (e.key === 'Enter' && (e.target as Element).id === 'filter') $('#options button')?.click()
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.id === 'filter')
+      $('#options button')?.click()
   })
   document.addEventListener('dragstart', (e) => {
-    drag = (e.target as Element).closest<HTMLElement>('[data-id]')?.dataset.id
-    if (drag) e.dataTransfer.setData('text/plain', drag)
+    drag = closest(e, '[data-id]')?.dataset.id
+    if (drag) e.dataTransfer?.setData('text/plain', drag)
   })
   document.addEventListener('dragover', (e) => {
-    let t = (e.target as Element).closest<HTMLElement>('[data-to]')
+    const t = closest(e, '[data-to]')
     if (drag && t) {
       e.preventDefault()
       t.classList.add('drop')
     }
   })
-  document.addEventListener('dragleave', (e) =>
-    (e.target as Element).closest<HTMLElement>('[data-to]')?.classList.remove('drop'),
-  )
+  document.addEventListener('dragleave', (e) => closest(e, '[data-to]')?.classList.remove('drop'))
   document.addEventListener('dragend', () => {
-    drag = null
+    drag = undefined
     document.querySelectorAll('.drop').forEach((t) => t.classList.remove('drop'))
   })
   document.addEventListener('drop', (e) => {
-    let to = (e.target as Element).closest<HTMLElement>('[data-to]')?.dataset.to
+    let to = closest(e, '[data-to]')?.dataset.to
     if (!to || !drag || !$('#pop')) return
     e.preventDefault()
     if (contains(to, drag)) return toast('不能移入自身或下级')
@@ -1074,15 +1116,15 @@ const Org = (() => {
   document.addEventListener(
     'wheel',
     (e) => {
-      if (!e.ctrlKey || !(e.target as Element).closest<HTMLElement>('#orgDesign .scene')) return
+      if (!e.ctrlKey || !closest(e, '#orgDesign .scene')) return
       e.preventDefault()
       act(e.deltaY < 0 ? 'plus' : 'minus')
     },
     { passive: false },
   )
   document.addEventListener('pointerdown', (e) => {
-    let s = (e.target as Element).closest<HTMLElement>('#orgDesign .scene')
-    if (!s || (e.target as Element).closest<HTMLElement>('button,[draggable]')) return
+    let s = closest(e, '#orgDesign .scene')
+    if (!s || closest(e, 'button,[draggable]')) return
     pan = [s, e.clientX + s.scrollLeft, e.clientY + s.scrollTop]
     s.classList.add('pan')
     s.setPointerCapture(e.pointerId)
@@ -1102,10 +1144,11 @@ const Org = (() => {
 
   window.addEventListener('resize', () => {
     wires()
-    if ($('#pop')) $('#pop').innerHTML = ''
+    const pop = $('#pop')
+    if (pop) pop.innerHTML = ''
   })
   mobile.addEventListener('change', () => {
-    if (!db) return
+    if (!displayed) return
     drawer = dirty()
     paint()
   })
@@ -1114,8 +1157,7 @@ const Org = (() => {
     paint,
     dirty: () => !!document.getElementById('orgDesign') && dirty(),
     sync: () => {
-      draft = null
-      db = null
+      displayed = null
     },
   }
 })()
