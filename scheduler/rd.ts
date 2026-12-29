@@ -27,6 +27,7 @@ import * as task_graph from './task_graph'
 import * as turn_cleanup from './turn_cleanup'
 import * as work_receipt from './handoff'
 import { apply } from './transition'
+import { eventInput, testInput } from './inputs'
 
 export const ROOT: any = R.at(R.Path(R.entryFile).resolve().parents, 1)
 export const PHASES: any = {
@@ -1809,7 +1810,7 @@ export function execute(opt: any): any {
           )
         } else if (R.has(['test-plan', 'test-results'], opt.action)) {
           need(!R.nonempty(opt.sandbox) && R.isKind(event, 'dict'), '测试用例须提交 JSON 对象')
-          event = { [opt.action === 'test-plan' ? 'plan' : 'receipt']: event }
+          event = opt.action === 'test-plan' ? { plan: event } : { receipt: testInput(event) }
         } else {
           need(R.equal(R.set(event), new Set<any>(['runtime', 'point'])), '只接受本轮 runtime 和 point')
         }
@@ -1860,7 +1861,7 @@ export function execute(opt: any): any {
       reclaimed = []
       if (opt.action === 'apply') {
         raw = R.nonempty(opt.arg) && opt.arg !== '-' ? opt.arg : R.sys.stdin.read()
-        ev = R.json.loads(R.lstrip(raw, '﻿'))
+        ev = eventInput(R.json.loads(R.lstrip(raw, '﻿')))
         need(
           !R.isKind(ev, 'dict') || !R.has(['commit', 'test-plan', 'test-results'], R.get(ev, 'op')),
           '请由原岗位使用 rd.cjs commit 或 test-plan <ref>',

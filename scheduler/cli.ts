@@ -5,6 +5,7 @@ import * as recovery from './recover_all'
 import { recoverCases } from './case_changes'
 import { Path, Exit, json, ensure, sys, ledger } from './runtime'
 import { basename } from 'node:path'
+import { actInput, InputError } from './inputs'
 type Options = {
   action: string
   arg: string | null
@@ -66,7 +67,7 @@ function team(opt: Options) {
   }
   if (['next', 'act'].includes(opt.action)) {
     ensure(/^[1-9]\d*$/.test(opt.arg || ''), '需要原事项编号')
-    return actions.run(opt, opt.action === 'act' ? json.loads(sys.stdin.read()) : {}, rd.execute)
+    return actions.run(opt, opt.action === 'act' ? actInput(json.loads(sys.stdin.read())) : {}, rd.execute)
   }
   return rd.execute(opt)
 }
@@ -113,6 +114,7 @@ export function main(name = basename(process.argv[1], '.cjs'), argv = process.ar
     console.log(
       rd.dump({
         error: message.slice(0, 420),
+        ...(e instanceof InputError ? { issues: e.issues } : {}),
         next: message.includes('连续两次')
           ? '停止本动作，反馈原错误。条件改变后传 correction。'
           : '先核对原操作结果，不重复派工或写入。',
