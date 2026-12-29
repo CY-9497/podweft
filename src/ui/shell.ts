@@ -82,6 +82,12 @@ function content(s: PanelState) {
         ? 'Loading ' + tr(pages[s.page].title) + '…'
         : '正在加载「' + tr(pages[s.page].title) + '」…',
     )
+  if (s.page === Page.Organization || s.page === Page.Roles)
+    return h('div', {
+      key: s.page,
+      id: 'orgDesign',
+      onVnodeBeforeUnmount: (v) => render(null, v.el as HTMLElement),
+    })
   if (s.workflows) return h(Workflows, { state: s.workflows })
   if (s.resources) return h(ResourceCenter, { state: s.resources })
   if (s.skillsPage) return h(Skills, { state: s.skillsPage })

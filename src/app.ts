@@ -28,12 +28,11 @@ import {
   metrics,
   emptyBoard,
   edges,
-  pickerRows,
-  showPicker,
   resetPages,
   play,
   details,
 } from './runs'
+import { pickerRows, showPicker } from './ui/ticket-picker'
 import { Org } from './organization'
 import {
   workflowPage,
@@ -550,7 +549,7 @@ async function click(e: MouseEvent) {
     case 'turn':
       positions.set(arg, n)
       if (arg === 'pick') {
-        $('#pickRows').innerHTML = pickerRows()
+        pickerRows(n)
         return
       }
       break
@@ -559,7 +558,7 @@ async function click(e: MouseEvent) {
     case 'pickStatus':
       state.pickStatus = n
       positions.delete('pick')
-      $('#pickRows').innerHTML = pickerRows()
+      pickerRows()
       return
     case 'pickTicket':
       modal.close()
@@ -772,7 +771,7 @@ document.addEventListener('input', (e) => {
   if (el.id === 'pickSearch') {
     state.pickQuery = el.value
     positions.delete('pick')
-    $('#pickRows').innerHTML = pickerRows()
+    pickerRows()
   }
   if (['findTask', 'filterProject'].includes(el.id) && !(e instanceof InputEvent && e.isComposing)) {
     if (el.id === 'findTask') state.query = el.value
@@ -956,6 +955,6 @@ async function init() {
 }
 init().catch(async (err) => {
   console.error('startup', err.name, err.code || '', err instanceof ReferenceError ? err.message : '')
-  $('#app').innerHTML = '<p class="pad">Podweft 加载失败，请检查 Orca 插件权限和本机依赖。</p>'
+  $('#app').textContent = 'Podweft 加载失败，请检查 Orca 插件权限和本机依赖。'
 })
 export { render, persist, refresh, handleError, upgradeTeam, getBots, getCatalog }

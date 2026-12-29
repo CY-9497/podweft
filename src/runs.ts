@@ -4,10 +4,8 @@ import {
   esc,
   duration,
   B,
-  tabs,
   dt,
   empty,
-  dialog,
   $,
   find,
   stroke,
@@ -22,11 +20,9 @@ import {
 } from './shared'
 import { ui } from './setup'
 import { render } from './app'
-import { Model, type BoardItem } from './model'
+import { Model } from './model'
 import type { RunRole, ActivityCount, UsageCount } from './ui/contracts'
 import { tr, language } from './ui/i18n'
-const stageBadge = (t: BoardItem) =>
-  chip(esc(tr(t.phase)), ['dim', '', 'warn', t.stage === 'done' ? 'ok' : 'dim'][Model.bucket(t)])
 const fmt = (s?: number | null) =>
   s != null && Number.isFinite(s) ? s.toLocaleString('zh-CN') : tr('未采集')
 const stop = () => {
@@ -63,23 +59,6 @@ function emptyBoard() {
     return `<section class="box pad stack"><h2>${tr('台账已就绪')}</h2><p>${tr('前往资源中心配置环境和项目，按需添加账号。调度器登记首个需求后，时间线将在这里显示。')}</p><div class="controls">${wizard}${B('配置资源', 'go:6', 'primary')}${B('绑定岗位', 'go:3')}</div></section>`
 }
 
-function pickerRows() {
-  const matches = Model.find(state.data, state.pickQuery, '').filter(
-    (t) => !state.pickStatus || (state.pickStatus === 1 ? !t.closed : t.closed),
-  )
-  const partList = part(matches, 'pick', 8)
-  return `<div class="bar"><small>匹配 ${matches.length} 项需求</small>${tabs(['全部', '未结束', '已结束'], state.pickStatus, 'pickStatus')}</div>${partList.rows.map((t) => `<button class="taskLink ${t.item === state.selected?.item ? 'pick' : ''}" data-a="pickTicket:${t.item}"><div><b>${esc(t.title)}</b><small>${esc(t.project)} · ${dt(t.updated)}</small></div>${stageBadge(t)}</button>`).join('') || empty('没有匹配的需求')}${partList.pager}`
-}
-function showPicker() {
-  positions.delete('pick')
-  state.pickQuery = ''
-  state.pickStatus = 0
-  dialog(
-    '切换需求',
-    `<input type="search" id="pickSearch" aria-label="${tr('搜索需求')}" placeholder="${tr('输入需求、项目或进展')}"><div id="pickRows">${pickerRows()}</div>`,
-  )
-  $('#pickSearch').focus()
-}
 function play() {
   if (state.timer) {
     stop()
@@ -433,18 +412,4 @@ for (const name of ['mouseover', 'focusin', 'mouseout', 'focusout'])
           : null
     highlight(el instanceof Element ? el.closest<HTMLElement>('[data-rid]')?.dataset.rid : undefined)
   })
-export {
-  replay,
-  stop,
-  positions,
-  part,
-  report,
-  metrics,
-  emptyBoard,
-  edges,
-  pickerRows,
-  showPicker,
-  resetPages,
-  play,
-  details,
-}
+export { replay, stop, positions, part, report, metrics, emptyBoard, edges, resetPages, play, details }

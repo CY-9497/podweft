@@ -17,6 +17,7 @@
     "engine/**/*.ts",
     "scheduler/**/*.ts",
     "src/ui/**/*.ts",
+    "src/orca.d.ts",
     "worker.ts",
     "tests/**/*.ts",
     "src/model.ts",
