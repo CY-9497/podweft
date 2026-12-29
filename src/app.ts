@@ -1,7 +1,9 @@
+import { tr, language, setLanguage, ui, msg } from './ui/i18n'
+import { h, render as renderVue } from 'vue'
 import { confirmPush } from './ui/review-panel'
 import { scopeDialog } from './ui/team-dialog'
 import { state, currentTeam, Page, pages, isPage, among, type PageId } from './ui/state'
-import type { LegacyTeam, Team } from './ui/contracts'
+import type { LegacyTeam, Team, PanelRequests } from './ui/contracts'
 import {
   teams,
   templates,
@@ -18,22 +20,10 @@ import {
   modal,
   dialog,
   B,
-  esc,
   grants,
   seed,
 } from './shared'
-import {
-  replay,
-  stop,
-  positions,
-  report,
-  metrics,
-  emptyBoard,
-  edges,
-  resetPages,
-  play,
-  details,
-} from './runs'
+import { replay, stop, positions, report, metrics, emptyBoard, resetPages, play, details } from './runs'
 import { pickerRows, showPicker } from './ui/ticket-picker'
 import { recoveryMessage } from './ui/recovery'
 import { publishAuthority, ticketDialog } from './ui/authority-dialog'
@@ -54,10 +44,8 @@ import {
   defaults,
 } from './team'
 import { resourceView, resourceAction, resetAccounts } from './resources'
-import { setupAction, ui } from './setup'
+import { setupAction } from './setup'
 import { Model } from './model'
-import { tr, language, setLanguage } from './ui/i18n'
-import { matchesCapability } from './ui/skills'
 import { paint } from './ui/shell'
 let activeRequest = 0,
   pendingRefresh = false
@@ -79,7 +67,7 @@ async function persist() {
       if ('conflict' in result) throw Error('conflict')
       state.version = result.version
       state.teamMigrationPending = false
-      toast('已保存到插件的团队配置')
+      toast(msg('已保存到插件的团队配置'))
     })
     .catch(() => {
       state.stale = true
@@ -91,6 +79,7 @@ async function persist() {
 // Navigation IDs are also used by host commands. Match by name so adding a
 // Vue view cannot shift one of the remaining editor callbacks by an index.
 function editorBody(page: PageId) {
+  if (among(page, Page.Board, Page.Run, Page.Metrics) && (state.schema || state.loadNotice)) return null
   switch (page) {
     case Page.Run:
       return report()
@@ -103,6 +92,9 @@ function editorBody(page: PageId) {
       return emptyBoard()
   }
 }
+// Vue reuses button elements across language and selection changes. Keep
+// generated tooltips in sync without replacing explicit titles such as dates.
+const generatedTitles = new WeakMap<HTMLButtonElement, string>()
 function render() {
   document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN'
   document.body.classList.toggle('isrun', state.page === Page.Run)
@@ -110,27 +102,24 @@ function render() {
   const title =
     among(state.page, Page.Run, Page.Metrics) && state.selected
       ? state.selected.title
-      : tr(pages[state.page].title)
+      : msg(pages[state.page].title)
   const subtitles: Record<PageId, string> = {
     [Page.Run]: state.selected
       ? `${[state.selected.team, state.selected.project].filter(Boolean).join(' · ')} · ${tr(state.selected.phase)} · ${dt(state.selected.updated)}`
       : '暂无选择',
-    [Page.Organization]: ui(
-      '分组只用于展示 · 发布绑定后用于新需求',
-      'Groups are visual · Publish bindings for new work',
-    ),
-    [Page.Roles]: ui('编辑后发布岗位绑定 · 在途任务保留原设置', 'Publish role bindings for future requests'),
+    [Page.Organization]: msg('分组只用于展示 · 发布绑定后用于新需求'),
+    [Page.Roles]: msg('编辑后发布岗位绑定 · 在途任务保留原设置'),
     [Page.Workflows]: '编辑团队流程模板 · 不触发实际派工',
     [Page.Skills]: '团队配置、本机挂载和内置 Skill 版本',
     [Page.Resources]: '本机项目、账号池与资源占用',
     [Page.Metrics]: state.selected
-      ? state.selected.project + ' · ' + tr('效能分析')
+      ? state.selected.project + ' · ' + msg('效能分析')
       : '按真实派工与本机可归属用量统计',
     [Page.Board]: '跨项目查看任务状态与执行时间',
   }
 
   const board =
-    state.page === Page.Board && !loading && !state.firstRun && (state.data.length || state.loadNotice)
+    state.page === Page.Board && !loading && !!state.data.length
       ? {
           cards: state.data,
           teams,
@@ -176,7 +165,8 @@ function render() {
     subtitle: subtitles[state.page],
     stale: state.stale,
     notice: state.loadNotice,
-    brand,
+    schema: state.schema,
+    brand: brand(),
     symbol: I,
     loading,
     skills: state.allSkills.length,
@@ -191,7 +181,6 @@ function render() {
     workflows,
     resources,
   })
-  if (state.page === Page.Run) edges()
   if (state.page === Page.Resources) {
     const tab = find('.resbox .tabs .sel')
     if (tab?.parentElement)
@@ -200,18 +189,11 @@ function render() {
   if (state.page === Page.Skills && state.capTab === 2)
     find('.skillmenu .pick')?.scrollIntoView({ block: 'nearest' })
   if (state.page === Page.Organization || state.page === Page.Roles) Org.paint()
-  document.querySelectorAll<HTMLButtonElement>('button:not([title])').forEach((b) => {
-    b.title =
-      b.textContent.trim() ||
-      tr(
-        b.dataset.a === 'play'
-          ? state.timer
-            ? '暂停'
-            : '播放'
-          : b.dataset.a === 'restart'
-            ? '从头开始'
-            : '查看',
-      )
+  document.querySelectorAll<HTMLButtonElement>('#app button').forEach((button) => {
+    if (button.hasAttribute('title') && generatedTitles.get(button) !== button.title) return
+    const title = button.getAttribute('aria-label') || button.textContent.trim() || msg('查看')
+    if (button.title !== title) button.title = title
+    generatedTitles.set(button, title)
   })
 }
 function handleError() {
@@ -220,7 +202,7 @@ function handleError() {
     state.loadNotice = '读取未完成，请点击刷新'
     render()
   }
-  toast('操作未完成，请检查本机配置、文件和权限后再试。')
+  toast(msg('操作未完成，请检查本机配置、文件和权限后再试。'))
 }
 let loading = false,
   botsPromise: Promise<void> | null = null,
@@ -229,9 +211,7 @@ function loadMountNames() {
   return ask('shared')
     .then((rows) => {
       state.sharedMounts = rows
-      const tag = find('.affected')
-      if (state.page === Page.Skills && state.capTab === 2 && tag)
-        tag.textContent = tr('已挂载') + ' ' + tr(affectedBots())
+      if (state.page === Page.Skills && state.capTab === 2 && !loading) render()
     })
     .catch(() => {
       state.sharedMounts = null
@@ -293,8 +273,7 @@ function getCatalog(force = false) {
 function checkRoster(force = false) {
   if (mountCheck) return mountCheck
   state.mountStatus = '本机目录已加载 · 后台核对 Orca 状态'
-  const hint = find('#syncHint')
-  if (hint) hint.textContent = state.mountStatus
+  if (state.page === Page.Skills && state.capTab === 1 && !loading) render()
   mountCheck = ask('bots', { refresh: force })
     .then((rows) => {
       state.botList = rows
@@ -361,6 +340,20 @@ async function openTicket(id: number, force = false, seq = ++activeRequest) {
     if (seq === activeRequest) loading = false
   }
 }
+// All refresh paths must drop stale details when the ledger is unreadable.
+// In particular, a schema error is neither a fresh install nor an empty ledger.
+function receiveList(list: ReturnType<PanelRequests['list']> | null) {
+  state.schema = list?.schema
+  state.data = list?.cards ?? []
+  state.firstTask = list?.first
+  state.firstRun = !!list?.missing
+  state.loadNotice = list ? '' : '本机台账不可用，请检查本机调度目录和 SQLite 文件。'
+  if (!list || list.schema || list.missing) {
+    state.selected = null
+    state.feed = []
+    stop()
+  }
+}
 let boardDirty = false
 async function flushBoard() {
   if (
@@ -377,16 +370,13 @@ async function flushBoard() {
   boardDirty = false
   const seq = activeRequest
   try {
-    const list = await ask('list', { force: true })
+    const list = await ask('list', { force: true }).catch(() => null)
     if (state.page !== Page.Board || seq !== activeRequest) return
     if (document.querySelector('dialog[open]') || document.activeElement?.tagName === 'INPUT') {
       boardDirty = true
       return
     }
-    state.data = list.cards
-    state.firstTask = list.first
-    state.firstRun = Boolean(list.missing)
-    state.loadNotice = ''
+    receiveList(list)
     render()
   } catch {
     if (state.page === Page.Board && seq === activeRequest) handleError()
@@ -406,10 +396,7 @@ async function refresh(force = true) {
     if (force || !state.data.length || target === Page.Board) {
       const list = await ask('list', { force }).catch(() => null)
       if (!current()) return
-      if (list) state.data = list.cards
-      state.firstTask = list?.first
-      if (list) state.firstRun = Boolean(list.missing)
-      if (!list) state.loadNotice = '本机台账不可用，请检查本机调度目录和 SQLite 文件。'
+      receiveList(list)
     }
     if (among(target, Page.Run, Page.Metrics)) {
       const id =
@@ -462,22 +449,24 @@ async function refresh(force = true) {
 }
 function guard(action: string) {
   if (Org.dirty() && ['team', 'teams', 'go', 'refresh'].includes(action)) {
-    toast('请先保存或取消当前编辑')
+    toast(msg('请先保存或取消当前编辑'))
     return true
   }
   if (
     dirtySkill() &&
     ['capTab', 'skill', 'team', 'teams', 'go', 'refresh', 'useLocal', 'reloadConfig'].includes(action)
   ) {
-    toast('当前 Skill 还有修改。请先保存或放弃本次编辑。')
+    toast(msg('当前 Skill 还有修改。请先保存或放弃本次编辑。'))
     return true
   }
   if (state.draft && ['team', 'teams', 'go'].includes(action)) {
-    toast('请先保存或取消流程编辑')
+    toast(msg('请先保存或取消流程编辑'))
     return true
   }
   return false
 }
+const confirmation = (label: string, action: string) =>
+  h('div', { class: 'endrow' }, [B(msg('取消'), 'close'), B(label, action, 'primary')])
 async function click(e: MouseEvent) {
   if (!(e.target instanceof Element)) return
   const b = e.target.closest<HTMLElement>('[data-a]')
@@ -503,17 +492,16 @@ async function click(e: MouseEvent) {
   if (state.page === Page.Workflows && flowAction(a, n, +arg) !== false) return
   switch (a) {
     case 'reviewerOffer': {
-      if (Org.dirty()) return toast(ui('请先保存岗位', 'Save the role first'))
-      dialog(
-        ui('申请创建审查 Bot', 'Request reviewer Bot'),
-        '<p>' +
-          ui(
+      if (Org.dirty()) return toast(msg('请先保存岗位'))
+      dialog(msg('申请创建审查 Bot'), [
+        h(
+          'p',
+          msg(
             '将向已绑定的研发总负责人新聊天发出一次请求，可能消耗模型额度。请在原生卡确认创建后刷新并绑定岗位。',
-            'Send one request to a new lead chat. Model charges may apply. Accept the native card, refresh and link the role.',
-          ) +
-          '</p>' +
-          B(ui('确认发送申请', 'Send request'), 'confirmReviewer', 'primary'),
-      )
+          ),
+        ),
+        B(msg('确认发送申请'), 'confirmReviewer', 'primary'),
+      ])
       return
     }
     case 'confirmReviewer': {
@@ -530,22 +518,22 @@ async function click(e: MouseEvent) {
       modal.close()
       return toast(
         result === 'sent'
-          ? ui('已发申请，请核对原生卡', 'Request sent. Check the native card')
+          ? msg('已发申请，请核对原生卡')
           : result === 'pending'
-            ? ui('请先核对负责人原聊天，勿重发', 'Check the original chat before retrying')
-            : ui('核实负责人绑定及已有同名 Bot', 'Check the lead binding and existing reviewer Bots'),
+            ? msg('请先核对负责人原聊天，勿重发')
+            : msg('核实负责人绑定及已有同名 Bot'),
       )
     }
     case 'pushPlan':
       return confirmPush(n, refresh)
     case 'publishScope': {
-      if (Org.dirty()) return toast(ui('请先保存岗位', 'Save role changes first'))
+      if (Org.dirty()) return toast(msg('请先保存岗位'))
       const setup = !!b.closest('.onboarding')
       if (!state.version || state.teamMigrationPending) await persist()
       return scopeDialog(() => (setup ? setupAction('setup') : refresh()))
     }
     case 'publishAuthority':
-      if (Org.dirty()) return toast(ui('请先保存岗位授权再发布', 'Save the role before publishing'))
+      if (Org.dirty()) return toast(msg('请先保存岗位授权再发布'))
       if (!state.version) await persist()
       return publishAuthority()
     case 'authority': {
@@ -655,22 +643,23 @@ async function click(e: MouseEvent) {
       state.week = 0
       return refresh(true)
     case 'teams':
-      return dialog(
-        '团队配置',
-        B(ui('一键组建研发团队', 'Set up team'), 'setup', 'primary', 'tree') +
-          B(ui('发布岗位绑定', 'Publish role bindings'), 'publishScope') +
-          teams
-            .map((name, i) =>
-              B(
-                esc(tr(name)) + (state.team === i ? ui(' · 当前', ' · current') : ''),
-                'team:' + i,
-                state.team === i ? 'pick' : '',
-                'tree',
-              ),
-            )
-            .join('') +
-          `<form class="stack" id="duplicate"><input required maxlength="38" name="name" placeholder="${tr('新团队名称')}"><button>${tr('复制当前团队')}</button></form><p>${tr(ui('切换团队只改变编辑对象。新单使用已发布的默认团队或受理时指定的团队。', 'Switching changes the editor only. New work uses the published default or the team specified at intake.'))}</p>`,
-      )
+      return dialog(msg('团队配置'), [
+        B(msg('一键组建研发团队'), 'setup', 'primary', 'tree'),
+        B(msg('发布岗位绑定'), 'publishScope'),
+        ...teams.map((name, i) =>
+          B(
+            tr(name) + (state.team === i ? msg(' · 当前') : ''),
+            'team:' + i,
+            state.team === i ? 'pick' : '',
+            'tree',
+          ),
+        ),
+        h('form', { class: 'stack', id: 'duplicate' }, [
+          h('input', { required: true, maxlength: 38, name: 'name', placeholder: msg('新团队名称') }),
+          h('button', msg('复制当前团队')),
+        ]),
+        h('p', msg('切换团队只改变编辑对象。新单使用已发布的默认团队或受理时指定的团队。')),
+      ])
     case 'team':
       await ask('chooseTeam', { index: n })
       state.team = n
@@ -747,7 +736,7 @@ async function click(e: MouseEvent) {
       const res = chat && (await ask('chat', { item: state.selected.item, chat }))
       if (!res || !res.opened) {
         $<HTMLDialogElement>('#drawer').close()
-        toast('原会话不可用或已关闭')
+        toast(msg('原会话不可用或已关闭'))
       }
       return
     }
@@ -773,7 +762,7 @@ async function click(e: MouseEvent) {
         const target = state.cfg
         const [, verified] = await Promise.all([getCatalog(true), checkRoster(true)])
         if (state.page !== Page.Skills || state.capTab !== 1 || state.cfg !== target) return
-        if (!verified) return toast('核对失败，请稍后重试')
+        if (!verified) return toast(msg('核对失败，请稍后重试'))
         showMounts()
       }
       return
@@ -782,10 +771,18 @@ async function click(e: MouseEvent) {
     case 'link':
       return linkSkill(n, +arg)
     case 'resetMatrix':
-      return dialog(
-        '恢复默认能力',
-        `<p>${language === 'en' ? 'Reset default role assignments for this team? Custom roles, Skill files and Bot folders stay unchanged.' : `仅重置「${esc(tr(teams[state.team]))}」的内置岗位勾选，保留自定义岗位、Skill 正文、Bot 目录或其他团队。`}</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'resetMatrixYes', 'primary')}</div>`,
-      )
+      return dialog(msg('恢复默认能力'), [
+        h(
+          'p',
+          ui(
+            '仅重置「' +
+              tr(teams[state.team]) +
+              '」的内置岗位勾选，保留自定义岗位、Skill 正文、Bot 目录或其他团队。',
+            'Reset default role assignments for this team? Custom roles, Skill files and Bot folders stay unchanged.',
+          ),
+        ),
+        confirmation('确认恢复', 'resetMatrixYes'),
+      ])
     case 'resetMatrixYes':
       Model.reset(currentTeam(), grants)
       modal.close()
@@ -803,22 +800,50 @@ async function click(e: MouseEvent) {
       return editSkill('save')
     case 'resetSkill':
       if (!state.skillDetail) return
-      return dialog(
-        '恢复单个 Skill',
-        `<p>${language === 'en' ? 'Reset this plugin Skill and discard unsaved edits? Local files remain unchanged.' : `仅还原插件内的 ${esc(state.skillDetail.id)}，将丢弃该项自定义内容及未保存编辑。本机共享文件和其他 Skill 不变。`}</p><div class="endrow">${B('取消', 'close')}${B('确认恢复', 'restore', 'primary')}</div>`,
-      )
+      return dialog(msg('恢复单个 Skill'), [
+        h(
+          'p',
+          ui(
+            '仅还原插件内的 ' +
+              state.skillDetail.id +
+              '，将丢弃该项自定义内容及未保存编辑。本机共享文件和其他 Skill 不变。',
+            'Reset this plugin Skill and discard unsaved edits? Local files remain unchanged.',
+          ),
+        ),
+        confirmation('确认恢复', 'restore'),
+      ])
     case 'restore':
       modal.close()
       return editSkill('reset')
     case 'applySkill':
-      if (dirtySkill()) return toast('请先保存或放弃编辑')
+      if (dirtySkill()) return toast(msg('请先保存或放弃编辑'))
       await loadMountNames()
       if (!state.skillDetail) return
-      if (!state.sharedMounts) return toast('未能读取共享目录，请刷新后重试')
-      return dialog(
-        '应用到本机共享目录',
-        `<p>${language === 'en' ? `Write ~/.agents/skills/${esc(state.skillDetail.id)}/SKILL.md? First installation copies supporting files. Existing scripts are preserved. Linked Bots · ${esc(tr(affectedBots()))}` : `将写入 ~/.agents/skills/${esc(state.skillDetail.id)}/SKILL.md。${state.skillDetail.local === null ? '首次安装还会复制配套文件。' : '原文件内容会替换，配套脚本保持原状。'}</p><p>当前已识别的共享岗位为 ${esc(affectedBots())}。后续派工需核对指南版本。`}</p><div class="endrow">${B('取消', 'close')}${B('确认写入共享目录', 'writeLocal', 'primary')}</div>`,
-      )
+      if (!state.sharedMounts) return toast(msg('未能读取共享目录，请刷新后重试'))
+      return dialog(msg('应用到本机共享目录'), [
+        h(
+          'p',
+          ui(
+            '将写入 ~/.agents/skills/' +
+              state.skillDetail.id +
+              '/SKILL.md。' +
+              (state.skillDetail.local === null
+                ? '首次安装还会复制配套文件。'
+                : '原文件内容会替换，配套脚本保持原状。'),
+            'Write ~/.agents/skills/' +
+              state.skillDetail.id +
+              '/SKILL.md? First installation copies supporting files. Existing scripts are preserved.',
+          ),
+        ),
+        h(
+          'p',
+          ui(
+            '当前已识别的共享岗位为 ' + tr(affectedBots()) + '。后续派工需核对指南版本。',
+            'Linked Bots · ' + tr(affectedBots()),
+          ),
+        ),
+        confirmation('确认写入共享目录', 'writeLocal'),
+      ])
     case 'writeLocal':
       modal.close()
       return editSkill('apply')
@@ -862,9 +887,7 @@ document.addEventListener('input', (e) => {
   if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return
   if (el.id === 'capQuery') {
     state.capabilityQuery = el.value
-    document
-      .querySelectorAll<HTMLTableRowElement>('.capGrid tbody tr')
-      .forEach((tr, i) => (tr.hidden = !matchesCapability(state.allSkills[i], state.capabilityQuery)))
+    render()
     return
   }
   if (el.id === 'skillText') state.skillDraft = el.value
@@ -883,11 +906,7 @@ document.addEventListener('input', (e) => {
     $(id).focus()
     $<HTMLInputElement>(id).setSelectionRange(k, k)
   }
-  if (el.id === 'range') {
-    stop()
-    $('.filament').style.setProperty('--pos', (100 * Number(el.value)) / (state.feed.length - 1) + '%')
-    $('.play .mono').textContent = dt(state.feed[+el.value].ts)
-  }
+  if (el.id === 'range') stop()
 })
 document.addEventListener('change', (e) => {
   const el = e.target
@@ -899,10 +918,7 @@ document.addEventListener('change', (e) => {
     render()
     return
   }
-  if (el.id === 'range') {
-    stop()
-    state.step = +el.value
-  } else if (el.id === 'speed') {
+  if (el.id === 'speed') {
     const running = state.timer
     stop()
     state.speed = +el.value
@@ -917,7 +933,6 @@ document.addEventListener('change', (e) => {
   } else return
   render()
 })
-window.addEventListener('resize', edges)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.full && !document.querySelector('dialog[open]')) {
     state.full = false
@@ -947,14 +962,14 @@ async function boot() {
 }
 async function showTaskBoard() {
   if (!state.cfg) return
-  if (Org.dirty()) return toast('请先保存或取消当前编辑')
+  if (Org.dirty()) return toast(msg('请先保存或取消当前编辑'))
   if (
     state.draft ||
     state.formBusy ||
     document.querySelector('dialog[open] form') ||
     (state.page === Page.Skills && dirtySkill())
   ) {
-    toast('请保存或取消编辑后再打开看板')
+    toast(msg('请保存或取消编辑后再打开看板'))
     return
   }
   stop()
@@ -977,7 +992,6 @@ async function showTaskBoard() {
   await refresh(false)
 }
 async function init() {
-  $('#app').textContent = '正在核对团队配置…'
   document.body.classList.toggle('dark', document.documentElement.classList.contains('dark'))
   orca.on('theme', (t) => document.body.classList.toggle('dark', t.colorScheme === 'dark'))
   orca.plugin.on('pw.showTeam', ({ section }) => {
@@ -1038,6 +1052,7 @@ async function init() {
     }
     pendingRefresh = true
     ask('list')
+      .catch(() => null)
       .then(async (result) => {
         if (
           loading ||
@@ -1046,7 +1061,12 @@ async function init() {
           (state.page === Page.Run && state.step < state.feed.length - 1)
         )
           return
-        state.data = result.cards
+        if (!among(state.page, Page.Run, Page.Metrics)) return
+        receiveList(result)
+        if (!result || result.schema || result.missing) {
+          render()
+          return
+        }
         if ((state.page === Page.Run || state.page === Page.Metrics) && state.selected)
           await openTicket(state.selected.item)
         if (among(state.page, Page.Run, Page.Metrics)) render()
@@ -1062,6 +1082,7 @@ async function init() {
 }
 init().catch(async (err) => {
   console.error('startup', err.name, err.code || '', err instanceof ReferenceError ? err.message : '')
-  $('#app').textContent = 'Podweft 加载失败，请检查 Orca 插件权限和本机依赖。'
+  $('#app').replaceChildren()
+  renderVue(h('div', { role: 'alert' }, msg('Podweft 加载失败，请检查 Orca 插件权限和本机依赖。')), $('#app'))
 })
 export { render, persist, refresh, handleError, upgradeTeam, getBots, getCatalog }

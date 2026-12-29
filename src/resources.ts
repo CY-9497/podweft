@@ -1,10 +1,9 @@
+import { language, tr, ui, msg } from './ui/i18n'
+import { h, reactive, nextTick, type VNodeChild } from 'vue'
 import { state } from './ui/state'
-import { I, esc, B, avatar, facts, dt, toast, dialog, $, find, ask, modal } from './shared'
+import { I, B, avatar, facts, dt, toast, dialog, ask, modal } from './shared'
 import { positions } from './runs'
-import { ui } from './setup'
-import { field } from './team'
 import { refresh, render } from './app'
-import { language, tr } from './ui/i18n'
 import { accountStates, resourceLabels as labels, type ResourcesState } from './ui/resources'
 import type { Account, Pool, Environment, Project, Resources } from './ui/contracts'
 
@@ -51,20 +50,27 @@ function infoAccount(i: number) {
   const data = state.resourceData
   if (!data || 'error' in data) return
   const a = data.accounts[i]
-  if (!a) return toast('未匹配到站点账号，请刷新后查看')
+  if (!a) return toast(msg('未匹配到站点账号，请刷新后查看'))
   dialog(
-    '账号详情',
+    msg('账号详情'),
     facts([
-      ['账号', esc(a.login)],
-      ['认证域', esc(a.domain)],
-      ['资源池', esc(data.pools.find((pool) => pool.key === a.pool)?.name || a.pool || tr('未绑定'))],
-      ['状态', esc(tr(a.state))],
-      ['占用岗位', esc(a.role || '—')],
-      ['任务', esc(a.title || '—')],
+      ['账号', a.login],
+      ['认证域', a.domain],
+      ['资源池', data.pools.find((pool) => pool.key === a.pool)?.name || a.pool || msg('未绑定')],
+      ['状态', tr(a.state)],
+      ['占用岗位', a.role || '—'],
+      ['任务', a.title || '—'],
       ['开始时间', dt(a.since)],
     ]),
   )
 }
+const field = (label: string, control: VNodeChild) => h('label', { class: 'field' }, [label, control])
+const grid = (...parts: VNodeChild[]) => h('div', { class: 'formgrid' }, parts)
+const check = (name: string, label: string, on = false) =>
+  h('label', { class: 'inline compact' }, [h('input', { type: 'checkbox', name, checked: on }), tr(label)])
+const detail = (label: string, open: boolean, ...parts: VNodeChild[]) =>
+  h('details', { open }, [h('summary', tr(label)), grid(...parts)])
+
 function resourceForm(tab: number, i = -1, clone = false, build = false, toggle = false) {
   const r = state.resourceData
   if (!r || 'error' in r || !types[tab]) return
@@ -84,6 +90,23 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
     d.entry = ''
     d.services = ''
   }
+  // Only the values used by the previews are reactive. Passwords stay in the native form.
+  const preview = reactive({
+    mine: d.mine ?? '',
+    branch: d.branch ?? '',
+    pool: d.pool ?? '',
+    login: d.login ?? '',
+    env: d.env ?? '',
+  })
+  const onInput = ({ target }: Event) => {
+    if (
+      (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) &&
+      Object.hasOwn(preview, target.name)
+    ) {
+      preview[target.name as keyof typeof preview] = target.value
+    }
+  }
+  const pool = () => r.pools.find((p) => p.key === preview.pool)
   const input = (
     k: keyof Fields,
     l: string,
@@ -94,65 +117,146 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
   ) =>
     field(
       tr(l) + (required ? ' *' : ''),
-      `<input name="${k}" id="rc-${k}" type="${type}" ${type === 'number' ? 'min="1" max="999" step="1"' : ''} value="${type === 'password' ? '' : esc(d[k])}" placeholder="${esc(tr(placeholder))}" ${locked ? 'readonly' : ''} ${required ? 'required' : ''} autocomplete="${type === 'password' ? 'new-password' : 'off'}" maxlength="${type === 'password' ? 2048 : 500}">`,
+      h('input', {
+        name: k,
+        id: 'rc-' + k,
+        type,
+        ...(type === 'number' ? { min: 1, max: 999, step: 1 } : {}),
+        ...(type === 'password' ? {} : { value: d[k] ?? '' }),
+        placeholder: tr(placeholder),
+        readonly: locked,
+        required,
+        autocomplete: type === 'password' ? 'new-password' : 'off',
+        maxlength: type === 'password' ? 2048 : 500,
+      }),
     )
   const select = (k: keyof Fields, l: string, rows: { key: string; name?: string }[], required = false) =>
     field(
       tr(l) + (required ? ' *' : ''),
-      `<select name="${k}" id="rc-${k}" ${required ? 'required' : ''}><option value="">${tr(required ? '请选择' : '不指定')}</option>${rows.map((o) => `<option value="${esc(o.key)}" ${o.key === d[k] ? 'selected' : ''}>${esc(o.name || o.key)}</option>`).join('')}</select>`,
+      h('select', { name: k, id: 'rc-' + k, required }, [
+        h('option', { value: '' }, tr(required ? '请选择' : '不指定')),
+        ...rows.map((o) =>
+          h('option', { key: o.key, value: o.key, selected: o.key === d[k] }, o.name || o.key),
+        ),
+      ]),
     )
-  const check = (name: string, l: string, on = false) =>
-    `<label class="inline compact"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}>${tr(l)}</label>`
-  const grid = (...parts: string[]) => `<div class="formgrid">${parts.join('')}</div>`
-  let fields = ''
+  const fields: VNodeChild[] = []
   if (tab === 0) {
-    fields = grid(
-      input('key', '项目标识', 'my-app', true, 'text', !fresh),
-      input('name', '项目名称', '项目显示名称', true),
-      input('repo', '工作区', '本机绝对路径', true),
-      input('aliases', '别名', '多个别名用逗号分隔'),
-      input('remote', 'Git 远程名称', 'origin', true),
-      select('env', '默认环境', r.envs, true),
-      input('branch', '远程主分支', 'main', true),
-      input('mine', '个人开发分支', 'dev', true),
-      select('pool', '关联资源池', r.pools),
-      select(
-        'codeReview',
-        ui('代码审查', 'Code review'),
-        [
-          { key: 'risk', name: ui('按风险审查（默认）', 'By risk (default)') },
-          { key: 'off', name: ui('关闭', 'Off') },
-          { key: 'all', name: ui('全部审查（须绑定审查岗）', 'Always (requires reviewer)') },
-        ],
-        true,
+    const ProjectPreview = () => {
+      const env = r.envs.find((e) => e.key === preview.env)
+      return h('div', { class: 'binding', id: 'rc-preview' }, [
+        h('b', msg('配置预览')),
+        h('p', [
+          preview.mine || msg('个人分支'),
+          ' → ',
+          preview.branch || msg('远程主分支'),
+          '　·　',
+          pool()?.name || msg('未指定资源池'),
+        ]),
+        h('code', [
+          'Jenkins　',
+          env?.jenkins || msg('未配置'),
+          h('br'),
+          msg('构建任务'),
+          '　',
+          env?.front || '—',
+          ' / ',
+          env?.back || '—',
+          h('br'),
+          'K8s　',
+          env?.k8s || msg('未配置'),
+          '　',
+          env?.ns || '',
+          h('br'),
+          'Nacos　',
+          env?.nacos || msg('未配置'),
+          '　',
+          env?.space || '',
+        ]),
+      ])
+    }
+    fields.push(
+      grid(
+        input('key', '项目标识', 'my-app', true, 'text', !fresh),
+        input('name', '项目名称', '项目显示名称', true),
+        input('repo', '工作区', '本机绝对路径', true),
+        input('aliases', '别名', '多个别名用逗号分隔'),
+        input('remote', 'Git 远程名称', 'origin', true),
+        select('env', '默认环境', r.envs, true),
+        input('branch', '远程主分支', 'main', true),
+        input('mine', '个人开发分支', 'dev', true),
+        select('pool', '关联资源池', r.pools),
+        select(
+          'codeReview',
+          msg('代码审查'),
+          [
+            { key: 'risk', name: msg('按风险审查（默认）') },
+            { key: 'off', name: msg('不审查') },
+            { key: 'all', name: msg('全部审查（须绑定审查岗）') },
+          ],
+          true,
+        ),
       ),
+      h(ProjectPreview),
+      h('p', msg('构建任务和命名空间按部署环境维护。关联池用于项目配置预览，实际派工仍按登录站点分配账号。')),
     )
-    fields += `<div class="binding" id="rc-preview"></div><p>${ui('构建任务和命名空间按部署环境维护。关联池用于项目配置预览，实际派工仍按登录站点分配账号。', 'Build jobs and namespaces follow the environment. Allocations use the login site.')}</p>`
   } else if (tab === 1) {
-    fields = grid(
-      input('name', '资源池名称', '研发共享池', true),
-      input('key', '登录站点', 'https://site.example.org', true, 'url', !fresh),
-      input('domain', '统一认证域', 'team-sso', true),
-      input('workers', '全机并行执行者上限', '3', true, 'number'),
-      input('browsers', '浏览器规划容量', '2', true, 'number'),
-      input('idle', '空闲提示阈值（分钟）', '20', true, 'number'),
+    fields.push(
+      grid(
+        input('name', '资源池名称', '研发共享池', true),
+        input('key', '登录站点', 'https://site.example.org', true, 'url', !fresh),
+        input('domain', '统一认证域', 'team-sso', true),
+        input('workers', '全机并行执行者上限', '3', true, 'number'),
+        input('browsers', '浏览器规划容量', '2', true, 'number'),
+        input('idle', '空闲提示阈值（分钟）', '20', true, 'number'),
+      ),
+      h(
+        'p',
+        msg(
+          '站点地址是调度器分组键，新增后固定。账号数量由账号管理汇总。认证域与执行者上限为全局设置；浏览器容量和提示阈值用于规划，不会自动终止会话。',
+        ),
+      ),
+      check('confirmDomain', '若更换认证域，同时更新所有登录站点'),
     )
-    fields += `<p>${ui('站点地址是调度器分组键，新增后固定。账号数量由账号管理汇总。认证域与执行者上限为全局设置；浏览器容量和提示阈值用于规划，不会自动终止会话。', 'The site is a permanent pool key. Domain and concurrency are global. Capacity hints do not terminate sessions.')}</p>${check('confirmDomain', '若更换认证域，同时更新所有登录站点')}`
   } else if (tab === 2) {
     if (fresh && !r.pools.some((p) => p.web))
-      return dialog('先新增资源池', B('新增资源池', 'firstPool', 'primary'))
+      return dialog(msg('先新增资源池'), B(msg('新增资源池'), 'firstPool', 'primary'))
     const checked = fresh || d.enabled
     const busy = d.state === '占用中',
       legacy = !fresh && !d.web,
       fixed = busy || !!d.pending || legacy
     const review = d.pending
       ? field(
-          '调度状态',
-          `<select name="review" ${busy ? 'disabled' : ''}><option value="keep">${tr('保留待核实')}</option><option value="available" ${toggle ? 'selected' : ''}>${tr('已确认退出且可用')}</option><option value="disabled">${tr('停用')}</option></select>`,
+          msg('调度状态'),
+          h('select', { name: 'review', disabled: busy, value: toggle ? 'available' : 'keep' }, [
+            h('option', { value: 'keep' }, msg('保留待核实')),
+            h('option', { value: 'available' }, msg('已确认退出且可用')),
+            h('option', { value: 'disabled' }, msg('停用')),
+          ]),
         )
       : check('on', '启用，允许后续分配', toggle ? !checked : checked)
-    fields =
-      `<input type="hidden" name="key" value="${esc(d.key || '')}">` +
+    const PasswordField = () => {
+      const moved = !fresh && (preview.pool !== d.pool || preview.login.trim() !== d.login)
+      const placeholder = moved
+        ? msg('更换站点或账号请重新输入密码')
+        : fresh
+          ? '设置该站点的密码'
+          : '留空保留原密码'
+      return input('password', '登录密码', placeholder, fresh || moved, 'password')
+    }
+    const AccountPreview = () => {
+      const selected = pool()
+      return h('div', { id: 'rc-preview', class: 'binding' }, [
+        msg('统一认证域'),
+        '　',
+        selected?.domain || '—',
+        '　·　',
+        selected?.key || '—',
+      ])
+    }
+    const shared = (d.shared ?? 0) > 1
+    fields.push(
+      h('input', { type: 'hidden', name: 'key', value: d.key || '' }),
       grid(
         fixed
           ? input('pool', '所属资源池', '', true, 'text', true)
@@ -163,121 +267,87 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
               true,
             ),
         input('login', '登录账号', '填写账号名称', true, 'text', fixed),
-        legacy
-          ? ''
-          : input('password', '登录密码', fresh ? '设置该站点的密码' : '留空保留原密码', fresh, 'password'),
+        legacy ? null : h(PasswordField),
         input('alias', '用途 / 备注', '例如 联调账号'),
-      )
-    fields += `<div id="rc-preview" class="binding"></div>
-    ${busy ? '<p>当前占用岗位为 ' + esc(d.role) + '。可编辑备注、登录密码和后续分配状态。更换站点或登录名需要等当前任务释放。</p>' : ''}
-    ${d.pending ? '<p>' + esc(d.reason || '未确认退出') + '。只改资料时保留待核实，确认退出后可恢复分配。</p>' : ''}
-    ${review}
-    ${(d.shared ?? 0) > 1 || !fixed ? check('confirmDomain', '确认状态更改同时影响同一认证域的同名账号' + ((d.shared ?? 0) > 1 ? '（共 ' + d.shared + ' 个站点）' : '')) : ''}
-    <p>${tr('保存不会结束现有会话。已有密码不回填。')}</p>`
+      ),
+      h(AccountPreview),
+      busy
+        ? h('p', [
+            msg('当前占用岗位为 '),
+            d.role,
+            msg('。可编辑备注、登录密码和后续分配状态。更换站点或登录名需要等当前任务释放。'),
+          ])
+        : null,
+      d.pending
+        ? h('p', [d.reason || msg('未确认退出'), msg('。只改资料时保留待核实，确认退出后可恢复分配。')])
+        : null,
+      review,
+      shared || !fixed
+        ? check(
+            'confirmDomain',
+            msg('确认状态更改同时影响同一认证域的同名账号') +
+              (shared ? ui('（共 ' + d.shared + ' 个站点）', ' (' + d.shared + ' sites)') : ''),
+          )
+        : null,
+      h('p', msg('保存不会结束现有会话。已有密码不回填。')),
+    )
   } else {
-    const detail = (label: string, open: boolean, ...parts: string[]) =>
-      `<details ${open ? 'open' : ''}><summary>${tr(label)}</summary>${grid(...parts)}</details>`
-    fields = grid(
-      input('key', '环境标识', 'app-test', true, 'text', !fresh),
-      input('entry', '应用入口', 'https://app.example.org', true, 'url'),
-      input('projects', '关联项目标识', '多个用逗号分隔'),
-      input('services', '服务占用标识', '主机/端口，留空从入口生成'),
+    fields.push(
+      grid(
+        input('key', '环境标识', 'app-test', true, 'text', !fresh),
+        input('entry', '应用入口', 'https://app.example.org', true, 'url'),
+        input('projects', '关联项目标识', '多个用逗号分隔'),
+        input('services', '服务占用标识', '主机/端口，留空从入口生成'),
+      ),
+      detail(
+        'Jenkins 构建',
+        build || fresh,
+        input('jenkins', 'Jenkins 入口', 'https://ci.example.org', false, 'url'),
+        input('branchParameter', '分支参数', 'branch'),
+        input('front', '前端任务', '目录/前端任务名'),
+        input('back', '后端任务', '目录/后端任务名'),
+      ),
+      detail(
+        'Kubernetes',
+        build || fresh,
+        input('k8s', 'K8s 管理地址', 'https://cluster.example.org', false, 'url'),
+        input('workspace', '工作空间'),
+        input('cluster', '集群'),
+        input('kproject', '项目名称'),
+        input('ns', '命名空间'),
+        input('deployFront', '前端 Deployment'),
+        input('deployBack', '后端 Deployment'),
+      ),
+      detail(
+        'Nacos 配置',
+        build || fresh,
+        input('nacos', 'Nacos 入口', 'https://config.example.org', false, 'url'),
+        input('space', '命名空间'),
+        input('group', 'Group'),
+        input('dataIds', 'Data ID', '多个用逗号分隔'),
+      ),
+      detail(
+        '入口与备注',
+        false,
+        input('nginx', '网关标识'),
+        input('fallback', '默认上游', '', false, 'url'),
+        input('note', '备注'),
+      ),
+      h('p', msg('只更新本机配置。现有共享平台地址按环境分开保存，Jenkins 和 K8s 远程操作仍需逐次授权。')),
     )
-    fields += detail(
-      'Jenkins 构建',
-      build || fresh,
-      input('jenkins', 'Jenkins 入口', 'https://ci.example.org', false, 'url'),
-      input('branchParameter', '分支参数', 'branch'),
-      input('front', '前端任务', '目录/前端任务名'),
-      input('back', '后端任务', '目录/后端任务名'),
-    )
-    fields += detail(
-      'Kubernetes',
-      build || fresh,
-      input('k8s', 'K8s 管理地址', 'https://cluster.example.org', false, 'url'),
-      input('workspace', '工作空间'),
-      input('cluster', '集群'),
-      input('kproject', '项目名称'),
-      input('ns', '命名空间'),
-      input('deployFront', '前端 Deployment'),
-      input('deployBack', '后端 Deployment'),
-    )
-    fields += detail(
-      'Nacos 配置',
-      build || fresh,
-      input('nacos', 'Nacos 入口', 'https://config.example.org', false, 'url'),
-      input('space', '命名空间'),
-      input('group', 'Group'),
-      input('dataIds', 'Data ID', '多个用逗号分隔'),
-    )
-    fields += detail(
-      '入口与备注',
-      false,
-      input('nginx', '网关标识'),
-      input('fallback', '默认上游', '', false, 'url'),
-      input('note', '备注'),
-    )
-    fields +=
-      '<p>' +
-      ui(
-        '只更新本机配置。现有共享平台地址按环境分开保存，Jenkins 和 K8s 远程操作仍需逐次授权。',
-        'Saves local configuration only. Each remote action requires separate approval.',
-      ) +
-      '</p>'
   }
-  dialog(
-    toggle ? (d.pending ? '确认账号可用' : d.state === '停用' ? '启用账号' : '停用账号') : title,
-    `<form id="resForm" class="stack" autocomplete="off">${fields}<div class="errorline" role="alert" hidden></div><div class="endrow"><button type="button" data-a="close">${tr('取消')}</button><button type="submit" class="primary">${tr('保存')}${ui('', ' ')}${tr(labels[tab])}</button></div></form>`,
-  )
-  const f = $<HTMLFormElement>('#resForm')
-  if (tab === 3 && build) f.querySelector('details')?.scrollIntoView({ block: 'start' })
-  f.addEventListener(
-    'invalid',
-    (e) => {
-      const details = e.target instanceof Element && e.target.closest('details')
-      if (details) details.open = true
-    },
-    true,
-  )
-  const update = () => {
-    const preview = find('#rc-preview')
-    if (!preview) return
-    const value = (name: string) => {
-      const field = f.elements.namedItem(name)
-      return field instanceof HTMLInputElement || field instanceof HTMLSelectElement ? field.value : ''
-    }
-    const pool = r.pools.find((p) => p.key === value('pool'))
-    if (tab === 0) {
-      const env = r.envs.find((e) => e.key === value('env'))
-      preview.innerHTML = `<b>${tr('配置预览')}</b><p>${esc(value('mine') || tr('个人分支'))} → ${esc(value('branch') || tr('远程主分支'))}　·　${esc(pool?.name || tr('未指定资源池'))}</p><code>Jenkins　${esc(env?.jenkins || tr('未配置'))}<br>${tr('构建任务')}　${esc(env?.front || '—')} / ${esc(env?.back || '—')}<br>K8s　${esc(env?.k8s || tr('未配置'))}　${esc(env?.ns || '')}<br>Nacos　${esc(env?.nacos || tr('未配置'))}　${esc(env?.space || '')}</code>`
-    } else {
-      const moved =
-        !!orig && 'login' in orig && (value('pool') !== orig.pool || value('login').trim() !== orig.login)
-      const password = f.elements.namedItem('password')
-      if (password instanceof HTMLInputElement) {
-        password.required = fresh || moved
-        password.placeholder = moved
-          ? ui('更换站点或账号请重新输入密码', 'Re-enter the password for a different site or login')
-          : tr(fresh ? '设置该站点的密码' : '留空保留原密码')
-      }
-      preview.textContent = tr('统一认证域') + '　' + (pool?.domain || '—') + '　·　' + (pool?.key || '—')
-    }
-  }
-  f.addEventListener('input', update)
-  update()
-  f.addEventListener('submit', async (e) => {
+  const submission = reactive({ busy: false, error: '' })
+  const submit = async (e: Event) => {
     e.preventDefault()
-    if (state.formBusy) return
-    state.formBusy = true
-    const error = $<HTMLElement>('#resForm .errorline'),
-      button = $<HTMLButtonElement>('#resForm [type=submit]')
+    const f = e.currentTarget
+    if (!(f instanceof HTMLFormElement) || state.formBusy) return
+    state.formBusy = submission.busy = true
+    submission.error = ''
     const fields: Record<string, string | boolean> = Object.fromEntries(
       Array.from(new FormData(f), ([k, v]) => [k, String(v)]),
     )
     if (tab === 2 && d.pending && !fields.review) fields.review = 'keep'
     for (const key of ['on', 'confirmDomain']) fields[key] = fields[key] === 'on'
-    button.disabled = true
-    error.hidden = true
     try {
       const result = await ask('resource-save', {
         kind: types[tab],
@@ -287,9 +357,9 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
         confirmed: true,
       })
       if ('error' in result) {
-        error.textContent = result.error || '保存未完成，请核对配置。'
-        error.hidden = false
-        error.scrollIntoView({ block: 'center' })
+        submission.error = result.error || msg('保存未完成，请核对配置。')
+        await nextTick()
+        f.querySelector('.errorline')?.scrollIntoView({ block: 'center' })
         return
       }
       f.reset()
@@ -300,7 +370,7 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
         state.poolFilter = String(fields.pool)
         resetAccounts()
       }
-      toast(tr('已保存') + ui('', ' ') + tr(labels[tab]))
+      toast(msg('已保存') + ui('', ' ') + tr(labels[tab]))
       await refresh()
       if (!state.resourceData || 'error' in state.resourceData) return
       if (tab === 2) {
@@ -315,13 +385,41 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
       }
       render()
     } catch {
-      error.textContent = '无法确认保存结果，请刷新核对，不要重复提交。'
-      error.hidden = false
+      submission.error = msg('无法确认保存结果，请刷新核对，不要重复提交。')
     } finally {
-      button.disabled = false
-      state.formBusy = false
+      state.formBusy = submission.busy = false
     }
-  })
+  }
+  const Footer = () => [
+    h('div', { class: 'errorline', role: 'alert', hidden: !submission.error }, submission.error),
+    h('div', { class: 'endrow' }, [
+      h('button', { type: 'button', 'data-a': 'close' }, msg('取消')),
+      h(
+        'button',
+        { type: 'submit', class: 'primary', disabled: submission.busy },
+        msg('保存') + ui('', ' ') + tr(labels[tab]),
+      ),
+    ]),
+  ]
+  dialog(
+    toggle ? (d.pending ? '确认账号可用' : d.state === '停用' ? '启用账号' : '停用账号') : title,
+    h(
+      'form',
+      {
+        id: 'resForm',
+        class: 'stack',
+        autocomplete: 'off',
+        onInput,
+        onSubmit: submit,
+        onInvalidCapture: (e: Event) => {
+          const details = e.target instanceof Element && e.target.closest('details')
+          if (details) details.open = true
+        },
+      },
+      [...fields, h(Footer)],
+    ),
+  )
+  if (tab === 3 && build) modal.querySelector('#resForm details')?.scrollIntoView({ block: 'start' })
 }
 function resourceAction(a: string, n: number) {
   const r = state.resourceData

@@ -1,6 +1,6 @@
+import { tr, language, msg } from './i18n'
 import { Fragment, h, render } from 'vue'
 import { Model } from '../model'
-import { tr, language } from './i18n'
 import { state } from './state'
 import { dt, dialog, $, modal } from '../shared'
 export function pickerRows(index = 0) {
@@ -47,7 +47,7 @@ export function pickerRows(index = 0) {
               ],
             ),
           )
-        : h('div', { class: 'emptyrow' }, tr('没有匹配的需求')),
+        : h('div', { class: 'emptyrow' }, msg('没有匹配的需求')),
       pageCount <= 1
         ? null
         : h('nav', { class: 'pager' }, [
@@ -67,10 +67,10 @@ export function pickerRows(index = 0) {
 export function showPicker() {
   state.pickQuery = ''
   state.pickStatus = 0
-  dialog('切换需求', '<input type="search" id="pickSearch"><div id="pickRows"></div>')
+  dialog(msg('切换需求'), [h('input', { type: 'search', id: 'pickSearch' }), h('div', { id: 'pickRows' })])
   const field = $<HTMLInputElement>('#pickSearch')
-  field.placeholder = tr('输入需求、项目或进展')
-  field.setAttribute('aria-label', tr('搜索需求'))
+  field.placeholder = msg('输入需求、项目或进展')
+  field.setAttribute('aria-label', msg('搜索需求'))
   pickerRows()
   const root = $('#pickRows')
   modal.addEventListener('close', () => render(null, root), { once: true })

@@ -1,5 +1,5 @@
+import { tr, msg, levelName } from './i18n'
 import { h, Fragment, render, type VNode, type VNodeChild } from 'vue'
-import { tr, language } from './i18n'
 import { skillLabel } from './guides'
 import { icons } from '../shared'
 import { Model } from '../model'
@@ -26,7 +26,7 @@ export interface OrganizationState {
   collapsed: Set<string>
   query: string
 }
-const text = (cn: string, en: string) => (language === 'en' ? en : cn)
+
 const icon = (name: string) =>
   h(
     'svg',
@@ -101,10 +101,7 @@ function chart(s: OrganizationState, i: Index) {
         i.avatar(r),
         h('span', [
           h('b', tr(r.name)),
-          h(
-            'small',
-            !r.on ? tr('已停用') : r.bot ? r.skills.length + text(' 项能力', ' Skills') : tr('未绑定 Bot'),
-          ),
+          h('small', !r.on ? msg('已停用') : r.bot ? r.skills.length + msg(' 项能力') : msg('未绑定 Bot')),
         ]),
         status(r),
       ],
@@ -151,7 +148,7 @@ function chart(s: OrganizationState, i: Index) {
             i.avatar(lead),
             h('span', [
               h('b', tr(lead.name)),
-              h('small', tr('团队入口') + ' · ' + lead.skills.length + text(' 项能力', ' Skills')),
+              h('small', msg('团队入口') + ' · ' + lead.skills.length + msg(' 项能力')),
             ]),
           ])
         : null,
@@ -270,7 +267,7 @@ function directory(s: OrganizationState, i: Index) {
   return h(
     'div',
     { class: 'list', key: 'list' },
-    found.length ? found : [h('div', { class: 'empty' }, tr('没有匹配项'))],
+    found.length ? found : [h('div', { class: 'empty' }, msg('没有匹配项'))],
   )
 }
 function inspector(s: OrganizationState, i: Index) {
@@ -304,7 +301,7 @@ function inspector(s: OrganizationState, i: Index) {
             h(
               'button',
               {
-                'aria-label': text('颜色 ', 'Color ') + (n + 1),
+                'aria-label': msg('颜色 ') + (n + 1),
                 style: {
                   width: '24px',
                   height: '24px',
@@ -324,12 +321,8 @@ function inspector(s: OrganizationState, i: Index) {
       field(
         '组织层级',
         h('div', { class: 'chips' }, [
-          h(
-            'span',
-            { class: 'pill' },
-            text('第 ', 'Level ') + (i.path(d.parent).length + 1) + text(' 级', ''),
-          ),
-          h('span', { class: 'tag' }, text('直接派工', 'Direct assignment')),
+          h('span', { class: 'pill' }, levelName(i.path(d.parent).length + 1)),
+          h('span', { class: 'tag' }, msg('直接派工')),
         ]),
       ),
       exists
@@ -342,7 +335,7 @@ function inspector(s: OrganizationState, i: Index) {
             ]),
           ])
         : null,
-      h('div', { class: 'tip' }, tr('组织层级仅用于分类。负责人直接联系执行岗位，分组不转发任务。')),
+      h('div', { class: 'tip' }, msg('组织层级仅用于分类。负责人直接联系执行岗位，分组不转发任务。')),
     )
   } else if (s.sub === 0) {
     body.push(
@@ -350,12 +343,12 @@ function inspector(s: OrganizationState, i: Index) {
       field(
         '所属分组',
         lead
-          ? h('span', { class: 'tag' }, tr('团队入口'))
+          ? h('span', { class: 'tag' }, msg('团队入口'))
           : pick('group', i.path(d.group).join(' / ') || '选择分组', 'folder'),
       ),
       !lead
         ? field(
-            text('调度职能', 'Scheduler role'),
+            msg('调度职能'),
             h(
               'select',
               {
@@ -370,7 +363,7 @@ function inspector(s: OrganizationState, i: Index) {
                 },
               },
               [
-                h('option', { value: '' }, text('按岗位名匹配', 'Match by name')),
+                h('option', { value: '' }, msg('按岗位名匹配')),
                 ...[...ROLES].slice(1).map((value) => h('option', { value }, tr(value))),
               ],
             ),
@@ -379,33 +372,19 @@ function inspector(s: OrganizationState, i: Index) {
         : null,
       field('绑定 Orca Bot', pick('bot', i.bot(d.bot), 'bot'), true),
       exists && d.on && !d.bot && (d.roleKey || d.name) === '代码审查工程师'
-        ? actions(
-            h(
-              'button',
-              { 'data-a': 'reviewerOffer', class: 'tiny ghost' },
-              text('申请创建审查 Bot', 'Request reviewer Bot'),
-            ),
-          )
+        ? actions(h('button', { 'data-a': 'reviewerOffer', class: 'tiny ghost' }, msg('申请创建审查 Bot')))
         : null,
       field('岗位职责', area('duty', d.duty, '描述工作范围与交付要求'), true),
-      s.profile ? actions(btn(text('使用通用模板', 'Use role template'), 'profile', 'ghost hot')) : null,
+      s.profile ? actions(btn(msg('使用通用模板'), 'profile', 'ghost hot')) : null,
       d.bot && exists
         ? actions(
-            btn(text('对比差异', 'Compare'), 'duty:compare', 'ghost hot'),
-            btn(text('从 Bot 导入', 'Import from Bot'), 'duty:import', 'ghost hot'),
-            btn(text('应用到 Bot', 'Apply to Bot'), 'duty:apply', 'ghost hot'),
+            btn(msg('对比差异'), 'duty:compare', 'ghost hot'),
+            btn(msg('从 Bot 导入'), 'duty:import', 'ghost hot'),
+            btn(msg('应用到 Bot'), 'duty:apply', 'ghost hot'),
           )
-        : h(
-            'small',
-            { class: 'wide' },
-            text('绑定 Bot 并保存后可同步职责', 'Link a Bot and save to sync responsibilities'),
-          ),
+        : h('small', { class: 'wide' }, msg('绑定 Bot 并保存后可同步职责')),
       h('div', { class: 'bar wide' }, [
-        h(
-          'span',
-          { class: 'sub' },
-          text('已配置 ', 'Assigned ') + d.skills.length + text(' 项能力', ' Skills'),
-        ),
+        h('span', { class: 'sub' }, msg('已配置 ') + d.skills.length + msg(' 项能力')),
         btn('管理能力', 'sub:1', 'ghost hot', 'skill'),
       ]),
     )
@@ -427,34 +406,17 @@ function inspector(s: OrganizationState, i: Index) {
     body.push(
       h('div', { class: 'wide roleAuthority' }, [
         !ROLES.has(role)
-          ? h(
-              'p',
-              { class: 'authorityWarning' },
-              text(
-                '请先指定调度职能，当前岗位不会获得调度权限。',
-                'Map this role to a built-in scheduler role first.',
-              ),
-            )
+          ? h('p', { class: 'authorityWarning' }, msg('请先指定调度职能，当前岗位不会获得调度权限。'))
           : null,
         authorityEditor(d.authority ?? preset(0, role), role, s.onAuthorityChange),
         h('div', { class: 'authorityPublish' }, [
           h(
             'p',
             d.on
-              ? text(
-                  '先保存岗位，再发布整个团队的授权。仅已启用岗位对后续新需求生效，已有需求保持原设置。',
-                  'Save the role, then publish the team’s authority. Only active roles apply to new requests. Existing requests keep their settings.',
-                )
-              : text(
-                  '此岗位已停用。启用并保存后，再发布整个团队的授权，仅对后续新需求生效。',
-                  'This role is inactive. Enable it, save, then publish the team’s authority for new requests.',
-                ),
+              ? msg('先保存岗位，再发布整个团队的授权。仅已启用岗位对后续新需求生效，已有需求保持原设置。')
+              : msg('此岗位已停用。启用并保存后，再发布整个团队的授权，仅对后续新需求生效。'),
           ),
-          h(
-            'button',
-            { type: 'button', 'data-a': 'publishAuthority' },
-            text('发布团队授权', 'Publish team authority'),
-          ),
+          h('button', { type: 'button', 'data-a': 'publishAuthority' }, msg('发布团队授权')),
         ]),
       ]),
     )
@@ -484,13 +446,10 @@ function inspector(s: OrganizationState, i: Index) {
     )
   }
   const hint = group
-    ? i.total(s.chosen) +
-      text(' 个岗位 · ', ' roles · ') +
-      i.children(s.chosen).length +
-      text(' 个子分组', ' subgroups')
+    ? i.total(s.chosen) + msg(' 个岗位 · ') + i.children(s.chosen).length + msg(' 个子分组')
     : lead
-      ? tr('团队入口')
-      : i.path(d.group).join(' / ') || tr('尚未分组')
+      ? msg('团队入口')
+      : i.path(d.group).join(' / ') || msg('尚未分组')
   return h(Fragment, [
     s.drawer && s.mobile ? h('div', { class: 'shade', 'data-act': 'cancel' }) : null,
     h('section', { class: ['panel inspector', { open: s.drawer }] }, [
@@ -504,8 +463,8 @@ function inspector(s: OrganizationState, i: Index) {
               class: 'ghost close',
               style: { display: 'none' },
               'data-act': 'cancel',
-              title: tr('关闭'),
-              'aria-label': tr('关闭'),
+              title: msg('关闭'),
+              'aria-label': msg('关闭'),
             },
             [icon('close')],
           ),
@@ -518,8 +477,8 @@ function inspector(s: OrganizationState, i: Index) {
           ? h('button', {
               class: 'switch',
               role: 'switch',
-              'aria-label': tr('本团队启用'),
-              title: tr('本团队启用'),
+              'aria-label': msg('本团队启用'),
+              title: msg('本团队启用'),
               'aria-checked': d.on,
               'data-act': 'switch',
             })
@@ -530,7 +489,7 @@ function inspector(s: OrganizationState, i: Index) {
         : h(
             'div',
             { class: 'tabs' },
-            ['基本信息', '能力配置', '协作规范', text('决策授权', 'Authority')].map((label, n) =>
+            ['基本信息', '能力配置', '协作规范', msg('决策授权')].map((label, n) =>
               btn(label, 'sub:' + n, s.sub === n ? 'on' : ''),
             ),
           ),
@@ -543,8 +502,8 @@ function inspector(s: OrganizationState, i: Index) {
                 'data-act': 'remove',
                 class: 'danger ghost',
                 style: { marginRight: 'auto' },
-                title: tr('删除'),
-                'aria-label': tr('删除'),
+                title: msg('删除'),
+                'aria-label': msg('删除'),
               },
               [icon('trash')],
             )
@@ -560,11 +519,11 @@ export function Organization({ state: s }: { state: OrganizationState }) {
     list = s.roles || s.treeMode || s.query
   const summary =
     s.team.groups.length +
-    text(' 个分组　·　', ' groups · ') +
+    msg(' 个分组　·　') +
     s.team.roles.length +
-    text(' 个岗位　·　', ' roles · ') +
+    msg(' 个岗位　·　') +
     s.team.roles.filter((r) => r.on).length +
-    text(' 个启用', ' active')
+    msg(' 个启用')
   return h(Fragment, [
     h('div', { id: 'pop', onVnodeBeforeUnmount: (v) => render(null, v.el as HTMLElement) }),
     h('div', { class: 'bar headline' }, [
@@ -572,58 +531,52 @@ export function Organization({ state: s }: { state: OrganizationState }) {
       h('div', { class: 'row' }, [
         !s.roles ? btn('', 'resetGroups', 'ghost', 'reset', '恢复默认分组') : null,
         s.roles && !s.team.roles.some((r) => (r.roleKey || r.name) === '代码审查工程师')
-          ? btn(text('加入审查岗', 'Add reviewer'), 'newreviewer', '', 'plus')
+          ? btn(msg('加入审查岗'), 'newreviewer', '', 'plus')
           : null,
-        s.roles
-          ? h('button', { 'data-a': 'publishScope', class: 'ghost' }, text('发布绑定', 'Publish bindings'))
-          : null,
+        s.roles ? h('button', { 'data-a': 'publishScope', class: 'ghost' }, msg('发布绑定')) : null,
         btn('新增分组', 'newgroup:', '', 'plus'),
         btn('新增岗位', 'newrole:', 'primary', 'plus'),
       ]),
     ]),
-    h(
-      'div',
-      { class: s.roles ? 'directory' : 'shell', 'aria-label': text('团队组织与岗位', 'Team and roles') },
-      [
-        h('section', { class: 'panel' }, [
-          h('div', { class: 'toolbar bar' }, [
-            !s.roles
-              ? h('div', { class: 'seg' }, [
-                  btn(text(' 架构图', ' Chart'), 'mode:0', s.treeMode === 0 ? 'on' : '', 'tree'),
-                  btn(text(' 层级列表', ' List'), 'mode:1', s.treeMode === 1 ? 'on' : '', 'list'),
-                ])
-              : null,
-            search('q', '查找岗位或分组', s.query),
-            !s.roles
-              ? btn(
-                  s.collapsed.size ? '全部展开' : '全部折叠',
-                  'foldall',
-                  'ghost',
-                  s.collapsed.size ? 'chev' : 'up',
-                )
-              : null,
-          ]),
-          list ? directory(s, i) : chart(s, i),
-          h('div', { class: 'orgFoot bar' }, [
-            h('div', { class: 'row' }, [
-              h('i', { class: 'dot' }),
-              ' ' + text('已启用', 'Active') + '　',
-              h('i', { class: 'dot off' }),
-              ' ' + text('未启用或未绑定', 'Disabled or unlinked'),
-            ]),
-            list
-              ? null
-              : h('div', { class: 'row' }, [
-                  btn('', 'minus', 'ghost', 'minus', '缩小'),
-                  h('strong', Math.round(s.zoom * 100) + '%'),
-                  btn('', 'plus', 'ghost', 'plus', '放大'),
-                  btn('', 'fit', 'ghost', 'fit', '适应画布'),
-                ]),
-          ]),
+    h('div', { class: s.roles ? 'directory' : 'shell', 'aria-label': msg('团队组织与岗位') }, [
+      h('section', { class: 'panel' }, [
+        h('div', { class: 'toolbar bar' }, [
+          !s.roles
+            ? h('div', { class: 'seg' }, [
+                btn(msg(' 架构图'), 'mode:0', s.treeMode === 0 ? 'on' : '', 'tree'),
+                btn(msg(' 层级列表'), 'mode:1', s.treeMode === 1 ? 'on' : '', 'list'),
+              ])
+            : null,
+          search('q', '查找岗位或分组', s.query),
+          !s.roles
+            ? btn(
+                s.collapsed.size ? '全部展开' : '全部折叠',
+                'foldall',
+                'ghost',
+                s.collapsed.size ? 'chev' : 'up',
+              )
+            : null,
         ]),
-        inspector(s, i),
-      ],
-    ),
+        list ? directory(s, i) : chart(s, i),
+        h('div', { class: 'orgFoot bar' }, [
+          h('div', { class: 'row' }, [
+            h('i', { class: 'dot' }),
+            ' ' + msg('已启用') + '　',
+            h('i', { class: 'dot off' }),
+            ' ' + msg('未启用或未绑定'),
+          ]),
+          list
+            ? null
+            : h('div', { class: 'row' }, [
+                btn('', 'minus', 'ghost', 'minus', '缩小'),
+                h('strong', Math.round(s.zoom * 100) + '%'),
+                btn('', 'plus', 'ghost', 'plus', '放大'),
+                btn('', 'fit', 'ghost', 'fit', '适应画布'),
+              ]),
+        ]),
+      ]),
+      inspector(s, i),
+    ]),
   ])
 }
 
@@ -655,12 +608,12 @@ export function showOptions(s: OrganizationState, id: string, target: HTMLElemen
       }
     }
     if (id === 'bot') {
-      if (!q) results.push(option('', tr('暂不绑定')))
+      if (!q) results.push(option('', msg('暂不绑定')))
       for (const b of s.bots)
         if (b.name.toLowerCase().includes(q))
-          results.push(option(b.id, b.name + (b.paused ? text(' · 暂停', ' · Paused') : '')))
+          results.push(option(b.id, b.name + (b.paused ? msg(' · 暂停') : '')))
     } else {
-      if (id === 'parent' && !q) results.push(option('', tr('团队根节点')))
+      if (id === 'parent' && !q) results.push(option('', msg('团队根节点')))
       branch('', 0)
     }
     render(
@@ -675,7 +628,7 @@ export function showOptions(s: OrganizationState, id: string, target: HTMLElemen
           h(
             'div',
             { id: 'options' },
-            results.length ? results : [h('div', { class: 'empty' }, tr('无匹配项'))],
+            results.length ? results : [h('div', { class: 'empty' }, msg('无匹配项'))],
           ),
         ],
       ),

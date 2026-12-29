@@ -1,6 +1,6 @@
+import { tr, msg } from './i18n'
 import { defineComponent, h, type PropType, type VNodeChild } from 'vue'
 import { Model } from '../model'
-import { tr } from './i18n'
 import { pager } from './board'
 import type { Account, Resources, Language } from './contracts'
 
@@ -24,17 +24,16 @@ export interface ResourcesState {
   positions: ReadonlyMap<string, number>
   opened: ReadonlySet<string>
   closed: ReadonlySet<string>
-  icon: (name: string) => string
-  avatar: (role: number) => string
+  icon: (name: string) => VNodeChild
+  avatar: (role: number) => VNodeChild
   date: (v: string | null) => string
   search: (query: string) => void
   select: (pool: string) => void
 }
 
 const div = (cls: string, children: VNodeChild[]) => h('div', { class: cls }, children)
-const svg = (markup: string) => h('span', { style: 'display:contents', innerHTML: markup })
-const button = (label: string, action: string, cls = 'tiny', icon?: string) =>
-  h('button', { 'data-a': action, class: cls }, [icon ? svg(icon) : null, tr(label)])
+const button = (label: string, action: string, cls = 'tiny', icon?: VNodeChild) =>
+  h('button', { 'data-a': action, class: cls }, [icon, tr(label)])
 const chip = (label: string, cls = '') =>
   h('span', { class: 'chip ' + cls }, [h('i', { class: 'light' }), tr(label)])
 const empty = (text: string) => h('div', { class: 'emptyrow' }, tr(text))
@@ -61,13 +60,13 @@ function projectCards(s: ResourcesState, data: Resources) {
       const id = view.start + index
       return h('section', { class: 'assetTile', key: project.key }, [
         div('bar', [
-          div('row', [svg(s.avatar(3)), h('div', [h('h2', project.name), h('small', project.key)])]),
-          button('编辑项目', 'editResource:' + id),
+          div('row', [s.avatar(3), h('div', [h('h2', project.name), h('small', project.key)])]),
+          button(msg('编辑项目'), 'editResource:' + id),
         ]),
         div('dir', [project.repo]),
         div('bindpair', [
           branch('个人开发分支', project.mine),
-          svg(s.icon('right')),
+          s.icon('right'),
           branch('远程主分支', project.remote + '/' + project.branch),
         ]),
         div('assetNotes', [
@@ -75,13 +74,13 @@ function projectCards(s: ResourcesState, data: Resources) {
             ['默认环境', project.env],
             [
               '关联资源池',
-              data.pools.find((p) => p.key === project.pool)?.name || project.pool || tr('未绑定'),
+              data.pools.find((p) => p.key === project.pool)?.name || project.pool || msg('未绑定'),
             ],
           ]),
         ]),
         div('controls', [
-          button('配置环境与构建任务', 'projectEnv:' + id, 'tiny ghost'),
-          project.pool ? button('查看账号', 'projectAcct:' + id, 'tiny ghost') : null,
+          button(msg('配置环境与构建任务'), 'projectEnv:' + id, 'tiny ghost'),
+          project.pool ? button(msg('查看账号'), 'projectAcct:' + id, 'tiny ghost') : null,
         ]),
       ])
     }),
@@ -98,7 +97,7 @@ function poolCards(s: ResourcesState, data: Resources) {
       return h('div', { class: 'assetTile', key: pool.key }, [
         div('bar', [
           h('h2', pool.name),
-          pool.web ? button('编辑资源池', 'editResource:' + id) : chip('代号池', 'dim'),
+          pool.web ? button(msg('编辑资源池'), 'editResource:' + id) : chip(msg('代号池'), 'dim'),
         ]),
         h('p', pool.key + ' · ' + pool.domain),
         div(
@@ -109,18 +108,18 @@ function poolCards(s: ResourcesState, data: Resources) {
         ),
         facts([
           ['浏览器规划容量', pool.browsers],
-          ['空闲提示', pool.idle + (s.language === 'en' ? ' min' : ' 分钟')],
+          ['空闲提示', pool.idle + msg(' 分钟')],
           [
             '项目',
             data.projects
               .filter((p) => p.pool === pool.key)
               .map((p) => p.name)
-              .join('、') || tr('未绑定'),
+              .join('、') || msg('未绑定'),
           ],
         ]),
         div('controls', [
-          button('管理账号', 'poolAccounts:' + id, 'tiny', s.icon('bot')),
-          pool.web ? button('＋ 新增账号', 'poolAdd:' + id, 'tiny ghost') : null,
+          button(msg('管理账号'), 'poolAccounts:' + id, 'tiny', s.icon('bot')),
+          pool.web ? button(msg('＋ 新增账号'), 'poolAdd:' + id, 'tiny ghost') : null,
         ]),
       ])
     }),
@@ -135,8 +134,8 @@ function environmentCards(s: ResourcesState, data: Resources) {
       const id = view.start + index
       return h('section', { class: 'assetTile', key: env.key }, [
         div('bar', [
-          div('row', [svg(s.avatar(5)), h('h2', env.key)]),
-          button('编辑环境', 'editResource:' + id),
+          div('row', [s.avatar(5), h('h2', env.key)]),
+          button(msg('编辑环境'), 'editResource:' + id),
         ]),
         h('p', { class: 'dir' }, env.entry),
         facts([
@@ -147,14 +146,14 @@ function environmentCards(s: ResourcesState, data: Resources) {
               .map((p) => p.name)
               .join('、') || '—',
           ],
-          ['Jenkins', env.jenkins || tr('未配置')],
-          ['Kubernetes', env.k8s || tr('未配置')],
+          ['Jenkins', env.jenkins || msg('未配置')],
+          ['Kubernetes', env.k8s || msg('未配置')],
           ['命名空间', env.ns || '—'],
-          ['Nacos', env.nacos || tr('未配置')],
+          ['Nacos', env.nacos || msg('未配置')],
         ]),
         div('controls', [
-          button('构建任务', 'editBuild:' + id, 'tiny ghost'),
-          button('复制为新环境', 'cloneEnv:' + id, 'tiny ghost'),
+          button(msg('构建任务'), 'editBuild:' + id, 'tiny ghost'),
+          button(msg('复制为新环境'), 'cloneEnv:' + id, 'tiny ghost'),
         ]),
       ])
     }),
@@ -165,7 +164,7 @@ function environmentCards(s: ResourcesState, data: Resources) {
 function accountRow(a: Account, index: number) {
   const action =
     a.state === '占用中'
-      ? button('详情', 'accountInfo:' + index, 'tiny ghost')
+      ? button(msg('详情'), 'accountInfo:' + index, 'tiny ghost')
       : button(
           a.pending ? '确认可用' : a.state === '停用' ? '启用' : '停用',
           'toggleAccount:' + index,
@@ -180,7 +179,7 @@ function accountRow(a: Account, index: number) {
       ),
     ]),
     h('td', [a.role || '—', h('small', a.title || a.reason || '')]),
-    h('td', [div('controls', [button('编辑', 'editResource:' + index), action])]),
+    h('td', [div('controls', [button(msg('编辑'), 'editResource:' + index), action])]),
   ])
 }
 
@@ -224,7 +223,7 @@ function accountList(s: ResourcesState, data: Resources) {
         h(
           'select',
           {
-            'aria-label': tr('筛选站点'),
+            'aria-label': msg('筛选站点'),
             id: 'accountSite',
             value: s.pool,
             onChange: (event: Event) => {
@@ -232,22 +231,22 @@ function accountList(s: ResourcesState, data: Resources) {
             },
           },
           [
-            h('option', { value: '' }, tr('全部资源池')),
+            h('option', { value: '' }, msg('全部资源池')),
             ...data.pools.map((p) => h('option', { key: p.key, value: p.key }, p.name)),
           ],
         ),
         h('input', {
           type: 'search',
-          placeholder: tr('账号、用途、岗位'),
-          'aria-label': tr('搜索账号'),
+          placeholder: msg('账号、用途、岗位'),
+          'aria-label': msg('搜索账号'),
           id: 'accountSearch',
           value: s.query,
           onInput: onQuery,
           onCompositionend: onQuery,
         }),
-        button('清除', 'clearAccount', 'ghost'),
+        button(msg('清除'), 'clearAccount', 'ghost'),
       ]),
-      button('资源占用', 'rtab:4'),
+      button(msg('资源占用'), 'rtab:4'),
     ]),
     ...pools.rows.map((pool) => {
       const index = data.pools.indexOf(pool)
@@ -258,7 +257,7 @@ function accountList(s: ResourcesState, data: Resources) {
       return h('section', { class: 'pooltree', key: pool.key }, [
         div('poolHead', [
           h('button', { class: 'opener ghost', 'aria-expanded': open, 'data-a': 'expandPool:' + index }, [
-            svg(s.icon('right')),
+            s.icon('right'),
             h('span', [
               h('b', pool.name),
               h('small', pool.domain + (pool.name === pool.key ? '' : ' · ' + pool.key)),
@@ -270,7 +269,7 @@ function accountList(s: ResourcesState, data: Resources) {
               ? rows.length + ' accounts · ' + busy + ' busy'
               : rows.length + ' 个账号　·　' + busy + ' 占用中',
           ),
-          pool.web ? button('＋ 新增账号', 'poolAdd:' + index) : null,
+          pool.web ? button(msg('＋ 新增账号'), 'poolAdd:' + index) : null,
         ]),
         open
           ? div('accountlist tablebox', [
@@ -285,7 +284,7 @@ function accountList(s: ResourcesState, data: Resources) {
                   'tbody',
                   group.rows.length
                     ? group.rows.map((account) => accountRow(account, data.accounts.indexOf(account)))
-                    : [h('tr', [h('td', { colspan: 4 }, tr('没有匹配的账号'))])],
+                    : [h('tr', [h('td', { colspan: 4 }, msg('没有匹配的账号'))])],
                 ),
               ]),
             ])
@@ -293,16 +292,19 @@ function accountList(s: ResourcesState, data: Resources) {
         open ? group.pager : null,
       ])
     }),
-    pools.rows.length ? null : empty('未找到匹配的资源池或账号'),
+    pools.rows.length ? null : empty(msg('未找到匹配的资源池或账号')),
     pools.pager,
-    h('p', tr('同一认证域中同名账号共享占用与停用状态。密码仅在新增或更换时输入。')),
+    h('p', msg('同一认证域中同名账号共享占用与停用状态。密码仅在新增或更换时输入。')),
   ]
 }
 
 function usage(s: ResourcesState, data: Resources) {
   const en = s.language === 'en'
   return [
-    div('bar', [h('h2', tr('本机资源占用')), chip(tr('在途') + ' ' + data.jobs.length + ' / ' + data.limit)]),
+    div('bar', [
+      h('h2', msg('本机资源占用')),
+      chip(msg('在途') + ' ' + data.jobs.length + ' / ' + data.limit),
+    ]),
     meter(en ? 'Workers' : '执行者', data.jobs.length, data.limit),
     ...data.jobs.map((job, i) =>
       div('binding bar', [
@@ -311,14 +313,14 @@ function usage(s: ResourcesState, data: Resources) {
           h('p', job.project + (en ? ' · Since ' : '　') + s.date(job.since) + (en ? '' : ' 起')),
         ]),
         h('div', [
-          h('small', tr('登录账号')),
+          h('small', msg('登录账号')),
           h('br'),
           job.account ? button(job.account, 'usageInfo:' + i, 'tiny pick') : en ? 'No account' : '未使用账号',
         ]),
       ]),
     ),
-    data.jobs.length ? null : empty('当前没有在途派工'),
-    div('bar', [h('h2', tr('资源池概览')), button('查看任务看板', 'go:8')]),
+    data.jobs.length ? null : empty(msg('当前没有在途派工')),
+    div('bar', [h('h2', msg('资源池概览')), button(msg('查看任务看板'), 'go:8')]),
     div(
       'assetGrid',
       data.pools.map((pool, i) => {
@@ -332,20 +334,20 @@ function usage(s: ResourcesState, data: Resources) {
           div('bar', [
             h('b', pool.name),
             div('controls', [
-              button('管理账号', 'poolAccounts:' + i),
-              pool.web ? button('配置资源池', 'configPool:' + i, 'tiny ghost') : null,
+              button(msg('管理账号'), 'poolAccounts:' + i),
+              pool.web ? button(msg('配置资源池'), 'configPool:' + i, 'tiny ghost') : null,
             ]),
           ]),
-          h('small', pool.domain + ' · ' + (scope || tr('未绑定项目'))),
+          h('small', pool.domain + ' · ' + (scope || msg('未绑定项目'))),
           meter(
             en ? 'In use / enabled accounts' : '同域占用 / 启用账号',
             inUse.length,
             rows.filter((a) => a.state !== '停用').length,
           ),
           h('div', [
-            tr('可用') + ' ' + rows.filter((a) => a.state === '可用').length + ' · ',
-            tr('待核实') + ' ' + rows.filter((a) => a.state === '待核实').length + ' · ',
-            (en ? 'Planned browsers ' : '浏览器规划 ') + pool.browsers,
+            msg('可用') + ' ' + rows.filter((a) => a.state === '可用').length + ' · ',
+            msg('待核实') + ' ' + rows.filter((a) => a.state === '待核实').length + ' · ',
+            msg('浏览器规划 ') + pool.browsers,
           ]),
           ...inUse.map((a) =>
             div('bar', [
@@ -393,19 +395,17 @@ export const ResourceCenter = defineComponent({
             resourceTabs.map((label, i) => button(label, 'rtab:' + i, i === s.tab ? 'sel' : '')),
           ),
           s.tab === 4
-            ? button('管理账号', 'rtab:2', 'tiny', s.icon('bot'))
+            ? button(msg('管理账号'), 'rtab:2', 'tiny', s.icon('bot'))
             : button('＋ 新增' + resourceLabels[s.tab], 'addResource', 'primary'),
         ]),
         div('stack pad15', [
           div('bar', [
             h('small', tr(descriptions[s.tab])),
-            s.tab === 1
-              ? chip((s.language === 'en' ? 'Worker limit ' : '全机并行上限 ') + data.limit, 'dim')
-              : null,
+            s.tab === 1 ? chip(msg('全机并行上限 ') + data.limit, 'dim') : null,
           ]),
           div(
             s.tab === 2 || s.tab === 4 ? 'stack' : 'assetGrid',
-            body.length ? body : [empty('暂无配置，请点击上方新增。')],
+            body.length ? body : [empty(msg('暂无配置，请点击上方新增。'))],
           ),
           pager,
         ]),

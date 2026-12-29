@@ -1,25 +1,25 @@
+import { msg } from './i18n'
 import { h } from 'vue'
-import { language } from './i18n'
 import type { AuditSummary } from '../../engine/audit-summary'
-const ui = (zh: string, en: string) => (language === 'en' ? en : zh)
+
 export function reviewPanel(a?: AuditSummary) {
   if (!a) return null
   const labels: Record<string, string> = {
-    pending: ui('待审查', 'Pending'),
-    blocked: ui('须修复', 'Fix needed'),
-    passed: ui('已通过', 'Passed'),
-    skipped: ui('未启用或无须审查', 'Skipped'),
-    decision: ui('待负责人裁决', 'Lead decision'),
+    pending: msg('待审查'),
+    blocked: msg('须修复'),
+    passed: msg('已通过'),
+    skipped: msg('未启用或无须审查'),
+    decision: msg('待负责人裁决'),
   }
   const states: Record<string, string> = {
-    approved: ui('已授权，待原审查会话执行', 'Approved for the original review chat'),
-    running: ui('推送结果待核实', 'Check push result'),
-    pushed: ui('已推送', 'Pushed'),
-    revoked: ui('已撤销授权', 'Revoked'),
-    unknown: ui('结果不明，请核实远端', 'Unknown, check the remote'),
+    approved: msg('已授权，待原审查会话执行'),
+    running: msg('推送结果待核实'),
+    pushed: msg('已推送'),
+    revoked: msg('已撤销授权'),
+    unknown: msg('结果不明，请核实远端'),
   }
   return h('div', { class: 'auditSummary', style: { width: '100%', overflowWrap: 'anywhere' } }, [
-    h('b', ui('代码审查 · ', 'Code review · ') + labels[a.status] + '  ' + a.head),
+    h('b', msg('代码审查 · ') + labels[a.status] + '  ' + a.head),
     h('p', a.reason),
     a.evidence ? h('small', a.evidence) : null,
     ...a.findings.map((f) =>
@@ -34,67 +34,44 @@ export function reviewPanel(a?: AuditSummary) {
       ? h(
           'button',
           { class: 'tiny', 'data-a': 'pushPlan:' + a.item },
-          a.stamp ? ui('查看或撤销授权', 'Review or revoke') : ui('核对推送清单', 'Check push plan'),
+          a.stamp ? msg('查看或撤销授权') : msg('核对推送清单'),
         )
       : null,
   ])
 }
 export async function confirmPush(item: number, refresh: () => Promise<void>) {
-  const { ask, dialog, esc, modal, toast } = await import('../shared')
+  const { ask, dialog, modal, toast } = await import('../shared')
   let plan
   try {
     plan = await ask('pushPlan', { item })
   } catch {
-    return toast(
-      ui(
-        '无法生成推送清单，请核对验收版本、分支和其他提交',
-        'Check the accepted revision, branch and unverified commits',
-      ),
-    )
+    return toast(msg('无法生成推送清单，请核对验收版本、分支和其他提交'))
   }
   const approved = plan.approved
-  const action = approved ? ui('撤销授权', 'Revoke') : ui('仅授权本次推送', 'Authorize this push')
-  dialog(
-    ui('个人分支交付', 'Personal branch delivery'),
-    '<b>' +
-      esc(plan.project) +
-      ' · ' +
-      esc(plan.destination) +
-      ' · ' +
-      esc(plan.remote) +
-      ' / ' +
-      esc(plan.branch) +
-      '</b><p>' +
-      ui('本地跟踪基线', 'Tracking base') +
-      '　' +
-      esc(plan.base.slice(0, 12)) +
-      '</p>' +
-      plan.commits.map((c) => '<code>' + esc(c) + '</code>').join('') +
-      '<p>' +
-      ui(
+  const action = approved ? msg('撤销授权') : msg('仅授权本次推送')
+  dialog(msg('个人分支交付'), [
+    h('b', [plan.project, plan.destination, plan.remote + ' / ' + plan.branch].join(' · ')),
+    h('p', msg('本地跟踪基线') + '　' + plan.base.slice(0, 12)),
+    ...plan.commits.map((c) => h('code', c)),
+    h(
+      'p',
+      msg(
         '仅允许原审查会话执行一次。授权不会唤醒 Bot、合并公共分支或部署。审查会话执行前会再次查询真实远端。',
-        'One attempt from the original reviewer. No Bot wake-up, merge or deployment. The reviewer checks the live remote first.',
-      ) +
-      '</p><code>rd.cjs publish ' +
-      item +
-      '</code><button id="grantPush" class="primary">' +
-      action +
-      '</button>',
-  )
+      ),
+    ),
+    h('code', 'rd.cjs publish ' + item),
+    h('button', { id: 'grantPush', class: 'primary' }, action),
+  ])
   const button = modal.querySelector<HTMLButtonElement>('#grantPush')!
   button.onclick = async () => {
     button.disabled = true
     try {
       await ask('pushConsent', { item, digest: plan.digest, confirmed: true, revoke: approved })
       modal.close()
-      toast(
-        approved
-          ? ui('授权已撤销', 'Revoked')
-          : ui('已授权，请在原审查会话执行推送', 'Approved for the original review chat'),
-      )
+      toast(approved ? msg('授权已撤销') : msg('已授权，请在原审查会话执行推送'))
       await refresh()
     } catch {
-      toast(ui('状态已变化，请刷新后核对', 'State changed. Please refresh'))
+      toast(msg('状态已变化，请刷新后核对'))
       button.disabled = false
     }
   }

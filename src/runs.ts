@@ -1,13 +1,14 @@
+import { tr, language, ui, msg } from './ui/i18n'
+import { Fragment, h, render, type VNodeChild } from 'vue'
+import { pager } from './ui/board'
 import { state } from './ui/state'
 import {
   chip,
-  esc,
   duration,
   B,
   dt,
   empty,
   $,
-  find,
   stroke,
   I,
   face,
@@ -18,14 +19,12 @@ import {
   stats,
   progress,
 } from './shared'
-import { ui } from './setup'
-import { render } from './app'
+import { render as refreshPanel } from './app'
 import { Model } from './model'
 import type { RunRole, ActivityCount, UsageCount } from './ui/contracts'
-import { tr, language } from './ui/i18n'
-import { decisionMetrics, recordPageKey } from './ui/decision-log'
+import { decisionAnalysis, recordPageKey } from './ui/decision-log'
 const fmt = (s?: number | null) =>
-  s != null && Number.isFinite(s) ? s.toLocaleString('zh-CN') : tr('未采集')
+  s != null && Number.isFinite(s) ? s.toLocaleString('zh-CN') : msg('未采集')
 const stop = () => {
   if (state.timer != null) clearInterval(state.timer)
   state.timer = null
@@ -35,29 +34,48 @@ const recent = () => state.feed.slice(0, state.step + 1)
 const positions = new Map<string, number>()
 function part<T>(rows: T[], key: string, limit = 15) {
   const result = Model.slice(rows, positions.get(key) || 0, limit)
-  const { start, pageCount, index } = result
-  const control = (label: string, i: number, disabled: boolean) =>
-    `<button type="button" class="tiny ghost" data-a="turn:${i}:${key}" ${disabled ? 'disabled' : ''}>${tr(label)}</button>`
-  const pager =
-    pageCount <= 1
-      ? ''
-      : `<nav class="pager"><small>${start + 1}–${start + result.rows.length} / ${rows.length}</small><div>${control('首页', 0, !index)}${control('上一页', index - 1, !index)}<span>${index + 1} / ${pageCount}</span>${control('下一页', index + 1, index + 1 === pageCount)}${control('末页', pageCount - 1, index + 1 === pageCount)}</div></nav>`
-  return { ...result, pager }
+  return { ...result, pager: pager(result, key, rows.length) }
 }
 function resetPages() {
   positions.clear()
 }
-function emptyBoard() {
-  const wizard = B(ui('安装检查与首次协作', 'Set up and send a first task'), 'setup', 'primary', 'tree')
-  if (state.firstRun)
-    return `<section class="box pad stack"><h2>${tr('开始使用 Podweft')}</h2>
-  <p>${ui('检查 Orca 和 Node.js，绑定负责人和一名专业 Bot，再确认发送首个只读任务。无需项目，也可先浏览。', 'Check Orca and Node.js, link a lead and one specialist, then confirm a read-only task. No project required. You can also explore first.')}</p>
-  <div class="controls">${wizard}${B('查看组织架构', 'go:2')}${B('浏览能力中心', 'go:5')}</div>
-  <h3>${tr('本机调度台账')}</h3>
-  <p>${language === 'en' ? 'Creates ~/.orca-rd/state.sqlite only if absent. No Bots, accounts or tasks are created. A compatible coordinator supplies live tasks.' : '将在用户目录创建 ~/.orca-rd/state.sqlite，已有文件保持不变。不会创建 Bot、导入账号或发起派工。配置资源后，实际任务由配套调度器写入。'}</p>
-  <div class="controls">${B('创建空台账', 'initialize', 'primary')}</div></section>`
-  if (!state.data.length && !state.loadNotice)
-    return `<section class="box pad stack"><h2>${tr('台账已就绪')}</h2><p>${ui('继续安装检查，查看首次任务的发送与登记状态。负责人登记后，实际派工和回执会出现在看板与运行工作台。', 'Continue setup to check delivery and registration. Open a registered task to see real handoffs and receipts.')}</p><div class="controls">${wizard}${B('配置资源', 'go:6')}${B('绑定岗位', 'go:3')}</div></section>`
+function emptyBoard(): VNodeChild {
+  const wizard = B(msg('安装检查与首次协作'), 'setup', 'primary', 'tree')
+  if (state.firstRun) {
+    return h('section', { class: 'box pad stack' }, [
+      h('h2', msg('开始使用 Podweft')),
+      h(
+        'p',
+        msg('检查 Orca 和 Node.js，绑定负责人和一名专业 Bot，再确认发送首个只读任务。无需项目，也可先浏览。'),
+      ),
+      h('div', { class: 'controls' }, [
+        wizard,
+        B(msg('查看组织架构'), 'go:2'),
+        B(msg('浏览能力中心'), 'go:5'),
+      ]),
+      h('h3', msg('本机调度台账')),
+      h(
+        'p',
+        msg(
+          '将在用户目录创建 ~/.orca-rd/state.sqlite，已有文件保持不变。不会创建 Bot、导入账号或发起派工。配置资源后，实际任务由配套调度器写入。',
+        ),
+      ),
+      h('div', { class: 'controls' }, [B(msg('创建空台账'), 'initialize', 'primary')]),
+    ])
+  }
+  if (!state.data.length && !state.loadNotice) {
+    return h('section', { class: 'box pad stack' }, [
+      h('h2', msg('台账已就绪')),
+      h(
+        'p',
+        msg(
+          '继续安装检查，查看首次任务的发送与登记状态。负责人登记后，实际派工和回执会出现在看板与运行工作台。',
+        ),
+      ),
+      h('div', { class: 'controls' }, [wizard, B(msg('配置资源'), 'go:6'), B(msg('绑定岗位'), 'go:3')]),
+    ])
+  }
+  return null
 }
 
 function play() {
@@ -69,7 +87,7 @@ function play() {
   state.timer = window.setInterval(() => {
     state.step++
     if (state.step >= state.feed.length - 1) stop()
-    render()
+    refreshPanel()
   }, 1700 / state.speed)
 }
 function replay() {
@@ -78,6 +96,11 @@ function replay() {
   const { feed, step, view, zoom, speed, full, more, logType } = state
   return {
     item: c.item,
+    seek(index: number) {
+      stop()
+      state.step = index
+      refreshPanel()
+    },
     recordPage: positions.get(recordPageKey(c.item, view)) ?? 0,
     authority: c.authority,
     decisionLog: c.decisionLog,
@@ -112,8 +135,8 @@ function replay() {
     stroke,
   }
 }
-function report() {
-  return empty('从看板选择一项需求查看协作记录。')
+function report(): VNodeChild {
+  return empty(msg('从看板选择一项需求查看协作记录。'))
 }
 function details(n: number) {
   const selected = state.selected
@@ -123,30 +146,97 @@ function details(n: number) {
   state.sel = n
   const p = selected.roles.find((r) => r.chat && r.chat === (e ? e.chat : selected.coordinator))
   const rows = e ? (state.view === 2 ? state.feed : recent()).filter((x) => x.id === e.id) : []
-  d.innerHTML = `<div class="bar line pad15"><h2>${tr(e ? '会话与交付' : '需求详情')}</h2>${B('关闭', 'dismiss', 'ghost')}</div>
- <div class="inspect"><h2>${esc(e?.role || selected.title)}</h2>${
-   e
-     ? `<div class="note">${dt(e.ts)} · ${esc(tr(e.label))}<p>${esc(e.work)}</p><p>${esc(e.note)}</p></div>`
-     : facts([
-         ['当前阶段', esc(tr(selected.phase))],
-         ['最近更新', dt(selected.updated)],
-         ['验收', esc(selected.verdict || '暂无结论')],
-       ]) + `<p>${esc(selected.next)}</p>`
- }
- ${p?.openable ? B('打开原会话', 'chat', 'primary', 'bot') : chip('原会话不可定位', 'dim')}
- ${e ? B('在协作图中定位', 'locate:' + n, 'tiny') : ''}
- ${rows
-   .reverse()
-   .map(
-     (q) =>
-       `<button class="entry ${q.index === n ? 'chosen' : ''}" data-a="event:${q.index}"><small>${dt(q.ts)} · ${esc(tr(q.label))} ${q.round ? '第 ' + q.round + ' 轮' : ''}</small>${esc(q.note || q.work)}</button>`,
-   )
-   .join('')}</div>`
-  if (!d.open) d.showModal()
+  const body = h(Fragment, [
+    h('div', { class: 'bar line pad15' }, [
+      h('h2', e ? msg('会话与交付') : msg('需求详情')),
+      B(msg('关闭'), 'dismiss', 'ghost'),
+    ]),
+    h('div', { class: 'inspect' }, [
+      h('h2', e?.role || selected.title),
+      e
+        ? h('div', { class: 'note' }, [dt(e.ts) + ' · ' + tr(e.label), h('p', e.work), h('p', e.note)])
+        : [
+            facts([
+              ['当前阶段', tr(selected.phase)],
+              ['最近更新', dt(selected.updated)],
+              ['验收', selected.verdict || msg('暂无结论')],
+            ]),
+            h('p', selected.next),
+          ],
+      p?.openable ? B(msg('打开原会话'), 'chat', 'primary', 'bot') : chip(msg('原会话不可定位'), 'dim'),
+      e ? B(msg('在协作图中定位'), 'locate:' + n, 'tiny') : null,
+      ...rows
+        .reverse()
+        .map((q) =>
+          h(
+            'button',
+            { key: q.index, class: ['entry', { chosen: q.index === n }], 'data-a': 'event:' + q.index },
+            [
+              h(
+                'small',
+                dt(q.ts) +
+                  ' · ' +
+                  tr(q.label) +
+                  (q.round ? ui(' 第 ' + q.round + ' 轮', ' Round ' + q.round) : ''),
+              ),
+              q.note || q.work,
+            ],
+          ),
+        ),
+    ]),
+  ])
+  render(body, d)
+  if (!d.open) {
+    d.addEventListener(
+      'close',
+      () => {
+        if (!d.open) render(null, d)
+      },
+      { once: true },
+    )
+    d.showModal()
+  }
   d.scrollTop = 0
 }
-function metrics() {
-  if (!state.selected) return empty('请先选择需求')
+function roleDetail(role: RunRole, longest: number) {
+  const { usage, activity } = role
+  const tokenSummary = usage
+    ? fmt(usage.total) + ' Token' + (usage.partial ? msg('（部分）') : '')
+    : msg('累计 Token') + ' —'
+  const sources = usage
+    ? [
+        msg('输入') + ' ' + fmt(usage.inputs),
+        msg('其中缓存 ') + fmt(usage.cached),
+        msg('输出 ') + fmt(usage.outputs),
+        (usage.sources || []).map(tr).join(' / '),
+        usage.snapshot ? msg('结单快照采集于 ') + dt(usage.snapshot) : '',
+        usage.partial ? msg('部分线程未归属') : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : tr(role.gap || '未关联原会话')
+  return h('div', { class: 'metricsRow' }, [
+    h('div', { class: 'bar' }, [
+      h('b', tr(role.role) + '　·　' + role.attempts + ' ' + msg('派工次数')),
+      h('span', msg('已结束派工') + ' ' + (role.seconds ? duration(role.seconds) : '—')),
+    ]),
+    progress(longest ? (100 * role.seconds) / longest : 0),
+    h('div', { class: 'bar' }, [
+      h(
+        'span',
+        [
+          msg('工具') + ' ' + (activity ? fmt(activity.tools) : '—'),
+          msg('对话') + ' ' + (activity ? fmt(activity.turns) : '—'),
+          msg('上下文峰值') + ' ' + (activity?.peak ? fmt(activity.peak) : '—'),
+        ].join(' · '),
+      ),
+      h('b', tokenSummary),
+    ]),
+    h('small', sources),
+  ])
+}
+function metrics(): VNodeChild {
+  if (!state.selected) return empty(msg('请先选择需求'))
   const s = state.selected,
     roles = s.roles || [],
     indexed = roles.filter(
@@ -287,7 +377,7 @@ function metrics() {
     if (!tips.length) tips.push(['Insufficient history', 'Select a request with recorded replies.'])
   }
   const list = part(roles, 'metrics' + s.item, 10)
-  return `<div class="stack">${stats([
+  const summary = stats([
     [
       '需求跨度',
       duration(s.timing?.seconds),
@@ -311,123 +401,91 @@ function metrics() {
     [
       '累计 Token',
       used.length ? fmt(s.tokens) : '—',
-      used.length +
-        ' / ' +
-        count +
-        ui(' 个会话', ' chats') +
-        (partial ? ui(' · 部分统计', ' · partial') : ''),
+      used.length + ' / ' + count + msg(' 个会话') + (partial ? msg(' · 部分统计') : ''),
     ],
-  ])}
- <section class="box pad stack">
- <h2>${ui('决策分析', 'Decision analysis')}</h2>
- <div class="decisionMetrics">${decisionMetrics(s.decisionStats, duration)
-   .map(
-     (row) =>
-       `<div class="insight"><small>${esc(row.label)}</small><b>${esc(row.value)}</b>${row.note ? `<small>${esc(row.note)}</small>` : ''}</div>`,
-   )
-   .join('')}</div>
- <p>${ui('人工决策按最终答复统计。等待时间仅统计可归属的时段，收到首次答复即停止计时。自主决策成功率按已验证结果计算。', 'Only final replies count. Attributable waits end at the first reply. Success rate uses verified outcomes only.')}</p>
- </section>
- <section class="box pad stack">
- <div class="bar"><h2>${tr('岗位用量占比')}</h2><small>${tr('按已统计 Token 排序')}</small></div>
- ${
-   used.length
-     ? `<div class="usageSplit">${(
-         [
-           ['输入', inputs],
-           [ui('其中缓存 · ', 'Cached · ') + pct(cached, inputs), cached],
-           ['输出', totals(used, 'outputs')],
-           ['其中推理', totals(used, 'reasoning')],
-         ] as const
-       )
-         .map(([label, n]) => `<div class="insight"><small>${tr(label)}</small><b>${fmt(n)}</b></div>`)
-         .join('')}</div>
- ${groups
-   .map(
-     (
-       g,
-     ) => `<div class="metricsRow"><div class="bar"><b>${esc(tr(g.role))}</b><span>${fmt(g.total)} · ${pct(g.total, s.tokens)}</span></div>
- ${g.total && s.tokens ? progress((100 * g.total) / s.tokens) : ''}
- <small>${ui('覆盖 ', 'Coverage ')}${g.measured.length} / ${g.rows.length}${ui(' 个会话 · 工具调用 ', ' chats · Calls ')}${g.rows.some((r) => r.activity) ? fmt(g.tools) : '—'} · ${ui('失败', 'Failures')} ${g.rows.some((r) => Number.isFinite(r.activity?.failed)) ? fmt(g.failed) : '—'} · ${ui('重复读取', 'Repeated reads')} ${g.rows.some((r) => Number.isFinite(r.activity?.repeat)) ? fmt(g.repeat) : '—'}</small></div>`,
-   )
-   .join('')}
- <p>${ui('缓存已包含在输入中，推理已包含在输出中。占比按已知用量计算，不代表费用或工作质量。分项缺失时不估算。', 'Input includes cached tokens and output includes reasoning. Shares reflect measured usage only, not cost or quality.')}</p>`
-     : empty('缺少可归属的用量，请查看下方会话明细')
- }
- <p>${language === 'en' ? `${count} linked chats · ${count - used.length} unmeasured · ${s.unlinked || 0} unlinked assignments · ${snapshots} snapshots` : `已关联 ${count} 个会话，${count - used.length} 个缺少用量。另有 ${s.unlinked || 0} 次派工未关联会话。已保存 ${snapshots} 个结单快照。`}</p>
- </section>
- <section class="box pad stack"><div class="bar"><h2>${tr('执行观察与建议')}</h2>${B('查看协作图', 'open:' + s.item, 'tiny', 'run')}</div><div class="grid">${tips.map(([t, d]) => `<div class="insight"><b>${esc(t)}</b><p>${esc(d)}</p></div>`).join('')}</div></section>
- <section class="box pad stack"><h2>${tr('岗位与会话明细')}</h2>
- <p>${ui('按线程去重，核对 Codex 本地索引、用量日志和 Orca 缓存。上下文峰值不累加。工具按会话统计，重复读取仅计算识别到的相同读取请求，可能含需求外操作。', 'Threads are counted once across Codex and Orca. Peak context is not cumulative. Tool counts include the entire chat.')}</p>
- ${
-   list.rows
-     .map((r) => {
-       const u = r.usage,
-         a = r.activity
-       return `<div class="metricsRow"><div class="bar"><b>${esc(tr(r.role))}　·　${r.attempts} ${tr('派工次数')}</b><span>${ui('已结束派工', 'Completed')} ${r.seconds ? duration(r.seconds) : '—'}</span></div>
- ${progress(longest ? (100 * r.seconds) / longest.seconds : 0)}
- <div class="bar"><span>${ui('工具', 'Calls')} ${a ? fmt(a.tools) : '—'} · ${ui('对话', 'Turns')} ${a ? fmt(a.turns) : '—'} · ${ui('上下文峰值', 'Peak context')} ${a?.peak ? fmt(a.peak) : '—'}</span><b>${u ? fmt(u.total) + ' Token' + (u.partial ? ui('（部分）', ' (partial)') : '') : tr('累计 Token') + ' —'}</b></div>
- <small>${u ? tr('输入') + ' ' + fmt(u.inputs) + ui(' · 其中缓存 ', ' · Cached ') + fmt(u.cached) + ui(' · 输出 ', ' · Output ') + fmt(u.outputs) + ' · ' + esc((u.sources || []).map(tr).join(' / ')) + (u.snapshot ? ui(' · 结单快照采集于 ', ' · Snapshot ') + dt(u.snapshot) : '') + (u.partial ? ui(' · 部分线程未归属', ' · Partial') : '') : esc(tr(r.gap || '未关联原会话'))}</small></div>`
-     })
-     .join('') || empty('未发现岗位记录')
- }${list.pager}</section></div>`
+  ])
+  const split = [
+    ['输入', inputs],
+    [msg('其中缓存 · ') + pct(cached, inputs), cached],
+    ['输出', totals(used, 'outputs')],
+    ['其中推理', totals(used, 'reasoning')],
+  ] as const
+  const usage = h('section', { class: 'box pad stack' }, [
+    h('div', { class: 'bar' }, [h('h2', msg('岗位用量占比')), h('small', msg('按已统计 Token 排序'))]),
+    used.length
+      ? [
+          h(
+            'div',
+            { class: 'usageSplit' },
+            split.map(([label, n]) =>
+              h('div', { class: 'insight' }, [h('small', tr(label)), h('b', fmt(n))]),
+            ),
+          ),
+          ...groups.map((g) => {
+            const calls = g.rows.some((r) => r.activity) ? fmt(g.tools) : '—'
+            const failed = g.rows.some((r) => Number.isFinite(r.activity?.failed)) ? fmt(g.failed) : '—'
+            const repeated = g.rows.some((r) => Number.isFinite(r.activity?.repeat)) ? fmt(g.repeat) : '—'
+            return h('div', { class: 'metricsRow', key: g.role }, [
+              h('div', { class: 'bar' }, [
+                h('b', tr(g.role)),
+                h('span', fmt(g.total) + ' · ' + pct(g.total, s.tokens)),
+              ]),
+              g.total && s.tokens ? progress((100 * g.total) / s.tokens) : null,
+              h(
+                'small',
+                [
+                  msg('覆盖 ') + g.measured.length + ' / ' + g.rows.length + msg(' 个会话'),
+                  msg('工具调用 ') + calls,
+                  msg('失败 ') + failed,
+                  msg('重复读取 ') + repeated,
+                ].join(' · '),
+              ),
+            ])
+          }),
+          h(
+            'p',
+            msg(
+              '缓存已包含在输入中，推理已包含在输出中。占比按已知用量计算，不代表费用或工作质量。分项缺失时不估算。',
+            ),
+          ),
+        ]
+      : empty(msg('缺少可归属的用量，请查看下方会话明细')),
+    h(
+      'p',
+      ui(
+        `已关联 ${count} 个会话，${count - used.length} 个缺少用量。另有 ${s.unlinked || 0} 次派工未关联会话。已保存 ${snapshots} 个结单快照。`,
+        `${count} linked chats · ${count - used.length} unmeasured · ${s.unlinked || 0} unlinked assignments · ${snapshots} snapshots`,
+      ),
+    ),
+  ])
+  return h('div', { class: 'stack' }, [
+    summary,
+    decisionAnalysis(s.decisionStats, duration),
+    usage,
+    h('section', { class: 'box pad stack' }, [
+      h('div', { class: 'bar' }, [
+        h('h2', msg('执行观察与建议')),
+        B(msg('查看协作图'), 'open:' + s.item, 'tiny', 'run'),
+      ]),
+      h(
+        'div',
+        { class: 'grid' },
+        tips.map(([title, text]) => h('div', { class: 'insight' }, [h('b', title), h('p', text)])),
+      ),
+    ]),
+    h('section', { class: 'box pad stack' }, [
+      h('h2', msg('岗位与会话明细')),
+      h(
+        'p',
+        msg(
+          '按线程去重，核对 Codex 本地索引、用量日志和 Orca 缓存。上下文峰值不累加。工具按会话统计，重复读取仅计算识别到的相同读取请求，可能含需求外操作。',
+        ),
+      ),
+      list.rows.length
+        ? list.rows.map((role) => roleDetail(role, longest?.seconds || 0))
+        : empty(msg('未发现岗位记录')),
+      list.pager,
+    ]),
+  ])
 }
-function edges() {
-  const c = find('.loom')
-  if (!c || innerWidth <= 855) return
-  const svg = c.querySelector('.paths'),
-    lead = c.querySelector<HTMLElement>('.leadbox'),
-    rect = (b: HTMLElement) => [
-      b.offsetLeft,
-      b.offsetTop + b.offsetHeight / 2,
-      b.offsetWidth,
-      b.offsetHeight,
-    ],
-    nodes = [...c.querySelectorAll<HTMLElement>('.member')],
-    n = nodes.length
-  if (!lead || !svg) return
-  let [x, y, w, h] = rect(lead)
-  svg.querySelectorAll('.route,.bead').forEach((e) => e.remove())
-  for (let [i, b] of nodes.entries()) {
-    const r = Number(b.dataset.rid)
-    const artifact = c.querySelector<HTMLElement>('.artifact[data-rid="' + r + '"]')
-    if (!artifact) continue
-    const [u, v, l] = rect(b),
-      [X] = rect(artifact),
-      s = Number(b.dataset.state),
-      p = x + w,
-      mid = y + (i - (n - 1) / 2) * Math.min(39, h / (n + 1)),
-      A = p + (u - p) * 0.48,
-      B = p + (u - p) * 0.52
-    const path = `M${p + 2} ${mid} C${A} ${mid},${B} ${v},${u - 8} ${v}`,
-      done = s > 0,
-      clr = stroke[s]
-    const bead =
-      !s && !matchMedia('(prefers-reduced-motion:reduce)').matches
-        ? `<circle class="bead" r="3.7" data-rid="${r}" fill="var(--blue)"><animateMotion path="${path}" dur="2s" repeatCount="indefinite"/></circle>`
-        : ''
-    svg.insertAdjacentHTML(
-      'beforeend',
-      `<path class="route ${done ? '' : 'live'}" data-rid="${r}" style="--state:var(--${clr})" d="${path}" marker-${done ? 'start' : 'end'}="url(#${clr})"/>${bead}<path class="route ${done ? '' : 'live'}" data-rid="${r}" style="--state:var(--${clr})" d="M${u + l + 6} ${v} H${X - 7}" marker-end="url(#${clr})"/>`,
-    )
-  }
-}
-function highlight(r?: string) {
-  const c = find('.loom')
-  if (!c || innerWidth <= 570) return
-  c.classList.toggle('filtered', !!r)
-  c.querySelectorAll<HTMLElement>('[data-rid]').forEach((el) =>
-    el.classList.toggle('lit', el.dataset.rid === r),
-  )
-}
-for (const name of ['mouseover', 'focusin', 'mouseout', 'focusout'])
-  document.addEventListener(name, (e) => {
-    const el =
-      name === 'mouseover' || name === 'focusin'
-        ? e.target
-        : e instanceof FocusEvent || e instanceof MouseEvent
-          ? e.relatedTarget
-          : null
-    highlight(el instanceof Element ? el.closest<HTMLElement>('[data-rid]')?.dataset.rid : undefined)
-  })
-export { replay, stop, positions, part, report, metrics, emptyBoard, edges, resetPages, play, details }
+export { replay, stop, positions, part, report, metrics, emptyBoard, resetPages, play, details }

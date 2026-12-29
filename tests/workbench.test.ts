@@ -3,7 +3,7 @@ import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { Model, type FlowEvent } from '../src/model'
 import { Replay, type ReplayState } from '../src/ui/replay'
-import { decisionMetrics } from '../src/ui/decision-log'
+import { decisionAnalysis, decisionMetrics } from '../src/ui/decision-log'
 import { setLanguage } from '../src/ui/i18n'
 
 const ts = '2026-12-29T08:00:00Z'
@@ -56,6 +56,19 @@ describe('run workbench records', () => {
     { kind: 'alert', ts, send: 0, note: '流程告警' },
     { kind: 'verdict', ts, result: 'FAIL', note: '日期错误' },
   ]
+
+  it('renders Vue icons directly and treats text from icon callbacks and assignments as text', async () => {
+    const html = await panel(0, [{ ...sent, note: '<i>assignment</i>' }, flow[1]], {
+      symbol: (name) => h('svg', { 'data-icon': name }),
+      face: (role) => h('span', { 'data-role': role }),
+      artifact: () => '<i>artifact</i>',
+    })
+    expect(html).toContain('<svg data-icon="play">')
+    expect(html).toContain('<span data-role="1">')
+    expect(html).toContain('&lt;i&gt;assignment&lt;/i&gt;')
+    expect(html).toContain('&lt;i&gt;artifact&lt;/i&gt;')
+    expect(html).not.toMatch(/\[object Object\]|<i>(artifact|assignment)<\/i>/)
+  })
 
   it('keeps the full delivery history independent from the playback position and links to each event', async () => {
     const html = await panel(2, flow)
@@ -150,6 +163,18 @@ describe('run workbench records', () => {
     expect(metrics(decisionStats)).toEqual(expect.arrayContaining(['5', '3', '0s', '75.0%', '1', '未采集']))
     expect(metrics({ ...decisionStats, verified: 0, passed: 0, waitingSeconds: null })).not.toContain('0.0%')
     expect(metrics().every((value) => value === '未采集')).toBe(true)
+  })
+
+  it('shows the verified denominator in decision analysis and renders formatted durations as text', async () => {
+    setLanguage('en')
+    const html = await renderToString(decisionAnalysis(decisionStats, (n) => '<time>' + n + '</time>'))
+    expect(html.match(/class="insight"/g)).toHaveLength(6)
+    expect(html).toContain('&lt;time&gt;0&lt;/time&gt;')
+    expect(html).toContain('75.0%')
+    expect(html).toContain('Passed / verified · 3 / 4')
+    const empty = await renderToString(decisionAnalysis(undefined, String))
+    expect(empty.match(/Unavailable/g)).toHaveLength(6)
+    expect(empty).not.toContain('Passed / verified')
   })
 
   it('localizes generated decision headings but preserves the original evidence', async () => {

@@ -1,6 +1,6 @@
+import { tr, msg, type MessageKey } from './i18n'
 import { h, Fragment, defineComponent, type PropType } from 'vue'
 import { Model, type BoardItem } from '../model'
-import { tr } from './i18n'
 export interface BoardState {
   cards: BoardItem[]
   team?: string
@@ -14,17 +14,17 @@ export interface BoardState {
   language: string
   pageIndex: number
   date: (stamp: number | string) => string
-  overviewIcon: string
+  overviewIcon: import('vue').VNodeChild
 }
-const statuses = ['待开始', '进行中', '待处理', '已结束']
+const statuses: MessageKey[] = ['待开始', '进行中', '待处理', '已结束']
 const hues = ['#8090ac', 'var(--accent)', 'var(--amber)', 'var(--teal)']
 const button = (action: string, text: string, cls = '', disabled = false) =>
   h('button', { 'data-a': action, class: cls, disabled }, tr(text))
-const tabs = (names: string[], index: number, prefix: string) =>
+const tabs = (names: MessageKey[], index: number, prefix: string) =>
   h(
     'div',
     { class: 'tabs' },
-    names.map((name, i) => button(prefix + ':' + i, name, index === i ? 'sel' : '')),
+    names.map((name, i) => button(prefix + ':' + i, msg(name), index === i ? 'sel' : '')),
   )
 const empty = (s: string) => h('div', { class: 'emptyrow' }, tr(s))
 export function pager(view: ReturnType<typeof Model.slice>, key: string, total: number) {
@@ -43,13 +43,13 @@ export function pager(view: ReturnType<typeof Model.slice>, key: string, total: 
     ]),
   ])
 }
-function authorityButton(t: BoardItem, en: boolean) {
+function authorityButton(t: BoardItem) {
   if (!t.authority?.editable || t.closed) return null
-  const title = (en ? 'Set decision authority' : '设置决策授权') + ' · ' + t.title
+  const title = msg('设置决策授权') + ' · ' + t.title
   return h(
     'button',
     { class: 'policyLevel', 'data-a': 'authority:' + t.item, title, 'aria-label': title },
-    (en ? 'Authority ' : '授权 ') + 'L' + t.authority.level,
+    msg('授权 ') + 'L' + t.authority.level,
   )
 }
 function requestList(rows: BoardItem[], s: BoardState) {
@@ -58,7 +58,7 @@ function requestList(rows: BoardItem[], s: BoardState) {
   return h(Fragment, [
     h('div', { class: 'requests' }, [
       h('div', { class: 'reqline head' }, [
-        h('span', (en ? 'Requests' : '需求与进展') + ' · ' + rows.length),
+        h('span', msg('需求与进展') + ' · ' + rows.length),
         ...['项目', '当前阶段', '派工', '最近更新'].map((t) => h('span', tr(t))),
       ]),
       ...view.rows.map((t) =>
@@ -84,14 +84,14 @@ function requestList(rows: BoardItem[], s: BoardState) {
                 { class: 'chip ' + ['dim', '', 'warn', t.stage === 'done' ? 'ok' : 'dim'][Model.bucket(t)] },
                 [h('i', { class: 'light' }), tr(t.phase)],
               ),
-              authorityButton(t, en),
+              authorityButton(t),
             ]),
             h('span', t.attempts + (en ? '' : ' 次')),
             h('small', s.date(t.updated)),
           ],
         ),
       ),
-      rows.length ? null : empty('没有匹配的需求，请调整筛选条件。'),
+      rows.length ? null : empty(msg('没有匹配的需求，请调整筛选条件。')),
     ]),
     pager(view, 'requests', rows.length),
   ])
@@ -126,7 +126,7 @@ function calendar(rows: BoardItem[], s: BoardState) {
         button('week:-1', '‹', 'ghost'),
         h('b', short(from) + ' — ' + short(end - 1)),
         button('week:1', '›', 'ghost'),
-        button('week:0', '本周', 'tiny'),
+        button('week:0', msg('本周'), 'tiny'),
       ]),
       tabs(['一周', '两周'], s.span === 7 ? 0 : 1, 'span'),
     ]),
@@ -166,14 +166,14 @@ function calendar(rows: BoardItem[], s: BoardState) {
               ' · ' +
               s.date(start(t)) +
               ' — ' +
-              (t.closed ? s.date(finish(t)) : tr('当前'))
+              (t.closed ? s.date(finish(t)) : msg('当前'))
             const attrs = { 'data-a': 'open:' + t.item, title }
             return h(Fragment, { key: t.item }, [
               h('div', { class: 'taskname taskWithPolicy' }, [
                 h('button', { ...attrs, class: 'timelineOpen' }, [
                   h('span', [h('b', t.title), h('small', t.project || '—')]),
                 ]),
-                authorityButton(t, en),
+                authorityButton(t),
               ]),
               h(
                 'div',
@@ -200,14 +200,12 @@ function calendar(rows: BoardItem[], s: BoardState) {
         ],
       ),
     ]),
-    !visible.length ? empty('本时段没有匹配需求。可切换日期或查看需求列表。') : null,
+    !visible.length ? empty(msg('本时段没有匹配需求。可切换日期或查看需求列表。')) : null,
     pager(view, 'dates', visible.length),
     h(
       'div',
       { class: 'boardhint' },
-      en
-        ? 'Dots mark short requests. Hover for dates or click to review a run.'
-        : '圆点表示短时任务，横线表示需求跨度。悬停查看起止时间，点击查看协作记录。',
+      msg('圆点表示短时任务，横线表示需求跨度。悬停查看起止时间，点击查看协作记录。'),
     ),
   ])
 }
@@ -232,23 +230,22 @@ export const Board = defineComponent({
         ...(s.teams ?? []),
         ...s.cards.map((c) => c.team).filter((name): name is string => !!name),
       ])
-      const en = s.language === 'en'
       return h(Fragment, [
         names.size > 1 || s.cards.some((c) => c.team)
           ? h('div', { class: 'bar line', style: { marginBottom: '8px' } }, [
-              h('small', en ? 'Shared ledger · Filter history' : '本机共享台账 · 筛选历史'),
+              h('small', msg('本机共享台账 · 筛选历史')),
               h(
                 'select',
                 {
                   id: 'filterTeam',
-                  'aria-label': en ? 'Filter team' : '筛选团队',
+                  'aria-label': msg('筛选团队'),
                   value: s.team,
                   style: { maxWidth: '53%' },
                 },
                 [
-                  h('option', { value: '' }, en ? 'All teams' : '全部团队'),
+                  h('option', { value: '' }, msg('全部团队')),
                   ...[...names].map((name) => h('option', { value: 'team:' + name }, tr(name))),
-                  h('option', { value: 'legacy' }, en ? 'Unassigned' : '未归属'),
+                  h('option', { value: 'legacy' }, msg('未归属')),
                 ],
               ),
             ])
@@ -265,10 +262,8 @@ export const Board = defineComponent({
                 style: { '--hue': hues[i < 0 ? 1 : i] },
               },
               [
-                i < 0
-                  ? h('span', { innerHTML: s.overviewIcon, style: 'display:contents' })
-                  : h('span', { class: 'light' }),
-                h('span', { class: 'status-label' }, tr(i < 0 ? '全部需求' : statuses[i])),
+                i < 0 ? s.overviewIcon : h('span', { class: 'light' }),
+                h('span', { class: 'status-label' }, msg(i < 0 ? '全部需求' : statuses[i])),
                 h('strong', i < 0 ? list.length : counts[i]),
               ],
             ),
@@ -283,8 +278,8 @@ export const Board = defineComponent({
                 id: 'filterProject',
                 value: s.project,
                 list: 'projectNames',
-                placeholder: tr('全部项目'),
-                'aria-label': tr('筛选项目'),
+                placeholder: msg('全部项目'),
+                'aria-label': msg('筛选项目'),
               }),
               h(
                 'datalist',
@@ -295,10 +290,10 @@ export const Board = defineComponent({
                 id: 'findTask',
                 value: s.query,
                 type: 'search',
-                placeholder: tr('搜索需求或进展'),
-                'aria-label': tr('搜索需求'),
+                placeholder: msg('搜索需求或进展'),
+                'aria-label': msg('搜索需求'),
               }),
-              button('clear', '重置', 'ghost'),
+              button('clear', msg('重置'), 'ghost'),
             ]),
           ]),
           s.mode === 0 ? calendar(rows, s) : requestList(rows, s),

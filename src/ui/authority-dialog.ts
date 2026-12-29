@@ -1,26 +1,26 @@
+import { tr, language, type MessageKey, msg } from './i18n'
 import { roleKey } from '../../engine/role-binding'
 import { h, render, type VNodeChild } from 'vue'
 import { ask, modal, toast, dialog, teams } from '../shared'
-import { tr, language } from './i18n'
 import { state, currentTeam } from './state'
 import { authorityEditor } from './authority'
 import { LEAD, ROLES } from '../../engine/labels'
 import { levelLabel, preset, scopeLabel, type Authority } from '../../engine/authority'
 import type { ErrorCode } from '../../engine/authority-store'
 import type { BoardItem } from '../model'
-const text = (s: string, en: string) => (language === 'en' ? en : s)
-const messages: Record<ErrorCode, [string, string]> = {
-  invalid: ['请核实已启用的负责人、岗位名称和授权范围', 'Check the enabled lead, role names and permissions'],
-  stale: ['设置已变化，请刷新后重试', 'Settings changed. Refresh to continue.'],
-  closed: ['该事项已结束或仅有原生记录，不能调整授权', 'Closed or native-only requests cannot be edited.'],
-  missing: ['请先在任务看板初始化调度台账', 'Initialize the ledger on the board first.'],
+
+const messages: Record<ErrorCode, MessageKey> = {
+  invalid: '请核实已启用的负责人、岗位名称和授权范围',
+  stale: '设置已变化，请刷新后重试',
+  closed: '该事项已结束或仅有原生记录，不能调整授权',
+  missing: '请先在任务看板初始化调度台账',
 }
 function show(
   title: string,
   content: (update: () => void, save: (job: () => Promise<ErrorCode | undefined>) => void) => VNodeChild[],
   refresh?: () => Promise<void>,
 ) {
-  dialog(title, '<div class="policyDialog"></div>')
+  dialog(title, h('div', { class: 'policyDialog' }))
   const root = modal.querySelector<HTMLElement>('.policyDialog')!
   let busy = false,
     error = ''
@@ -42,14 +42,14 @@ function show(
     try {
       const code = await job()
       if (code) {
-        error = text(...messages[code])
+        error = msg(messages[code])
         return
       }
       if (root.isConnected) modal.close()
-      toast(text('授权已更新', 'Authority updated'))
+      toast(msg('授权已更新'))
       await refresh?.()
     } catch {
-      error = text('更新未确认，请刷新后核对', 'Update unconfirmed. Refresh to check.')
+      error = msg('更新未确认，请刷新后核对')
     } finally {
       busy = false
       if (modal.open) update()
@@ -63,16 +63,15 @@ function saveButton(id: string, label: string, fn: () => void, primary = false) 
 }
 export async function publishAuthority() {
   await state.saveQueue
-  if (state.stale || !state.version)
-    return toast(text('请先保存岗位并核实最新配置', 'Save the role and check its revision first.'))
+  if (state.stale || !state.version) return toast(msg('请先保存岗位并核实最新配置'))
   const team = state.team,
     version = state.version
   const status = await ask('teamAuthority', { selected: teams[team] })
-  if (status.error) return toast(text(...messages[status.error]))
+  if (status.error) return toast(msg(messages[status.error]))
   if (team !== state.team || version !== state.version) return
   const name = teams[team]
   const rows = currentTeam().roles.filter((r) => r.on && ROLES.has(roleKey(r)))
-  show(text('发布团队授权', 'Publish team authority'), (_update, save) => {
+  show(msg('发布团队授权'), (_update, save) => {
     const publish = (enabled: boolean) =>
       save(
         async () =>
@@ -80,12 +79,8 @@ export async function publishAuthority() {
             .error,
       )
     return [
-      h(
-        'p',
-        text('当前生效团队 · ', 'Active team · ') +
-          (status.team ?? text('未发布，默认 L0', 'None, default L0')),
-      ),
-      h('b', name + ' · ' + text('本次发布的岗位', 'Roles to publish')),
+      h('p', msg('当前生效团队 · ') + (status.team ?? msg('未发布，默认 L0'))),
+      h('b', name + ' · ' + msg('本次发布的岗位')),
       ...rows.map((r) => {
         const a = r.authority ?? preset(0)
         return h('div', { class: 'policySummary' }, [
@@ -96,20 +91,10 @@ export async function publishAuthority() {
             : null,
         ])
       }),
-      h(
-        'p',
-        text(
-          '仅影响该团队后续受理的需求。已有事项和待审请求保持原样。',
-          'Only new requests for this team are affected. Existing approvals are unchanged.',
-        ),
-      ),
+      h('p', msg('仅影响该团队后续受理的需求。已有事项和待审请求保持原样。')),
       h('div', { class: 'policyActions' }, [
-        status.team
-          ? saveButton('disableTeamAuthority', text('停用当前授权', 'Disable current policy'), () =>
-              publish(false),
-            )
-          : null,
-        saveButton('publishTeamAuthority', text('确认发布', 'Publish'), () => publish(true), true),
+        status.team ? saveButton('disableTeamAuthority', msg('停用当前授权'), () => publish(false)) : null,
+        saveButton('publishTeamAuthority', msg('确认发布'), () => publish(true), true),
       ]),
     ]
   })
@@ -117,10 +102,10 @@ export async function publishAuthority() {
 export function ticketDialog(card: BoardItem, refresh: () => Promise<void>) {
   const current = card.authority,
     version = card.version
-  if (!current?.editable || !version || card.closed) return toast(text(...messages.closed))
+  if (!current?.editable || !version || card.closed) return toast(msg(messages.closed))
   let draft: Authority = { level: current.level, scopes: [...current.scopes] }
   show(
-    text('设置需求授权', 'Request authority'),
+    msg('设置需求授权'),
     (update, save) => {
       const commit = (authority: Authority | null) =>
         save(async () => {
@@ -137,9 +122,8 @@ export function ticketDialog(card: BoardItem, refresh: () => Promise<void>) {
         h('b', card.title),
         h(
           'p',
-          text(
+          msg(
             '只调整本需求负责人的授权。降低等级也会限制岗位权限。已提交的人工审批、暂停和验收条件保持不变。',
-            'Applies to this request’s lead. Lower limits also constrain specialists. Existing reviews, pauses and acceptance criteria stay intact.',
           ),
         ),
         authorityEditor(draft, LEAD, (next) => {
@@ -148,16 +132,9 @@ export function ticketDialog(card: BoardItem, refresh: () => Promise<void>) {
         }),
         h('div', { class: 'policyActions' }, [
           current.source === 'ticket' || current.source === 'user'
-            ? saveButton('restoreTicketAuthority', text('恢复受理时设置', 'Use intake defaults'), () =>
-                commit(null),
-              )
+            ? saveButton('restoreTicketAuthority', msg('恢复受理时设置'), () => commit(null))
             : null,
-          saveButton(
-            'saveTicketAuthority',
-            text('仅应用到本需求', 'Apply to this request'),
-            () => commit(draft),
-            true,
-          ),
+          saveButton('saveTicketAuthority', msg('仅应用到本需求'), () => commit(draft), true),
         ]),
       ]
     },

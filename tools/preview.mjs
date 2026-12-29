@@ -23,6 +23,7 @@ try {
     },
     paths,
     async (group, verb) => {
+      if (group === 'status') return { app: { running: true }, target: { kind: 'local' } }
       if (group === 'bot' && verb === 'list') return { bots: [{ id: 'demo', name: '前端工程师' }] }
       throw Error('Only local preview data available')
     },
@@ -40,8 +41,12 @@ try {
     'bots',
     'catalog',
     'diagnostics',
+    'setupPreview',
   ])
     data[name] = await request(name)
+  const selected = data.settings.settings?.teams?.[data.settings.selected] ?? '研发团队'
+  data.teamSettings = await request('teamSettings', { name: selected })
+  data.teamAuthority = await request('teamAuthority', { selected })
   for (const { item } of data.list.cards) {
     for (const key of ['run', 'detail']) data[key + item] = await request(key, { item })
   }
@@ -51,6 +56,7 @@ try {
  const fixture=${fixture}
  window.orca={on(){},plugin:{on(){},async request(key,params={}){
    const method=key.slice(3)
+   if ((method==='teamAuthority'||method==='workflow')&&params.confirmed)throw Error('Preview is read-only')
    if(method==='language'&&params.language)fixture.language.language=params.language
    const target=method==='run'||method==='detail'?method+params.item:method
    if(!Object.hasOwn(fixture,target))throw Error('Preview is read-only')

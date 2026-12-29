@@ -283,6 +283,7 @@ export interface PanelRequests {
   directory(): Bot[]
   shared(): Pick<Bot, 'name' | 'shared'>[]
   list(input?: { force: boolean }): {
+    schema?: import('../../engine/schema').DbProbe
     cards: BoardItem[]
     missing?: boolean
     first?: import('../../host/onboarding').FirstTask

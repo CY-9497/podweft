@@ -1,3 +1,4 @@
+import type { MessageKey } from './i18n'
 import type { BoardItem, Model } from '../model'
 import type { Bot } from '../../host/types'
 import type { Diagnostics } from '../../host/diagnostics'
@@ -25,7 +26,7 @@ export const Page = {
   Metrics: 7,
 } as const
 export type PageId = (typeof Page)[keyof typeof Page]
-export const pages: Record<PageId, { title: string; icon: string; section?: string }> = {
+export const pages: Record<PageId, { title: MessageKey; icon: string; section?: MessageKey }> = {
   [Page.Board]: { title: '任务看板', icon: 'board', section: '工作空间' },
   [Page.Run]: { title: '运行工作台', icon: 'run' },
   [Page.Organization]: { title: '组织架构', icon: 'tree', section: '团队设计' },
@@ -89,6 +90,7 @@ export const state = {
   firstTask: undefined as import('../../host/onboarding').FirstTask | undefined,
   saveQueue: Promise.resolve(),
   stale: false,
+  schema: undefined as import('../../engine/schema').DbProbe | undefined,
   loadNotice: '',
   saving: 0,
   sharedMounts: null as Pick<Bot, 'shared' | 'name'>[] | null,

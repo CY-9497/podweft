@@ -1,5 +1,5 @@
+import { tr, msg, type MessageKey } from './i18n'
 import { h, defineComponent, Fragment, type PropType } from 'vue'
-import { tr } from './i18n'
 import { skillGuide, skillLabel } from './guides'
 import type { state } from './state'
 import type { Role } from '../../host/types'
@@ -14,7 +14,7 @@ export type SkillsState = Pick<
   | 'mountStatus'
   | 'botList'
   | 'diagnostics'
-> & { roles: Role[]; language: string; affected: string; reset: string }
+> & { roles: Role[]; language: string; affected: string; reset: import('vue').VNodeChild }
 const button = (a: string, label: string, cls = '') => h('button', { 'data-a': a, class: cls }, tr(label))
 const badge = (label: string, cls = '') =>
   h('span', { class: 'chip ' + cls }, [h('i', { class: 'light' }), tr(label)])
@@ -36,14 +36,14 @@ function matrix(s: SkillsState) {
   return h(Fragment, [
     h('div', { class: 'pad15' }, [
       h('p', help),
-      actual ? button('reviewMount', '核对挂载差异', 'tiny') : null,
+      actual ? button('reviewMount', msg('核对挂载差异'), 'tiny') : null,
     ]),
     h('div', { class: 'capSearch bar' }, [
       h('input', {
         type: 'search',
         id: 'capQuery',
-        placeholder: tr('搜索能力或 Skill 名称'),
-        'aria-label': tr('搜索能力'),
+        placeholder: msg('搜索能力或 Skill 名称'),
+        'aria-label': msg('搜索能力'),
         value: s.capabilityQuery,
       }),
       h('small', { id: 'syncHint' }, tr(actual ? s.mountStatus : '配置只保存在本团队')),
@@ -52,7 +52,7 @@ function matrix(s: SkillsState) {
       h('table', [
         h('thead', [
           h('tr', [
-            h('th', tr('共享能力')),
+            h('th', msg('共享能力')),
             ...s.roles.map((r) => h('th', { title: tr(r.name) }, tr(r.name))),
           ]),
         ]),
@@ -90,7 +90,7 @@ function library(s: SkillsState) {
     en = s.language === 'en'
   const guide = item && skillGuide[item.id]
   const menu = h('div', { class: 'skillmenu' }, [
-    h('h3', (en ? 'Bundled Skills' : '内置 Skill') + ' · ' + s.allSkills.length),
+    h('h3', msg('内置 Skill') + ' · ' + s.allSkills.length),
     ...s.allSkills.map((skill, i) =>
       h(
         'button',
@@ -102,7 +102,7 @@ function library(s: SkillsState) {
   if (!item)
     return h('div', { class: 'lib' }, [
       menu,
-      h('div', { class: 'emptyrow' }, tr('选择一个 Skill 查看或编辑内容')),
+      h('div', { class: 'emptyrow' }, msg('选择一个 Skill 查看或编辑内容')),
     ])
   const match = s.allSkills.find((v) => v.id === item.id)
   return h('div', { class: 'lib' }, [
@@ -120,11 +120,11 @@ function library(s: SkillsState) {
           tr(item.local === null ? '未安装' : item.local === item.text ? '内容一致' : '内容不同'),
       ),
       h('div', { class: 'controls' }, [
-        button('saveSkill', '保存修改', 'primary'),
-        button('discard', '放弃编辑'),
-        button('resetSkill', '恢复内置版本'),
-        button('compare', '对比版本'),
-        item.local !== null && item.local !== item.text ? button('useLocal', '取本机内容') : null,
+        button('saveSkill', msg('保存修改'), 'primary'),
+        button('discard', msg('放弃编辑')),
+        button('resetSkill', msg('恢复内置版本')),
+        button('compare', msg('对比版本')),
+        item.local !== null && item.local !== item.text ? button('useLocal', msg('取本机内容')) : null,
       ]),
       en && guide
         ? h('div', { class: 'rule' }, [
@@ -138,7 +138,7 @@ function library(s: SkillsState) {
         : null,
       h('textarea', {
         id: 'skillText',
-        'aria-label': en ? 'Skill content' : 'Skill 内容',
+        'aria-label': msg('Skill 内容'),
         spellcheck: false,
         maxlength: 58000,
         value: s.skillDraft,
@@ -146,36 +146,34 @@ function library(s: SkillsState) {
       h(
         'div',
         { class: 'rule' },
-        en
-          ? 'Save and reset affect the plugin copy. Applying locally affects all linked chats and may require a new chat.'
-          : '保存与恢复仅影响当前 Skill 的插件版本。应用到本机会影响所有引用这份共享文件的会话，已加载的上下文可能要到下一会话才更新。',
+        msg(
+          '保存与恢复仅影响当前 Skill 的插件版本。应用到本机会影响所有引用这份共享文件的会话，已加载的上下文可能要到下一会话才更新。',
+        ),
       ),
       h('div', { class: 'bar' }, [
-        h('small', { class: 'affected' }, tr('已挂载') + '　' + tr(s.affected)),
-        item.local === item.text ? badge('与本机一致', 'ok') : button('applySkill', '应用到本机', 'tiny'),
+        h('small', { class: 'affected' }, msg('已挂载') + '　' + tr(s.affected)),
+        item.local === item.text
+          ? badge('与本机一致', 'ok')
+          : button('applySkill', msg('应用到本机'), 'tiny'),
       ]),
     ]),
   ])
 }
-const parityLabels: Record<Parity, [string, string]> = {
-  match: ['一致', 'Match'],
-  different: ['有差异', 'Different'],
-  missing: ['缺失', 'Missing'],
-  unknown: ['待核实', 'Unknown'],
+const parityLabels: Record<Parity, MessageKey> = {
+  match: '一致',
+  different: '有差异',
+  missing: '缺失',
+  unknown: '未知状态',
 }
 function versions(s: SkillsState) {
   const data = s.diagnostics
   if (!data) return null
-  const en = s.language === 'en'
   const item = (name: string, value: Parity) =>
-    badge(
-      name + ' · ' + (parityLabels[value] ?? parityLabels.unknown)[en ? 1 : 0],
-      value === 'match' ? 'ok' : 'warn',
-    )
+    badge(name + ' · ' + msg(parityLabels[value] ?? parityLabels.unknown), value === 'match' ? 'ok' : 'warn')
   return h('section', { class: 'skillVersions line' }, [
-    h('b', en ? 'rd-orchestrator · Local vs bundled' : 'rd-orchestrator · 本机与内置版本'),
+    h('b', msg('rd-orchestrator · 本机与内置版本')),
     item('SKILL.md', data.skill),
-    item(en ? 'Scripts' : '配套脚本', data.scripts),
+    item(msg('配套脚本'), data.scripts),
   ])
 }
 export const Skills = defineComponent({
@@ -194,7 +192,7 @@ export const Skills = defineComponent({
             ),
           ),
           h('button', { class: 'tiny', 'data-a': s.capTab ? 'refresh' : 'resetMatrix' }, [
-            h('span', { style: 'display:contents', innerHTML: s.reset }),
+            s.reset,
             tr(s.capTab ? '刷新' : '恢复默认'),
           ]),
         ]),

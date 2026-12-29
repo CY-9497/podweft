@@ -1,14 +1,14 @@
+import { tr, language, msg, ui } from './ui/i18n'
+import { highlightLines } from './ui/content'
 import { reviewerTemplate } from './ui/reviewer-template'
 import { state, currentTeam, Page } from './ui/state'
 import type { Team, TeamRole, Group } from './ui/contracts'
 import type { Authority } from '../engine/authority'
-import { $ as required, names, icons, esc, toast, dialog, B, modal, ask, seed } from './shared'
+import { $ as required, names, icons, toast, dialog, B, modal, ask, seed } from './shared'
 import { persist, handleError, upgradeTeam } from './app'
-import { ui } from './setup'
 import { Model } from './model'
 import { render, h } from 'vue'
 import { Organization, drawEdges, showOptions } from './ui/organization'
-import { tr, language } from './ui/i18n'
 const Org = (() => {
   Object.assign(icons, {
     plus: 'M5 12h14M12 5v14',
@@ -115,7 +115,7 @@ const Org = (() => {
     showOptions(props(), id, target, control('#pop'))
   }
   function save() {
-    if (state.stale) return toast('团队配置已变化，请重新读取后再编辑')
+    if (state.stale) return toast(msg('团队配置已变化，请重新读取后再编辑'))
     const d = draft,
       g = 'parent' in d,
       arr = g ? child(d.parent) : currentTeam().roles
@@ -123,17 +123,17 @@ const Org = (() => {
     if (!g && !d.duty.trim()) {
       sub = 0
       paint()
-      return toast('请填写岗位职责')
+      return toast(msg('请填写岗位职责'))
     }
     if (!d.name) {
       sub = 0
       paint()
-      return toast('请填写名称')
+      return toast(msg('请填写名称'))
     }
-    if (arr.some((x) => x.id !== chosen && x.name === d.name)) return toast('名称已存在，请换一个名称')
+    if (arr.some((x) => x.id !== chosen && x.name === d.name)) return toast(msg('名称已存在，请换一个名称'))
 
-    if (!g && chosen !== 'r0' && !group(d.group)) return toast('请选择所属分组')
-    if (g && !Model.canMove(currentTeam().groups, d.id, d.parent)) return toast('分组不能移入自身或下级')
+    if (!g && chosen !== 'r0' && !group(d.group)) return toast(msg('请选择所属分组'))
+    if (g && !Model.canMove(currentTeam().groups, d.id, d.parent)) return toast(msg('分组不能移入自身或下级'))
     function upsert<T extends TeamRole | Group>(rows: T[], value: T) {
       const i = rows.findIndex((x) => x.id === chosen)
       if (i < 0) rows.push(structuredClone(value))
@@ -154,32 +154,40 @@ const Org = (() => {
 
   function remove() {
     let g = group(chosen)
-    if (g && currentTeam().groups.length === 1) return toast('至少保留一个分组')
+    if (g && currentTeam().groups.length === 1) return toast(msg('至少保留一个分组'))
     if (!g) {
       const used = currentTeam().defs.filter((flow) =>
         flow.steps.flat().some((step) => step.kind !== 1 && step.owner === chosen),
       )
       if (used.length)
-        return dialog(
-          '岗位仍在流程中',
-          '<p>以下流程引用此岗位，请先调整流程，或停用岗位。</p><p>' +
-            used.map((t) => esc(t.name)).join('、') +
-            '</p>',
-        )
+        return dialog(msg('岗位仍在流程中'), [
+          h('p', msg('以下流程引用此岗位，请先调整流程，或停用岗位。')),
+          h('p', used.map((t) => t.name).join(msg('、'))),
+        ])
     }
     const to = g
       ? g.parent || currentTeam().groups.find((x) => x.id !== chosen && !x.parent)?.id || child(chosen)[0]?.id
       : ''
-    if (g && !group(to)) return toast('请选择所属分组')
+    if (g && !group(to)) return toast(msg('请选择所属分组'))
     if (
       g &&
       child(chosen).some((n) => child(g.parent).some((other) => other.id !== g.id && other.name === n.name))
     )
-      return toast('上一级已有同名分组，请先改名')
-    const msg = g
-      ? '删除「' + g.name + '」并将直属岗位移至「' + group(to)?.name + '」？子分组将提升一级。'
-      : '从团队移除「' + role(chosen)?.name + '」？原生 Bot 和本机挂载会保留。'
-    confirmAction('确认删除', msg, () => {
+      return toast(msg('上一级已有同名分组，请先改名'))
+    const promptText = g
+      ? ui(
+          '删除「' + g.name + '」并将直属岗位移至「' + group(to)?.name + '」？子分组将提升一级。',
+          'Remove ' +
+            g.name +
+            ' and move its roles to ' +
+            group(to)?.name +
+            '? Child groups move up one level.',
+        )
+      : ui(
+          '从团队移除「' + role(chosen)?.name + '」？原生 Bot 和本机挂载会保留。',
+          'Remove ' + role(chosen)?.name + ' from this team? The Bot and local links will remain.',
+        )
+    confirmAction(msg('确认删除'), promptText, () => {
       if (g) {
         members(chosen).forEach((r) => (r.group = to))
         child(chosen).forEach((c) => (c.parent = g.parent))
@@ -193,17 +201,14 @@ const Org = (() => {
       paint()
     })
   }
-  function confirmAction(title: string, msg: string, fn: () => void) {
-    dialog(
-      title,
-      '<p>' +
-        esc(msg) +
-        '</p><div class="endrow">' +
-        B('返回', 'close') +
-        '<button class="primary" id="confirmOrg">' +
-        tr('确认') +
-        '</button></div>',
-    )
+  function confirmAction(title: string, promptText: string, fn: () => void) {
+    dialog(title, [
+      h('p', promptText),
+      h('div', { class: 'endrow' }, [
+        B(msg('返回'), 'close'),
+        h('button', { class: 'primary', id: 'confirmOrg' }, msg('确认')),
+      ]),
+    ])
     required('#confirmOrg').onclick = () => {
       modal.close()
       fn()
@@ -213,18 +218,10 @@ const Org = (() => {
     if (!('bot' in draft)) return
     const target = draft
     const request = { team: state.team, role: chosen, botId: target.bot, version: state.version }
-    const title = ui('岗位职责对比', 'Compare responsibilities')
-    const error = () =>
-      dialog(
-        title,
-        ui('无法核对 Bot，请检查绑定和 SOUL.md 格式后重试。', 'Check the Bot binding and SOUL.md format.'),
-      )
-    const conflict = () =>
-      dialog(
-        title,
-        ui('岗位或 Bot 已变化，请刷新后重新对比。', 'Role or Bot changed. Refresh and compare again.'),
-      )
-    dialog(title, ui('正在读取 Bot 职责…', 'Reading Bot responsibilities…'))
+    const title = msg('岗位职责对比')
+    const error = () => dialog(title, msg('无法核对 Bot，请检查绑定和 SOUL.md 格式后重试。'))
+    const conflict = () => dialog(title, msg('岗位或 Bot 已变化，请刷新后重新对比。'))
+    dialog(title, msg('正在读取 Bot 职责…'))
     try {
       const result = await ask('roleDuty', { ...request, action: 'preview' })
       if (!modal.open || target !== draft) return
@@ -234,56 +231,39 @@ const Org = (() => {
       const same = result.duty === local
       const column = (name: string, text: string, other: string) => {
         const lines = new Set(other.split('\n'))
-        const html = text
-          .split('\n')
-          .map((line) => (!line || lines.has(line) ? esc(line) : '<mark>' + esc(line) + '</mark>'))
-          .join('\n')
-        return '<section><b>' + esc(name) + '</b><pre>' + (html || '—') + '</pre></section>'
+        return h('section', [
+          h('b', name),
+          h('pre', text ? highlightLines(text, (line) => !!line && !lines.has(line)) : ['—']),
+        ])
       }
       const writing = mode === 'apply'
       const importing = mode === 'import'
       const note = same
-        ? ui('职责一致', 'Responsibilities match')
+        ? msg('职责一致')
         : writing
-          ? ui(
+          ? msg(
               '将替换此 Bot 的 SOUL.md 标题下、首个子章节前的全部正文。其他章节不变。所有使用该 Bot 的团队都会受影响，已有聊天可能需重载。',
-              'Replace all introductory text before the first section in SOUL.md. Other sections stay intact. All teams using this Bot are affected. Existing chats may need reloading.',
             )
           : importing
-            ? ui(
-                '将 Bot 职责载入岗位编辑框，检查后点击保存修改。不更改 Bot。',
-                'Load into the role editor. Review and save changes. No Bot changes.',
-              )
-            : ui(
-                '高亮对方没有的行。仅对比职责，不包含后续章节。',
-                'Highlighted lines are absent from the other side. Later sections are excluded.',
-              )
-      const button = (label: string, action: string) =>
-        '<button type="button" class="primary" id="' + action + '">' + label + '</button>'
-      dialog(
-        title,
-        '<p>' +
-          esc(target.name) +
-          ' ↔ ' +
-          esc(result.name) +
-          '</p><div class="dutyDiff">' +
-          column(ui('岗位模板', 'Role template'), local, result.duty) +
-          column('Orca Bot', result.duty, local) +
-          '</div><p>' +
-          note +
-          '</p><div class="controls">' +
-          (same
-            ? ''
-            : (!writing && result.duty ? button(ui('导入到编辑框', 'Load into editor'), 'dutyImport') : '') +
-              (!importing && !result.paused
-                ? button(
-                    writing ? ui('确认写入 Bot', 'Confirm write') : ui('应用到 Bot', 'Apply to Bot'),
-                    'dutyWrite',
-                  )
-                : '')) +
-          '</div>' +
-          (result.paused ? ui('Bot 已暂停，仅可读取', 'Paused Bot · read only') : ''),
-      )
+            ? msg('将 Bot 职责载入岗位编辑框，检查后点击保存修改。不更改 Bot。')
+            : msg('高亮对方没有的行。仅对比职责，不包含后续章节。')
+      const button = (label: string, id: string) =>
+        h('button', { type: 'button', class: 'primary', id }, label)
+      dialog(title, [
+        h('p', target.name + ' ↔ ' + result.name),
+        h('div', { class: 'dutyDiff' }, [
+          column(msg('岗位模板'), local, result.duty),
+          column('Orca Bot', result.duty, local),
+        ]),
+        h('p', note),
+        h('div', { class: 'controls' }, [
+          !same && !writing && result.duty ? button(msg('导入到编辑框'), 'dutyImport') : null,
+          !same && !importing && !result.paused
+            ? button(writing ? msg('确认写入 Bot') : msg('应用到 Bot'), 'dutyWrite')
+            : null,
+        ]),
+        result.paused ? msg('Bot 已暂停，仅可读取') : null,
+      ])
       const load = document.getElementById('dutyImport')
       if (load)
         load.onclick = () => {
@@ -314,11 +294,10 @@ const Org = (() => {
               rev: result.rev,
             })
             if ('conflict' in out) return conflict()
-            if ('busy' in out)
-              return dialog(title, ui('有在途任务，请在任务结束后应用。', 'Wait for active work to finish.'))
+            if ('busy' in out) return dialog(title, msg('有在途任务，请在任务结束后应用。'))
             if (!('saved' in out) || !out.saved) return error()
             modal.close()
-            toast(ui('Bot 职责已更新并回读核对', 'Bot responsibilities updated and verified'))
+            toast(msg('Bot 职责已更新并回读核对'))
           } catch {
             error()
           }
@@ -329,7 +308,7 @@ const Org = (() => {
   }
   function act(a: string, b = '', c = '', target?: HTMLElement, discard = false) {
     if (a === 'newreviewer') {
-      if (dirty()) return toast('请先保存或取消修改')
+      if (dirty()) return toast(msg('请先保存或取消修改'))
       const p = reviewerTemplate(language)
       const bots = state.botList.filter((b) => b.name === p.name && !b.paused)
       chosen = 'reviewer'
@@ -351,33 +330,21 @@ const Org = (() => {
       if (!profile) return
       const target = draft
       const peers = profile.peers.filter((id) => role(id))
-      dialog(
-        ui('使用通用岗位模板', 'Use role template'),
-        '<h3>' +
-          esc(tr(profile.name)) +
-          '</h3><div class="profileGuide">' +
-          profile.duty
-            .split('\n\n')
-            .map((part, i) => {
-              const [heading, ...body] = part.split('\n')
-              return i && body.length
-                ? '<h4>' + esc(heading) + '</h4><p>' + esc(body.join('\n')) + '</p>'
-                : '<p>' + esc(part) + '</p>'
-            })
-            .join('') +
-          '</div><h3>' +
-          tr('协作岗位') +
-          '</h3><p>' +
-          esc(peers.map((id) => tr(role(id)?.name || '')).join(', ')) +
-          '</p><p>' +
-          ui(
-            '将替换编辑框中的职责、交付标准和协作岗位。保存后生效，不会写入 Bot 或更改能力挂载。',
-            'Replace draft responsibilities, delivery criteria and collaborators. Save the role to keep changes. Bots and Skill links stay unchanged.',
-          ) +
-          '</p><button class="primary" id="applyProfile">' +
-          ui('载入编辑框', 'Load into editor') +
-          '</button>',
-      )
+      dialog(msg('使用通用岗位模板'), [
+        h('h3', tr(profile.name)),
+        h(
+          'div',
+          { class: 'profileGuide' },
+          profile.duty.split('\n\n').flatMap((part, i) => {
+            const [heading, ...body] = part.split('\n')
+            return i && body.length ? [h('h4', heading), h('p', body.join('\n'))] : [h('p', part)]
+          }),
+        ),
+        h('h3', msg('协作岗位')),
+        h('p', peers.map((id) => tr(role(id)?.name || '')).join(', ')),
+        h('p', msg('将替换编辑框中的职责、交付标准和协作岗位。保存后生效，不会写入 Bot 或更改能力挂载。')),
+        h('button', { class: 'primary', id: 'applyProfile' }, msg('载入编辑框')),
+      ])
       required('#applyProfile').onclick = () => {
         if (target !== draft) return
         Object.assign(draft, { duty: profile.duty, delivery: profile.delivery, peers })
@@ -387,18 +354,14 @@ const Org = (() => {
       return
     }
     if (a === 'duty') {
-      if (dirty() || state.saving || state.stale)
-        return toast(ui('请先保存岗位并核对版本', 'Save this role and check the version first'))
+      if (dirty() || state.saving || state.stale) return toast(msg('请先保存岗位并核对版本'))
       return compareDuty(b)
     }
     if (a === 'resetGroups') {
-      if (dirty()) return toast('请先保存或取消修改')
+      if (dirty()) return toast(msg('请先保存或取消修改'))
       return confirmAction(
-        '恢复默认分组',
-        ui(
-          '恢复默认分组及内置岗位归属。自定义岗位移入「待分组」，保留岗位职责、Bot 绑定和能力设置。',
-          'Restore default groups. Custom roles move to Unassigned. Responsibilities, Bot bindings and Skills are preserved.',
-        ),
+        msg('恢复默认分组'),
+        msg('恢复默认分组及内置岗位归属。自定义岗位移入「待分组」，保留岗位职责、Bot 绑定和能力设置。'),
         () => {
           const base = upgradeTeam({ ...seed(), defs: [] })
           const advisors = currentTeam().roles.filter((r) => ['r8', 'r9'].includes(r.id))
@@ -427,12 +390,12 @@ const Org = (() => {
       )
     }
     if (a === 'order') {
-      if (dirty()) return toast('请先保存或取消修改')
+      if (dirty()) return toast(msg('请先保存或取消修改'))
       const current = group(chosen)
       if (!current) return
       const siblings = child(current.parent)
       const other = siblings[siblings.indexOf(current) + Number(b)]
-      if (!other) return toast('已到同级分组边界')
+      if (!other) return toast(msg('已到同级分组边界'))
       const x = currentTeam().groups.indexOf(current),
         y = currentTeam().groups.indexOf(other)
       currentTeam().groups[x] = other
@@ -441,10 +404,10 @@ const Org = (() => {
       paint()
       return
     }
-    if (a === 'copy' && dirty()) return toast('请先保存修改再复制')
-    if (a === 'remove' && dirty()) return toast('请先保存或取消修改')
+    if (a === 'copy' && dirty()) return toast(msg('请先保存修改再复制'))
+    if (a === 'remove' && dirty()) return toast(msg('请先保存或取消修改'))
     if (!discard && ['group', 'role', 'newgroup', 'newrole', 'cancel'].includes(a) && dirty()) {
-      return confirmAction('放弃修改', '当前编辑尚未保存，确定放弃？', () => {
+      return confirmAction(msg('放弃修改'), msg('当前编辑尚未保存，确定放弃？'), () => {
         choose('role', 'r0', false)
         act(a, b, c, target, true)
       })
@@ -559,7 +522,7 @@ const Org = (() => {
     if (!(e.target instanceof HTMLInputElement) || !closest(e, '#orgDesign')) return
     if (e.target.dataset.bind === 'name' && 'bot' in draft && draft.authority?.level) {
       delete draft.authority
-      toast(ui('岗位改名后，决策授权已重置为 L0', 'Renaming this role reset its authority to L0'))
+      toast(msg('岗位改名后，决策授权已重置为 L0'))
     }
     const t = e.target,
       k: 'skills' | 'peers' = t.dataset.skill ? 'skills' : 'peers',
@@ -598,13 +561,13 @@ const Org = (() => {
     let to = closest(e, '[data-to]')?.dataset.to
     if (!to || !drag || !$('#pop')) return
     e.preventDefault()
-    if (contains(to, drag)) return toast('不能移入自身或下级')
-    if (dirty()) return toast('请先保存或取消编辑')
+    if (contains(to, drag)) return toast(msg('不能移入自身或下级'))
+    if (dirty()) return toast(msg('请先保存或取消编辑'))
     const r = role(drag),
       g = group(drag)
     if (r) r.group = to
     else if (g) {
-      if (child(to).some((x) => x.name === g.name && x !== g)) return toast('已存在同名分组')
+      if (child(to).some((x) => x.name === g.name && x !== g)) return toast(msg('已存在同名分组'))
       g.parent = to
     } else return
     collapsed.delete(to)
