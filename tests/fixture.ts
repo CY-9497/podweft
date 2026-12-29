@@ -1,11 +1,12 @@
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach } from 'vitest'
 import { locations, initialize, withDb, type Ticket, type Paths, type Row } from '../engine/store'
 const roots: string[] = []
 export function sandbox(init = true) {
-  const home = mkdtempSync(join(tmpdir(), 'pw-spec-'))
+  // TEMP can contain an 8.3 profile name on GitHub's Windows runners.
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'pw-spec-')))
   roots.push(home)
   const p = locations(home, home)
   mkdirSync(p.cache)
@@ -15,6 +16,9 @@ export function sandbox(init = true) {
 afterEach(() => {
   while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true })
 })
+// Use the original spelling supplied by the OS for mixed-path regression tests.
+export const tempHome = (home: string) => join(tmpdir(), basename(home))
+
 export const stamp = '2026-01-01T00:00:00Z'
 export function sample(item = 1, extra: Row = {}): Ticket {
   return {

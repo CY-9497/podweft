@@ -43,8 +43,12 @@ export function baseline(cfg: Config, t: ManualTask) {
   if (t.policyHash !== digest(canonicalJson({ ...project, id: t.projectId, environment: env, runtime })))
     return false
   const w = t.workspace,
-    root = realpathSync(project.root)
-  if (root !== realpathSync(t.workspace.path) || !w.branch || !/^[a-f0-9]{40,64}$/.test(t.workspace.head))
+    root = realpathSync.native(project.root)
+  if (
+    root !== realpathSync.native(t.workspace.path) ||
+    !w.branch ||
+    !/^[a-f0-9]{40,64}$/.test(t.workspace.head)
+  )
     return false
   const git = (...args: string[]) =>
     execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
@@ -56,8 +60,9 @@ export function baseline(cfg: Config, t: ManualTask) {
     })
   const rev = (...args: string[]) => git('rev-parse', ...args).trim()
   if (
-    realpathSync(rev('--show-toplevel')) !== root ||
-    realpathSync(rev('--path-format=absolute', '--git-common-dir')) !== realpathSync(join(root, '.git'))
+    realpathSync.native(rev('--show-toplevel')) !== root ||
+    realpathSync.native(rev('--path-format=absolute', '--git-common-dir')) !==
+      realpathSync.native(join(root, '.git'))
   )
     return false
   if (
@@ -87,7 +92,7 @@ export function baseline(cfg: Config, t: ManualTask) {
       continue
     }
     if (!st.isFile() || st.isSymbolicLink()) return false
-    const rel = relative(root, realpathSync(path))
+    const rel = relative(root, realpathSync.native(path))
     if (isAbsolute(rel) || rel.startsWith('..') || digest(readFileSync(path)) !== old[key]) return false
   }
   return true

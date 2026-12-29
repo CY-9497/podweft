@@ -181,6 +181,19 @@ import { spawnSync } from "node:child_process";
 import { readFileSync as readFileSync2 } from "node:fs";
 import { join as join2, dirname as dirname2, resolve } from "node:path";
 
+// engine/windows-path.ts
+import { realpathSync } from "node:fs";
+import { relative } from "node:path";
+function expandShortPath(path2) {
+  if (process.platform !== "win32" || !/~\d+(?:\.[^\\/]*)?(?:[\\/]|$)/.test(path2)) return path2;
+  try {
+    if (relative(path2, realpathSync(path2))) return path2;
+    return realpathSync.native(path2);
+  } catch {
+    return path2;
+  }
+}
+
 // engine/codec.ts
 function decodeLedger(raw) {
   return JSON.parse(raw, (_key, value, ctx) => {
@@ -222,9 +235,14 @@ import {
   writeFileSync
 } from "node:fs";
 import { dirname, join } from "node:path";
-function locations(home, roaming = join(home, "AppData", "Roaming")) {
+function locations(profile, roaming) {
+  const home = expandShortPath(profile);
   const base = join(home, ".orca-rd");
-  return { home, base, db: join(base, "state.sqlite"), cache: join(roaming, "Orca") };
+  const cache = join(
+    roaming === void 0 ? join(home, "AppData", "Roaming") : expandShortPath(roaming),
+    "Orca"
+  );
+  return { home, base, db: join(base, "state.sqlite"), cache };
 }
 var entries = (v) => Object.entries(v || {});
 var values = (v) => Object.values(v || {});
@@ -1017,7 +1035,10 @@ function overlap(a, b) {
 var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
 var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
 var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
-var pathKey = (s) => process.platform === "win32" ? resolve2(s).toLowerCase() : resolve2(s);
+function pathKey(path2, aliases) {
+  const absolute = resolve2(aliases?.get(path2) ?? path2);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card) {
   if (!card || !occupied(card)) return true;
@@ -1041,14 +1062,14 @@ function fences(data) {
     )
   );
 }
-function workspaceOwners(t, data, root2) {
-  const key6 = pathKey(root2);
+function workspaceOwners(t, data, root2, aliases) {
+  const key6 = pathKey(root2, aliases);
   return data.filter(
-    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key6) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path, aliases) === key6) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
   );
 }
 var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
-function planQueue({ tickets, projects, native, now, held, inventory: inventory3, request }) {
+function planQueue({ tickets, projects, native, now, held, inventory: inventory3, request }, aliases) {
   const policy = { maxExecutors: 3, agingMinutes: 30, ...projects.policy };
   const all = new Map(tickets.map((t) => [t.item, t]));
   const running = tickets.flatMap((t) => Object.values(t.jobs ?? {}).map((j) => j.resources ?? []));
@@ -1099,7 +1120,7 @@ function planQueue({ tickets, projects, native, now, held, inventory: inventory3
       const id = t.projectId, root2 = id && projects.projects?.[id]?.root;
       if (!id || !root2 || seen.has(id) || (step === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
         continue;
-      const holders = workspaceOwners(t, tickets, root2);
+      const holders = workspaceOwners(t, tickets, root2, aliases);
       if (holders.length && (step !== "workspace" || t.workspaceWait?.mode !== "read" || holders.some((o) => o.workspace?.mode === "write")))
         continue;
       seen.add(id);
@@ -1393,7 +1414,7 @@ import { existsSync as existsSync5 } from "node:fs";
 import { join as join7 } from "node:path";
 
 // engine/config.ts
-import { readFileSync as readFileSync3, lstatSync, realpathSync } from "node:fs";
+import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2 } from "node:fs";
 import { dirname as dirname3, join as join4 } from "node:path";
 import { createHash as createHash2 } from "node:crypto";
 var Invalid = class extends Error {
@@ -1473,7 +1494,7 @@ function bytes(p) {
       const f = join4(p.base, k + ".json"), st = lstatSync(f, { throwIfNoEntry: false });
       if (!st) return [k, null];
       requireValid(
-        st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync(f)) === realpathSync(p.base),
+        st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync2(f)) === realpathSync2(p.base),
         "配置路径已重定向，未写入"
       );
       return [k, readFileSync3(f)];
@@ -1904,7 +1925,7 @@ import {
   cp,
   symlink
 } from "node:fs/promises";
-import { join as join5, dirname as dirname4, relative, isAbsolute } from "node:path";
+import { join as join5, dirname as dirname4, relative as relative2, isAbsolute } from "node:path";
 import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { fileURLToPath } from "node:url";
 var root = fileURLToPath(new URL("./skills/", import.meta.url));
@@ -1975,7 +1996,7 @@ function library(home, storage) {
     const builtin = check2(id, await maybe(pathFor(root, id)));
     const f = pathFor(active, id);
     const resolved = await realpath(f).catch(() => null);
-    const rel = resolved ? relative(active, resolved) : "";
+    const rel = resolved ? relative2(active, resolved) : "";
     if (resolved && (isAbsolute(rel) || rel.startsWith("..") || rel !== join5(id, "SKILL.md")))
       throw Error("external link");
     const local = await maybe(f);
@@ -2079,7 +2100,7 @@ var SPECIALISTS = /* @__PURE__ */ new Set([
 // host/diagnostics.ts
 import { execFile } from "node:child_process";
 import { readFile as readFile2, readdir as readdir2, realpath as realpath2, stat } from "node:fs/promises";
-import { delimiter, isAbsolute as isAbsolute2, join as join6, relative as relative2 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute2, join as join6, relative as relative3 } from "node:path";
 import { promisify } from "node:util";
 function supportedNode(version) {
   const match = /^v?(\d+)\.(\d+)\.\d+$/.exec(version);
@@ -2108,7 +2129,7 @@ async function diagnostics(home, bundled) {
   async function compare2(name) {
     const file = join6(local, name);
     try {
-      if (relative2(file, await realpath2(file)) || !(await stat(file)).isFile()) return "unknown";
+      if (relative3(file, await realpath2(file)) || !(await stat(file)).isFile()) return "unknown";
     } catch (err) {
       return err.code === "ENOENT" ? "missing" : "unknown";
     }
@@ -2972,13 +2993,13 @@ import {
   readFileSync as readFileSync4,
   readdirSync,
   mkdirSync as mkdirSync2,
-  realpathSync as realpathSync2,
+  realpathSync as realpathSync3,
   statSync as statSync3,
   openSync as openSync2,
   readSync,
   closeSync as closeSync2
 } from "node:fs";
-import { join as join10, relative as relative3, isAbsolute as isAbsolute4, basename, dirname as dirname5 } from "node:path";
+import { join as join10, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname5 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 import { gunzipSync } from "node:zlib";
 function saveCache(path2, data) {
@@ -3018,9 +3039,9 @@ function* reverseLines(path2) {
 function breakdown(root2, file, key6, folder) {
   if (!file) return {};
   try {
-    const path2 = realpathSync2(file.replace(/^\\\\\?\\/, ""));
+    const path2 = realpathSync3(file.replace(/^\\\\\?\\/, ""));
     if (!basename(path2).endsWith("-" + key6 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = relative3(join10(realpathSync2(root2), d), path2);
+      const name = relative4(join10(realpathSync3(root2), d), path2);
       return !!name && !isAbsolute4(name) && !name.startsWith("..");
     }))
       return {};
@@ -3594,6 +3615,15 @@ function mirror(db, id) {
   const row = db.one("SELECT data,version FROM native WHERE id=?", id);
   if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
 }
+function workspaceAliases(tickets, roots) {
+  const aliases = /* @__PURE__ */ new Map();
+  const add2 = (p) => {
+    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
+  };
+  for (const root2 of roots) add2(root2);
+  for (const t of tickets) if (t.workspace?.path && !t.workspace.removed) add2(t.workspace.path);
+  return aliases;
+}
 function queueSnapshot(db, tickets, request) {
   const native = /* @__PURE__ */ new Map();
   let needsPool = !!request?.[2].pool;
@@ -3605,6 +3635,15 @@ function queueSnapshot(db, tickets, request) {
   }
   return { native, needsPool };
 }
+function planLocalQueue(input) {
+  const roots = /* @__PURE__ */ new Set();
+  for (const t of input.tickets) {
+    if (!t.projectId || !t.workspaceWait && t.stage !== "integrate") continue;
+    const root2 = input.projects.projects?.[t.projectId]?.root;
+    if (root2) roots.add(root2);
+  }
+  return planQueue(input, roots.size ? workspaceAliases(input.tickets, roots) : void 0);
+}
 function available(db, cfg, { tickets, held }) {
   const { native, needsPool } = queueSnapshot(db, tickets);
   let pools = /* @__PURE__ */ new Map();
@@ -3615,7 +3654,7 @@ function available(db, cfg, { tickets, held }) {
       if (!(e instanceof Invalid)) throw e;
     }
   }
-  return planQueue({
+  return planLocalQueue({
     native,
     inventory: pools,
     tickets,
@@ -4240,8 +4279,8 @@ function saveResources(p, request, write = writeFileAtomic) {
 }
 
 // engine/native.ts
-import { existsSync as existsSync9, readFileSync as readFileSync7, realpathSync as realpathSync4, lstatSync as lstatSync3 } from "node:fs";
-import { join as join15, resolve as resolve5, relative as relative5, isAbsolute as isAbsolute7 } from "node:path";
+import { existsSync as existsSync9, readFileSync as readFileSync7, realpathSync as realpathSync5, lstatSync as lstatSync3 } from "node:fs";
+import { join as join15, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
 import { execFileSync } from "node:child_process";
 
 // engine/manual-policy.ts
@@ -4439,8 +4478,8 @@ function baseline(cfg, t) {
     return false;
   if (t.policyHash !== digest(canonicalJson({ ...project2, id: t.projectId, environment: env2, runtime })))
     return false;
-  const w = t.workspace, root2 = realpathSync4(project2.root);
-  if (root2 !== realpathSync4(t.workspace.path) || !w.branch || !/^[a-f0-9]{40,64}$/.test(t.workspace.head))
+  const w = t.workspace, root2 = realpathSync5.native(project2.root);
+  if (root2 !== realpathSync5.native(t.workspace.path) || !w.branch || !/^[a-f0-9]{40,64}$/.test(t.workspace.head))
     return false;
   const git2 = (...args) => execFileSync("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args], {
     cwd: root2,
@@ -4450,7 +4489,7 @@ function baseline(cfg, t) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   const rev = (...args) => git2("rev-parse", ...args).trim();
-  if (realpathSync4(rev("--show-toplevel")) !== root2 || realpathSync4(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync4(join15(root2, ".git")))
+  if (realpathSync5.native(rev("--show-toplevel")) !== root2 || realpathSync5.native(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync5.native(join15(root2, ".git")))
     return false;
   if (git2("branch", "--show-current").trim() !== w.branch || git2("check-ref-format", "--branch", w.branch).trim() !== w.branch)
     return false;
@@ -4470,7 +4509,7 @@ function baseline(cfg, t) {
       continue;
     }
     if (!st.isFile() || st.isSymbolicLink()) return false;
-    const rel = relative5(root2, realpathSync4(path2));
+    const rel = relative6(root2, realpathSync5.native(path2));
     if (isAbsolute7(rel) || rel.startsWith("..") || digest(readFileSync7(path2)) !== old[key6]) return false;
   }
   return true;

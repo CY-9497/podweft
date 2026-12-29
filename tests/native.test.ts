@@ -1,11 +1,11 @@
 import { it, expect } from 'vitest'
 import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { nativeEvent } from '../engine/native'
 import { withDb } from '../engine/store'
 import { available, overlap, pending } from '../engine/queue'
 import { readCards } from '../engine/ledger'
-import { sandbox, sample } from './fixture'
+import { tempHome, sandbox, sample } from './fixture'
 import { scenario } from './manual-fixture'
 it('completes only an idle matching primary lease and directs one notification to the waiting child', async () => {
   const { p, mock, sent, next } = scenario()
@@ -33,6 +33,16 @@ it('completes only an idle matching primary lease and directs one notification t
   })
   expect(readCards(p, 'run', 1)).toMatchObject({ phase: '已结束·未验收', verdict: null })
   expect(withDb(p.db, pending)).toMatchObject([{ target: { item: 2 }, status: 'sent' }])
+})
+it('recognizes the same Git workspace through the Windows TEMP alias', async () => {
+  const { p, root, mock } = scenario()
+  const alias = join(tempHome(p.home), basename(root))
+  withDb(
+    p.db,
+    (db) => db.run("UPDATE tickets SET data=json_set(data,'$.workspace.path',?) WHERE id=1", alias),
+    'write',
+  )
+  expect(await nativeEvent(p, mock)).toMatchObject({ released: [1], held: [] })
 })
 it('holds a dirty baseline without changing files or notifying another task', async () => {
   const { p, root, mock, sent } = scenario()

@@ -33,12 +33,25 @@ __export(cli_exports, {
   main: () => main2
 });
 module.exports = __toCommonJS(cli_exports);
-var import_node_path11 = require("node:path");
+var import_node_path12 = require("node:path");
 
 // engine/publication.ts
 var import_node_child_process = require("node:child_process");
-var import_node_fs2 = require("node:fs");
-var import_node_path2 = require("node:path");
+var import_node_fs3 = require("node:fs");
+var import_node_path3 = require("node:path");
+
+// engine/windows-path.ts
+var import_node_fs = require("node:fs");
+var import_node_path = require("node:path");
+function expandShortPath(path2) {
+  if (process.platform !== "win32" || !/~\d+(?:\.[^\\/]*)?(?:[\\/]|$)/.test(path2)) return path2;
+  try {
+    if ((0, import_node_path.relative)(path2, (0, import_node_fs.realpathSync)(path2))) return path2;
+    return import_node_fs.realpathSync.native(path2);
+  } catch {
+    return path2;
+  }
+}
 
 // engine/codec.ts
 function decodeLedger(raw) {
@@ -69,25 +82,25 @@ var canonicalJson = (value) => encodeLedger(value, { sort_keys: true });
 // engine/store.ts
 var import_node_sqlite = require("node:sqlite");
 var import_node_crypto = require("node:crypto");
-var import_node_fs = require("node:fs");
-var import_node_path = require("node:path");
+var import_node_fs2 = require("node:fs");
+var import_node_path2 = require("node:path");
 var entries = (v) => Object.entries(v || {});
 var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
 var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
 var iso = (stamp = Date.now()) => new Date(stamp).toISOString().replace(/\.000Z$/, "Z").replace(/(\.\d{3})Z$/, (_, d) => d + "000Z").replace("Z", "+00:00");
 function writeFileAtomic(path2, data) {
-  const tmp = (0, import_node_path.join)((0, import_node_path.dirname)(path2), ".pw-" + uid() + ".tmp");
-  const fd = (0, import_node_fs.openSync)(tmp, "wx", 384);
+  const tmp = (0, import_node_path2.join)((0, import_node_path2.dirname)(path2), ".pw-" + uid() + ".tmp");
+  const fd = (0, import_node_fs2.openSync)(tmp, "wx", 384);
   try {
     try {
-      (0, import_node_fs.writeFileSync)(fd, data);
-      (0, import_node_fs.fsyncSync)(fd);
+      (0, import_node_fs2.writeFileSync)(fd, data);
+      (0, import_node_fs2.fsyncSync)(fd);
     } finally {
-      (0, import_node_fs.closeSync)(fd);
+      (0, import_node_fs2.closeSync)(fd);
     }
-    (0, import_node_fs.renameSync)(tmp, path2);
+    (0, import_node_fs2.renameSync)(tmp, path2);
   } finally {
-    if ((0, import_node_fs.existsSync)(tmp)) (0, import_node_fs.unlinkSync)(tmp);
+    if ((0, import_node_fs2.existsSync)(tmp)) (0, import_node_fs2.unlinkSync)(tmp);
   }
 }
 var Store = class {
@@ -118,7 +131,7 @@ var Store = class {
   }
 };
 function withDb(path2, work, mode = "read") {
-  if (mode !== "create" && !(0, import_node_fs.existsSync)(path2)) throw Error("台账不存在");
+  if (mode !== "create" && !(0, import_node_fs2.existsSync)(path2)) throw Error("台账不存在");
   const ro = mode === "read";
   const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
   try {
@@ -178,10 +191,10 @@ function prepare(file, t) {
     t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
     "审批版本不匹配"
   );
-  const projects = JSON.parse((0, import_node_fs2.readFileSync)((0, import_node_path2.join)((0, import_node_path2.dirname)(file), "projects.json"), "utf8")).projects;
+  const projects = JSON.parse((0, import_node_fs3.readFileSync)((0, import_node_path3.join)((0, import_node_path3.dirname)(file), "projects.json"), "utf8")).projects;
   const p = projects[t.projectId];
   check(
-    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path2.resolve)(p.root) === (0, import_node_path2.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
+    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path3.resolve)(p.root) === (0, import_node_path3.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
     "仅支持登记的个人开发分支"
   );
   const { root, personalBranch: branch2, remote } = p;
@@ -2143,9 +2156,9 @@ function specialistDecision(op, value) {
 
 // host/cli.ts
 var import_node_child_process2 = require("node:child_process");
-var import_node_fs3 = require("node:fs");
+var import_node_fs4 = require("node:fs");
 var import_node_os = require("node:os");
-var import_node_path3 = require("node:path");
+var import_node_path4 = require("node:path");
 
 // host/cli-contract.ts
 var CliShapeError = class extends CliError {
@@ -2207,11 +2220,11 @@ function cliIssue(args, result3) {
 
 // host/cli.ts
 var windows = process.platform === "win32";
-var key2 = (file) => windows ? (0, import_node_path3.normalize)(file).toLowerCase() : (0, import_node_path3.normalize)(file);
+var key2 = (file) => windows ? (0, import_node_path4.normalize)(file).toLowerCase() : (0, import_node_path4.normalize)(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
 var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
 function orcaProfile(env2 = process.env) {
-  return env2.ORCA_USER_DATA_PATH ? (0, import_node_path3.resolve)(env2.ORCA_USER_DATA_PATH) : (0, import_node_path3.join)(env2.APPDATA || (0, import_node_path3.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
+  return env2.ORCA_USER_DATA_PATH ? (0, import_node_path4.resolve)(env2.ORCA_USER_DATA_PATH) : (0, import_node_path4.join)(env2.APPDATA || (0, import_node_path4.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
 }
 function executable(option, env2) {
   const pinned2 = env2.ORCA_CLI_COMMAND;
@@ -2220,15 +2233,15 @@ function executable(option, env2) {
   let file = option || pinned2;
   if (!file) {
     const resources = env2.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
-    if (resources) file = (0, import_node_path3.join)(resources, "bin", windows ? "orca.exe" : "orca");
+    if (resources) file = (0, import_node_path4.join)(resources, "bin", windows ? "orca.exe" : "orca");
     else if (windows && !env2.ORCA_DEV_REPO_ROOT) {
-      const local = env2.LOCALAPPDATA || (0, import_node_path3.join)((0, import_node_os.homedir)(), "AppData", "Local");
-      file = (0, import_node_path3.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
+      const local = env2.LOCALAPPDATA || (0, import_node_path4.join)((0, import_node_os.homedir)(), "AppData", "Local");
+      file = (0, import_node_path4.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
     }
   }
-  if (!file || !(0, import_node_path3.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
+  if (!file || !(0, import_node_path4.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
   try {
-    if ((0, import_node_fs3.statSync)(file).isFile()) return file;
+    if ((0, import_node_fs4.statSync)(file).isFile()) return file;
   } catch {
   }
   throw unavailable();
@@ -2637,7 +2650,7 @@ var SPECIALISTS = /* @__PURE__ */ new Set([
 ]);
 
 // engine/queue-policy.ts
-var import_node_path4 = require("node:path");
+var import_node_path5 = require("node:path");
 
 // engine/resource-policy.ts
 function slotCost(request2, jobs) {
@@ -2663,7 +2676,10 @@ function overlap(a, b) {
 var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
 var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
 var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
-var pathKey = (s) => process.platform === "win32" ? (0, import_node_path4.resolve)(s).toLowerCase() : (0, import_node_path4.resolve)(s);
+function pathKey(path2, aliases) {
+  const absolute = (0, import_node_path5.resolve)(aliases?.get(path2) ?? path2);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card2) {
   if (!card2 || !occupied(card2)) return true;
@@ -2687,14 +2703,14 @@ function fences(data) {
     )
   );
 }
-function workspaceOwners(t, data, root) {
-  const key8 = pathKey(root);
+function workspaceOwners(t, data, root, aliases) {
+  const key8 = pathKey(root, aliases);
   return data.filter(
-    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key8) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path, aliases) === key8) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
   );
 }
 var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
-function planQueue({ tickets: tickets3, projects, native: native2, now: now2, held, inventory: inventory4, request: request2 }) {
+function planQueue({ tickets: tickets3, projects, native: native2, now: now2, held, inventory: inventory4, request: request2 }, aliases) {
   const policy3 = { maxExecutors: 3, agingMinutes: 30, ...projects.policy };
   const all = new Map(tickets3.map((t) => [t.item, t]));
   const running = tickets3.flatMap((t) => Object.values(t.jobs ?? {}).map((j) => j.resources ?? []));
@@ -2745,7 +2761,7 @@ function planQueue({ tickets: tickets3, projects, native: native2, now: now2, he
       const id = t.projectId, root = id && projects.projects?.[id]?.root;
       if (!id || !root || seen.has(id) || (step2 === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
         continue;
-      const holders2 = workspaceOwners(t, tickets3, root);
+      const holders2 = workspaceOwners(t, tickets3, root, aliases);
       if (holders2.length && (step2 !== "workspace" || t.workspaceWait?.mode !== "read" || holders2.some((o) => o.workspace?.mode === "write")))
         continue;
       seen.add(id);
@@ -2755,8 +2771,8 @@ function planQueue({ tickets: tickets3, projects, native: native2, now: now2, he
 }
 
 // scheduler/coord-host.ts
-var import_node_fs4 = require("node:fs");
-var import_node_path5 = require("node:path");
+var import_node_fs5 = require("node:fs");
+var import_node_path6 = require("node:path");
 
 // scheduler/fields.ts
 function field(input, key8) {
@@ -2935,8 +2951,8 @@ function manager_item(exe, t, include_closed = false) {
 function mail(exe, chat, title, body, kind2 = "handoff") {
   const folder = tempfile.TemporaryDirectory({ prefix: "rd-message-" });
   try {
-    const file = (0, import_node_path5.join)(folder.value, "body.txt");
-    (0, import_node_fs4.writeFileSync)(file, body, { mode: 384 });
+    const file = (0, import_node_path6.join)(folder.value, "body.txt");
+    (0, import_node_fs5.writeFileSync)(file, body, { mode: 384 });
     return cli(
       exe,
       "orchestration",
@@ -3397,6 +3413,122 @@ function setup(t, p, x) {
   return null;
 }
 
+// engine/config.ts
+var Invalid = class extends Error {
+};
+function requireValid(cond, reason) {
+  if (!cond) throw new Invalid(reason);
+}
+var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
+var slot = (site, user) => digest(site + "\0" + fold(user));
+var identity2 = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
+function cleanUrl(s) {
+  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
+  try {
+    const u = new URL(s);
+    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
+  } catch {
+    return "";
+  }
+}
+function canonical(name) {
+  requireValid(typeof name === "string", "账号池名称无效");
+  if (!name.includes("://")) {
+    const list = name.split("/");
+    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
+    return name;
+  }
+  requireValid(
+    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
+    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
+  );
+  return new URL(name).origin;
+}
+function inventory(doc) {
+  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
+  requireValid(
+    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
+    "请检查 pools 或 authDomain 配置"
+  );
+  for (const [raw, items] of entries(doc.pools)) {
+    const site = canonical(raw), web = site.includes("://"), prefix2 = site.split("/")[0];
+    requireValid(!sites.has(site) && Array.isArray(items), "站点或分组重复，或账号池格式异常");
+    requireValid(web ? !!domain : domain !== prefix2, "请检查资源池的统一认证域");
+    const ids = items.map((pair) => {
+      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
+      if (!web) {
+        requireValid(part.test(pair), "账号代号无效");
+        return "account:" + prefix2 + "/" + pair;
+      }
+      const i = pair.indexOf("/"), user = pair.slice(0, i);
+      requireValid(
+        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
+        "登录资料格式异常，未保存"
+      );
+      return identity2(domain, user);
+    });
+    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
+    sites.set(site, ids);
+  }
+  return sites;
+}
+
+// engine/queue.ts
+function mirror(db, id) {
+  if (!db.has("native")) return;
+  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
+  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+}
+function workspaceAliases(tickets3, roots) {
+  const aliases = /* @__PURE__ */ new Map();
+  const add = (p) => {
+    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
+  };
+  for (const root of roots) add(root);
+  for (const t of tickets3) if (t.workspace?.path && !t.workspace.removed) add(t.workspace.path);
+  return aliases;
+}
+function queueSnapshot(db, tickets3, request2) {
+  const native2 = /* @__PURE__ */ new Map();
+  let needsPool = !!request2?.[2].pool;
+  for (const t of tickets3) {
+    if (!queued(t) && t.item !== request2?.[0]) continue;
+    const card2 = mirror(db, t.item);
+    if (card2) native2.set(t.item, card2);
+    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
+  }
+  return { native: native2, needsPool };
+}
+function planLocalQueue(input) {
+  const roots = /* @__PURE__ */ new Set();
+  for (const t of input.tickets) {
+    if (!t.projectId || !t.workspaceWait && t.stage !== "integrate") continue;
+    const root = input.projects.projects?.[t.projectId]?.root;
+    if (root) roots.add(root);
+  }
+  return planQueue(input, roots.size ? workspaceAliases(input.tickets, roots) : void 0);
+}
+var pending2 = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
+function notifications(db, before, after, local) {
+  const records = pending2(db), wake2 = [];
+  const keys = new Set(before.map(canonicalJson)), active2 = new Set(after.map(canonicalJson));
+  for (const r of records) {
+    const key8 = canonicalJson(r.target);
+    if (!active2.has(key8)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
+    keys.add(key8);
+  }
+  for (const target2 of after) {
+    const key8 = canonicalJson(target2);
+    if (!target2.coordinatorChat || target2.item === local || keys.has(key8)) continue;
+    keys.add(key8);
+    const id = uid();
+    db.put("wake:" + id, { id, target: target2, status: "pending", since: Date.now() / 1e3 });
+    wake2.push(target2);
+  }
+  return wake2;
+}
+
 // scheduler/registry.ts
 function requireConnection(db) {
   if (!db) throw new ValueError("需要已关联的调度台账");
@@ -3635,11 +3767,12 @@ function inspect(p) {
 }
 function file_states(path2, files) {
   const names3 = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files);
+  const root = expandShortPath(String(path2));
   const states = {};
   for (const name of names3.sort()) {
-    const file = joinPath(path2, name);
+    const file = joinPath(root, name);
     ensure(
-      !file.is_symlink() && file.resolve().is_relative_to(path2) && !file.is_dir(),
+      !file.is_symlink() && file.resolve().is_relative_to(root) && !file.is_dir(),
       "自测仅对工作区内的普通文件生效"
     );
     states[name] = file.exists() ? hashlib.sha256(file.read_bytes()).hexdigest() : null;
@@ -3694,7 +3827,7 @@ function verify(db, t, strict = false) {
   return path2;
 }
 function holders(t, data, root) {
-  return workspaceOwners(t, data, String(root)).map((o) => o.item);
+  return workspaceOwners(t, data, String(root), workspaceAliases(data, [String(root)])).map((o) => o.item);
 }
 function eligible(t) {
   return !nonempty(t.smallBatch) && (!t.review?.classified || ["L", "XL"].includes(at(t.review, "size")));
@@ -3873,7 +4006,7 @@ function commit(db, t, x) {
 }
 
 // scheduler/evolution.ts
-var import_node_path6 = require("node:path");
+var import_node_path7 = require("node:path");
 
 // scheduler/routing-strategy.ts
 var FIELDS2 = ["materials", "workType", "exposure"];
@@ -3992,7 +4125,7 @@ function extra(x) {
       for (const name of value) {
         const file = safeText(name, 240);
         ensure(
-          !import_node_path6.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
+          !import_node_path7.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
           "交付文件请写仓库相对路径"
         );
       }
@@ -4098,7 +4231,7 @@ function candidates(db, pid, x) {
   for (const t of Object.values(tickets2(db))) {
     if (t.projectId !== pid || x.team && t.teamScope?.team !== x.team) continue;
     const prior = brief(db, t.item);
-    const linked2 = prior.files?.some((file) => files.has(casefold(import_node_path6.win32.basename(file)))) ?? false;
+    const linked2 = prior.files?.some((file) => files.has(casefold(import_node_path7.win32.basename(file)))) ?? false;
     const common2 = [...terms([t.title, t.topic, prior.module].join(" "))].filter((word) => needles.has(word));
     const same = !!topic && topic === t.topic;
     const named = ids.has(t.item);
@@ -4211,104 +4344,6 @@ function reopen(t, x) {
   return null;
 }
 
-// engine/config.ts
-var Invalid = class extends Error {
-};
-function requireValid(cond, reason) {
-  if (!cond) throw new Invalid(reason);
-}
-var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
-var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
-var slot = (site, user) => digest(site + "\0" + fold(user));
-var identity2 = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
-function cleanUrl(s) {
-  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
-  try {
-    const u = new URL(s);
-    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
-  } catch {
-    return "";
-  }
-}
-function canonical(name) {
-  requireValid(typeof name === "string", "账号池名称无效");
-  if (!name.includes("://")) {
-    const list = name.split("/");
-    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
-    return name;
-  }
-  requireValid(
-    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
-    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
-  );
-  return new URL(name).origin;
-}
-function inventory(doc) {
-  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
-  requireValid(
-    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
-    "请检查 pools 或 authDomain 配置"
-  );
-  for (const [raw, items] of entries(doc.pools)) {
-    const site = canonical(raw), web = site.includes("://"), prefix2 = site.split("/")[0];
-    requireValid(!sites.has(site) && Array.isArray(items), "站点或分组重复，或账号池格式异常");
-    requireValid(web ? !!domain : domain !== prefix2, "请检查资源池的统一认证域");
-    const ids = items.map((pair) => {
-      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
-      if (!web) {
-        requireValid(part.test(pair), "账号代号无效");
-        return "account:" + prefix2 + "/" + pair;
-      }
-      const i = pair.indexOf("/"), user = pair.slice(0, i);
-      requireValid(
-        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
-        "登录资料格式异常，未保存"
-      );
-      return identity2(domain, user);
-    });
-    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
-    sites.set(site, ids);
-  }
-  return sites;
-}
-
-// engine/queue.ts
-function mirror(db, id) {
-  if (!db.has("native")) return;
-  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
-}
-function queueSnapshot(db, tickets3, request2) {
-  const native2 = /* @__PURE__ */ new Map();
-  let needsPool = !!request2?.[2].pool;
-  for (const t of tickets3) {
-    if (!queued(t) && t.item !== request2?.[0]) continue;
-    const card2 = mirror(db, t.item);
-    if (card2) native2.set(t.item, card2);
-    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
-  }
-  return { native: native2, needsPool };
-}
-var pending2 = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
-function notifications(db, before, after, local) {
-  const records = pending2(db), wake2 = [];
-  const keys = new Set(before.map(canonicalJson)), active2 = new Set(after.map(canonicalJson));
-  for (const r of records) {
-    const key8 = canonicalJson(r.target);
-    if (!active2.has(key8)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
-    keys.add(key8);
-  }
-  for (const target2 of after) {
-    const key8 = canonicalJson(target2);
-    if (!target2.coordinatorChat || target2.item === local || keys.has(key8)) continue;
-    keys.add(key8);
-    const id = uid();
-    db.put("wake:" + id, { id, target: target2, status: "pending", since: Date.now() / 1e3 });
-    wake2.push(target2);
-  }
-  return wake2;
-}
-
 // scheduler/coord-signal.ts
 var import_node_util2 = require("node:util");
 function signal(exe, target2, ready3) {
@@ -4403,7 +4438,7 @@ function snapshot(db, tickets3, request2) {
       if (!(error instanceof ValueError)) throw error;
     }
   }
-  return planQueue({
+  return planLocalQueue({
     tickets: tickets3,
     native: native2,
     request: request2,
@@ -5048,7 +5083,7 @@ function lookup(db, x) {
 }
 
 // scheduler/efficiency.ts
-var import_node_path7 = require("node:path");
+var import_node_path8 = require("node:path");
 var CMD = /^\s*"?(?:[a-z]:[\\/][^"]*?[\\/])?cmd(?:\.exe)?"?\s+(?:\/[dsq]\s+)*\/c\s+(.+)/is;
 var PS = /\$(?:[a-z_][\p{L}\p{N}_]*|\{[^}]+\})|\b(?:Get-Content|Select-Object|ForEach-Object|Get-ChildItem|Select-String|Where-Object|Set-Location|Get-Item|Test-Path|ConvertFrom-Json)\b/iu;
 var BRIDGE = /\b(?:powershell|pwsh)(?:\.exe)?\b/i;
@@ -5176,7 +5211,7 @@ function probe(chat, since, until, path2) {
   if (!chat || !since) return null;
   try {
     const lo = milliseconds(since), hi = until ? milliseconds(until) + 999 : 2 ** 62;
-    const filename = path2?.resolve() ?? (0, import_node_path7.join)(orcaProfile(), "agent-session-domain.db");
+    const filename = path2?.resolve() ?? (0, import_node_path8.join)(orcaProfile(), "agent-session-domain.db");
     const con = new Connection(filename, { readOnly: true, timeout: 0.12 });
     try {
       con.execute("PRAGMA query_only=ON");
@@ -7810,7 +7845,7 @@ var import_node_crypto7 = require("node:crypto");
 
 // scheduler/casebook-catalog.ts
 var import_node_crypto6 = require("node:crypto");
-var import_node_fs5 = require("node:fs");
+var import_node_fs6 = require("node:fs");
 function cell(text4) {
   return html.escape(str(text4)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
 }
@@ -7848,18 +7883,18 @@ function save(path2, old, data) {
   if (old?.equals(data)) return null;
   path2.parent.mkdir();
   const tmp = joinPath(path2.parent, ".rd-" + (0, import_node_crypto6.randomUUID)() + ".tmp");
-  const fd = (0, import_node_fs5.openSync)(String(tmp), "wx", 384);
+  const fd = (0, import_node_fs6.openSync)(String(tmp), "wx", 384);
   try {
     try {
-      (0, import_node_fs5.writeFileSync)(fd, data);
+      (0, import_node_fs6.writeFileSync)(fd, data);
     } finally {
-      (0, import_node_fs5.closeSync)(fd);
+      (0, import_node_fs6.closeSync)(fd);
     }
     if (old === null) {
-      (0, import_node_fs5.linkSync)(String(tmp), String(path2));
+      (0, import_node_fs6.linkSync)(String(tmp), String(path2));
     } else {
       ensure(path2.read_bytes().equals(old), "文档已被其他操作更新，重新核对");
-      (0, import_node_fs5.renameSync)(String(tmp), String(path2));
+      (0, import_node_fs6.renameSync)(String(tmp), String(path2));
     }
   } finally {
     tmp.unlink({ missing_ok: true });
@@ -11300,9 +11335,9 @@ function init(exe, me, x) {
 var import_node_util11 = require("node:util");
 
 // engine/manual-policy.ts
-var import_node_path8 = require("node:path");
+var import_node_path9 = require("node:path");
 var import_node_util10 = require("node:util");
-var cardPath = (cache) => (0, import_node_path8.join)(cache, "bot-items.sqlite");
+var cardPath = (cache) => (0, import_node_path9.join)(cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current3(db, owner2, t) {
@@ -11329,7 +11364,7 @@ function current3(db, owner2, t) {
 function idle(cache, t) {
   const chats2 = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
   return withDb(
-    (0, import_node_path8.join)(cache, "agent-session-domain.db"),
+    (0, import_node_path9.join)(cache, "agent-session-domain.db"),
     (db) => [...chats2].every(
       (c) => !!c && db.one(
         "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
@@ -12428,8 +12463,8 @@ function execute(opt) {
 var import_node_crypto9 = require("node:crypto");
 
 // scheduler/actions-dispatch.ts
-var import_node_fs6 = require("node:fs");
-var import_node_path9 = require("node:path");
+var import_node_fs7 = require("node:fs");
+var import_node_path10 = require("node:path");
 
 // scheduler/actions-ledger.ts
 var homePath = () => joinPath(Path.home(), ".orca-rd");
@@ -12577,8 +12612,8 @@ function dispatch(exe, t, x, out, apply3) {
   const folder = tempfile.TemporaryDirectory({ prefix: "rd-question-" });
   let ref;
   try {
-    const file = (0, import_node_path9.join)(folder.value, "body.txt");
-    (0, import_node_fs6.writeFileSync)(file, body, { mode: 384 });
+    const file = (0, import_node_path10.join)(folder.value, "body.txt");
+    (0, import_node_fs7.writeFileSync)(file, body, { mode: 384 });
     ref = cli(
       exe,
       "orchestration",
@@ -13280,9 +13315,9 @@ function run(opt, request2, execute2) {
 
 // scheduler/recover_all.ts
 var import_node_util16 = require("node:util");
-var import_node_fs7 = require("node:fs");
+var import_node_fs8 = require("node:fs");
 var import_node_os2 = require("node:os");
-var import_node_path10 = require("node:path");
+var import_node_path11 = require("node:path");
 
 // scheduler/recovery-inspection.ts
 var import_node_util15 = require("node:util");
@@ -13427,8 +13462,8 @@ var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
 function send(exe, n, record7) {
   const token = record7.notice;
   const text4 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
-  const path2 = (0, import_node_path10.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
-  (0, import_node_fs7.writeFileSync)(path2, text4, { flag: "wx", mode: 384 });
+  const path2 = (0, import_node_path11.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
+  (0, import_node_fs8.writeFileSync)(path2, text4, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
     "orchestration",
@@ -13446,7 +13481,7 @@ function send(exe, n, record7) {
   );
   const ids = new Set(dump(receipt2).match(/\bmsg_[\w-]+/g));
   ensure(ids.size === 1, "发送结果待核对");
-  (0, import_node_fs7.unlinkSync)(path2);
+  (0, import_node_fs8.unlinkSync)(path2);
   return [...ids][0];
 }
 function show2(exe, item) {
@@ -13634,7 +13669,7 @@ function transition(args) {
 }
 
 // scheduler/cli.ts
-var import_node_path12 = require("node:path");
+var import_node_path13 = require("node:path");
 function options4(args) {
   const fields2 = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
@@ -13669,7 +13704,7 @@ function team(opt) {
   ensure(valid2.includes(opt.action), "未知命令，可用 " + valid2.join(", "));
   if (opt.action === "publish") {
     ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ""), "仅限原审查会话按指定事项执行");
-    const item = Number(opt.arg), file = (0, import_node_path11.join)(String(HOME), "state.sqlite");
+    const item = Number(opt.arg), file = (0, import_node_path12.join)(String(HOME), "state.sqlite");
     const { reviewer, chat } = publicationActor(file, item);
     const roster = cli(opt.orca, "bot", "list");
     ensure(matchesBinding(roster.bots, reviewer.name, reviewer.id), "核实独立审查岗位身份");
@@ -13729,7 +13764,7 @@ function recover2(opt) {
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
-function main2(name = (0, import_node_path12.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+function main2(name = (0, import_node_path13.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
   try {
     const opt = options4(argv);
     const out = name === "coord" ? router(opt) : name === "recover_all" ? recover2(opt) : team(opt);

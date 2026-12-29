@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, realpathSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -20,7 +20,7 @@ import { fresh as newTask } from '../scheduler/task-card'
 import { file_states } from '../scheduler/delivery-workspace'
 import { git, Path, fileDigest } from '../scheduler/runtime'
 import type { Task } from '../scheduler/delivery-types'
-import { sandbox, stamp } from './fixture'
+import { tempHome, sandbox, stamp } from './fixture'
 
 const front = '前端工程师',
   back = '后端工程师'
@@ -129,6 +129,20 @@ describe('developer integration checks', () => {
     writeFileSync(artifact, 'second')
     expect(fresh(t)).toBe(false)
     expect(fresh(t, false)).toBe(true)
+  })
+
+  it('accepts the Windows TEMP spelling of a workspace but rejects redirected files', () => {
+    const home = sandbox().home
+    const path = join(tempHome(home), 'app')
+    mkdirSync(path)
+    writeFileSync(join(path, 'view.ts'), 'first')
+    const expected = file_states(Path(realpathSync.native(path)), ['view.ts'])
+    expect(file_states(Path(path), ['view.ts'])).toEqual(expected)
+    const other = join(home, 'outside')
+    mkdirSync(other)
+    writeFileSync(join(other, 'view.ts'), 'other')
+    symlinkSync(other, join(path, 'linked'), 'junction')
+    expect(() => file_states(Path(path), ['linked/view.ts'])).toThrow(/工作区内/)
   })
 
   it('transfers same-version self-test observations without copying a QA verdict', () => {

@@ -1,12 +1,20 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import type { Host } from '../host/types'
 // An extensionless import would resolve to the previously built worker.mjs.
 import { deactivate, start } from '../worker.js'
-import { withDb } from '../engine/store'
-import { sandbox, sample, insert } from './fixture'
+import { locations, withDb } from '../engine/store'
+import { tempHome, sandbox, sample, insert } from './fixture'
 
 function worker(extra: Partial<Host> = {}) {
   const paths = sandbox(false)
@@ -36,6 +44,12 @@ afterEach(() => {
 
 const skill = join('skills', 'rd-orchestrator')
 
+it('uses the native home path even when Windows supplies an 8.3 alias', () => {
+  const { home } = sandbox(false)
+  const raw = tempHome(home)
+  expect(locations(raw).home).toBe(realpathSync.native(home))
+  expect(locations(raw).base).toBe(join(realpathSync.native(home), '.orca-rd'))
+})
 it('reports failed board reads without exposing private values or treating old files as missing', async () => {
   const { paths, request, cli } = worker()
   await request('initialize')

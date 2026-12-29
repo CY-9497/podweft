@@ -1,4 +1,6 @@
 import { workspaceOwners } from '../engine/queue-policy'
+import { workspaceAliases } from '../engine/queue'
+import { expandShortPath } from '../engine/windows-path'
 import type { QueueTicket } from '../engine/model'
 import { overlap } from '../engine/resource-policy'
 import {
@@ -67,11 +69,12 @@ export function inspect(p: Project) {
 // design documents. A deleted file has a null digest and is still in scope.
 export function file_states(path: FilePath, files: string[] | Set<string> | FileStates): FileStates {
   const names = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files)
+  const root = expandShortPath(String(path))
   const states: FileStates = {}
   for (const name of names.sort()) {
-    const file = joinPath(path, name)
+    const file = joinPath(root, name)
     ensure(
-      !file.is_symlink() && file.resolve().is_relative_to(path) && !file.is_dir(),
+      !file.is_symlink() && file.resolve().is_relative_to(root) && !file.is_dir(),
       '自测仅对工作区内的普通文件生效',
     )
     states[name] = file.exists() ? hashlib.sha256(file.read_bytes()).hexdigest() : null
@@ -131,7 +134,7 @@ export function verify(db: Connection | null, t: Task, strict = false) {
 }
 
 export function holders(t: QueueTicket, data: readonly QueueTicket[], root: FilePath) {
-  return workspaceOwners(t, data, String(root)).map((o) => o.item)
+  return workspaceOwners(t, data, String(root), workspaceAliases(data, [String(root)])).map((o) => o.item)
 }
 
 function eligible(t: Peer) {

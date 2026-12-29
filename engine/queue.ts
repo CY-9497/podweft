@@ -1,6 +1,7 @@
 import { type Store, type Row, uid, canonicalJson } from './store'
 import { type State, type Config, inventory, Invalid } from './config'
-import type { Destination, NativeCard, QueueTicket, Request } from './model'
+import type { Destination, NativeCard, QueueInput, QueueTicket, Request } from './model'
+import { expandShortPath } from './windows-path'
 import { planQueue, queued } from './queue-policy'
 export { overlap } from './resource-policy'
 export type { Destination } from './model'
@@ -10,6 +11,17 @@ export function mirror(db: Store, id: number): Row | undefined {
   if (row) return { ...JSON.parse(row.data), nativeVersion: row.version }
 }
 
+// Build the alias table once per snapshot. Keep the policy pure and never
+// rewrite the project config or the ledger used for revision checks.
+export function workspaceAliases(tickets: readonly QueueTicket[], roots: Iterable<string>) {
+  const aliases = new Map<string, string>()
+  const add = (p: string) => {
+    if (!aliases.has(p) && p.includes('~')) aliases.set(p, expandShortPath(p))
+  }
+  for (const root of roots) add(root)
+  for (const t of tickets) if (t.workspace?.path && !t.workspace.removed) add(t.workspace.path)
+  return aliases
+}
 export function queueSnapshot(db: Store, tickets: readonly QueueTicket[], request?: Request) {
   const native = new Map<number, NativeCard>()
   let needsPool = !!request?.[2].pool
@@ -20,6 +32,15 @@ export function queueSnapshot(db: Store, tickets: readonly QueueTicket[], reques
     if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool)
   }
   return { native, needsPool }
+}
+export function planLocalQueue(input: QueueInput) {
+  const roots = new Set<string>()
+  for (const t of input.tickets) {
+    if (!t.projectId || (!t.workspaceWait && t.stage !== 'integrate')) continue
+    const root = input.projects.projects?.[t.projectId]?.root
+    if (root) roots.add(root)
+  }
+  return planQueue(input, roots.size ? workspaceAliases(input.tickets, roots) : undefined)
 }
 export function available(db: Store, cfg: Config, { tickets, held }: State): Destination[] {
   const { native, needsPool } = queueSnapshot(db, tickets)
@@ -32,7 +53,7 @@ export function available(db: Store, cfg: Config, { tickets, held }: State): Des
       if (!(e instanceof Invalid)) throw e
     }
   }
-  return planQueue({
+  return planLocalQueue({
     native,
     inventory: pools,
     tickets,

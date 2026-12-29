@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
-import { join, sep } from 'node:path'
-import { writeFileSync } from 'node:fs'
-import { sandbox, sample, insert } from './fixture'
+import { basename, join, sep } from 'node:path'
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { tempHome, sandbox, sample, insert } from './fixture'
 import { available } from '../engine/queue'
 import { withDb, type Ticket } from '../engine/store'
 import { resources, config, bytes } from '../engine/config'
@@ -60,6 +60,30 @@ it('keeps a busy Windows workspace fenced regardless of trailing separators', ()
     ...(process.platform === 'win32' ? [root.toUpperCase()] : []),
   ]) {
     configure(path)
+    expect(check()).toEqual([])
+  }
+})
+it('fences a project registered through the Windows TEMP alias in both queue adapters', () => {
+  const { p, root, configure, check } = setup([{}, { workspaceWait: { mode: 'write' } }])
+  mkdirSync(root)
+  // On hosted Windows runners tmpdir() can use RUNNER~1 even when Git
+  // and the scheduler store the long user profile path in the ticket.
+  const fromEnv = join(tempHome(p.home), basename(root))
+  const fromGit = realpathSync.native(root)
+  for (const [project, lease] of [
+    [fromEnv, fromGit],
+    [fromGit, fromEnv],
+  ]) {
+    configure(project)
+    withDb(
+      p.db,
+      (db) =>
+        db.run(
+          "UPDATE tickets SET data=json_set(data,'$.workspace',json(?)) WHERE id=1",
+          JSON.stringify({ path: lease, mode: 'write' }),
+        ),
+      'write',
+    )
     expect(check()).toEqual([])
   }
 })

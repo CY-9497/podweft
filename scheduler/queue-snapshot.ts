@@ -1,6 +1,5 @@
 import { Store } from '../engine/store'
-import { queueSnapshot } from '../engine/queue'
-import { planQueue } from '../engine/queue-policy'
+import { planLocalQueue, queueSnapshot } from '../engine/queue'
 import type { QueueTicket, Request } from '../engine/model'
 import * as account_pool from './account-source'
 import * as projects from './registry'
@@ -16,7 +15,7 @@ function snapshot(db: R.Connection, tickets: readonly QueueTicket[], request?: R
       if (!(error instanceof R.ValueError)) throw error
     }
   }
-  return planQueue({
+  return planLocalQueue({
     tickets,
     native,
     request,

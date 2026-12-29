@@ -3,12 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright-core'
 import { start, deactivate } from '../worker.mjs'
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
+import { realpathSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { seedPanel } from './panel-data.mjs'
 import assert from 'node:assert/strict'
-const home = mkdtempSync(join(tmpdir(), 'podweft-panel-')),
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'podweft-panel-'))),
   base = join(home, '.orca-rd'),
   cache = join(home, 'Orca')
 const paths = { home, base, cache, db: join(base, 'state.sqlite') }

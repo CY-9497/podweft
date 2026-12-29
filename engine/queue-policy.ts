@@ -5,7 +5,11 @@ import { overlap, selectAccounts, slotCost } from './resource-policy'
 export const HOLD = new Set(['blocked', 'paused', 'decision'])
 export const CLOSED = new Set(['done', 'canceled'])
 const occupied = (v: unknown) => (v && typeof v === 'object' ? !!Object.keys(v).length : !!v)
-const pathKey = (s: string) => (process.platform === 'win32' ? resolve(s).toLowerCase() : resolve(s))
+type Aliases = ReadonlyMap<string, string>
+function pathKey(path: string, aliases?: Aliases) {
+  const absolute = resolve(aliases?.get(path) ?? path)
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
 const compare = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0)
 export function permits(t: QueueTicket, card?: NativeCard) {
   if (!card || !occupied(card)) return true
@@ -46,15 +50,20 @@ export function fences(data: readonly QueueTicket[]) {
     ),
   )
 }
-export function workspaceOwners(t: QueueTicket, data: readonly QueueTicket[], root: string) {
-  const key = pathKey(root)
+export function workspaceOwners(
+  t: QueueTicket,
+  data: readonly QueueTicket[],
+  root: string,
+  aliases?: Aliases,
+) {
+  const key = pathKey(root, aliases)
   return data.filter(
     (o) =>
       o.item !== t.item &&
       o.projectId === t.projectId &&
       o.workspace?.mode !== 'runtime' &&
       (occupied(o.integrationOwner) ||
-        (o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path) === key)) &&
+        (o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path, aliases) === key)) &&
       (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop)),
   )
 }
@@ -62,7 +71,10 @@ export const queued = (t: QueueTicket) =>
   !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === 'integrate')
 // Both adapters provide a consistent snapshot. This function never grants a
 // lease, writes a ticket, queries SQLite, reloads a file or reads the clock.
-export function planQueue({ tickets, projects, native, now, held, inventory, request }: QueueInput) {
+export function planQueue(
+  { tickets, projects, native, now, held, inventory, request }: QueueInput,
+  aliases?: Aliases,
+) {
   const policy = { maxExecutors: 3, agingMinutes: 30, ...projects.policy }
   const all = new Map(tickets.map((t) => [t.item, t]))
   const running = tickets.flatMap((t) => Object.values(t.jobs ?? {}).map((j) => j.resources ?? []))
@@ -128,7 +140,7 @@ export function planQueue({ tickets, projects, native, now, held, inventory, req
         root = id && projects.projects?.[id]?.root
       if (!id || !root || seen.has(id) || (step === 'integrate' ? t.stage !== 'integrate' : !t.workspaceWait))
         continue
-      const holders = workspaceOwners(t, tickets, root)
+      const holders = workspaceOwners(t, tickets, root, aliases)
       if (
         holders.length &&
         (step !== 'workspace' ||

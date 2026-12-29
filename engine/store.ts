@@ -1,3 +1,4 @@
+import { expandShortPath } from './windows-path'
 import { decodeLedger } from './codec'
 export { canonicalJson } from './codec'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -23,9 +24,14 @@ export interface Paths {
   db: string
   cache: string
 }
-export function locations(home: string, roaming: string = join(home, 'AppData', 'Roaming')): Paths {
+export function locations(profile: string, roaming?: string): Paths {
+  const home = expandShortPath(profile)
   const base = join(home, '.orca-rd')
-  return { home, base, db: join(base, 'state.sqlite'), cache: join(roaming, 'Orca') }
+  const cache = join(
+    roaming === undefined ? join(home, 'AppData', 'Roaming') : expandShortPath(roaming),
+    'Orca',
+  )
+  return { home, base, db: join(base, 'state.sqlite'), cache }
 }
 export interface Job extends Row {
   role: string

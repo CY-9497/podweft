@@ -1,12 +1,12 @@
 // Export the same synthetic fixture used by the browser suite as a static,
 // read-only preview. No HTTP bridge, live Orca, or real home directory.
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { realpathSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { start, deactivate } from '../worker.mjs'
 import { seedPanel } from '../tests/panel-data.mjs'
-const home = mkdtempSync(join(tmpdir(), 'podweft-preview-'))
+const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'podweft-preview-')))
 const out = home + '.html',
   base = join(home, '.orca-rd'),
   cache = join(home, 'Orca')
