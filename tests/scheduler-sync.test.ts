@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { insert, sandbox, sample } from './fixture'
 import { schedulerSync } from '../host/scheduler-sync'
 import { withDb, writeFileAtomic } from '../engine/store'
+import { diagnostics } from '../host/diagnostics'
 
 function fixture(writer = writeFileAtomic) {
   const paths = sandbox()
@@ -36,6 +37,55 @@ const reference = 'references/actions.md'
 const read = (dir: string, name: string) => readFileSync(join(dir, name), 'utf8')
 const change = (dir: string, name: string) => writeFileSync(join(dir, name), read(dir, name) + '\n// change')
 describe('shared scheduler upgrades', () => {
+  it('distinguishes customization, known upgrades and concurrent changes without exposing the files', async () => {
+    const { paths, root, api, local, storage } = fixture()
+    await api.recordInstall()
+    change(local, reference)
+    change(root, engine)
+    change(local, guide)
+    change(root, guide)
+    change(root, guide)
+    const data = await diagnostics(paths.home, root, {
+      async get(key) {
+        return storage.get(key)
+      },
+    })
+    expect(data.versions).toMatchObject({
+      references: { custom: 1 },
+      scripts: { update: 1 },
+      skill: { conflict: 1 },
+    })
+    expect(JSON.stringify(data)).not.toContain('actions.md')
+    const plan = await api.preview()
+    expect(plan.conflicts).toEqual([guide])
+    expect(await api.apply({ confirmed: true, rev: plan.rev })).toBe('updated')
+    expect((await api.preview()).conflicts).toEqual([guide])
+  })
+  it('requires a current explicit single-file reset, and only reads changed bundle members', async () => {
+    const { api, local, root, paths } = fixture()
+    change(local, reference)
+    change(local, guide)
+    const { rev } = await api.preview()
+    const input = { rev, name: reference }
+    expect(await api.inspect({ ...input, name: '../SKILL.md' })).toBeNull()
+    expect(await api.inspect({ ...input, name: engine })).toBeNull()
+    expect(await api.inspect(input)).toMatchObject({
+      local: read(local, reference),
+      builtin: read(root, reference),
+    })
+    expect(await api.resetFile({ ...input, confirmed: false })).toBe('conflict')
+    expect(await api.resetFile({ ...input, name: '../SKILL.md', confirmed: true })).toBe('blocked')
+    change(local, reference)
+    expect(await api.resetFile({ ...input, confirmed: true })).toBe('conflict')
+    const reset = { ...input, rev: (await api.preview()).rev, confirmed: true }
+    expect(await api.resetFile(reset)).toBe('updated')
+    expect(read(local, reference)).toBe(read(root, reference))
+    expect(read(local, guide)).not.toBe(read(root, guide))
+    const next = await api.preview()
+    insert(paths, sample(1, { jobs: { dev: { role: 'Dev' } } }))
+    expect(await api.resetFile({ rev: next.rev, name: guide, confirmed: true })).toBe('busy')
+    expect(read(local, guide)).not.toBe(read(root, guide))
+  })
   it('waits for every assignment and only consumes the confirmed update once', async () => {
     const { api, root, paths, local } = fixture()
     await api.recordInstall()

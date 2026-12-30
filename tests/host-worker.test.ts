@@ -69,10 +69,10 @@ it('reports failed board reads without exposing private values or treating old f
   expect(cli).not.toHaveBeenCalled()
 })
 
-it('compares only the bundled scheduler and scripts without overwriting custom content or reading settings', async () => {
+it('compares the scheduler without returning local text or reading unrelated settings', async () => {
   const { paths, request, storage, cli } = worker()
   const target = join(paths.home, '.agents', skill)
-  expect(await request('diagnostics')).toEqual({
+  expect(await request('diagnostics')).toMatchObject({
     skill: 'missing',
     scripts: 'missing',
     references: 'missing',
@@ -82,23 +82,30 @@ it('compares only the bundled scheduler and scripts without overwriting custom c
   writeFileSync(join(target, 'SKILL.md'), text.replace(/\r?\n/g, '\r\n'))
   for (const name of readdirSync(join(skill, 'scripts')))
     copyFileSync(join(skill, 'scripts', name), join(target, 'scripts', name))
-  expect(await request('diagnostics')).toEqual({ skill: 'match', scripts: 'match', references: 'missing' })
+  expect(await request('diagnostics')).toMatchObject({
+    skill: 'match',
+    scripts: 'match',
+    references: 'missing',
+  })
   const custom = text + '\nprivate instructions'
   writeFileSync(join(target, 'SKILL.md'), custom)
-  expect(await request('diagnostics')).toEqual({
+  expect(await request('diagnostics')).toMatchObject({
     skill: 'different',
     scripts: 'match',
     references: 'missing',
   })
   writeFileSync(join(target, 'scripts', 'engine.cjs'), 'private code')
-  expect(await request('diagnostics')).toEqual({
+  expect(await request('diagnostics')).toMatchObject({
     skill: 'different',
     scripts: 'different',
     references: 'missing',
+    versions: { skill: { custom: 1 }, scripts: { conflict: 1 } },
   })
   expect(readFileSync(join(target, 'SKILL.md'), 'utf8')).toBe(custom)
   expect(readFileSync(join(target, 'scripts', 'engine.cjs'), 'utf8')).toBe('private code')
-  expect(storage.get.mock.calls).toEqual([['rd-orchestrator.pending']])
+  expect(new Set(storage.get.mock.calls.map(([key]) => key))).toEqual(
+    new Set(['rd-orchestrator.pending', 'rd-orchestrator.installed', 'skill.rd-orchestrator']),
+  )
   for (const call of [cli, storage.set, storage.delete]) expect(call).not.toHaveBeenCalled()
 })
 
@@ -143,7 +150,7 @@ it('does not follow a redirected user skill directory', async () => {
   const { paths, request } = worker()
   mkdirSync(join(paths.home, '.agents', 'skills'), { recursive: true })
   symlinkSync(join(process.cwd(), skill), join(paths.home, '.agents', skill), 'junction')
-  expect(await request('diagnostics')).toEqual({
+  expect(await request('diagnostics')).toMatchObject({
     skill: 'unknown',
     scripts: 'unknown',
     references: 'unknown',

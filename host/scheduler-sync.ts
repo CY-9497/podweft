@@ -30,8 +30,11 @@ export interface SyncPlan {
   rev: string
   busy: boolean
   blocked: boolean
+  conflicts: string[]
   files: { name: string; action: Action }[]
 }
+export type SchedulerSelection = { rev: string; name: string }
+export type SchedulerContent = { local: string | null; builtin: string }
 export type SyncResult =
   | 'updated'
   | 'queued'
@@ -61,13 +64,12 @@ function inUse(db: Store) {
         (t.run && (executing.has(t.stage) || (t.stage === 'plan' && t.currentPhase))),
     )
 }
-const fingerprint = (b: Buffer) =>
-  digest(
+const text = (b: Buffer) =>
     b
       .toString('utf8')
       .replace(/^\uFEFF/, '')
       .replaceAll('\r\n', '\n'),
-  )
+  fingerprint = (b: Buffer) => digest(text(b))
 
 // Never follow a junction, including when the final file doesn't exist yet.
 function plainFile(base: string, file: string) {
@@ -124,6 +126,23 @@ export function schedulerFiles(home: string, bundled: string) {
 
 type FileEntry = ReturnType<typeof schedulerFiles>[number]
 type Change = Extract<FileEntry, { bytes: Buffer }>
+export async function versionBaseline(storage: Pick<Storage, 'get'>) {
+  const [saved, override] = await Promise.all([storage.get(receipt), storage.get('skill.rd-orchestrator')])
+  return { saved: saved as Record<string, string> | undefined, custom: !!override?.text }
+}
+type Baseline = Awaited<ReturnType<typeof versionBaseline>>
+export function versionState(r: FileEntry, base: Baseline) {
+  if (r.status !== 'different') return r.status
+  const last = base.saved?.[r.name]
+  if (
+    !(r.name === 'SKILL.md' && base.custom) &&
+    r.current &&
+    (last === r.current || previous[r.name]?.includes(r.current))
+  )
+    return 'update'
+  if (r.name.startsWith('scripts/') || (last && last !== r.target && last !== r.current)) return 'conflict'
+  return 'custom'
+}
 const matches = (rows: FileEntry[]) =>
   Object.fromEntries(rows.filter((r) => r.status === 'match').map((r) => [r.name, r.target]))
 
@@ -137,25 +156,26 @@ export function schedulerSync(
   const scan = () => schedulerFiles(paths.home, bundled)
   const occupied = () => existsSync(paths.db) && withDb(paths.db, inUse)
   async function recordInstall() {
-    await storage.set(receipt, matches(scan()))
+    // Keep the last common version of untouched custom files for future comparisons.
+    await storage.set(receipt, { ...(await storage.get(receipt)), ...matches(scan()) })
   }
-  async function baseline() {
-    const [saved, override] = await Promise.all([storage.get(receipt), storage.get('skill.rd-orchestrator')])
-    return { saved: saved as Record<string, string> | undefined, custom: !!override?.text }
-  }
-  function prepare(base: Awaited<ReturnType<typeof baseline>>, busy: boolean) {
+  const baseline = () => versionBaseline(storage)
+  function prepare(base: Baseline, busy: boolean) {
     const rows = scan()
     const files: SyncPlan['files'] = []
     const changes: Change[] = []
+    const conflicts: string[] = []
+    const readable: Change[] = []
     for (const r of rows) {
       if (r.status === 'match') continue
       if (r.status === 'unknown') {
         files.push({ name: r.name, action: 'check' })
         continue
       }
-      const keep =
-        (r.name === 'SKILL.md' && base.custom) ||
-        (r.current !== null && base.saved?.[r.name] !== r.current && !previous[r.name]?.includes(r.current))
+      readable.push(r)
+      const state = versionState(r, base)
+      if (state === 'conflict') conflicts.push(r.name)
+      const keep = state === 'custom' || state === 'conflict' || (r.name === 'SKILL.md' && base.custom)
       files.push({ name: r.name, action: keep ? 'keep' : r.current === null ? 'add' : 'update' })
       if (!keep) changes.push(r)
     }
@@ -163,10 +183,17 @@ export function schedulerSync(
       files.some((f) => f.action === 'check' || (f.action === 'keep' && f.name.startsWith('scripts/'))) ||
       rows.every((r) => r.status === 'missing')
     const rev = digest(JSON.stringify([files, rows.map((r) => [r.name, r.target, r.current])]))
-    return { plan: { rev, busy, blocked, files }, changes }
+    return { plan: { rev, busy, blocked, files, conflicts }, changes, readable }
   }
   async function preview(): Promise<SyncPlan> {
     return prepare(await baseline(), occupied()).plan
+  }
+  async function inspect(input: SchedulerSelection): Promise<SchedulerContent | null> {
+    const { plan, readable } = prepare(await baseline(), false)
+    if (plan.rev !== input?.rev) return null
+    // Only select an entry from the current bundle. Never open a path supplied by the UI.
+    const row = readable.find((r) => r.name === input.name)
+    return row ? { local: row.original ? text(row.original) : null, builtin: text(row.bytes) } : null
   }
   function replace(changes: Change[]): SyncResult {
     const written: Change[] = []
@@ -198,11 +225,21 @@ export function schedulerSync(
       return restored ? 'rolledBack' : 'verify'
     }
   }
-  async function install(rev: string): Promise<SyncResult> {
+  async function install(rev: string, single?: string): Promise<SyncResult> {
     const base = await baseline()
     const run = (): SyncResult => {
-      const { plan, changes } = prepare(base, false)
+      const { plan, changes, readable } = prepare(base, false)
       if (stopped() || plan.rev !== rev) return 'conflict'
+      if (single !== undefined) {
+        const row = readable.find((r) => r.name === single)
+        if (!row?.original) return 'blocked'
+        if (
+          single.startsWith('scripts/') &&
+          plan.files.some((f) => f.name !== single && f.name.startsWith('scripts/'))
+        )
+          return 'blocked'
+        return replace([row])
+      }
       if (plan.blocked || !changes.length) return 'blocked'
       return replace(changes)
     }
@@ -247,6 +284,11 @@ export function schedulerSync(
     await save()
     return true
   }
+  async function resetFile(input: SchedulerSelection & { confirmed: boolean }): Promise<SyncResult> {
+    if (stopped() || pending || input?.confirmed !== true || typeof input.name !== 'string' || !input.rev)
+      return 'conflict'
+    return install(input.rev, input.name)
+  }
   async function apply(input: SyncInput): Promise<SyncResult> {
     if (stopped() || pending || input?.confirmed !== true || !input.rev) return 'conflict'
     if (input.defer === true) {
@@ -278,5 +320,5 @@ export function schedulerSync(
     if (result === 'updated') await save()
     return true
   }
-  return { preview, apply, recordInstall, status, restore, cancel, resume, occupied }
+  return { preview, inspect, resetFile, apply, recordInstall, status, restore, cancel, resume, occupied }
 }

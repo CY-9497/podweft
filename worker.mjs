@@ -1947,8 +1947,8 @@ var catalog = {
   "progress-report": "进度汇报",
   "opensource-integration": "开源集成"
 };
-var digest2 = (text3) => createHash3("sha256").update(text3).digest("hex");
-var normalize = (text3) => text3.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var digest2 = (text4) => createHash3("sha256").update(text4).digest("hex");
+var normalize = (text4) => text4.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
 var pathFor = (folder, id) => join5(folder, id, "SKILL.md");
 var valid3 = (id) => typeof id === "string" && Object.hasOwn(catalog, id);
 async function maybe(f) {
@@ -1961,11 +1961,11 @@ async function maybe(f) {
 }
 function check2(id, raw) {
   if (!valid3(id) || typeof raw !== "string" || raw.length > 58e3) throw Error("invalid skill");
-  const text3 = normalize(raw);
-  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text3);
+  const text4 = normalize(raw);
+  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text4);
   if (!parts || !parts[2].trim() || parts[1].match(/^name:[ \t]*(.+)$/m)?.[1].trim() !== id || !/^description:[ \t]+\S/m.test(parts[1]) || parts[1].match(/^name:/gm)?.length !== 1 || parts[1].match(/^description:/gm)?.length !== 1)
     throw Error("invalid metadata");
-  return text3;
+  return text4;
 }
 async function mounts(home) {
   const dir = join5(home, ".orca", "bots"), rows = [];
@@ -2001,22 +2001,22 @@ function library(home, storage, onSchedulerInstall) {
       throw Error("external link");
     const local = await maybe(f);
     const override = await storage.get("skill." + id);
-    const text3 = override?.text ?? builtin;
+    const text4 = override?.text ?? builtin;
     return {
       id,
       builtin,
-      text: text3,
+      text: text4,
       local,
-      custom: text3 !== builtin,
-      rev: digest2(JSON.stringify([builtin, local, text3]))
+      custom: text4 !== builtin,
+      rev: digest2(JSON.stringify([builtin, local, text4]))
     };
   }
-  async function update({ id, rev, op, text: text3 }) {
+  async function update({ id, rev, op, text: text4 }) {
     const current2 = await read(id);
     if (!rev || rev !== current2.rev) return { conflict: true };
     if (op === "reset") await storage.delete("skill." + id);
     else if (op === "save") {
-      const clean = check2(id, text3);
+      const clean = check2(id, text4);
       if (clean === current2.builtin) await storage.delete("skill." + id);
       else await storage.set("skill." + id, { text: clean });
     } else throw Error("invalid operation");
@@ -2025,20 +2025,20 @@ function library(home, storage, onSchedulerInstall) {
   async function apply({ id, rev, confirmed, missingOnly }) {
     const value = await read(id);
     if (!confirmed || rev !== value.rev || missingOnly && value.local !== null) return { conflict: true };
-    const text3 = check2(id, value.text), target = pathFor(active, id);
+    const text4 = check2(id, value.text), target = pathFor(active, id);
     await mkdir(active, { recursive: true });
     if (await realpath(active) !== active) throw Error("redirected skill root");
     if (value.local === null) {
       if (await lstat(dirname4(target)).catch(() => null)) throw Error("existing skill directory");
       const stage = join5(active, ".podweft-" + randomUUID2());
       await cp(join5(root, id), stage, { recursive: true, force: false, errorOnExist: true });
-      await writeFile(join5(stage, "SKILL.md"), text3);
+      await writeFile(join5(stage, "SKILL.md"), text4);
       await rename(stage, dirname4(target));
       if (id === "rd-orchestrator") await onSchedulerInstall?.();
-    } else if (text3 !== value.local) {
+    } else if (text4 !== value.local) {
       const tmp = target + "." + randomUUID2() + ".tmp";
       try {
-        await writeFile(tmp, text3, { flag: "wx" });
+        await writeFile(tmp, text4, { flag: "wx" });
         if ((await read(id)).rev !== rev) return { conflict: true };
         await rename(tmp, target);
       } finally {
@@ -2133,9 +2133,8 @@ function inUse(db) {
     (t) => any(t.jobs) || any(t.checkStop) || !!t.integrationOwner || t.run && (executing.has(t.stage) || t.stage === "plan" && t.currentPhase)
   );
 }
-var fingerprint = (b) => digest(
-  b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n")
-);
+var text2 = (b) => b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var fingerprint = (b) => digest(text2(b));
 function plainFile(base, file) {
   let path2 = base;
   for (const segment of relative3(base, file).split(/[\\/]/)) {
@@ -2179,37 +2178,57 @@ function schedulerFiles(home, bundled) {
     }
   });
 }
+async function versionBaseline(storage) {
+  const [saved, override] = await Promise.all([storage.get(receipt), storage.get("skill.rd-orchestrator")]);
+  return { saved, custom: !!override?.text };
+}
+function versionState(r, base) {
+  if (r.status !== "different") return r.status;
+  const last = base.saved?.[r.name];
+  if (!(r.name === "SKILL.md" && base.custom) && r.current && (last === r.current || previous[r.name]?.includes(r.current)))
+    return "update";
+  if (r.name.startsWith("scripts/") || last && last !== r.target && last !== r.current) return "conflict";
+  return "custom";
+}
 var matches = (rows) => Object.fromEntries(rows.filter((r) => r.status === "match").map((r) => [r.name, r.target]));
 function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped = () => false) {
   const scan = () => schedulerFiles(paths.home, bundled);
   const occupied2 = () => existsSync5(paths.db) && withDb(paths.db, inUse);
   async function recordInstall() {
-    await storage.set(receipt, matches(scan()));
+    await storage.set(receipt, { ...await storage.get(receipt), ...matches(scan()) });
   }
-  async function baseline2() {
-    const [saved, override] = await Promise.all([storage.get(receipt), storage.get("skill.rd-orchestrator")]);
-    return { saved, custom: !!override?.text };
-  }
+  const baseline2 = () => versionBaseline(storage);
   function prepare2(base, busy2) {
     const rows = scan();
     const files = [];
     const changes = [];
+    const conflicts = [];
+    const readable = [];
     for (const r of rows) {
       if (r.status === "match") continue;
       if (r.status === "unknown") {
         files.push({ name: r.name, action: "check" });
         continue;
       }
-      const keep = r.name === "SKILL.md" && base.custom || r.current !== null && base.saved?.[r.name] !== r.current && !previous[r.name]?.includes(r.current);
+      readable.push(r);
+      const state2 = versionState(r, base);
+      if (state2 === "conflict") conflicts.push(r.name);
+      const keep = state2 === "custom" || state2 === "conflict" || r.name === "SKILL.md" && base.custom;
       files.push({ name: r.name, action: keep ? "keep" : r.current === null ? "add" : "update" });
       if (!keep) changes.push(r);
     }
     const blocked = files.some((f) => f.action === "check" || f.action === "keep" && f.name.startsWith("scripts/")) || rows.every((r) => r.status === "missing");
     const rev = digest(JSON.stringify([files, rows.map((r) => [r.name, r.target, r.current])]));
-    return { plan: { rev, busy: busy2, blocked, files }, changes };
+    return { plan: { rev, busy: busy2, blocked, files, conflicts }, changes, readable };
   }
   async function preview() {
     return prepare2(await baseline2(), occupied2()).plan;
+  }
+  async function inspect(input) {
+    const { plan, readable } = prepare2(await baseline2(), false);
+    if (plan.rev !== input?.rev) return null;
+    const row = readable.find((r) => r.name === input.name);
+    return row ? { local: row.original ? text2(row.original) : null, builtin: text2(row.bytes) } : null;
   }
   function replace(changes) {
     const written = [];
@@ -2240,11 +2259,18 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
       return restored ? "rolledBack" : "verify";
     }
   }
-  async function install(rev) {
+  async function install(rev, single) {
     const base = await baseline2();
     const run = () => {
-      const { plan, changes } = prepare2(base, false);
+      const { plan, changes, readable } = prepare2(base, false);
       if (stopped() || plan.rev !== rev) return "conflict";
+      if (single !== void 0) {
+        const row = readable.find((r) => r.name === single);
+        if (!row?.original) return "blocked";
+        if (single.startsWith("scripts/") && plan.files.some((f) => f.name !== single && f.name.startsWith("scripts/")))
+          return "blocked";
+        return replace([row]);
+      }
       if (plan.blocked || !changes.length) return "blocked";
       return replace(changes);
     };
@@ -2277,6 +2303,11 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
     await save();
     return true;
   }
+  async function resetFile(input) {
+    if (stopped() || pending2 || input?.confirmed !== true || typeof input.name !== "string" || !input.rev)
+      return "conflict";
+    return install(input.rev, input.name);
+  }
   async function apply(input) {
     if (stopped() || pending2 || input?.confirmed !== true || !input.rev) return "conflict";
     if (input.defer === true) {
@@ -2306,7 +2337,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
     if (result2 === "updated") await save();
     return true;
   }
-  return { preview, apply, recordInstall, status: status2, restore, cancel, resume, occupied: occupied2 };
+  return { preview, inspect, resetFile, apply, recordInstall, status: status2, restore, cancel, resume, occupied: occupied2 };
 }
 
 // host/diagnostics.ts
@@ -2332,15 +2363,29 @@ async function nodeVersion(path2 = process.env.PATH || "") {
   }
   return "";
 }
-async function diagnostics(home, bundled) {
+async function diagnostics(home, bundled, storage) {
   try {
     let group2 = function(prefix) {
       const statuses = new Set(files.filter((f) => f.name.startsWith(prefix)).map((f) => f.status));
       return ["unknown", "missing", "different", "match"].find((s) => statuses.has(s)) ?? "unknown";
     };
     var group = group2;
+    const base = await versionBaseline(storage);
     const files = schedulerFiles(home, bundled);
-    return { skill: group2("SKILL.md"), scripts: group2("scripts/"), references: group2("references/") };
+    const versions = {};
+    for (const file of files) {
+      const state2 = versionState(file, base);
+      if (state2 === "match") continue;
+      const group3 = file.name === "SKILL.md" ? "skill" : file.name.startsWith("scripts/") ? "scripts" : "references";
+      const counts = versions[group3] ??= {};
+      counts[state2] = (counts[state2] ?? 0) + 1;
+    }
+    return {
+      skill: group2("SKILL.md"),
+      scripts: group2("scripts/"),
+      references: group2("references/"),
+      versions
+    };
   } catch {
     return { skill: "unknown", scripts: "unknown", references: "unknown" };
   }
@@ -2383,7 +2428,7 @@ var CliShapeError = class extends CliError {
   }
   issue;
 };
-var text2 = (value) => typeof value === "string" && !!value.trim();
+var text3 = (value) => typeof value === "string" && !!value.trim();
 var flag = (value) => value === void 0 || typeof value === "boolean";
 function cliIssue(args, result2) {
   const [command, sub, action] = args;
@@ -2395,18 +2440,18 @@ function cliIssue(args, result2) {
   if (command === "bot" && sub === "list") {
     if (!Array.isArray(result2?.bots)) return "bots";
     for (const bot of result2.bots) {
-      if (!text2(bot?.id)) return "bots[].id";
-      if (!text2(bot.name)) return "bots[].name";
+      if (!text3(bot?.id)) return "bots[].id";
+      if (!text3(bot.name)) return "bots[].name";
       if (!flag(bot.paused)) return "bots[].paused";
     }
   }
   if (command === "plugin" && sub === "list") {
     if (!Array.isArray(result2?.plugins)) return "plugins";
     for (const plugin of result2.plugins) {
-      if (!text2(plugin?.pluginKey)) return "plugins[].pluginKey";
+      if (!text3(plugin?.pluginKey)) return "plugins[].pluginKey";
       for (const key6 of ["commands", "panels"]) {
         const entries2 = plugin[key6];
-        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text2(e?.id))))
+        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text3(e?.id))))
           return "plugins[]." + key6;
       }
     }
@@ -2414,7 +2459,7 @@ function cliIssue(args, result2) {
   if (command === "bot" && sub === "chats" && action !== "open") {
     if (!Array.isArray(result2?.chats)) return "chats";
     for (const chat of result2.chats) {
-      if (!text2(chat?.id)) return "chats[].id";
+      if (!text3(chat?.id)) return "chats[].id";
       if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
     }
   }
@@ -2424,7 +2469,7 @@ function cliIssue(args, result2) {
     for (const card of cards) {
       if (!Number.isSafeInteger(card?.number)) return "item.number";
       if (!Number.isSafeInteger(card.version)) return "item.version";
-      if (!text2(card.status)) return "item.status";
+      if (!text3(card.status)) return "item.status";
     }
   }
   if (command === "orchestration" && sub === "inbox" && !Array.isArray(result2?.messages)) return "messages";
@@ -2498,7 +2543,7 @@ async function onboarding(paths, storage, run, skillRoot) {
     storage.get("configuration"),
     storage.get("setup-pending"),
     nodeVersion().catch(() => ""),
-    diagnostics(paths.home, skillRoot)
+    diagnostics(paths.home, skillRoot, storage)
   ]);
   const settings2 = saved?.settings;
   const index = settings2?.templates.findIndex((t) => t.starter) ?? -1;
@@ -2647,7 +2692,7 @@ async function firstTask(paths, storage, run, input, skillRoot) {
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
 import { readFile as readFile2, realpath as realpath2, readdir as readdir2, lstat as lstat2, writeFile as writeFile2, rename as rename2, unlink as unlink2 } from "node:fs/promises";
 import { join as join9 } from "node:path";
-var normalize2 = (text3) => text3.replace(/\r\n/g, "\n").trim();
+var normalize2 = (text4) => text4.replace(/\r\n/g, "\n").trim();
 var digest3 = (bytes2) => createHash4("sha256").update(bytes2).digest("hex");
 function section(raw) {
   const title2 = raw.match(/^\uFEFF?# [^\r\n]+\r?\n/);
@@ -2660,8 +2705,8 @@ function section(raw) {
   const duty = normalize2(body);
   return {
     duty,
-    replace(text3) {
-      const next = normalize2(text3);
+    replace(text4) {
+      const next = normalize2(text4);
       if (!next || /^ {0,3}#{1,6}(?:\s|$)/m.test(next) || next.includes("\0")) throw Error("invalid duty");
       const start2 = body.match(/^\s*/)[0];
       const end = body.match(/\s*$/)[0];
@@ -5016,11 +5061,13 @@ function start(orca, paths, run) {
       watchLedger();
       await serial(resumeSync).catch(syncError);
     }
-    const data = await diagnostics(home, skillRoot);
+    const data = await diagnostics(home, skillRoot, orca.storage);
     const pending2 = scheduler.status();
     return pending2 ? { ...data, pending: pending2 } : data;
   });
   handle("schedulerPreview", () => scheduler.preview());
+  handle("schedulerFile", (input) => scheduler.inspect(input));
+  handle("schedulerReset", (input) => serial(() => scheduler.resetFile(input)));
   handle(
     "schedulerApply",
     (input) => serial(async () => {

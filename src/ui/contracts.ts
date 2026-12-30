@@ -1,7 +1,13 @@
 import type { Bot, Mount, Role } from '../../host/types'
 import type { roleProfiles } from '../../host/profiles'
 import type { Diagnostics } from '../../host/diagnostics'
-import type { SyncInput, SyncPlan, SyncResult } from '../../host/scheduler-sync'
+import type {
+  SyncInput,
+  SyncPlan,
+  SyncResult,
+  SchedulerSelection,
+  SchedulerContent,
+} from '../../host/scheduler-sync'
 import type { activeSpan } from '../../engine/ledger'
 import type { BoardItem, FlowEvent } from '../model'
 
@@ -309,6 +315,8 @@ export interface PanelRequests {
   roleDuty(input: DutyInput): DutyResult
   diagnostics(): Diagnostics
   schedulerPreview(): SyncPlan
+  schedulerFile(input: SchedulerSelection): SchedulerContent | null
+  schedulerReset(input: SchedulerSelection & { confirmed: boolean }): SyncResult
   schedulerApply(input: SyncInput): SyncResult
   schedulerCancel(input: { id: string }): boolean
 }

@@ -1449,6 +1449,74 @@ body #status .toast {
   max-width: 100%;
   white-space: normal;
 }
+.skillVersions small {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+.chip.syncCustom {
+  color: var(--accent);
+  background: var(--wash);
+}
+.chip.syncConflict {
+  color: #b63229;
+  background: color-mix(in srgb, currentColor 10%, var(--panel));
+}
+.chip.syncWaiting {
+  color: #846408;
+  background: color-mix(in srgb, #ffcb18 20%, var(--panel));
+}
+.dark .chip.syncConflict { color: #ff958d; }
+.dark .chip.syncWaiting { color: #ffde72; }
+#modal:has(.syncReview) { width: min(94vw, 760px); }
+.syncReview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.syncReview .bar, .syncReview .controls, .syncFile {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.syncFile {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.syncFile b { flex: 1 1 190px; font-size: 13px; }
+.syncDiff { min-width: 0; }
+.syncDiff [aria-pressed=true] {
+  background: var(--wash);
+  color: var(--accent);
+  border-color: currentColor;
+}
+.syncDiff small { display: block; margin-top: 6px; }
+.syncLines {
+  margin: 8px 0;
+  overflow: auto;
+  max-height: 48vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  background: var(--panel);
+}
+.syncLines > div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 10px 6px 0;
+}
+.syncLines .local { background: color-mix(in srgb, #e15349 11%, var(--panel)); }
+.syncLines .builtin { background: color-mix(in srgb, var(--teal) 12%, var(--panel)); }
+.syncLines span { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.syncLines code, .syncLines pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  font: 12px/1.65 Consolas, monospace;
+}
+.syncLines pre { margin: 0; padding: 10px; }
 .workflowStatus {
   justify-content: space-between;
   background: var(--base);

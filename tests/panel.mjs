@@ -3,7 +3,16 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright-core'
 import { start, deactivate } from '../worker.mjs'
-import { realpathSync, mkdtempSync, rmSync, mkdirSync, cpSync, unlinkSync, readFileSync } from 'node:fs'
+import {
+  realpathSync,
+  mkdtempSync,
+  rmSync,
+  mkdirSync,
+  cpSync,
+  unlinkSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { seedPanel } from './panel-data.mjs'
@@ -389,7 +398,7 @@ try {
   await el('#capQuery').fill('')
   assert.equal(await el('.capGrid tbody tr:visible').count(), 16)
   await el('.skillVersions').waitFor()
-  assert.match(await el('.skillVersions').innerText(), /参考文档 · 缺失/)
+  assert.match(await el('.skillVersions').innerText(), /参考文档 · 未安装/)
   await click('schedulerPreview')
   await el('#modal .startWarn').waitFor()
   assert.match(await el('#modal').innerText(), /任务仍在执行或交接/)
@@ -398,7 +407,7 @@ try {
   await applySync.click()
   const cancelSync = el('.skillVersions [data-a^="schedulerCancel:"]')
   await cancelSync.waitFor()
-  assert.match(await el('.skillVersions').innerText(), /等待空闲后同步/)
+  assert.match(await el('.skillVersions').innerText(), /等待更新/)
   await cancelSync.click()
   await cancelSync.waitFor({ state: 'detached' })
   await click('schedulerPreview')
@@ -420,6 +429,40 @@ try {
     readFileSync(missing, 'utf8'),
     readFileSync('skills/rd-orchestrator/references/actions.md', 'utf8'),
   )
+  const original = readFileSync(missing, 'utf8')
+  const custom = 'Local <tag> & rules\n' + original
+  writeFileSync(missing, custom)
+  await click('refresh')
+  await el('.skillVersions .syncCustom').waitFor()
+  await click('language')
+  await page.waitForFunction(() => document.documentElement.lang === 'en')
+  assert.match(await el('.skillVersions').innerText(), /References · Customized \(1\)/)
+  assert.equal(await el('[data-a="schedulerPreview"]').innerText(), 'View details')
+  await click('language')
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-CN')
+  assert.match(await el('.skillVersions').innerText(), /已自定义（1）/)
+  assert.equal(await el('.skillVersions .warn').count(), 0)
+  assert.equal(await el('[data-a="schedulerPreview"]').innerText(), '查看详情')
+  await page.setViewportSize({ width: 360, height: 720 })
+  await click('schedulerPreview')
+  await el('.syncFile').waitFor()
+  assert.equal(await applySync.count(), 0)
+  await el('.syncFile button').click()
+  assert.match(await el('.syncLines .local').innerText(), /Local <tag> & rules/)
+  assert.equal(await el('.syncLines tag').count(), 0)
+  assert.ok(await el('#modal').evaluate((d) => d.scrollWidth <= d.clientWidth + 1))
+  await page.getByRole('button', { name: '本机版本', exact: true }).click()
+  assert.equal(await el('.syncLines pre').textContent(), custom)
+  await el('.syncDiff button').nth(2).click()
+  assert.equal(await el('.syncLines pre').textContent(), original)
+  await el('.syncReview .bad').click()
+  await el('.syncReview .endrow button').first().click()
+  assert.equal(readFileSync(missing, 'utf8'), custom)
+  await el('.syncReview .bad').click()
+  await el('.syncReview .endrow .bad').click()
+  await el('.skillVersions .syncCustom').waitFor({ state: 'detached' })
+  assert.equal(readFileSync(missing, 'utf8'), original)
+  await page.setViewportSize({ width: 1120, height: 720 })
   assert.equal(await el('.capGrid tbody tr').count(), 16)
   await click('capTab:1')
   await el('#syncHint').waitFor()

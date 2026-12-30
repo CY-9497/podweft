@@ -106,7 +106,7 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
     storage.get('configuration'),
     storage.get('setup-pending'),
     nodeVersion().catch(() => ''),
-    diagnostics(paths.home, skillRoot),
+    diagnostics(paths.home, skillRoot, storage),
   ])
   const settings: Settings | undefined = saved?.settings
   const index = settings?.templates.findIndex((t) => t.starter) ?? -1

@@ -925,12 +925,37 @@ export const messages = {
   事项库: 'Items',
   配套脚本: 'Scripts',
   参考文档: 'References',
-  查看差异与同步: 'Review and sync',
+  调度器版本: 'Scheduler versions',
+  核心指南: 'Core guide',
+  调度引擎: 'Scheduler scripts',
+  已是最新: 'Up to date',
+  更新冲突: 'Update conflict',
+  可更新: 'Update available',
+  等待更新: 'Update queued',
+  查看详情: 'View details',
+  核对更新: 'Review updates',
+  逐行对比: 'Line changes',
+  本机版本: 'Local version',
+  恢复此文件: 'Reset this file',
+  '仅本机定制内容不同，无需更新。': 'Only local customizations differ. No update needed.',
+  '保留本机定制，只有标为可更新或未安装的文件会写入共享目录。':
+    'Local customizations are preserved. Only updates and missing files will be written to the shared folder.',
+  '更新冲突的文件会保留，请先对比两份内容。':
+    'Conflicting files stay local. Compare both versions before making changes.',
+  '恢复会用插件内置版本覆盖这一个本机共享文件。所有挂载它的团队都会受影响，其他文件保持不变。':
+    'This replaces one shared file with the bundled version for all linked teams. Other files stay unchanged.',
+  '当前任务或待同步安排结束后才能恢复。':
+    'Wait for active work or the pending sync to finish before resetting.',
+  '多份脚本同时存在差异，请先核对整组版本。': 'Several scripts differ. Check the full set before resetting.',
+  '已恢复本机文件并重新核对版本。': 'Shared file reset and versions rechecked.',
+  '− 本机内容　+ 内置内容': '− Local lines　+ Bundled lines',
+  '本机文件未安装。': 'This file is not installed.',
+  '部分内容为本机定制，已保留。': 'Local customizations were preserved.',
+  '请在能力中心查看版本详情。': 'Review version details in Skills.',
   同步调度器: 'Sync scheduler',
   空闲后同步: 'Sync when idle',
   取消待同步: 'Cancel pending sync',
   清除并重新核对: 'Clear and review',
-  等待空闲后同步: 'Waiting to sync',
   '同步暂停，请重新核对': 'Sync paused. Review changes.',
   '任务仍在执行或交接。可等所有团队空闲后同步本次清单。文件或目标版本变化时暂停，重启后保留安排。':
     'Work or a handoff is in progress. Sync once all teams are idle. The request survives restarts and pauses if files or the target change.',
@@ -1001,8 +1026,6 @@ export const messages = {
   绑定待发布: 'Publish bindings',
   '专业岗位需要挂载 context-manager。实施运维岗位需要真实项目，不能用于此任务。':
     'A specialist needs context-manager. Operations requires a real project and cannot take this task.',
-  '请到能力中心查看差异与同步。自定义文件需要单独核对。':
-    'Use Review and sync in Skills. Review customized files separately.',
   '配置项目（可跳过）': 'Set up a project (optional)',
   已登记项目: 'Registered projects',
   '实际研发先添加环境，再配置工作区与分支。只读首单可跳过。':

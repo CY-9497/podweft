@@ -1,3 +1,5 @@
+import { SchedulerDialog } from './ui/scheduler-dialog'
+import { versionBadges } from './ui/scheduler-status'
 import { tr, language, ui, msg, type MessageKey } from './ui/i18n'
 import { h, ref, type VNode } from 'vue'
 import { highlightLines } from './ui/content'
@@ -404,12 +406,6 @@ async function editSkill(op: 'save' | 'reset' | 'apply') {
   render()
   toast(local ? '已更新本机共享 Skill' : op === 'reset' ? '已还原该 Skill 的内置版本' : '已保存到插件')
 }
-const syncLabels = {
-  add: '补齐缺失文件',
-  update: '更新已知旧版',
-  keep: '保留本机内容',
-  check: '无法核对',
-} as const
 const syncWarnings = {
   queued: '已安排空闲后同步，可在能力中心取消。',
   busy: '有岗位正在执行，未更新共享文件。请在派工结束后再应用。',
@@ -422,63 +418,35 @@ const syncWarnings = {
 async function previewScheduler() {
   const plan = await ask('schedulerPreview')
   if (state.page !== Page.Skills || dirtySkill() || modal.open) return
-  const warning = plan.blocked
-    ? plan.files.every((f) => f.action === 'add')
-      ? '请先在 Skill 管理中选择 rd-orchestrator 并应用到本机。'
-      : syncWarnings.blocked
-    : !plan.files.some((f) => f.action === 'update' || f.action === 'add')
-      ? '没有可自动同步的文件。'
-      : null
-  dialog(msg('查看差异与同步'), [
-    h('b', '~/.agents/skills/rd-orchestrator'),
-    h(
-      'p',
-      msg(
-        '仅更新清单中的旧版与缺失文件，保留自定义内容。所有挂载此目录的团队共用这些文件，旧会话可能需要重新加载。',
-      ),
-    ),
-    h(
-      'div',
-      { class: 'startChecks' },
-      plan.files.map((f) =>
-        h('div', [
-          h('small', { style: { overflowWrap: 'anywhere' } }, f.name),
-          chip(msg(syncLabels[f.action]), f.action === 'keep' || f.action === 'check' ? 'warn' : 'ok'),
-        ]),
-      ),
-    ),
-    !warning && plan.busy
-      ? h(
-          'p',
-          { class: 'startWarn' },
-          msg(
-            '任务仍在执行或交接。可等所有团队空闲后同步本次清单。文件或目标版本变化时暂停，重启后保留安排。',
-          ),
-        )
-      : null,
-    warning
-      ? h('p', { class: 'startWarn' }, msg(warning))
-      : h('div', { class: 'endrow' }, [
-          B(msg('取消'), 'close'),
-          B(
-            msg(plan.busy ? '空闲后同步' : '同步调度器'),
-            'schedulerApply:' + plan.rev + (plan.busy ? ':idle' : ''),
-            'primary',
-          ),
-        ]),
-  ])
+  dialog(
+    msg('调度器版本'),
+    h(SchedulerDialog, {
+      plan,
+      pending: !!state.diagnostics?.pending,
+      reset: (name: string) => {
+        modal.close()
+        void applyScheduler(plan.rev, false, name).catch(() => toast(msg(syncWarnings.verify)))
+      },
+    }),
+  )
 }
-async function applyScheduler(rev: string, defer: boolean) {
-  const result = await ask('schedulerApply', { rev, confirmed: true, defer }).catch(() => 'verify' as const)
+async function applyScheduler(rev: string, defer: boolean, name?: string) {
+  const request = name
+    ? ask('schedulerReset', { rev, name, confirmed: true })
+    : ask('schedulerApply', { rev, confirmed: true, defer })
+  const result = await request.catch(() => 'verify' as const)
   if (state.page === Page.Skills && !dirtySkill()) await refresh(true)
   if (result !== 'updated') return toast(msg(syncWarnings[result]))
+  if (name) return toast(msg('已恢复本机文件并重新核对版本。'))
   const d = state.diagnostics
   if (!d) return toast(msg(syncWarnings.verify))
+  const remaining = versionBadges(d).filter((v) => v.state !== 'match')
+  if (!remaining.length) return toast(msg('已同步并复检，调度器与内置版本一致。'))
   toast(
     msg(
-      Object.values(d).every((v) => v === 'match')
-        ? '已同步并复检，调度器与内置版本一致。'
-        : '已同步并复检，仍有差异，请核对保留的本机文件。',
+      remaining.every((v) => v.state === 'custom')
+        ? '部分内容为本机定制，已保留。'
+        : '请在能力中心查看版本详情。',
     ),
   )
 }

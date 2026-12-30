@@ -259,11 +259,13 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       watchLedger()
       await serial(resumeSync).catch(syncError)
     }
-    const data = await diagnostics(home, skillRoot)
+    const data = await diagnostics(home, skillRoot, orca.storage)
     const pending = scheduler.status()
     return pending ? { ...data, pending } : data
   })
   handle('schedulerPreview', () => scheduler.preview())
+  handle('schedulerFile', (input) => scheduler.inspect(input))
+  handle('schedulerReset', (input) => serial(() => scheduler.resetFile(input)))
   handle('schedulerApply', (input) =>
     serial(async () => {
       const result = await scheduler.apply(input)

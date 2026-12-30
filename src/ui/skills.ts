@@ -1,9 +1,9 @@
-import { tr, msg, type MessageKey } from './i18n'
+import { tr, msg } from './i18n'
 import { h, defineComponent, Fragment, type PropType } from 'vue'
 import { skillGuide, skillLabel } from './guides'
 import type { state } from './state'
 import type { Role } from '../../host/types'
-import type { Parity } from '../../host/diagnostics'
+import { versionBadges } from './scheduler-status'
 export type SkillsState = Pick<
   typeof state,
   | 'capTab'
@@ -159,34 +159,38 @@ function library(s: SkillsState) {
     ]),
   ])
 }
-const parityLabels: Record<Parity, MessageKey> = {
-  match: '一致',
-  different: '有差异',
-  missing: '缺失',
-  unknown: '未知状态',
-}
 function versions(s: SkillsState) {
   const data = s.diagnostics
   if (!data) return null
-  const item = (name: string, value: Parity) =>
-    badge(name + ' · ' + msg(parityLabels[value] ?? parityLabels.unknown), value === 'match' ? 'ok' : 'warn')
+  const items = versionBadges(data)
+  const changed = items.filter((item) => item.state !== 'match')
+  const customOnly = changed.length > 0 && changed.every((item) => item.state === 'custom')
+  const available =
+    changed.some((item) => item.state === 'update' || item.state === 'missing') &&
+    !changed.some(
+      (item) => item.state === 'unknown' || (item.group === 'scripts' && item.state === 'conflict'),
+    ) &&
+    !(data.skill === 'missing' && data.references === 'missing' && data.scripts === 'missing')
   return h('section', { class: 'skillVersions line' }, [
-    h('b', msg('rd-orchestrator · 本机与内置版本')),
-    item('SKILL.md', data.skill),
-    item(msg('配套脚本'), data.scripts),
-    item(msg('参考文档'), data.references),
+    h('b', { title: 'rd-orchestrator' }, msg('调度器版本')),
+    ...items.map((item) => badge(item.label + ' · ' + item.text, item.tone)),
     data.pending
       ? [
-          badge(msg(data.pending.state === 'waiting' ? '等待空闲后同步' : '同步暂停，请重新核对'), 'warn'),
+          badge(
+            msg(data.pending.state === 'waiting' ? '等待更新' : '同步暂停，请重新核对'),
+            data.pending.state === 'waiting' ? 'syncWaiting' : 'syncConflict',
+          ),
           button(
             'schedulerCancel:' + data.pending.id,
             msg(data.pending.state === 'waiting' ? '取消待同步' : '清除并重新核对'),
             'tiny',
           ),
         ]
-      : Object.values(data).some((status) => status !== 'match')
-        ? button('schedulerPreview', msg('查看差异与同步'), 'tiny')
-        : null,
+      : null,
+    changed.length
+      ? button('schedulerPreview', msg(available && !data.pending ? '核对更新' : '查看详情'), 'tiny')
+      : null,
+    customOnly && !data.pending ? h('small', msg('仅本机定制内容不同，无需更新。')) : null,
   ])
 }
 export const Skills = defineComponent({

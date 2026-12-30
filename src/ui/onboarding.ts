@@ -4,7 +4,7 @@ import { roleKey } from '../../engine/role-binding'
 import { B, chip, teams, templates } from '../shared'
 import { state, Page } from './state'
 import type { SetupPreview } from './contracts'
-import type { Parity } from '../../host/diagnostics'
+import { versionBadges } from './scheduler-status'
 
 type Readiness = SetupPreview['readiness']
 const step = (n: number, title: string, body: VNodeChild[]) =>
@@ -12,13 +12,6 @@ const step = (n: number, title: string, body: VNodeChild[]) =>
 const warning = (text: string) => h('p', { class: 'startWarn' }, text)
 
 export function checks(s: Readiness) {
-  const parity = (p: Parity) =>
-    ({
-      match: msg('一致'),
-      different: msg('有差异'),
-      missing: msg('缺失'),
-      unknown: msg('未知状态'),
-    })[p]
   const ready = msg('就绪')
   const labels = {
     ready,
@@ -58,9 +51,9 @@ export function checks(s: Readiness) {
             s.ledger === 'ready' ? ready : s.ledger === 'missing' ? msg('待创建') : msg('读取失败'),
           ),
       items ? database(msg('事项库') + ' · bot-items.sqlite', items) : null,
-      check('rd-orchestrator', s.parity.skill === 'match', parity(s.parity.skill)),
-      check(msg('配套脚本'), s.parity.scripts === 'match', parity(s.parity.scripts)),
-      check(msg('参考文档'), s.parity.references === 'match', parity(s.parity.references)),
+      ...versionBadges(s.parity).map((item) =>
+        h('div', [h('small', item.label), chip(item.text, item.tone)]),
+      ),
     ]),
     h('p', msg('宿主要求 Orca ≥ 1.4.291。Node.js 取自插件环境的 PATH，Bot 环境可能不同。')),
     cli?.status === 'incompatible'
@@ -164,9 +157,12 @@ export function roster(info: SetupPreview) {
 export function continueSetup(info: SetupPreview) {
   const s = info.readiness
   const linked = s.index >= 0 && state.team === s.index
-  const mismatch =
-    Object.values(s.parity).some((v) => v === 'different' || v === 'unknown') ||
-    (s.parity.skill === 'match' && Object.values(s.parity).includes('missing'))
+  const mismatch = versionBadges(s.parity).some(
+    (v) =>
+      v.state !== 'match' &&
+      !(v.state === 'custom' && v.group === 'references') &&
+      !(v.state === 'missing' && s.parity.skill === 'missing'),
+  )
   return [
     step(3, msg('挂载能力并发布绑定'), [
       h('p', msg('仅补充缺少的共享 Skill 和目录链接。保留已有文件。挂载影响使用同一 Bot 的所有团队。')),
@@ -187,7 +183,7 @@ export function continueSetup(info: SetupPreview) {
       !s.specialists.length
         ? h('p', msg('专业岗位需要挂载 context-manager。实施运维岗位需要真实项目，不能用于此任务。'))
         : null,
-      mismatch ? warning(msg('请到能力中心查看差异与同步。自定义文件需要单独核对。')) : null,
+      mismatch ? warning(msg('请在能力中心查看版本详情。')) : null,
     ]),
     step(4, msg('配置项目（可跳过）'), [
       h('p', [
