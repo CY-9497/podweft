@@ -1,4 +1,4 @@
-import { inputs, type Payload, type PanelKey } from '../host/panel-input'
+import { decodeRequest, inputs, type Payload, type PanelKey } from '../host/panel-input'
 import type { PanelRequests } from '../src/ui/contracts'
 import { expectTypeOf } from 'vitest'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -38,7 +38,7 @@ function worker(extra: Partial<Host> = {}) {
     paths,
     cli,
   )
-  const request = async (name: string, payload: unknown = {}) => handlers.get('pw.' + name)?.(payload)
+  const request = async (name: string, payload: unknown = null) => handlers.get('pw.' + name)?.(payload)
   return { paths, post, cli, request, storage, handlers }
 }
 
@@ -440,4 +440,32 @@ it('retains legacy templates and extended settings on concurrent saves and rejec
     await request('roleDuty', { action: 'preview', botId: 'bot', role: 'r0', version: 0, team: 0 }),
   ).toEqual({ conflict: true })
   expect(cli).toHaveBeenCalledExactlyOnceWith('bot', 'list')
+})
+
+it('accepts omitted Orca bridge data as null only where an empty object is valid', () => {
+  for (const name of Object.keys(inputs) as PanelKey[]) {
+    if (
+      [
+        'setupPreview',
+        'initialize',
+        'directory',
+        'shared',
+        'diagnostics',
+        'schedulerPreview',
+        'catalog',
+        'settings',
+        'resources',
+        'studio',
+        'list',
+        'bots',
+        'language',
+        'teamAuthority',
+        'workflow',
+      ].includes(name)
+    ) {
+      expect(decodeRequest(name, null), name).toEqual(decodeRequest(name, {}))
+      expect(decodeRequest(name, undefined), name).toEqual(decodeRequest(name, {}))
+    } else expect(() => decodeRequest(name, null), name).toThrow()
+  }
+  for (const raw of [false, 0, '', []]) expect(() => decodeRequest('schedulerPreview', raw)).toThrow()
 })

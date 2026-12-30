@@ -2024,7 +2024,7 @@ var inputs = {
   chat: object({ item, chat: text2 })
 };
 function decodeRequest(key6, raw) {
-  const parsed = safeParse(inputs[key6], raw === void 0 ? {} : raw);
+  const parsed = safeParse(inputs[key6], raw ?? {});
   if (!parsed.success) {
     const hint = parsed.error.issues.some((issue2) => issue2.path[0] === "confirmed") ? "confirmation required, refresh before continuing" : "invalid input";
     throw Object.assign(Error("pw." + key6 + ": " + hint), { code: "invalid_input" });

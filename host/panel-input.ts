@@ -121,7 +121,9 @@ export const inputs = {
 export type PanelKey = keyof typeof inputs
 export type Payload<K extends PanelKey> = z.output<(typeof inputs)[K]>
 export function decodeRequest<K extends PanelKey>(key: K, raw: unknown): Payload<K> {
-  const parsed = z.safeParse(inputs[key], raw === undefined ? {} : raw)
+  // Orca sends null for request(name) and CLI calls without --data. Keep
+  // required fields mandatory even when the host omits the payload.
+  const parsed = z.safeParse(inputs[key], raw ?? {})
   if (!parsed.success) {
     // Never include raw validation values (e.g. resource credentials) in errors.
     const hint = parsed.error.issues.some((issue) => issue.path[0] === 'confirmed')
