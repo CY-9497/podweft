@@ -1,3 +1,4 @@
+import type { ConfigError } from '../../engine/config-errors'
 import type { MessageKey } from './i18n'
 import type { BoardItem, Model } from '../model'
 import type { Bot } from '../../host/types'
@@ -80,7 +81,7 @@ export const state = {
   allSkills: [] as Skill[],
   data: [] as BoardItem[],
   selected: null as (RunCard & { metricsReady: boolean }) | null,
-  resourceData: null as Resources | { error: string } | null,
+  resourceData: null as Resources | ConfigError | null,
   diagnostics: null as Diagnostics | null,
   version: 0,
   teamMigrationPending: false,

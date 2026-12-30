@@ -233,6 +233,6 @@ export function bound(db: Connection | null, t: { projectId?: string; environmen
   const id: string = at(t, 'projectId')
   const p = registry(db, id)
   if (t.environment) Object.assign(p, { environment: t.environment, runtime: select(db, id, t.environment) })
-  require(at(t, 'policyHash') === fingerprint(p), '项目配置变化，先核实原工作区和分支策略')
+  require(at(t, 'policyHash') === fingerprint(p), '项目配置变化，先核实原工作区和分支策略', 'project_changed')
   return p
 }

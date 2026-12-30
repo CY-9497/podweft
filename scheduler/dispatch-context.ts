@@ -51,7 +51,11 @@ export function dispatch_context(db: Connection, ref: string) {
     '未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。',
   )
   const j = t.jobs[id]
-  ensure(nonempty(schedule.allowed(db, t)) && !CLOSED.has(t.stage) && !HOLD.has(t.stage), '任务暂停或已结束')
+  ensure(
+    nonempty(schedule.allowed(db, t)) && !CLOSED.has(t.stage) && !HOLD.has(t.stage),
+    '任务暂停或已结束',
+    'task_inactive',
+  )
   if (nonempty(t.projectId)) {
     delivery.verify(db, t)
   }

@@ -16,7 +16,7 @@ export function readLedger<T>(home: FilePath, read: (db: Connection) => T): T {
 export function load(home: FilePath, item: number): ActionTask {
   return readLedger(home, (db) => {
     const row = db.one('SELECT data FROM tickets WHERE id=?', item)
-    if (!row) throw new ValueError('未登记事项，请先核对本单卡号')
+    if (!row) throw new ValueError('未登记事项，请先核对本单卡号', 'missing_request')
     return decodeLedger<ActionTask>(row.data)
   })
 }

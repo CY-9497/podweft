@@ -1,3 +1,4 @@
+import { DomainError } from './domain-error'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
@@ -6,7 +7,7 @@ import { decodeLedger } from './codec'
 const role = '代码审查工程师'
 type Project = { root: string; remote: string; personalBranch: string; integrationBranch: string }
 function check(ok: unknown, message: string): asserts ok {
-  if (!ok) throw Error(message)
+  if (!ok) throw new DomainError(message)
 }
 function git(root: string, ...args: string[]) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' } as NodeJS.ProcessEnv
@@ -223,7 +224,7 @@ export function executePush(file: string, item: number, actor: string) {
     check(target() === plan.head, '推送结果未知，请先核实远端')
   } catch {
     withDb(file, (db) => record(db, 'unknown'), 'write')
-    throw Error('推送未确认，请核实远端，禁止直接重试')
+    throw new DomainError('推送未确认，请核实远端，禁止直接重试')
   }
   withDb(file, (db) => record(db, 'pushed'), 'write')
   return { state: 'pushed', head: plan.head }

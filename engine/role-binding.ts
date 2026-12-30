@@ -1,3 +1,4 @@
+import { DomainError } from './domain-error'
 import { LEAD, ROLES } from './labels'
 export interface Binding {
   id: string
@@ -13,7 +14,7 @@ export function botName(t: { teamScope?: TeamScope }, role: string) {
   const scope = t.teamScope
   if (!scope || role === LEAD || role === 'Worker') return role
   if (!ROLES.has(role) || !Object.hasOwn(scope.bots, role))
-    throw Error('当前团队未发布该岗位的 Bot 绑定，请先核实分工')
+    throw new DomainError('当前团队未发布该岗位的 Bot 绑定，请先核实分工')
   return scope.bots[role].name
 }
 export function matchesBinding(

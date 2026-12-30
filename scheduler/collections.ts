@@ -1,6 +1,13 @@
+import type { FailureCode } from './failures'
+import { DomainError } from '../engine/domain-error'
 import { isDeepStrictEqual } from 'node:util'
-export class ValueError extends Error {
-  constructor(s: string) {
+export class ValueError extends DomainError {
+  constructor(
+    s: string,
+    readonly reason: FailureCode = 'operation_blocked',
+    readonly field?: string,
+    readonly completed?: readonly string[],
+  ) {
     super(s)
     this.name = 'ValueError'
   }
@@ -12,18 +19,19 @@ export class Exit extends Error {
 }
 export class CliError extends ValueError {
   code?: string
-  constructor(err: { code?: string; message?: string }) {
+  constructor(err: { code?: string; message?: string }, reason: FailureCode = 'orca_rejected') {
     super(
       String(err?.code || 'Orca CLI') +
         ' ' +
         String(err?.message || '请求失败').slice(0, 320) +
         ' 请先核对实际结果，不要重复发送',
+      reason,
     )
     this.code = err?.code
   }
 }
-export function ensure(ok: unknown, why: string) {
-  if (!nonempty(ok)) throw new ValueError(why)
+export function ensure(ok: unknown, why: string, reason?: FailureCode) {
+  if (!nonempty(ok)) throw new ValueError(why, reason)
 }
 export function safeText(v: unknown, n = 300) {
   ensure(
@@ -34,6 +42,7 @@ export function safeText(v: unknown, n = 300) {
         v,
       ),
     '请用脱敏短文本或本地材料位置',
+    'invalid_text',
   )
   return String(v).trim()
 }
@@ -86,5 +95,11 @@ export function at<T, K extends keyof T>(v: T | null | undefined, k: K): Require
 export function at(v: unknown, k: PropertyKey): unknown
 export function at(v: unknown, k: PropertyKey) {
   if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k)
-  throw new ValueError('缺少字段 ' + String(k).slice(0, 80))
+  throw new ValueError(
+    '缺少字段 ' + String(k).slice(0, 80),
+    'missing_field',
+    String(k)
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 80),
+  )
 }

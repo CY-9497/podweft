@@ -198,7 +198,11 @@ function applyRequest(db: Connection, opt: Command, home: FilePath) {
       db.run('BEGIN IMMEDIATE')
       const signal = actionErrors.record(db, counter, current, error)
       db.commit()
-      if (signal) throw new ValueError(signal + ' ' + str(error))
+      if (signal)
+        throw new ValueError(
+          signal + ' ' + (error instanceof ValueError ? error.message : '核实操作结果'),
+          'action_stopped',
+        )
     }
     throw error
   }
@@ -262,7 +266,7 @@ function inspectLedger(db: Connection, opt: Command, board: FilePath) {
     case 'show':
     case 'handover': {
       const row = db.one('SELECT data FROM tickets WHERE id=?', int(opt.arg))
-      if (!row) throw new ValueError('事项未登记')
+      if (!row) throw new ValueError('事项未登记', 'missing_request')
       const t = parse<LedgerTask>(row.data)
       const prior = evolution.carry(db, t)
       const out: Record<string, unknown> = opt.action === 'handover' ? recovery.handover(t) : { ...t }

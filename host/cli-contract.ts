@@ -3,19 +3,37 @@ import { CliError } from '../scheduler/collections'
 
 export class CliShapeError extends CliError {
   constructor(readonly issue: string) {
-    super({
-      code: 'incompatible_output',
-      message: '返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 ' + issue + '。',
-    })
+    super(
+      {
+        code: 'incompatible_output',
+        message: '返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 ' + issue + '。',
+      },
+      'orca_incompatible',
+    )
   }
 }
 
 const text = (value: unknown) => typeof value === 'string' && !!value.trim()
 const flag = (value: unknown) => value === undefined || typeof value === 'boolean'
 
+// Only classify a malformed response as a read failure for known queries.
+// An action such as chats open may already have taken effect.
+export function isReadCommand([command, sub, action]: string[]) {
+  return (
+    command === 'status' ||
+    (command === 'plugin' && sub === 'list') ||
+    (command === 'bot' &&
+      (sub === 'list' ||
+        (sub === 'chats' && (!action || action.startsWith('--'))) ||
+        (sub === 'item' && (action === 'list' || action === 'show')))) ||
+    (command === 'orchestration' && sub === 'inbox')
+  )
+}
+
 // Check read contracts only. Mutations have their own receipt and uncertainty
 // rules. Never include host-provided text, arguments or field values in errors.
 export function cliIssue(args: string[], result: Row): string | undefined {
+  if (!isReadCommand(args)) return
   const [command, sub, action] = args
   if (command === 'status') {
     if (typeof result?.app?.running !== 'boolean') return 'app.running'
@@ -47,6 +65,7 @@ export function cliIssue(args: string[], result: Row): string | undefined {
     if (!Array.isArray(result?.chats)) return 'chats'
     for (const chat of result.chats) {
       if (!text(chat?.id)) return 'chats[].id'
+      if (chat.title != null && typeof chat.title !== 'string') return 'chats[].title'
       if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return 'chats[].flags'
     }
   }
@@ -57,6 +76,7 @@ export function cliIssue(args: string[], result: Row): string | undefined {
       if (!Number.isSafeInteger(card?.number)) return 'item.number'
       if (!Number.isSafeInteger(card.version)) return 'item.version'
       if (!text(card.status)) return 'item.status'
+      if (card.title != null && typeof card.title !== 'string') return 'item.title'
       if (card.chat != null && !text(card.chat.id)) return 'item.chat.id'
       if (card.owner != null && !text(card.owner.botId)) return 'item.owner.botId'
     }

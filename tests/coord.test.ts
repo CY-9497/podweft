@@ -306,7 +306,7 @@ it('preserves batch order and independent outcomes without choosing an ambiguous
   orca.mockReturnValueOnce({ chats: [entry] }).mockReturnValueOnce({ messageId: 'msg_a', prior: 'msg_b' })
   const shared = { ...request, nonProject: false, source: 'user', relation: 'independent' }
   expect(run('open', [{ ...shared, intakeId: 'bad id' }, shared, shared])).toMatchObject([
-    { error: expect.stringContaining('受理号') },
+    { code: 'operation_blocked', error: expect.stringContaining('受理号'), next: expect.any(String) },
     { sent: true },
     { duplicate: true, check: { projectId: 'demo' } },
   ])

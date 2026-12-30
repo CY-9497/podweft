@@ -62,7 +62,7 @@ export function config(
   return path.isFile() ? parse(path.readText()) : {}
 }
 export function match(db: Connection | null, name: unknown) {
-  if (typeof name !== 'string') throw new ValueError('请明确项目或使用登记的完整目录')
+  if (typeof name !== 'string') throw new ValueError('请明确项目或使用登记的完整目录', 'project_required')
   const norm = (s: string) => casefold(s.replaceAll('\\', '/').replace(/\/+$/, '').replace(/\s+/g, ''))
   const candidates = config(db).projects ?? {}
   if (Object.hasOwn(candidates, name)) return name
@@ -70,18 +70,18 @@ export function match(db: Connection | null, name: unknown) {
     const p = candidates[id]
     return [p.name, p.root, ...(p.aliases ?? [])].some((v) => norm(v) === norm(name))
   })
-  ensure(ids.length === 1, '请明确项目或使用登记的完整目录')
+  ensure(ids.length === 1, '请明确项目或使用登记的完整目录', 'project_required')
   return ids[0]
 }
 export function project(db: Connection | null, pid: string) {
   const p = config(db).projects
-  if (!p || !Object.hasOwn(p, pid)) throw new ValueError('未登记该项目')
+  if (!p || !Object.hasOwn(p, pid)) throw new ValueError('未登记该项目', 'project_required')
   return p[pid]
 }
 export function registry(db: Connection | null, pid: string) {
   const p = project(db, pid)
   const runtime = config(db, 'environments').environments?.[p.environment]
-  if (!runtime || runtime.mode !== 'single') throw new ValueError('未登记单实例环境')
+  if (!runtime || runtime.mode !== 'single') throw new ValueError('未登记单实例环境', 'environment_missing')
   ensure(p.personalBranch !== p.integrationBranch, '个人分支和公共分支必须分开')
   ensure(/^[a-zA-Z0-9_.-]+$/.test(pid) && pid !== '.' && pid !== '..', '项目 ID 无效')
   return { ...p, id: pid, runtime }
@@ -91,7 +91,7 @@ export function select(db: Connection | null, pid: string, name?: string | null)
     key = name || main
   const runtime = config(db, 'environments').environments?.[key]
   if (!runtime || ((runtime.projects?.length || key !== main) && !runtime.projects?.includes(pid)))
-    throw new ValueError('环境未登记或与项目不符')
+    throw new ValueError('环境未登记或与项目不符', 'environment_missing')
   ensure(runtime.mode === 'single' && runtime.services?.length, '环境必须有可协调的服务')
   return runtime
 }

@@ -70,7 +70,9 @@ it('prevents stale writes without clearing a password containing a slash', () =>
   edit({ alias: 'new', on: false })
   expect(view().accounts[0]).toMatchObject({ state: '停用', alias: 'new' })
   expect(get('account-pools').pools[site][0]).toBe(account.login + '/' + account.password)
-  expect(() => edit({ on: true }, old.rev)).toThrow('刷新')
+  expect(() => edit({ on: true }, old.rev)).toThrow(
+    expect.objectContaining({ code: 'config_stale', message: expect.stringContaining('刷新') }),
+  )
   edit({ password: 'changed' })
   expect(get('account-pools').pools[site][0]).toBe(account.login + '/changed')
 })
@@ -88,7 +90,9 @@ it('keeps resources on active work and preserves the workspace baseline', () => 
   expect(view().accounts[0].state).toBe('占用中')
   edit({ alias: '在用时改备注', password: 'changed' })
   expect(() => edit({ login: 'different', password: 'another' })).toThrow('正在使用')
-  expect(() => put('project', { ...project, mine: 'another' }, false)).toThrow('基线')
+  expect(() => put('project', { ...project, mine: 'another' }, false)).toThrow(
+    expect.objectContaining({ code: 'project_busy', item: 1, message: expect.stringContaining('基线') }),
+  )
   expect(() => put('env', { ...env, note: 'new' }, false)).toThrow('环境')
 })
 it('honours shared-domain status and rejects a stale review', () => {

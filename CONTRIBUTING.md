@@ -49,6 +49,8 @@ This checks **HEAD** only. Uncommitted edits and future changes to the checkout 
 | Ledger, usage and scheduling | `engine/`, `scheduler/` |
 | Bundled Bot guidance and tests | `skills/`, `tests/` |
 
+Use `host/cli-contract.ts`, `host/items.ts` and `host/sessions.ts` for Orca response and database access. Test missing fields independently of version numbers. Worker and CLI queries share `engine/store.ts`. Keep the scheduler's explicit transaction boundaries so receipts are committed before a host call. The ledger encoder preserves historical fingerprint bytes, Unicode escapes and Windows FILETIME integers. Changing those formats requires compatibility tests against existing records.
+
 Keep UI labels available in both languages and render user-provided strings as text. For scheduling changes, test successful handoff, incomplete evidence and duplicate delivery. Use temporary data. Never commit personal settings, local paths, private chats or credentials.
 
 ```powershell

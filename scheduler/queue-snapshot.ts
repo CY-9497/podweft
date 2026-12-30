@@ -1,3 +1,4 @@
+import { Invalid } from '../engine/config'
 import { planLocalQueue, queueSnapshot } from '../engine/queue'
 import type { QueueTicket, Request } from '../engine/model'
 import * as account_pool from './account-source'
@@ -11,7 +12,7 @@ function snapshot(db: Connection, tickets: readonly QueueTicket[], request?: Req
       inventory = new Map(Object.entries<string[]>(account_pool.inventory(db)))
     } catch (error) {
       // A broken pool must not lock the user out of unrelated non-account work.
-      if (!(error instanceof ValueError)) throw error
+      if (!(error instanceof ValueError) && !(error instanceof Invalid)) throw error
     }
   }
   return planLocalQueue({

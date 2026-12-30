@@ -1,3 +1,4 @@
+import { configErrorText } from '../engine/config-errors'
 import { language, tr, ui, msg } from './ui/i18n'
 import { h, reactive, nextTick, type VNodeChild } from 'vue'
 import { state } from './ui/state'
@@ -357,7 +358,7 @@ function resourceForm(tab: number, i = -1, clone = false, build = false, toggle 
         confirmed: true,
       })
       if ('error' in result) {
-        submission.error = result.error || msg('保存未完成，请核对配置。')
+        submission.error = configErrorText(result, language)
         await nextTick()
         f.querySelector('.errorline')?.scrollIntoView({ block: 'center' })
         return

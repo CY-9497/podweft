@@ -241,8 +241,8 @@ function step(opt: Options, execute: Execute) {
     const t = load(homePath(), int(opt.arg))
     const { action, rev, ...fields } = request
     if (!isAction(action)) throw new ValueError('请核对本次操作')
-    ensure(t.rev === rev, '事项已变化，读 next 核对当前进度')
-    ensure(t.coordinatorChat && t.run, '先用 coord.cjs init 绑定原卡及 Run')
+    ensure(t.rev === rev, '事项已变化，读 next 核对当前进度', 'stale_request')
+    ensure(t.coordinatorChat && t.run, '先用 coord.cjs init 绑定原卡及 Run', 'binding_required')
     return perform(opt, t, action, fields, execute)
   }
 }
@@ -257,7 +257,7 @@ export function close_report(opt: Options, t: ActionTask, x: Fields, execute: Ex
 // A chain only combines adjacent operations. Each one keeps the same actor,
 // revision and evidence checks as a single call. Dispatch is always last.
 function chain(opt: Options, t: ActionTask, request: Request, execute: Execute) {
-  ensure(request.rev === t.rev, '事项已变化，先读 next，禁止重放整组')
+  ensure(request.rev === t.rev, '事项已变化，先读 next，禁止重放整组', 'stale_request')
   const raw = request.steps
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 3)
     throw new ValueError('steps 需要两至三个相邻动作')
@@ -293,7 +293,11 @@ function chain(opt: Options, t: ActionTask, request: Request, execute: Execute) 
       completed.push(s.action)
       if (s === steps.at(-1) || out.queued || out.cardNotice || out.approval || out.continuation)
         return { ...out, ...observations, completed }
-      ensure(out.rev === rev + 1 && out.version === t.version, '其他操作已更新事项，请核实本次版本')
+      ensure(
+        out.rev === rev + 1 && out.version === t.version,
+        '其他操作已更新事项，请核实本次版本',
+        'stale_request',
+      )
       rev = out.rev
     } catch (error) {
       if (error instanceof Exit || !completed.length) throw error
@@ -303,7 +307,10 @@ function chain(opt: Options, t: ActionTask, request: Request, execute: Execute) 
           '，停在 ' +
           s.action +
           '。先读 next，只处理未完成项，勿重放。' +
-          (error instanceof Error ? error.message : '核实操作结果'),
+          (error instanceof ValueError ? error.message : '核实操作结果'),
+        'partial_steps',
+        undefined,
+        completed,
       )
     }
   }
@@ -318,7 +325,7 @@ function executeRequest(opt: Options, request: Request, execute: Execute) {
   const { action: requested, rev = t.rev, ...x } = request
   if (requested === 'steps') return chain(opt, t, request, execute)
   if (requested === 'consult') {
-    ensure(t.rev === rev, '事项已变化，请核对本单进度')
+    ensure(t.rev === rev, '事项已变化，请核对本单进度', 'stale_request')
     return consult(t, x)
   }
   if (requested === 'resume-notice') return resumeNotice(opt, t, x)
@@ -327,8 +334,8 @@ function executeRequest(opt: Options, request: Request, execute: Execute) {
   if (!isAction(action) && action !== 'report' && action !== 'retest')
     throw new ValueError('可用 steps, joint, retest, report, consult, ' + Object.keys(ACTIONS).join(', '))
   ensure(!Object.keys(x).some((key) => reserved.has(key)), '勿传底层事件字段')
-  ensure(rev === t.rev, '事项已变化，读 next 核对当前进度')
-  ensure(t.coordinatorChat && t.run, '先用 coord.cjs init 绑定原卡及 Run')
+  ensure(rev === t.rev, '事项已变化，读 next 核对当前进度', 'stale_request')
+  ensure(t.coordinatorChat && t.run, '先用 coord.cjs init 绑定原卡及 Run', 'binding_required')
   if (action === 'retest') return retest(opt, t, x, execute)
   if (action === 'report') return close_report(opt, t, x, execute)
   return perform(opt, t, action, x, execute)

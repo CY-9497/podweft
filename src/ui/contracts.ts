@@ -1,3 +1,4 @@
+import type { ConfigError } from '../../engine/config-errors'
 import type { Bot, Mount, Role } from '../../host/types'
 import type { roleProfiles } from '../../host/profiles'
 import type { Diagnostics } from '../../host/diagnostics'
@@ -254,10 +255,9 @@ type ResourceInput = {
 }
 type Selection = { item: number; force: boolean }
 
-export interface WorkflowStatus {
+export interface WorkflowStatus extends Partial<ConfigError> {
   revision: string
   active: null | { team: string; name: string; revision: string }
-  error?: string
 }
 // Keep worker and SQLite implementation details out of the webview.
 export interface PanelRequests {
@@ -341,8 +341,8 @@ export interface PanelRequests {
   recovery(
     input: import('../../engine/recovery').RecoveryRequest,
   ): import('../../engine/recovery').RecoveryResult
-  resources(): Resources | { error: string }
-  'resource-save'(input: ResourceInput): { saved: true } | { error: string }
+  resources(): Resources | ConfigError
+  'resource-save'(input: ResourceInput): { saved: true } | ConfigError
   catalog(): Skill[]
   read(input: { id: string }): SkillDetail
   update(input: SkillInput): SkillWrite

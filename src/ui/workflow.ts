@@ -1,3 +1,4 @@
+import { configErrorText } from '../../engine/config-errors'
 import { tr, msg } from './i18n'
 import { defineComponent, h, type PropType, type VNode, type VNodeChild } from 'vue'
 import type { Language, Team, Step, Workflow, WorkflowStatus } from './contracts'
@@ -47,7 +48,7 @@ function workflowStatus(s: WorkflowState) {
             ? [tr(active.team), tr(active.name), active.revision].join(' / ')
             : msg('未启用流程模板'),
       ),
-      s.workflow?.error ? h('p', { role: 'alert' }, s.workflow.error) : null,
+      s.workflow?.error ? h('p', { role: 'alert' }, configErrorText(s.workflow, s.language)) : null,
     ]),
     s.workflow && !s.editing
       ? controls([

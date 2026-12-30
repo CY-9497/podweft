@@ -1,3 +1,4 @@
+import { DomainError } from '../engine/domain-error'
 import { type Connection } from './runtime'
 import { config, match, project, select } from './registry'
 import { at, ensure, ValueError } from './collections'
@@ -69,7 +70,7 @@ export function lookup(db: Connection, x: Input): Runtime | Choices {
   for (const [key, source] of Object.entries(runtime.systems ?? {})) {
     if (x.system && key !== x.system) continue
     const sys = cfg.systems?.[source.site]
-    if (!sys) throw new Error('此环境未登记该系统，核实后再查')
+    if (!sys) throw new DomainError('此环境未登记该系统，核实后再查')
     const item: System = { entry: origin(sys.url) }
     if (key === 'jenkins' || key === 'k8s') {
       item.policy = POLICY

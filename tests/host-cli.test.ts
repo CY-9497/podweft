@@ -95,6 +95,26 @@ it.each([
   expect(fake.spawnSync).toHaveBeenCalledTimes(1)
 })
 
+it('distinguishes malformed reads from unconfirmed commands without retrying either', () => {
+  host()
+  fake.spawnSync.mockReturnValue({ status: 0, stdout: 'private' })
+  for (const args of [
+    ['bot', 'chats', '--bot', 'demo'],
+    ['bot', 'item', 'show', '1'],
+    ['orchestration', 'inbox'],
+  ]) {
+    expect(() => orca(null, ...args)).toThrow(expect.objectContaining({ reason: 'orca_incompatible' }))
+  }
+  for (const args of [
+    ['bot', 'chats', 'open', 'c'],
+    ['bot', 'item', 'create'],
+    ['orchestration', 'send'],
+  ]) {
+    expect(() => orca(null, ...args)).toThrow(expect.objectContaining({ reason: 'orca_unconfirmed' }))
+  }
+  expect(fake.spawnSync).toHaveBeenCalledTimes(6)
+})
+
 it('retains the original reported agent code but no private error output', () => {
   host()
   fake.spawnSync.mockReturnValue({
@@ -127,6 +147,12 @@ it.each([
     args: ['orchestration', 'inbox'],
     result: { messages: [{ from_handle: 42 }] },
     issue: 'messages[].from_handle',
+  },
+  { args: ['bot', 'chats'], result: { chats: [{ id: 'c', title: {} }] }, issue: 'chats[].title' },
+  {
+    args: ['bot', 'item', 'list'],
+    result: { items: [{ number: 1, version: 1, status: 'active', title: 3 }] },
+    issue: 'item.title',
   },
   { args: ['bot', 'chats'], result: { chats: [], truncated: 'false' }, issue: 'truncated' },
   {

@@ -8,6 +8,11 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Added · 新增
 
+- Installation checks now show which session features remain available after an Orca schema change. Missing session data keeps workspace handoff on hold until idle status is known.
+  安装检查可按功能展示会话库兼容情况。无法确认会话停止时，保留工作区占用。
+- Scheduler failures include stable codes and optional English guidance. Resource and workflow validation messages follow the panel language.
+  调度失败增加稳定错误码和可选英文提示。资源及流程配置错误随面板语言显示。
+
 - Recover a compact list of open requests in the existing lead chat. Reuse specialist chats and compatible tool cache hints for the same repository and baseline.
   负责人可在原主聊天按需查看待办摘要。同一事项、仓库和基线可复用岗位会话及工具缓存线索。
 - Submit UTF-8 handoffs and test results from files. Track required checks separately and preserve original QA receipts in isolated reports.

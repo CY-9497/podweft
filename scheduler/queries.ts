@@ -47,7 +47,7 @@ export function lookup(
     if (opt.action === 'efficiency') {
       ensure(!opt.sandbox, '真实用量诊断不读模拟会话')
       const t = projects.tickets(db)[int(opt.arg)]
-      ensure(t, '找不到该事项')
+      ensure(t, '找不到该事项', 'missing_request')
       return efficiency.report(db, t)
     }
     if (opt.action === 'deliveries') return evolution.versions(db, int(opt.arg))
@@ -66,6 +66,6 @@ export function reference(db: Connection, ref: string, missing: string): [Ledger
     "SELECT t.data as ticket,j.key as job FROM tickets AS t,json_each(t.data,'$.jobs') AS j WHERE json_extract(j.value,'$.ref')=? LIMIT 2",
     ref,
   )
-  ensure(hits.length === 1, missing)
+  ensure(hits.length === 1, missing, 'assignment_missing')
   return [decodeLedger<LedgerTask>(hits[0].ticket), hits[0].job]
 }

@@ -17,6 +17,7 @@ import { rows } from './queries'
 import { type Connection, ledger, stdin } from './runtime'
 import * as schedule from './schedule'
 import * as turn_cleanup from './turn_cleanup'
+import { failure, type ErrorLanguage } from './failures'
 
 export {
   HOME,
@@ -125,7 +126,13 @@ function review(db: Connection, me: Chat, live: ReadonlySet<string>, x: Input) {
   return { pending: record.id }
 }
 
-function open(exe: Executable, me: Chat, live: ReadonlySet<string>, input: IntakeInput[]) {
+function open(
+  exe: Executable,
+  me: Chat,
+  live: ReadonlySet<string>,
+  input: IntakeInput[],
+  lang: ErrorLanguage,
+) {
   let requests = input
   if (requests.length > 1) {
     requests = withLedger((db) => {
@@ -143,12 +150,17 @@ function open(exe: Executable, me: Chat, live: ReadonlySet<string>, input: Intak
       return start(exe, me, x, live)
     } catch (error) {
       if (error instanceof Exit) throw error
-      return { error: error instanceof Error ? error.message : String(error) }
+      return failure(error, lang)
     }
   })
 }
 
-export function main({ action, orca, inputText }: Pick<Command, 'action' | 'orca' | 'inputText'>) {
+export function main({
+  action,
+  orca,
+  inputText,
+  lang = 'zh',
+}: Pick<Command, 'action' | 'orca' | 'inputText'> & { lang?: ErrorLanguage }) {
   if (action === 'projects') return registeredProjects()
   const [me, live] = identity(orca)
   if (action === 'overview') return overview(HOME, me)
@@ -156,7 +168,7 @@ export function main({ action, orca, inputText }: Pick<Command, 'action' | 'orca
   if (action === 'mine') return withLedger((db) => mine(db, me))
   if (action === 'reconcile') return reconcile(orca, me)
   const input = decodeLedger<Input | Input[]>(inputText ?? stdin.read())
-  if (action === 'open') return open(orca, me, live, Array.isArray(input) ? input : [input])
+  if (action === 'open') return open(orca, me, live, Array.isArray(input) ? input : [input], lang)
   if (Array.isArray(input)) throw new ValueError('请传单个操作对象')
   switch (action) {
     case 'init':

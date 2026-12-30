@@ -12,7 +12,8 @@ export function canonical(name: string) {
   try {
     return canonicalSite(name)
   } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : '账号池名称无效')
+    if (e instanceof Invalid) throw e
+    throw new ValueError('账号池名称无效', 'config_invalid')
   }
 }
 type Login = { origin: string; user: string; password: string }
@@ -24,7 +25,7 @@ export function load(
   if (!path.exists()) return [{}, null]
   try {
     const doc = decodeConfig(path.readBytes())
-    if (!doc || !isKind(doc.pools, 'dict')) throw new Invalid('请检查 pools 或 authDomain 配置')
+    if (!doc || !isKind(doc.pools, 'dict')) throw new Invalid('pool_config')
     const sites = validateInventory(doc)
     let selected: Login | null = null
     if (requested) {
@@ -39,7 +40,8 @@ export function load(
     }
     return [Object.fromEntries(sites), selected]
   } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : '请核对 account-pools.json 格式和可读性')
+    if (e instanceof Invalid) throw e
+    throw new ValueError('请核对 account-pools.json 格式和可读性', 'config_invalid')
   }
 }
 export const inventory = (db: Connection) => load(db)[0]

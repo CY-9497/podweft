@@ -1,3 +1,5 @@
+import { configErrorText } from '../../engine/config-errors'
+import type { ConfigError } from '../../engine/config-errors'
 import { tr, msg } from './i18n'
 import { defineComponent, h, type PropType, type VNodeChild } from 'vue'
 import { Model } from '../model'
@@ -15,7 +17,7 @@ const descriptions = [
   '显示当前分配，未登录的执行者不会占用账号',
 ]
 export interface ResourcesState {
-  data: Resources | { error: string } | null
+  data: Resources | ConfigError | null
   tab: number
   language: Language
   pool: string
@@ -386,7 +388,9 @@ export const ResourceCenter = defineComponent({
       const s = props.state,
         data = s.data
       if (!data || 'error' in data)
-        return empty(data?.error || '暂时无法读取本机配置，请检查调度台账和配置文件')
+        return empty(
+          data ? configErrorText(data, s.language) : '暂时无法读取本机配置，请检查调度台账和配置文件',
+        )
       const { body, pager } = contents(s, data)
       return h('section', { class: 'box resbox' }, [
         div('bar tools line', [

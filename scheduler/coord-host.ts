@@ -37,7 +37,7 @@ function chats(exe: Executable, role: string) {
 export function identity(exe: Executable): [Chat, Set<string>] {
   const active = chats(exe, MANAGER).chats.filter((c) => !c.closed)
   const me = active.filter((c) => c.self)
-  ensure(me.length === 1, '需从本机研发总负责人自己的聊天使用，不能代入其他会话')
+  ensure(me.length === 1, '需从本机研发总负责人自己的聊天使用，不能代入其他会话', 'wrong_chat')
   return [me[0], new Set(active.map((c) => c.id))]
 }
 

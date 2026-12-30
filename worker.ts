@@ -20,6 +20,7 @@ import { checkDatabase } from './engine/schema'
 import { readCards, snapshot, openChat } from './engine/ledger'
 import { recoverHandoff } from './host/recovery'
 import { resourceView, saveResources } from './engine/resources'
+import { configFailure } from './engine/config-errors'
 import { Invalid } from './engine/config'
 import { nativeEvent } from './engine/native'
 import { library, catalog, mounts, setMount } from './library'
@@ -202,8 +203,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     try {
       return resourceView(paths)
     } catch (e) {
-      if (e instanceof Invalid) return { error: e.message }
-      throw Error('无法读取资源配置')
+      return e instanceof Invalid ? configFailure(e.code, e.item) : configFailure('config_read')
     }
   })
   handle('resource-save', (payload) =>
@@ -214,8 +214,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       try {
         reply = saveResources(paths, payload)
       } catch (e) {
-        if (e instanceof Invalid) return { error: e.message }
-        throw Error('本机配置保存失败，请刷新后重试')
+        return e instanceof Invalid ? configFailure(e.code, e.item) : configFailure('config_write')
       }
       if (reply.saved) notify('pw.resourcesChanged', {})
       return reply

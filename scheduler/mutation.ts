@@ -79,7 +79,7 @@ export function mutate(
       if (!x.role) delete previous.role
       if (previous.op === 'resolve-decision' && !('kind' in x)) delete previous.kind
     }
-    ensure(equal(previous, x), '事件号已被另一条操作使用')
+    ensure(equal(previous, x), '事件号已被另一条操作使用', 'event_conflict')
     return { duplicate: true, item }
   }
   const data = rows(db),
@@ -90,7 +90,7 @@ export function mutate(
     !recording && !['checkpoint', 'handoff', 'sync', 'attach', 'note', 'observe'].includes(op)
   const before = changesQueue ? available(db, data) : []
   if (op === 'new') {
-    ensure(!nonempty(t), '已登记，禁止重复建单')
+    ensure(!nonempty(t), '已登记，禁止重复建单', 'duplicate_request')
     t = fresh(x, ts)
     policy.begin(t, x)
     const scope = resolveTeam(db, x.team)
@@ -128,7 +128,7 @@ export function mutate(
       enqueue(t, x.phaseQueue)
     }
   } else if (!t || at(t, 'rev') !== x.rev || at(t, 'version') !== x.version) {
-    throw new ValueError('事项不存在或已变更，先重读 show，再判断回执归属')
+    throw new ValueError('事项不存在或已变更，先重读 show，再判断回执归属', 'stale_request')
   }
   if (op === 'new') bindFirst(db, t)
   checkFirstAction(t, x)

@@ -109,13 +109,17 @@ function secs(a, b) {
   return Number.isFinite(diff) ? Math.max(0, Math.trunc(diff)) : null;
 }
 
+// engine/domain-error.ts
+var DomainError = class extends Error {
+};
+
 // engine/role-binding.ts
 var roleKey = (role2) => role2.roleKey || role2.name;
 function botName(t, role2) {
   const scope = t.teamScope;
   if (!scope || role2 === LEAD || role2 === "Worker") return role2;
   if (!ROLES.has(role2) || !Object.hasOwn(scope.bots, role2))
-    throw Error("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
+    throw new DomainError("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
   return scope.bots[role2].name;
 }
 function matchesBinding(bots, name, id) {
@@ -339,7 +343,7 @@ function initialize(p) {
 // engine/publication.ts
 var role = "代码审查工程师";
 function check(ok, message) {
-  if (!ok) throw Error(message);
+  if (!ok) throw new DomainError(message);
 }
 function git(root2, ...args) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
@@ -528,9 +532,9 @@ function publishTeam(file, config2, input, bots) {
 function resolveTeam(db, requested) {
   const name = requested ?? defaultTeam(db);
   if (name === void 0) return;
-  if (typeof name !== "string" || !name.trim()) throw Error("团队名称无效");
+  if (typeof name !== "string" || !name.trim()) throw new DomainError("团队名称无效");
   const scope = status(db, name).scope;
-  if (!scope) throw Error("请先在 Podweft 发布目标团队的岗位绑定");
+  if (!scope) throw new DomainError("请先在 Podweft 发布目标团队的岗位绑定");
   return scope;
 }
 function policyRow(db, base, team) {
@@ -1246,6 +1250,300 @@ function ticketAuthority(p, input) {
   );
 }
 
+// engine/config-errors.ts
+var configMessages = {
+  pool_name: {
+    zh: "账号池名称无效",
+    en: "Invalid account pool name."
+  },
+  pool_id: {
+    zh: "账号池代号无效",
+    en: "Invalid account pool ID."
+  },
+  site_origin: {
+    zh: "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数",
+    en: "Use an HTTP(S) site root without credentials, paths or parameters."
+  },
+  pool_config: {
+    zh: "请检查 pools 或 authDomain 配置",
+    en: "Check pools and authDomain in the account pool configuration."
+  },
+  pool_layout: {
+    zh: "站点或分组重复，或账号池格式异常",
+    en: "Check the pool format and remove duplicate sites or groups."
+  },
+  pool_domain: {
+    zh: "请检查资源池的统一认证域",
+    en: "Check the shared sign-in domain for the resource pool."
+  },
+  login_format: {
+    zh: "登录资料格式异常，未保存",
+    en: "Invalid sign-in details. Nothing was saved."
+  },
+  account_id: {
+    zh: "账号代号无效",
+    en: "Invalid account ID."
+  },
+  account_duplicate: {
+    zh: "同一池中不能重复登记账号",
+    en: "An account can appear only once per pool."
+  },
+  config_redirect: {
+    zh: "配置路径已重定向，未写入",
+    en: "The configuration path was redirected. Nothing was written."
+  },
+  config_keys: {
+    zh: "配置文件包含重复或无效字段",
+    en: "Remove duplicate or invalid configuration keys."
+  },
+  config_object: {
+    zh: "配置文件应为对象",
+    en: "The configuration must be a JSON object."
+  },
+  config_format: {
+    zh: "请核对本机配置文件格式",
+    en: "Check the format of the local configuration file."
+  },
+  field_format: {
+    zh: "字段格式不正确",
+    en: "Invalid field format."
+  },
+  field_required: {
+    zh: "请补充必填字段",
+    en: "Fill in the required fields."
+  },
+  field_range: {
+    zh: "数量和分钟应为 1 到 999 的整数",
+    en: "Enter a whole number from 1 to 999 for counts and minutes."
+  },
+  site_url: {
+    zh: "请使用 HTTP(S) 地址，不要包含凭据、查询参数或片段",
+    en: "Use an HTTP(S) URL without credentials, query parameters or fragments."
+  },
+  key_format: {
+    zh: "标识仅允许字母、数字、点、下划线及短横线",
+    en: "Use only letters, digits, dots, underscores and hyphens in IDs."
+  },
+  key_conflict: {
+    zh: "标识重复或原记录已变更",
+    en: "This ID already exists or the original record changed."
+  },
+  project_environment: {
+    zh: "目标环境未允许此项目，请先检查环境关联",
+    en: "Check that the environment allows this project."
+  },
+  branch_conflict: {
+    zh: "个人分支和远程主分支应分开",
+    en: "Choose different personal and integration branches."
+  },
+  branch_format: {
+    zh: "请检查 Git 远程名及分支名",
+    en: "Check the Git remote and branch names."
+  },
+  repository_path: {
+    zh: "请输入仓库的本机绝对路径",
+    en: "Enter the absolute local path to the repository."
+  },
+  project_duplicate: {
+    zh: "仓库、项目名或别名已在其他项目使用",
+    en: "Another project already uses this repository, name or alias."
+  },
+  pool_missing: {
+    zh: "资源池不存在",
+    en: "Resource pool not found."
+  },
+  review_policy: {
+    zh: "无效的代码审查策略",
+    en: "Invalid code review policy."
+  },
+  jenkins_job: {
+    zh: "Jenkins 任务请填写目录/任务名或 /job/目录/job/任务名/",
+    en: "Use folder/job-name or /job/folder/job/job-name/ for the Jenkins job."
+  },
+  service_format: {
+    zh: "服务请按 主机/端口 填写，多个服务用逗号分隔",
+    en: "Use host/port and separate services with commas."
+  },
+  project_id: {
+    zh: "关联项目请使用项目标识",
+    en: "Use project IDs for linked projects."
+  },
+  environment_default: {
+    zh: "请保留将当前环境作为默认值的项目",
+    en: "Keep projects that use this environment by default."
+  },
+  endpoint_in_use: {
+    zh: "已有系统必须保留入口地址",
+    en: "Keep the URL of the existing system."
+  },
+  endpoint_required: {
+    zh: "请填写对应系统的入口地址",
+    en: "Enter the URL for this system."
+  },
+  system_conflict: {
+    zh: "目标系统名称冲突",
+    en: "The target system name is already in use."
+  },
+  site_required: {
+    zh: "请使用完整站点根地址",
+    en: "Enter the full site root URL."
+  },
+  domain_format: {
+    zh: "统一认证域使用小写字母、数字、点、短横线或下划线",
+    en: "Use lowercase letters, digits, dots, hyphens or underscores for the sign-in domain."
+  },
+  domain_confirm: {
+    zh: "认证域为所有站点共享，请确认变更范围",
+    en: "Confirm the change to the sign-in domain shared by all sites."
+  },
+  domain_busy: {
+    zh: "存在占用、待核实或排队账号，暂不可改认证域",
+    en: "Resolve busy, unverified or queued accounts before changing the sign-in domain."
+  },
+  domain_legacy: {
+    zh: "认证域已用于旧版代号池",
+    en: "A legacy ID pool already uses this sign-in domain."
+  },
+  pool_duplicate: {
+    zh: "此站点已配置资源池",
+    en: "A resource pool already exists for this site."
+  },
+  site_changed: {
+    zh: "原站点已变更",
+    en: "The original site changed. Refresh and check it."
+  },
+  account_review: {
+    zh: "待核实账号请选择保留、确认可用或停用",
+    en: "Choose whether to keep, enable or disable the unverified account."
+  },
+  account_busy: {
+    zh: "账号正在占用，任务释放后才能确认可用",
+    en: "Wait for the task to release this account before marking it available."
+  },
+  account_changed: {
+    zh: "账号状态已变化，请刷新核对",
+    en: "The account status changed. Refresh and check it."
+  },
+  account_enable: {
+    zh: "请选择是否启用",
+    en: "Choose whether to enable this account."
+  },
+  account_shared: {
+    zh: "该账号同时用于其他站点。请确认统一认证域范围的启用或停用。",
+    en: "Confirm the status change across all sites in this sign-in domain."
+  },
+  logout_missing: {
+    zh: "该条记录缺少退出事件，请核对调度台账",
+    en: "The sign-out event is missing. Check the scheduler ledger."
+  },
+  review_changed: {
+    zh: "待核实记录已变更，请刷新",
+    en: "The pending review changed. Refresh and check it."
+  },
+  pool_select: {
+    zh: "请选择已有账号池",
+    en: "Select an existing account pool."
+  },
+  legacy_pool: {
+    zh: "代号池仅支持维护备注和状态",
+    en: "Only notes and status can be edited for legacy ID pools."
+  },
+  pool_required: {
+    zh: "请先建立登录站点资源池",
+    en: "Create an account pool for the sign-in site first."
+  },
+  username_format: {
+    zh: "账号名称不能包含空白或斜杠",
+    en: "Account names cannot contain spaces or slashes."
+  },
+  account_missing: {
+    zh: "原账号未找到，请刷新",
+    en: "Original account not found. Refresh and check it."
+  },
+  identity_busy: {
+    zh: "账号正在使用，释放后可更换登录名或站点",
+    en: "Wait for the account to be released before changing its name or site."
+  },
+  identity_review: {
+    zh: "请先确认待核实账号的状态，再更换身份",
+    en: "Verify the account status before changing its identity."
+  },
+  password_required: {
+    zh: "更换登录站点或账号时需要重新输入密码",
+    en: "Re-enter the password when changing the site or account."
+  },
+  target_busy: {
+    zh: "目标账号被占用或待核实",
+    en: "The target account is busy or awaiting verification."
+  },
+  username_duplicate: {
+    zh: "该站点已有同名账号",
+    en: "This site already has an account with that name."
+  },
+  password_invalid: {
+    zh: "请填写有效登录密码",
+    en: "Enter a valid password."
+  },
+  save_confirm: {
+    zh: "请核对本次保存内容",
+    en: "Review the changes before saving."
+  },
+  ledger_required: {
+    zh: "找不到本机调度台账，请先初始化研发团队",
+    en: "Initialize the development team to create a local ledger."
+  },
+  config_stale: {
+    zh: "配置已被其他窗口修改，关闭表单并刷新后再试",
+    en: "Another window changed the settings. Close the form and refresh before trying again."
+  },
+  operation_input: {
+    zh: "操作参数不完整",
+    en: "Required fields are missing for this operation."
+  },
+  operation_unsupported: {
+    zh: "不支持此操作",
+    en: "Unsupported operation."
+  },
+  project_busy: {
+    zh: "项目仍有关联的未结事项 #{item}，修改会使其工作区基线失效，请在结单后保存",
+    en: "Wait until request #{item} closes. This change would invalidate its workspace baseline."
+  },
+  environment_busy: {
+    zh: "事项 #{item} 正在使用此环境或等待运维确认，请完成后再改",
+    en: "Request #{item} is using this environment or waiting for operations approval. Wait until it finishes."
+  },
+  file_changed: {
+    zh: "文件已变化，请核对后重试",
+    en: "The file changed. Check it before trying again."
+  },
+  workflow_missing: {
+    zh: "请先初始化本机调度台账",
+    en: "Initialize the local scheduler ledger first."
+  },
+  workflow_stale: {
+    zh: "配置已变化，请刷新后确认",
+    en: "Workflow settings changed. Refresh and review the current version."
+  },
+  workflow_roles: {
+    zh: "请使用已启用且可派工的岗位，独立验收选择测试工程师",
+    en: "Choose enabled roles that can receive assignments. Select the test engineer for independent verification."
+  },
+  config_read: {
+    zh: "无法读取资源配置，请检查本机台账和配置文件。",
+    en: "Cannot read resources. Check the local ledger and configuration files."
+  },
+  config_write: {
+    zh: "无法确认保存结果，请刷新核对，不要重复提交。",
+    en: "Save unconfirmed. Refresh and verify the result before submitting again."
+  }
+};
+function configMessage(code, language, item) {
+  return configMessages[code][language].replace("{item}", Number.isSafeInteger(item) ? String(item) : "?");
+}
+function configFailure(code, item) {
+  return { code, error: configMessage(code, "zh", item), ...Number.isSafeInteger(item) ? { item } : {} };
+}
+
 // engine/workflow.ts
 import { existsSync as existsSync4 } from "node:fs";
 var activeKey = "podweft:workflow";
@@ -1282,13 +1580,13 @@ function display2({ active, revision: revision2 }, error) {
   return {
     revision: revision2,
     active: active ? { team: active.team, name: active.name, revision: active.revision } : null,
-    ...error ? { error } : {}
+    ...error ? configFailure(error) : {}
   };
 }
 function workflowSettings(file, saved, input, selected) {
   const empty = { revision: "0", active: null };
   const writing = !!input && Object.hasOwn(input, "enabled");
-  if (!existsSync4(file)) return display2(empty, writing ? "请先初始化本机调度台账" : void 0);
+  if (!existsSync4(file)) return display2(empty, writing ? "workflow_missing" : void 0);
   return withDb(
     file,
     (db) => {
@@ -1296,14 +1594,14 @@ function workflowSettings(file, saved, input, selected) {
       const current2 = settings(db, name);
       if (!writing) return display2(current2);
       if (!name || input.confirmed !== true || typeof input.enabled !== "boolean" || input.revision !== current2.revision)
-        return display2(current2, "配置已变化，请刷新后确认");
+        return display2(current2, "workflow_stale");
       let active = null;
       if (input.enabled) {
-        if (!saved || input.version !== saved.version) return display2(current2, "配置已变化，请刷新后确认");
+        if (!saved || input.version !== saved.version) return display2(current2, "workflow_stale");
         try {
           active = snapshot(input, saved);
         } catch {
-          return display2(current2, "请使用已启用且可派工的岗位，独立验收选择测试工程师");
+          return display2(current2, "workflow_roles");
         }
       }
       const next = { revision: String(Number(current2.revision) + 1), active };
@@ -1662,9 +1960,16 @@ import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2
 import { dirname as dirname3, join as join5 } from "node:path";
 import { createHash as createHash2 } from "node:crypto";
 var Invalid = class extends Error {
+  constructor(code, item) {
+    super(configMessage(code, "zh", item));
+    this.code = code;
+    this.item = item;
+  }
+  code;
+  item;
 };
-function requireValid(cond, reason) {
-  if (!cond) throw new Invalid(reason);
+function requireValid(cond, code, item) {
+  if (!cond) throw new Invalid(code, item);
 }
 var names2 = ["projects", "environments", "account-pools"];
 var disabled = "podweft-disabled";
@@ -1682,42 +1987,39 @@ function cleanUrl(s) {
   }
 }
 function canonical(name) {
-  requireValid(typeof name === "string", "账号池名称无效");
+  requireValid(typeof name === "string", "pool_name");
   if (!name.includes("://")) {
     const list = name.split("/");
-    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
+    requireValid(list.length === 5 && list.every((v) => part.test(v)), "pool_id");
     return name;
   }
-  requireValid(
-    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
-    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
-  );
+  requireValid(cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name), "site_origin");
   return new URL(name).origin;
 }
 function inventory2(doc) {
   const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
   requireValid(
     Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
-    "请检查 pools 或 authDomain 配置"
+    "pool_config"
   );
   for (const [raw, items2] of entries(doc.pools)) {
     const site = canonical(raw), web = site.includes("://"), prefix = site.split("/")[0];
-    requireValid(!sites.has(site) && Array.isArray(items2), "站点或分组重复，或账号池格式异常");
-    requireValid(web ? !!domain : domain !== prefix, "请检查资源池的统一认证域");
+    requireValid(!sites.has(site) && Array.isArray(items2), "pool_layout");
+    requireValid(web ? !!domain : domain !== prefix, "pool_domain");
     const ids = items2.map((pair) => {
-      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
+      requireValid(typeof pair === "string", "login_format");
       if (!web) {
-        requireValid(part.test(pair), "账号代号无效");
+        requireValid(part.test(pair), "account_id");
         return "account:" + prefix + "/" + pair;
       }
       const i = pair.indexOf("/"), user = pair.slice(0, i);
       requireValid(
         i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
-        "登录资料格式异常，未保存"
+        "login_format"
       );
       return identity(domain, user);
     });
-    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
+    requireValid(new Set(ids).size === ids.length, "account_duplicate");
     sites.set(site, ids);
   }
   return sites;
@@ -1739,7 +2041,7 @@ function bytes(p) {
       if (!st) return [k, null];
       requireValid(
         st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync2(f)) === realpathSync2(p.base),
-        "配置路径已重定向，未写入"
+        "config_redirect"
       );
       return [k, readFileSync3(f)];
     })
@@ -1757,15 +2059,15 @@ function decodeConfig(raw) {
       else if (token === "}") stack.pop();
       else if (token.endsWith(":")) {
         const k = JSON.parse(token.slice(0, -1)), keys = stack.at(-1);
-        requireValid(!keys.has(k) && k !== "__proto__", "配置文件包含重复或无效字段");
+        requireValid(!keys.has(k) && k !== "__proto__", "config_keys");
         keys.add(k);
       }
     }
-    requireValid(doc && typeof doc === "object" && !Array.isArray(doc), "配置文件应为对象");
+    requireValid(doc && typeof doc === "object" && !Array.isArray(doc), "config_object");
     return doc;
   } catch (e) {
     if (e instanceof Invalid) throw e;
-    throw new Invalid("请核对本机配置文件格式");
+    throw new Invalid("config_format");
   }
 }
 var config = (raw) => Object.fromEntries(names2.map((k) => [k, decodeConfig(raw[k])]));
@@ -2638,23 +2940,30 @@ async function diagnostics(home, bundled, storage) {
 }
 
 // scheduler/collections.ts
-var ValueError = class extends Error {
-  constructor(s) {
+var ValueError = class extends DomainError {
+  constructor(s, reason = "operation_blocked", field2, completed) {
     super(s);
+    this.reason = reason;
+    this.field = field2;
+    this.completed = completed;
     this.name = "ValueError";
   }
+  reason;
+  field;
+  completed;
 };
 var CliError = class extends ValueError {
   code;
-  constructor(err) {
+  constructor(err, reason = "orca_rejected") {
     super(
-      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送"
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
+      reason
     );
     this.code = err?.code;
   }
 };
-function ensure(ok, why) {
-  if (!nonempty(ok)) throw new ValueError(why);
+function ensure(ok, why, reason) {
+  if (!nonempty(ok)) throw new ValueError(why, reason);
 }
 function nonempty(v) {
   if (!v) return false;
@@ -2666,17 +2975,24 @@ function nonempty(v) {
 // host/cli-contract.ts
 var CliShapeError = class extends CliError {
   constructor(issue) {
-    super({
-      code: "incompatible_output",
-      message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue + "。"
-    });
+    super(
+      {
+        code: "incompatible_output",
+        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue + "。"
+      },
+      "orca_incompatible"
+    );
     this.issue = issue;
   }
   issue;
 };
 var text3 = (value) => typeof value === "string" && !!value.trim();
 var flag = (value) => value === void 0 || typeof value === "boolean";
+function isReadCommand([command, sub, action]) {
+  return command === "status" || command === "plugin" && sub === "list" || command === "bot" && (sub === "list" || sub === "chats" && (!action || action.startsWith("--")) || sub === "item" && (action === "list" || action === "show")) || command === "orchestration" && sub === "inbox";
+}
 function cliIssue(args, result2) {
+  if (!isReadCommand(args)) return;
   const [command, sub, action] = args;
   if (command === "status") {
     if (typeof result2?.app?.running !== "boolean") return "app.running";
@@ -2708,6 +3024,7 @@ function cliIssue(args, result2) {
     if (!Array.isArray(result2?.chats)) return "chats";
     for (const chat of result2.chats) {
       if (!text3(chat?.id)) return "chats[].id";
+      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
       if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
     }
   }
@@ -2718,6 +3035,7 @@ function cliIssue(args, result2) {
       if (!Number.isSafeInteger(card?.number)) return "item.number";
       if (!Number.isSafeInteger(card.version)) return "item.version";
       if (!text3(card.status)) return "item.status";
+      if (card.title != null && typeof card.title !== "string") return "item.title";
       if (card.chat != null && !text3(card.chat.id)) return "item.chat.id";
       if (card.owner != null && !text3(card.owner.botId)) return "item.owner.botId";
     }
@@ -3029,15 +3347,15 @@ import { homedir } from "node:os";
 import { isAbsolute as isAbsolute3, join as join10, normalize as normalize3, resolve as resolve3 } from "node:path";
 var windows = process.platform === "win32";
 var key5 = (file) => windows ? normalize3(file).toLowerCase() : normalize3(file);
-var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
-var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
+var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" }, "orca_unavailable");
+var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" }, "orca_unconfirmed");
 function orcaProfile(env = process.env) {
   return env.ORCA_USER_DATA_PATH ? resolve3(env.ORCA_USER_DATA_PATH) : join10(env.APPDATA || join10(homedir(), "AppData", "Roaming"), "Orca");
 }
 function executable(option, env) {
   const pinned = env.ORCA_CLI_COMMAND;
   if (option && pinned && key5(option) !== key5(pinned))
-    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
+    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" }, "orca_unavailable");
   let file = option || pinned;
   if (!file) {
     const resources2 = env.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
@@ -3062,7 +3380,7 @@ function argsFor(args) {
 }
 function result(status2, stdout, parse2, args) {
   if (status2 === null) throw uncertain();
-  const invalid = () => status2 === 0 && (args[0] === "status" || args[1] === "list") ? new CliShapeError("ok/result") : uncertain();
+  const invalid = () => status2 === 0 && isReadCommand(args) ? new CliShapeError("ok/result") : uncertain();
   let doc;
   try {
     doc = parse2(stdout.replace(/^\uFEFF/, ""));
@@ -4711,13 +5029,13 @@ function resourceView(p) {
 }
 function prop(d, k, required = false) {
   const v = d[k] ?? "";
-  requireValid(typeof v === "string" && v.length <= 500 && !/[\x00-\x1f]/.test(v), "字段格式不正确");
-  requireValid(v.trim() || !required, "请补充必填字段");
+  requireValid(typeof v === "string" && v.length <= 500 && !/[\x00-\x1f]/.test(v), "field_format");
+  requireValid(v.trim() || !required, "field_required");
   return v.trim();
 }
 function number2(d, k) {
   const v = String(d[k]);
-  requireValid(/^\d+$/.test(v) && +v > 0 && +v <= 999, "数量和分钟应为 1 到 999 的整数");
+  requireValid(/^\d+$/.test(v) && +v > 0 && +v <= 999, "field_range");
   return +v;
 }
 var csv = (s) => [
@@ -4726,39 +5044,33 @@ var csv = (s) => [
   )
 ];
 function url(v) {
-  requireValid(cleanUrl(v), "请使用 HTTP(S) 地址，不要包含凭据、查询参数或片段");
+  requireValid(cleanUrl(v), "site_url");
   return v;
 }
 function keyOf(d, rows, create) {
   const key6 = prop(d, "key", true);
-  requireValid(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$/.test(key6), "标识仅允许字母、数字、点、下划线及短横线");
-  requireValid(Object.hasOwn(rows, key6) !== create, "标识重复或原记录已变更");
+  requireValid(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,89}$/.test(key6), "key_format");
+  requireValid(Object.hasOwn(rows, key6) !== create, "key_conflict");
   return key6;
 }
 function editProject(cfg, { meta }, d, create) {
   const rows = cfg.projects.projects ??= {}, key6 = keyOf(d, rows, create), env = prop(d, "env", true);
   const target = cfg.environments.environments?.[env];
-  requireValid(
-    target && (!target.projects?.length || target.projects.includes(key6)),
-    "目标环境未允许此项目，请先检查环境关联"
-  );
+  requireValid(target && (!target.projects?.length || target.projects.includes(key6)), "project_environment");
   const [branch, mine, remote] = ["branch", "mine", "remote"].map((k) => prop(d, k, true));
-  requireValid(branch !== mine, "个人分支和远程主分支应分开");
+  requireValid(branch !== mine, "branch_conflict");
   for (const b of [branch, mine, remote])
-    requireValid(!/(^[-./]|[ /]$|[~^:?*\[\\\s]|\/\/|\.\.|@{|\.lock$)/.test(b), "请检查 Git 远程名及分支名");
+    requireValid(!/(^[-./]|[ /]$|[~^:?*\[\\\s]|\/\/|\.\.|@{|\.lock$)/.test(b), "branch_format");
   const repo = prop(d, "repo", true), name = prop(d, "name", true), aliases = csv(prop(d, "aliases")), pool = prop(d, "pool");
-  requireValid(isAbsolute6(repo), "请输入仓库的本机绝对路径");
+  requireValid(isAbsolute6(repo), "repository_path");
   const norm = (s) => fold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
   const used = new Set([key6, name, repo, ...aliases].map(norm));
   for (const [id, v] of entries(rows))
     if (id !== key6)
-      requireValid(
-        ![id, v.name, v.root, ...v.aliases || []].some((s) => used.has(norm(s))),
-        "仓库、项目名或别名已在其他项目使用"
-      );
-  requireValid(!pool || Object.hasOwn(cfg["account-pools"].pools || {}, pool), "资源池不存在");
+      requireValid(![id, v.name, v.root, ...v.aliases || []].some((s) => used.has(norm(s))), "project_duplicate");
+  requireValid(!pool || Object.hasOwn(cfg["account-pools"].pools || {}, pool), "pool_missing");
   const review = prop(d, "codeReview") || rows[key6]?.codeReview || "risk";
-  requireValid(["off", "risk", "all"].includes(review), "无效的代码审查策略");
+  requireValid(["off", "risk", "all"].includes(review), "review_policy");
   rows[key6] = {
     ...create ? {
       temporaryBranchPrefix: "podweft",
@@ -4784,7 +5096,7 @@ function jobPath(s) {
   const path2 = s.startsWith("/job/") ? s.replace(/\/+$/, "") + "/" : s.replace(/^\/+|\/+$/g, "").split("/").map((v) => "/job/" + v).join("") + "/";
   requireValid(
     /^(?:\/job\/[A-Za-z0-9_.-]+)+\/$/.test(path2) && !path2.split("/").some((v) => v === "." || v === ".."),
-    "Jenkins 任务请填写目录/任务名或 /job/目录/job/任务名/"
+    "jenkins_job"
   );
   return path2;
 }
@@ -4805,15 +5117,15 @@ function editEnvironment(cfg, d, create) {
   }
   requireValid(
     services.every((s) => /^[^/\s]+\/[1-9]\d{0,4}$/.test(s) && Number(s.split("/")[1]) <= 65535),
-    "服务请按 主机/端口 填写，多个服务用逗号分隔"
+    "service_format"
   );
   requireValid(
     projects.every((s) => /^[a-zA-Z0-9_.-]+$/.test(s)),
-    "关联项目请使用项目标识"
+    "project_id"
   );
   requireValid(
     !projects.length || entries(cfg.projects.projects).every(([k, v]) => v.environment !== key6 || projects.includes(k)),
-    "请保留将当前环境作为默认值的项目"
+    "environment_default"
   );
   Object.assign(row, { entry, services });
   if (projects.length || row.projects) row.projects = projects;
@@ -4828,14 +5140,14 @@ function editEnvironment(cfg, d, create) {
   for (const [kind, keys] of Object.entries(systemKeys)) {
     const value = get2(kind), spec = row.systems?.[kind] || {};
     if (!value) {
-      requireValid(!any(spec), "已有系统必须保留入口地址");
-      requireValid(!keys.some(get2), "请填写对应系统的入口地址");
+      requireValid(!any(spec), "endpoint_in_use");
+      requireValid(!keys.some(get2), "endpoint_required");
       continue;
     }
     url(value);
     if (value !== old[kind] || kind === "k8s" && ["cluster", "workspace"].some((k) => get2(k) !== old[k])) {
       let ref = "podweft-" + key6 + "-" + kind;
-      requireValid(!Object.hasOwn(systems, ref) || spec.site === ref, "目标系统名称冲突");
+      requireValid(!Object.hasOwn(systems, ref) || spec.site === ref, "system_conflict");
       if (entries(rows).some(([k, v]) => k !== key6 && v.systems?.[kind]?.site === ref))
         ref += "-" + uid().slice(0, 10);
       const site = { ...systems[spec.site], url: value }, host = canonical(new URL(value).origin);
@@ -4867,25 +5179,19 @@ function editEnvironment(cfg, d, create) {
 function editPool(cfg, { tickets, held, meta }, d, create) {
   const doc = cfg["account-pools"], pools = doc.pools ??= {}, id = prop(d, "key", true), domain = prop(d, "domain", true);
   let key6 = canonical(id);
-  requireValid(key6.includes("://"), "请使用完整站点根地址");
-  requireValid(part.test(domain), "统一认证域使用小写字母、数字、点、短横线或下划线");
+  requireValid(key6.includes("://"), "site_required");
+  requireValid(part.test(domain), "domain_format");
   if (doc.authDomain && doc.authDomain !== domain) {
-    requireValid(d.confirmDomain === true, "认证域为所有站点共享，请确认变更范围");
-    requireValid(
-      !any(held) && !busy(tickets).size && !tickets.some((t) => any(t.accountWait)),
-      "存在占用、待核实或排队账号，暂不可改认证域"
-    );
+    requireValid(d.confirmDomain === true, "domain_confirm");
+    requireValid(!any(held) && !busy(tickets).size && !tickets.some((t) => any(t.accountWait)), "domain_busy");
   }
-  requireValid(
-    !Object.keys(pools).some((s) => !s.includes("://") && s.split("/")[0] === domain),
-    "认证域已用于旧版代号池"
-  );
+  requireValid(!Object.keys(pools).some((s) => !s.includes("://") && s.split("/")[0] === domain), "domain_legacy");
   doc.authDomain = domain;
   if (create) {
-    requireValid(!Object.keys(pools).some((k) => canonical(k) === key6), "此站点已配置资源池");
+    requireValid(!Object.keys(pools).some((k) => canonical(k) === key6), "pool_duplicate");
     pools[key6] = [];
   } else {
-    requireValid(Object.hasOwn(pools, id), "原站点已变更");
+    requireValid(Object.hasOwn(pools, id), "site_changed");
     key6 = id;
   }
   ;
@@ -4900,25 +5206,25 @@ function accountState(db, key6, d, { tickets, held }, shared) {
   const record = held[key6];
   let enable = d.on;
   if (record && record.reason !== disabled) {
-    requireValid(["keep", "available", "disabled"].includes(d.review), "待核实账号请选择保留、确认可用或停用");
+    requireValid(["keep", "available", "disabled"].includes(d.review), "account_review");
     if (d.review === "keep") return;
-    requireValid(!busy(tickets).has(key6), "账号正在占用，任务释放后才能确认可用");
+    requireValid(!busy(tickets).has(key6), "account_busy");
     enable = d.review === "available";
   } else {
-    requireValid(!d.review, "账号状态已变化，请刷新核对");
-    requireValid(typeof enable === "boolean", "请选择是否启用");
+    requireValid(!d.review, "account_changed");
+    requireValid(typeof enable === "boolean", "account_enable");
     if (enable === !record) return;
   }
-  requireValid(shared <= 1 || d.confirmDomain === true, "该账号同时用于其他站点。请确认统一认证域范围的启用或停用。");
+  requireValid(shared <= 1 || d.confirmDomain === true, "account_shared");
   if (record) {
-    requireValid(record.event, "该条记录缺少退出事件，请核对调度台账");
+    requireValid(record.event, "logout_missing");
     requireValid(
       db.run(
         "DELETE FROM config WHERE name=? AND json_extract(data,'$.event')=?",
         "hold:" + key6,
         record.event
       ).changes === 1,
-      "待核实记录已变更，请刷新"
+      "review_changed"
     );
   }
   if (!enable) db.put("hold:" + key6, { reason: disabled, event: uid(), item: null });
@@ -4926,12 +5232,12 @@ function accountState(db, key6, d, { tickets, held }, shared) {
 function editAccount(db, cfg, state2, d, create) {
   const { meta, tickets, held } = state2, doc = cfg["account-pools"], domain = doc.authDomain, pools = doc.pools || {};
   const target = prop(d, "pool", true), user = prop(d, "login", true), notes = meta.notes ??= {};
-  requireValid(Object.hasOwn(pools, target), "请选择已有账号池");
+  requireValid(Object.hasOwn(pools, target), "pool_select");
   const original = create ? "" : prop(d, "key", true);
   if (!target.includes("://")) {
     requireValid(
       !create && pools[target].includes(user) && original === slot(target, user) && !d.password,
-      "代号池仅支持维护备注和状态"
+      "legacy_pool"
     );
     const prefix = target.split("/")[0];
     notes[original] = prop(d, "alias");
@@ -4943,8 +5249,8 @@ function editAccount(db, cfg, state2, d, create) {
       entries(pools).filter(([k, v]) => k.split("/")[0] === prefix && v.includes(user)).length
     );
   }
-  requireValid(domain, "请先建立登录站点资源池");
-  requireValid(!/[\/\s]/.test(user), "账号名称不能包含空白或斜杠");
+  requireValid(domain, "pool_required");
+  requireValid(!/[\/\s]/.test(user), "username_format");
   const used = busy(tickets), alias = identity(domain, user);
   let source = "", pos = -1, oldKey = "", oldPass = "";
   if (!create) {
@@ -4958,29 +5264,29 @@ function editAccount(db, cfg, state2, d, create) {
       oldKey = identity(domain, pair.split("/")[0]);
       oldPass = pair.slice(pair.indexOf("/") + 1);
     }
-    requireValid(source, "原账号未找到，请刷新");
+    requireValid(source, "account_missing");
     if (source !== target || pools[source][pos].split("/")[0] !== user) {
-      requireValid(!used.has(oldKey), "账号正在使用，释放后可更换登录名或站点");
-      requireValid(!held[oldKey] || held[oldKey].reason === disabled, "请先确认待核实账号的状态，再更换身份");
-      requireValid(d.password, "更换登录站点或账号时需要重新输入密码");
+      requireValid(!used.has(oldKey), "identity_busy");
+      requireValid(!held[oldKey] || held[oldKey].reason === disabled, "identity_review");
+      requireValid(d.password, "password_required");
     }
   }
   requireValid(
     alias === oldKey || !used.has(alias) && (!held[alias] || held[alias].reason === disabled),
-    "目标账号被占用或待核实"
+    "target_busy"
   );
   requireValid(
     !pools[target].some(
       (x, i) => fold(x.split("/")[0]) === fold(user) && (source !== target || pos !== i)
     ),
-    "该站点已有同名账号"
+    "username_duplicate"
   );
   const pass = d.password || oldPass;
   requireValid(
     typeof pass === "string" && pass && pass.length <= 2048 && !/[\x00-\x1f]/.test(pass),
-    "请填写有效登录密码"
+    "password_invalid"
   );
-  requireValid(typeof d.on === "boolean", "请选择是否启用");
+  requireValid(typeof d.on === "boolean", "account_enable");
   if (source) {
     pools[source].splice(pos, 1);
     delete notes[original];
@@ -4993,43 +5299,45 @@ function editAccount(db, cfg, state2, d, create) {
   accountState(db, alias, d, state2, ids.filter((v) => v.includes(alias)).length);
 }
 function saveResources(p, request, write = writeFileAtomic) {
-  requireValid(request.confirmed === true, "请核对本次保存内容");
-  requireValid(existsSync10(p.db), "找不到本机调度台账，请先初始化研发团队");
+  requireValid(request.confirmed === true, "save_confirm");
+  requireValid(existsSync10(p.db), "ledger_required");
   const rollback = [];
   try {
     return withDb(
       p.db,
       (db) => {
         const state2 = resources(db), raw = bytes(p), cfg = config(raw), original = structuredClone(cfg);
-        requireValid(request.rev === revision(raw, state2), "配置已被其他窗口修改，关闭表单并刷新后再试");
+        requireValid(request.rev === revision(raw, state2), "config_stale");
         const { fields: d, create, kind } = request;
         requireValid(
           d && typeof d === "object" && !Array.isArray(d) && typeof create === "boolean",
-          "操作参数不完整"
+          "operation_input"
         );
         const before = kind === "account" && state2.tickets.some((t) => any(t.accountWait)) ? available(db, cfg, state2) : null;
         if (kind === "project") editProject(cfg, state2, d, create);
         else if (kind === "env") editEnvironment(cfg, d, create);
         else if (kind === "pool") editPool(cfg, state2, d, create);
         else if (kind === "account") editAccount(db, cfg, state2, d, create);
-        else throw new Invalid("不支持此操作");
+        else throw new Invalid("operation_unsupported");
         const changed = names2.filter((k) => !isDeepStrictEqual(cfg[k], original[k]));
         for (const t of state2.tickets) {
           if (["done", "canceled"].includes(t.stage)) continue;
           const id = t.projectId;
           requireValid(
             !changed.includes("projects") || isDeepStrictEqual(original.projects.projects?.[id], cfg.projects.projects?.[id]),
-            "项目仍有关联的未结事项 #" + t.item + "，修改会使其工作区基线失效，请在结单后保存"
+            "project_busy",
+            t.item
           );
           requireValid(
             !changed.includes("environments") || !(t.environment === d.key || t.opsRunning || t.opsGrant || t.opsApproval),
-            "事项 #" + t.item + " 正在使用此环境或等待运维确认，请完成后再改"
+            "environment_busy",
+            t.item
           );
         }
         if (["account", "pool"].includes(kind)) inventory2(cfg["account-pools"]);
         state2.meta.generation = uid();
         db.put("podweft:resources", state2.meta);
-        requireValid(isDeepStrictEqual(bytes(p), raw), "文件已变化，请核对后重试");
+        requireValid(isDeepStrictEqual(bytes(p), raw), "file_changed");
         for (const k of changed) {
           const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join14(p.base, k + ".json"), prior = raw[k];
           write(file, content);
@@ -5528,8 +5836,7 @@ function start(orca, paths, run) {
     try {
       return resourceView(paths);
     } catch (e) {
-      if (e instanceof Invalid) return { error: e.message };
-      throw Error("无法读取资源配置");
+      return e instanceof Invalid ? configFailure(e.code, e.item) : configFailure("config_read");
     }
   });
   handle(
@@ -5541,8 +5848,7 @@ function start(orca, paths, run) {
       try {
         reply = saveResources(paths, payload);
       } catch (e) {
-        if (e instanceof Invalid) return { error: e.message };
-        throw Error("本机配置保存失败，请刷新后重试");
+        return e instanceof Invalid ? configFailure(e.code, e.item) : configFailure("config_write");
       }
       if (reply.saved) notify3("pw.resourcesChanged", {});
       return reply;

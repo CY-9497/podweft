@@ -1,3 +1,4 @@
+import { DomainError } from '../engine/domain-error'
 import { botName } from '../engine/role-binding'
 import { ensure, processStamp, fileDigest, Path } from './runtime'
 import type { RuntimeObservation } from './followup'
@@ -153,7 +154,7 @@ export function currentTarget(t: Request, j: Job) {
     q?.restartReady && q.before?.artifact && q.ref === j.restartRef && !q.after && !q.restartResult,
     '原测试任务已变化，请先核对',
   )
-  if (!q?.before?.artifact) throw new Error('缺少重启前观测')
+  if (!q?.before?.artifact) throw new DomainError('缺少重启前观测')
   return { ...q, before: q.before, source: q }
 }
 

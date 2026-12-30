@@ -11,9 +11,17 @@ import {
   canonicalJson,
 } from './store'
 import { createHash } from 'node:crypto'
-export class Invalid extends Error {}
-export function requireValid(cond: unknown, reason: string): asserts cond {
-  if (!cond) throw new Invalid(reason)
+import { configMessage, type ConfigCode } from './config-errors'
+export class Invalid extends Error {
+  constructor(
+    readonly code: ConfigCode,
+    readonly item?: number,
+  ) {
+    super(configMessage(code, 'zh', item))
+  }
+}
+export function requireValid(cond: unknown, code: ConfigCode, item?: number): asserts cond {
+  if (!cond) throw new Invalid(code, item)
 }
 export const names = ['projects', 'environments', 'account-pools'] as const
 export type Files = Record<(typeof names)[number], Buffer | null>
@@ -42,16 +50,13 @@ export function cleanUrl(s: unknown) {
   }
 }
 export function canonical(name: string) {
-  requireValid(typeof name === 'string', '账号池名称无效')
+  requireValid(typeof name === 'string', 'pool_name')
   if (!name.includes('://')) {
     const list = name.split('/')
-    requireValid(list.length === 5 && list.every((v) => part.test(v)), '账号池代号无效')
+    requireValid(list.length === 5 && list.every((v) => part.test(v)), 'pool_id')
     return name
   }
-  requireValid(
-    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
-    '站点应为 HTTP(S) 根地址，不含登录信息、路径或参数',
-  )
+  requireValid(cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name), 'site_origin')
   return new URL(name).origin
 }
 export function inventory(doc: Row) {
@@ -60,29 +65,29 @@ export function inventory(doc: Row) {
   requireValid(
     Object.keys(doc).every((k) => k === 'authDomain' || k === 'pools') &&
       (!Object.hasOwn(doc, 'authDomain') || (typeof domain === 'string' && part.test(domain))),
-    '请检查 pools 或 authDomain 配置',
+    'pool_config',
   )
   for (const [raw, items] of entries(doc.pools)) {
     const site = canonical(raw),
       web = site.includes('://'),
       prefix = site.split('/')[0]
-    requireValid(!sites.has(site) && Array.isArray(items), '站点或分组重复，或账号池格式异常')
-    requireValid(web ? !!domain : domain !== prefix, '请检查资源池的统一认证域')
+    requireValid(!sites.has(site) && Array.isArray(items), 'pool_layout')
+    requireValid(web ? !!domain : domain !== prefix, 'pool_domain')
     const ids = items.map((pair: unknown) => {
-      requireValid(typeof pair === 'string', '登录资料格式异常，未保存')
+      requireValid(typeof pair === 'string', 'login_format')
       if (!web) {
-        requireValid(part.test(pair), '账号代号无效')
+        requireValid(part.test(pair), 'account_id')
         return 'account:' + prefix + '/' + pair
       }
       const i = pair.indexOf('/'),
         user = pair.slice(0, i)
       requireValid(
         i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
-        '登录资料格式异常，未保存',
+        'login_format',
       )
       return identity(domain, user)
     })
-    requireValid(new Set(ids).size === ids.length, '同一池中不能重复登记账号')
+    requireValid(new Set(ids).size === ids.length, 'account_duplicate')
     sites.set(site, ids)
   }
   return sites
@@ -105,7 +110,7 @@ export function bytes(p: Paths): Files {
       if (!st) return [k, null]
       requireValid(
         st.isFile() && !st.isSymbolicLink() && dirname(realpathSync(f)) === realpathSync(p.base),
-        '配置路径已重定向，未写入',
+        'config_redirect',
       )
       return [k, readFileSync(f)]
     }),
@@ -125,15 +130,15 @@ export function decodeConfig(raw: Buffer | null): Row {
       else if (token.endsWith(':')) {
         const k = JSON.parse(token.slice(0, -1)),
           keys = stack.at(-1)!
-        requireValid(!keys.has(k) && k !== '__proto__', '配置文件包含重复或无效字段')
+        requireValid(!keys.has(k) && k !== '__proto__', 'config_keys')
         keys.add(k)
       }
     }
-    requireValid(doc && typeof doc === 'object' && !Array.isArray(doc), '配置文件应为对象')
+    requireValid(doc && typeof doc === 'object' && !Array.isArray(doc), 'config_object')
     return doc
   } catch (e) {
     if (e instanceof Invalid) throw e
-    throw new Invalid('请核对本机配置文件格式')
+    throw new Invalid('config_format')
   }
 }
 export const config = (raw: Files) =>

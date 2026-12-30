@@ -1,3 +1,4 @@
+import { DomainError } from './domain-error'
 import { existsSync } from 'node:fs'
 import { withDb, type Store } from './store'
 import { LEAD, ROLES } from './labels'
@@ -91,9 +92,9 @@ export function publishTeam(
 export function resolveTeam(db: Store, requested?: string) {
   const name = requested ?? defaultTeam(db)
   if (name === undefined) return
-  if (typeof name !== 'string' || !name.trim()) throw Error('团队名称无效')
+  if (typeof name !== 'string' || !name.trim()) throw new DomainError('团队名称无效')
   const scope = status(db, name).scope
-  if (!scope) throw Error('请先在 Podweft 发布目标团队的岗位绑定')
+  if (!scope) throw new DomainError('请先在 Podweft 发布目标团队的岗位绑定')
   return scope
 }
 // Read pre-upgrade global settings only when their original owner matches.

@@ -19,14 +19,16 @@ import type { ActionTask, Applied, Apply, Fields } from './actions-types'
 
 export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
   const { role, job, note } = x
-  if (!role || !SPECIALISTS.has(role)) throw new ValueError('请用在用岗位')
+  if (!role || !SPECIALISTS.has(role)) throw new ValueError('请用在用岗位', 'role_invalid')
   ensure(
     !(role === QA && ['build', 'fix'].includes(t.stage) && !t.verification),
     '独立测试先 verify 确定候选再 dispatch，未发送',
+    'candidate_required',
   )
   ensure(
     typeof note !== 'string' || [...note].length <= 1000,
     '派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界',
+    'note_too_long',
   )
   safe(note, 1000)
   checkEncoding('note', note)
@@ -56,6 +58,7 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
   ensure(
     !job || !Object.hasOwn(t.jobs, job) || !nonempty(t.jobs[job]),
     '岗位在途，核对 next 和原消息，不重发',
+    'assignment_active',
   )
   const sent = readLedger(home, (db) =>
     db.one(
@@ -67,6 +70,7 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
   ensure(
     !sent || t.handoffs?.[role]?.job === job,
     '该 job 已派过，先核对原回执。仅新一轮复验或明确补验使用新 job。',
+    'assignment_duplicate',
   )
   if (!Object.hasOwn(x, 'environmentMode')) {
     if (x.restartFor) x.environmentMode = 'exclusive'

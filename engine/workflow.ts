@@ -1,3 +1,4 @@
+import { configFailure, type ConfigCode } from './config-errors'
 import { existsSync } from 'node:fs'
 import { withDb, digest, canonicalJson, type Store, type Ticket } from './store'
 import { LEAD, ROLES } from './labels'
@@ -92,11 +93,11 @@ function snapshot(input: Activation, saved: Configuration): Template {
 function settings(db: Store, team?: string): Config {
   return policyRow<Config>(db, activeKey, team) ?? { revision: '0', active: null }
 }
-function display({ active, revision }: Config, error?: string) {
+function display({ active, revision }: Config, error?: ConfigCode) {
   return {
     revision,
     active: active ? { team: active.team, name: active.name, revision: active.revision } : null,
-    ...(error ? { error } : {}),
+    ...(error ? configFailure(error) : {}),
   }
 }
 // No writes on view. The compare-and-swap revision survives disabling the
@@ -104,7 +105,7 @@ function display({ active, revision }: Config, error?: string) {
 export function workflowSettings(file: string, saved?: Configuration, input?: Activation, selected?: string) {
   const empty = { revision: '0', active: null }
   const writing = !!input && Object.hasOwn(input, 'enabled')
-  if (!existsSync(file)) return display(empty, writing ? '请先初始化本机调度台账' : undefined)
+  if (!existsSync(file)) return display(empty, writing ? 'workflow_missing' : undefined)
   return withDb(
     file,
     (db) => {
@@ -120,14 +121,14 @@ export function workflowSettings(file: string, saved?: Configuration, input?: Ac
         typeof input.enabled !== 'boolean' ||
         input.revision !== current.revision
       )
-        return display(current, '配置已变化，请刷新后确认')
+        return display(current, 'workflow_stale')
       let active: Template | null = null
       if (input.enabled) {
-        if (!saved || input.version !== saved.version) return display(current, '配置已变化，请刷新后确认')
+        if (!saved || input.version !== saved.version) return display(current, 'workflow_stale')
         try {
           active = snapshot(input, saved)
         } catch {
-          return display(current, '请使用已启用且可派工的岗位，独立验收选择测试工程师')
+          return display(current, 'workflow_roles')
         }
       }
       const next = { revision: String(Number(current.revision) + 1), active }

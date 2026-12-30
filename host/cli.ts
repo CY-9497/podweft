@@ -4,13 +4,14 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, normalize, resolve } from 'node:path'
 import { CliError } from '../scheduler/collections'
 import type { Cli, Row } from '../engine/store'
-import { CliShapeError, cliIssue } from './cli-contract'
+import { CliShapeError, cliIssue, isReadCommand } from './cli-contract'
 export { CliShapeError, runtimeVersion } from './cli-contract'
 
 const windows = process.platform === 'win32'
 const key = (file: string) => (windows ? normalize(file).toLowerCase() : normalize(file))
-const unavailable = () => new CliError({ message: '请核对当前实例的 Orca CLI 路径与安装状态。' })
-const uncertain = () => new CliError({ message: '无法确认本次命令的执行结果。' })
+const unavailable = () =>
+  new CliError({ message: '请核对当前实例的 Orca CLI 路径与安装状态。' }, 'orca_unavailable')
+const uncertain = () => new CliError({ message: '无法确认本次命令的执行结果。' }, 'orca_unconfirmed')
 
 export function orcaProfile(env: NodeJS.ProcessEnv = process.env): string {
   return env.ORCA_USER_DATA_PATH
@@ -23,7 +24,7 @@ export function orcaProfile(env: NodeJS.ProcessEnv = process.env): string {
 function executable(option: string | null, env: NodeJS.ProcessEnv) {
   const pinned = env.ORCA_CLI_COMMAND
   if (option && pinned && key(option) !== key(pinned))
-    throw new CliError({ message: '请使用当前 Orca 实例指定的 CLI。' })
+    throw new CliError({ message: '请使用当前 Orca 实例指定的 CLI。' }, 'orca_unavailable')
   let file = option || pinned
   if (!file) {
     const resources =
@@ -56,10 +57,7 @@ function argsFor(args: string[]) {
 type Parser = (raw: string) => Row
 function result(status: number | null, stdout: string, parse: Parser, args: string[]): Row {
   if (status === null) throw uncertain()
-  const invalid = () =>
-    status === 0 && (args[0] === 'status' || args[1] === 'list')
-      ? new CliShapeError('ok/result')
-      : uncertain()
+  const invalid = () => (status === 0 && isReadCommand(args) ? new CliShapeError('ok/result') : uncertain())
   let doc: Row
   try {
     doc = parse(stdout.replace(/^\uFEFF/, ''))

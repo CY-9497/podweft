@@ -34,7 +34,11 @@ __export(cli_exports, {
 });
 module.exports = __toCommonJS(cli_exports);
 var import_node_path14 = require("node:path");
-var import_node_fs11 = require("node:fs");
+var import_node_fs12 = require("node:fs");
+
+// engine/domain-error.ts
+var DomainError = class extends Error {
+};
 
 // engine/labels.ts
 var STAGES = {
@@ -152,7 +156,7 @@ function botName(t, role2) {
   const scope2 = t.teamScope;
   if (!scope2 || role2 === LEAD || role2 === "Worker") return role2;
   if (!ROLES.has(role2) || !Object.hasOwn(scope2.bots, role2))
-    throw Error("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
+    throw new DomainError("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
   return scope2.bots[role2].name;
 }
 function matchesBinding(bots, name, id) {
@@ -162,11 +166,17 @@ function matchesBinding(bots, name, id) {
 
 // scheduler/collections.ts
 var import_node_util = require("node:util");
-var ValueError = class extends Error {
-  constructor(s) {
+var ValueError = class extends DomainError {
+  constructor(s, reason = "operation_blocked", field3, completed) {
     super(s);
+    this.reason = reason;
+    this.field = field3;
+    this.completed = completed;
     this.name = "ValueError";
   }
+  reason;
+  field;
+  completed;
 };
 var Exit = class extends Error {
   constructor(status4) {
@@ -177,22 +187,24 @@ var Exit = class extends Error {
 };
 var CliError = class extends ValueError {
   code;
-  constructor(err) {
+  constructor(err, reason = "orca_rejected") {
     super(
-      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送"
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
+      reason
     );
     this.code = err?.code;
   }
 };
-function ensure(ok, why) {
-  if (!nonempty(ok)) throw new ValueError(why);
+function ensure(ok, why, reason) {
+  if (!nonempty(ok)) throw new ValueError(why, reason);
 }
 function safeText(v, n = 300) {
   ensure(
     typeof v === "string" && !!v.trim() && [...v].length <= n && !/(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i.test(
       v
     ),
-    "请用脱敏短文本或本地材料位置"
+    "请用脱敏短文本或本地材料位置",
+    "invalid_text"
   );
   return String(v).trim();
 }
@@ -212,7 +224,11 @@ var int = (n) => {
 var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
 function at(v, k) {
   if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
-  throw new ValueError("缺少字段 " + String(k).slice(0, 80));
+  throw new ValueError(
+    "缺少字段 " + String(k).slice(0, 80),
+    "missing_field",
+    String(k).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80)
+  );
 }
 
 // host/cli.ts
@@ -224,17 +240,24 @@ var import_node_path = require("node:path");
 // host/cli-contract.ts
 var CliShapeError = class extends CliError {
   constructor(issue2) {
-    super({
-      code: "incompatible_output",
-      message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
-    });
+    super(
+      {
+        code: "incompatible_output",
+        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
+      },
+      "orca_incompatible"
+    );
     this.issue = issue2;
   }
   issue;
 };
 var text2 = (value) => typeof value === "string" && !!value.trim();
 var flag = (value) => value === void 0 || typeof value === "boolean";
+function isReadCommand([command2, sub, action2]) {
+  return command2 === "status" || command2 === "plugin" && sub === "list" || command2 === "bot" && (sub === "list" || sub === "chats" && (!action2 || action2.startsWith("--")) || sub === "item" && (action2 === "list" || action2 === "show")) || command2 === "orchestration" && sub === "inbox";
+}
 function cliIssue(args, result3) {
+  if (!isReadCommand(args)) return;
   const [command2, sub, action2] = args;
   if (command2 === "status") {
     if (typeof result3?.app?.running !== "boolean") return "app.running";
@@ -266,6 +289,7 @@ function cliIssue(args, result3) {
     if (!Array.isArray(result3?.chats)) return "chats";
     for (const chat of result3.chats) {
       if (!text2(chat?.id)) return "chats[].id";
+      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
       if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
     }
   }
@@ -276,6 +300,7 @@ function cliIssue(args, result3) {
       if (!Number.isSafeInteger(card2?.number)) return "item.number";
       if (!Number.isSafeInteger(card2.version)) return "item.version";
       if (!text2(card2.status)) return "item.status";
+      if (card2.title != null && typeof card2.title !== "string") return "item.title";
       if (card2.chat != null && !text2(card2.chat.id)) return "item.chat.id";
       if (card2.owner != null && !text2(card2.owner.botId)) return "item.owner.botId";
     }
@@ -295,15 +320,15 @@ function cliIssue(args, result3) {
 // host/cli.ts
 var windows = process.platform === "win32";
 var key = (file) => windows ? (0, import_node_path.normalize)(file).toLowerCase() : (0, import_node_path.normalize)(file);
-var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
-var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
+var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" }, "orca_unavailable");
+var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" }, "orca_unconfirmed");
 function orcaProfile(env = process.env) {
   return env.ORCA_USER_DATA_PATH ? (0, import_node_path.resolve)(env.ORCA_USER_DATA_PATH) : (0, import_node_path.join)(env.APPDATA || (0, import_node_path.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
 }
 function executable(option, env) {
   const pinned2 = env.ORCA_CLI_COMMAND;
   if (option && pinned2 && key(option) !== key(pinned2))
-    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
+    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" }, "orca_unavailable");
   let file = option || pinned2;
   if (!file) {
     const resources = env.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
@@ -328,7 +353,7 @@ function argsFor(args) {
 }
 function result(status4, stdout, parse4, args) {
   if (status4 === null) throw uncertain();
-  const invalid = () => status4 === 0 && (args[0] === "status" || args[1] === "list") ? new CliShapeError("ok/result") : uncertain();
+  const invalid = () => status4 === 0 && isReadCommand(args) ? new CliShapeError("ok/result") : uncertain();
   let doc;
   try {
     doc = parse4(stdout.replace(/^\uFEFF/, ""));
@@ -484,6 +509,7 @@ function temporaryDirectory(prefix2) {
 }
 
 // scheduler/ledger-connection.ts
+var import_node_fs4 = require("node:fs");
 var import_node_sqlite2 = require("node:sqlite");
 
 // engine/windows-path.ts
@@ -597,6 +623,7 @@ var Connection = class extends Store {
   filename;
   constructor(file, opts = {}) {
     const filename = String(file);
+    if (opts.readOnly && !(0, import_node_fs4.existsSync)(filename)) throw new ValueError("找不到调度台账", "ledger_missing");
     super(new import_node_sqlite2.DatabaseSync(filename, { readOnly: opts.readOnly }));
     this.filename = filename;
     this.db.exec("PRAGMA busy_timeout=" + Math.trunc((opts.timeout ?? 5) * 1e3));
@@ -618,7 +645,7 @@ var Connection = class extends Store {
 };
 function ledger(home2, write = false) {
   const f = joinPath(home2, "state.sqlite");
-  ensure(f.isFile(), "找不到调度台账");
+  ensure(f.isFile(), "找不到调度台账", "ledger_missing");
   const db = new Connection(f, { readOnly: !write, timeout: 10 });
   try {
     db.run(write ? "BEGIN IMMEDIATE" : "BEGIN");
@@ -636,11 +663,309 @@ var fs2 = __toESM(require("node:fs"), 1);
 var import_node_crypto2 = require("node:crypto");
 var import_node_child_process2 = require("node:child_process");
 
+// engine/config-errors.ts
+var configMessages = {
+  pool_name: {
+    zh: "账号池名称无效",
+    en: "Invalid account pool name."
+  },
+  pool_id: {
+    zh: "账号池代号无效",
+    en: "Invalid account pool ID."
+  },
+  site_origin: {
+    zh: "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数",
+    en: "Use an HTTP(S) site root without credentials, paths or parameters."
+  },
+  pool_config: {
+    zh: "请检查 pools 或 authDomain 配置",
+    en: "Check pools and authDomain in the account pool configuration."
+  },
+  pool_layout: {
+    zh: "站点或分组重复，或账号池格式异常",
+    en: "Check the pool format and remove duplicate sites or groups."
+  },
+  pool_domain: {
+    zh: "请检查资源池的统一认证域",
+    en: "Check the shared sign-in domain for the resource pool."
+  },
+  login_format: {
+    zh: "登录资料格式异常，未保存",
+    en: "Invalid sign-in details. Nothing was saved."
+  },
+  account_id: {
+    zh: "账号代号无效",
+    en: "Invalid account ID."
+  },
+  account_duplicate: {
+    zh: "同一池中不能重复登记账号",
+    en: "An account can appear only once per pool."
+  },
+  config_redirect: {
+    zh: "配置路径已重定向，未写入",
+    en: "The configuration path was redirected. Nothing was written."
+  },
+  config_keys: {
+    zh: "配置文件包含重复或无效字段",
+    en: "Remove duplicate or invalid configuration keys."
+  },
+  config_object: {
+    zh: "配置文件应为对象",
+    en: "The configuration must be a JSON object."
+  },
+  config_format: {
+    zh: "请核对本机配置文件格式",
+    en: "Check the format of the local configuration file."
+  },
+  field_format: {
+    zh: "字段格式不正确",
+    en: "Invalid field format."
+  },
+  field_required: {
+    zh: "请补充必填字段",
+    en: "Fill in the required fields."
+  },
+  field_range: {
+    zh: "数量和分钟应为 1 到 999 的整数",
+    en: "Enter a whole number from 1 to 999 for counts and minutes."
+  },
+  site_url: {
+    zh: "请使用 HTTP(S) 地址，不要包含凭据、查询参数或片段",
+    en: "Use an HTTP(S) URL without credentials, query parameters or fragments."
+  },
+  key_format: {
+    zh: "标识仅允许字母、数字、点、下划线及短横线",
+    en: "Use only letters, digits, dots, underscores and hyphens in IDs."
+  },
+  key_conflict: {
+    zh: "标识重复或原记录已变更",
+    en: "This ID already exists or the original record changed."
+  },
+  project_environment: {
+    zh: "目标环境未允许此项目，请先检查环境关联",
+    en: "Check that the environment allows this project."
+  },
+  branch_conflict: {
+    zh: "个人分支和远程主分支应分开",
+    en: "Choose different personal and integration branches."
+  },
+  branch_format: {
+    zh: "请检查 Git 远程名及分支名",
+    en: "Check the Git remote and branch names."
+  },
+  repository_path: {
+    zh: "请输入仓库的本机绝对路径",
+    en: "Enter the absolute local path to the repository."
+  },
+  project_duplicate: {
+    zh: "仓库、项目名或别名已在其他项目使用",
+    en: "Another project already uses this repository, name or alias."
+  },
+  pool_missing: {
+    zh: "资源池不存在",
+    en: "Resource pool not found."
+  },
+  review_policy: {
+    zh: "无效的代码审查策略",
+    en: "Invalid code review policy."
+  },
+  jenkins_job: {
+    zh: "Jenkins 任务请填写目录/任务名或 /job/目录/job/任务名/",
+    en: "Use folder/job-name or /job/folder/job/job-name/ for the Jenkins job."
+  },
+  service_format: {
+    zh: "服务请按 主机/端口 填写，多个服务用逗号分隔",
+    en: "Use host/port and separate services with commas."
+  },
+  project_id: {
+    zh: "关联项目请使用项目标识",
+    en: "Use project IDs for linked projects."
+  },
+  environment_default: {
+    zh: "请保留将当前环境作为默认值的项目",
+    en: "Keep projects that use this environment by default."
+  },
+  endpoint_in_use: {
+    zh: "已有系统必须保留入口地址",
+    en: "Keep the URL of the existing system."
+  },
+  endpoint_required: {
+    zh: "请填写对应系统的入口地址",
+    en: "Enter the URL for this system."
+  },
+  system_conflict: {
+    zh: "目标系统名称冲突",
+    en: "The target system name is already in use."
+  },
+  site_required: {
+    zh: "请使用完整站点根地址",
+    en: "Enter the full site root URL."
+  },
+  domain_format: {
+    zh: "统一认证域使用小写字母、数字、点、短横线或下划线",
+    en: "Use lowercase letters, digits, dots, hyphens or underscores for the sign-in domain."
+  },
+  domain_confirm: {
+    zh: "认证域为所有站点共享，请确认变更范围",
+    en: "Confirm the change to the sign-in domain shared by all sites."
+  },
+  domain_busy: {
+    zh: "存在占用、待核实或排队账号，暂不可改认证域",
+    en: "Resolve busy, unverified or queued accounts before changing the sign-in domain."
+  },
+  domain_legacy: {
+    zh: "认证域已用于旧版代号池",
+    en: "A legacy ID pool already uses this sign-in domain."
+  },
+  pool_duplicate: {
+    zh: "此站点已配置资源池",
+    en: "A resource pool already exists for this site."
+  },
+  site_changed: {
+    zh: "原站点已变更",
+    en: "The original site changed. Refresh and check it."
+  },
+  account_review: {
+    zh: "待核实账号请选择保留、确认可用或停用",
+    en: "Choose whether to keep, enable or disable the unverified account."
+  },
+  account_busy: {
+    zh: "账号正在占用，任务释放后才能确认可用",
+    en: "Wait for the task to release this account before marking it available."
+  },
+  account_changed: {
+    zh: "账号状态已变化，请刷新核对",
+    en: "The account status changed. Refresh and check it."
+  },
+  account_enable: {
+    zh: "请选择是否启用",
+    en: "Choose whether to enable this account."
+  },
+  account_shared: {
+    zh: "该账号同时用于其他站点。请确认统一认证域范围的启用或停用。",
+    en: "Confirm the status change across all sites in this sign-in domain."
+  },
+  logout_missing: {
+    zh: "该条记录缺少退出事件，请核对调度台账",
+    en: "The sign-out event is missing. Check the scheduler ledger."
+  },
+  review_changed: {
+    zh: "待核实记录已变更，请刷新",
+    en: "The pending review changed. Refresh and check it."
+  },
+  pool_select: {
+    zh: "请选择已有账号池",
+    en: "Select an existing account pool."
+  },
+  legacy_pool: {
+    zh: "代号池仅支持维护备注和状态",
+    en: "Only notes and status can be edited for legacy ID pools."
+  },
+  pool_required: {
+    zh: "请先建立登录站点资源池",
+    en: "Create an account pool for the sign-in site first."
+  },
+  username_format: {
+    zh: "账号名称不能包含空白或斜杠",
+    en: "Account names cannot contain spaces or slashes."
+  },
+  account_missing: {
+    zh: "原账号未找到，请刷新",
+    en: "Original account not found. Refresh and check it."
+  },
+  identity_busy: {
+    zh: "账号正在使用，释放后可更换登录名或站点",
+    en: "Wait for the account to be released before changing its name or site."
+  },
+  identity_review: {
+    zh: "请先确认待核实账号的状态，再更换身份",
+    en: "Verify the account status before changing its identity."
+  },
+  password_required: {
+    zh: "更换登录站点或账号时需要重新输入密码",
+    en: "Re-enter the password when changing the site or account."
+  },
+  target_busy: {
+    zh: "目标账号被占用或待核实",
+    en: "The target account is busy or awaiting verification."
+  },
+  username_duplicate: {
+    zh: "该站点已有同名账号",
+    en: "This site already has an account with that name."
+  },
+  password_invalid: {
+    zh: "请填写有效登录密码",
+    en: "Enter a valid password."
+  },
+  save_confirm: {
+    zh: "请核对本次保存内容",
+    en: "Review the changes before saving."
+  },
+  ledger_required: {
+    zh: "找不到本机调度台账，请先初始化研发团队",
+    en: "Initialize the development team to create a local ledger."
+  },
+  config_stale: {
+    zh: "配置已被其他窗口修改，关闭表单并刷新后再试",
+    en: "Another window changed the settings. Close the form and refresh before trying again."
+  },
+  operation_input: {
+    zh: "操作参数不完整",
+    en: "Required fields are missing for this operation."
+  },
+  operation_unsupported: {
+    zh: "不支持此操作",
+    en: "Unsupported operation."
+  },
+  project_busy: {
+    zh: "项目仍有关联的未结事项 #{item}，修改会使其工作区基线失效，请在结单后保存",
+    en: "Wait until request #{item} closes. This change would invalidate its workspace baseline."
+  },
+  environment_busy: {
+    zh: "事项 #{item} 正在使用此环境或等待运维确认，请完成后再改",
+    en: "Request #{item} is using this environment or waiting for operations approval. Wait until it finishes."
+  },
+  file_changed: {
+    zh: "文件已变化，请核对后重试",
+    en: "The file changed. Check it before trying again."
+  },
+  workflow_missing: {
+    zh: "请先初始化本机调度台账",
+    en: "Initialize the local scheduler ledger first."
+  },
+  workflow_stale: {
+    zh: "配置已变化，请刷新后确认",
+    en: "Workflow settings changed. Refresh and review the current version."
+  },
+  workflow_roles: {
+    zh: "请使用已启用且可派工的岗位，独立验收选择测试工程师",
+    en: "Choose enabled roles that can receive assignments. Select the test engineer for independent verification."
+  },
+  config_read: {
+    zh: "无法读取资源配置，请检查本机台账和配置文件。",
+    en: "Cannot read resources. Check the local ledger and configuration files."
+  },
+  config_write: {
+    zh: "无法确认保存结果，请刷新核对，不要重复提交。",
+    en: "Save unconfirmed. Refresh and verify the result before submitting again."
+  }
+};
+function configMessage(code, language, item) {
+  return configMessages[code][language].replace("{item}", Number.isSafeInteger(item) ? String(item) : "?");
+}
+
 // engine/config.ts
 var Invalid = class extends Error {
+  constructor(code, item) {
+    super(configMessage(code, "zh", item));
+    this.code = code;
+    this.item = item;
+  }
+  code;
+  item;
 };
-function requireValid(cond, reason) {
-  if (!cond) throw new Invalid(reason);
+function requireValid(cond, code, item) {
+  if (!cond) throw new Invalid(code, item);
 }
 var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
@@ -656,42 +981,39 @@ function cleanUrl(s) {
   }
 }
 function canonical(name) {
-  requireValid(typeof name === "string", "账号池名称无效");
+  requireValid(typeof name === "string", "pool_name");
   if (!name.includes("://")) {
     const list = name.split("/");
-    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
+    requireValid(list.length === 5 && list.every((v) => part.test(v)), "pool_id");
     return name;
   }
-  requireValid(
-    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
-    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
-  );
+  requireValid(cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name), "site_origin");
   return new URL(name).origin;
 }
 function inventory(doc) {
   const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
   requireValid(
     Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
-    "请检查 pools 或 authDomain 配置"
+    "pool_config"
   );
   for (const [raw, items] of entries(doc.pools)) {
     const site = canonical(raw), web = site.includes("://"), prefix2 = site.split("/")[0];
-    requireValid(!sites.has(site) && Array.isArray(items), "站点或分组重复，或账号池格式异常");
-    requireValid(web ? !!domain : domain !== prefix2, "请检查资源池的统一认证域");
+    requireValid(!sites.has(site) && Array.isArray(items), "pool_layout");
+    requireValid(web ? !!domain : domain !== prefix2, "pool_domain");
     const ids = items.map((pair) => {
-      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
+      requireValid(typeof pair === "string", "login_format");
       if (!web) {
-        requireValid(part.test(pair), "账号代号无效");
+        requireValid(part.test(pair), "account_id");
         return "account:" + prefix2 + "/" + pair;
       }
       const i = pair.indexOf("/"), user = pair.slice(0, i);
       requireValid(
         i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
-        "登录资料格式异常，未保存"
+        "login_format"
       );
       return identity(domain, user);
     });
-    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
+    requireValid(new Set(ids).size === ids.length, "account_duplicate");
     sites.set(site, ids);
   }
   return sites;
@@ -708,15 +1030,15 @@ function decodeConfig(raw) {
       else if (token === "}") stack.pop();
       else if (token.endsWith(":")) {
         const k = JSON.parse(token.slice(0, -1)), keys = stack.at(-1);
-        requireValid(!keys.has(k) && k !== "__proto__", "配置文件包含重复或无效字段");
+        requireValid(!keys.has(k) && k !== "__proto__", "config_keys");
         keys.add(k);
       }
     }
-    requireValid(doc && typeof doc === "object" && !Array.isArray(doc), "配置文件应为对象");
+    requireValid(doc && typeof doc === "object" && !Array.isArray(doc), "config_object");
     return doc;
   } catch (e) {
     if (e instanceof Invalid) throw e;
-    throw new Invalid("请核对本机配置文件格式");
+    throw new Invalid("config_format");
   }
 }
 
@@ -1207,7 +1529,7 @@ function config(db, file = "projects") {
   return path2.isFile() ? parse2(path2.readText()) : {};
 }
 function match(db, name) {
-  if (typeof name !== "string") throw new ValueError("请明确项目或使用登记的完整目录");
+  if (typeof name !== "string") throw new ValueError("请明确项目或使用登记的完整目录", "project_required");
   const norm = (s) => fold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
   const candidates3 = config(db).projects ?? {};
   if (Object.hasOwn(candidates3, name)) return name;
@@ -1215,18 +1537,18 @@ function match(db, name) {
     const p = candidates3[id];
     return [p.name, p.root, ...p.aliases ?? []].some((v) => norm(v) === norm(name));
   });
-  ensure(ids.length === 1, "请明确项目或使用登记的完整目录");
+  ensure(ids.length === 1, "请明确项目或使用登记的完整目录", "project_required");
   return ids[0];
 }
 function project(db, pid) {
   const p = config(db).projects;
-  if (!p || !Object.hasOwn(p, pid)) throw new ValueError("未登记该项目");
+  if (!p || !Object.hasOwn(p, pid)) throw new ValueError("未登记该项目", "project_required");
   return p[pid];
 }
 function registry(db, pid) {
   const p = project(db, pid);
   const runtime = config(db, "environments").environments?.[p.environment];
-  if (!runtime || runtime.mode !== "single") throw new ValueError("未登记单实例环境");
+  if (!runtime || runtime.mode !== "single") throw new ValueError("未登记单实例环境", "environment_missing");
   ensure(p.personalBranch !== p.integrationBranch, "个人分支和公共分支必须分开");
   ensure(/^[a-zA-Z0-9_.-]+$/.test(pid) && pid !== "." && pid !== "..", "项目 ID 无效");
   return { ...p, id: pid, runtime };
@@ -1235,7 +1557,7 @@ function select(db, pid, name) {
   const main3 = project(db, pid).environment, key8 = name || main3;
   const runtime = config(db, "environments").environments?.[key8];
   if (!runtime || (runtime.projects?.length || key8 !== main3) && !runtime.projects?.includes(pid))
-    throw new ValueError("环境未登记或与项目不符");
+    throw new ValueError("环境未登记或与项目不符", "environment_missing");
   ensure(runtime.mode === "single" && runtime.services?.length, "环境必须有可协调的服务");
   return runtime;
 }
@@ -1406,7 +1728,7 @@ function overview(home2, me) {
 }
 
 // scheduler/coord-host.ts
-var import_node_fs4 = require("node:fs");
+var import_node_fs5 = require("node:fs");
 var import_node_path6 = require("node:path");
 
 // scheduler/fields.ts
@@ -1417,13 +1739,13 @@ function val(input, k, n = 200) {
   const limit = k === "note" && n === 200 ? 1e3 : n;
   const v = field(input, k);
   if (typeof v !== "string" || !v.trim() || [...v.trim()].length > limit)
-    throw new ValueError(k + " 必填，最多 " + limit + " 字");
+    throw new ValueError(k + " 必填，最多 " + limit + " 字", "missing_field", k);
   return v.trim();
 }
 function names(input, k) {
   const list = field(input, k);
   if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v === "string" && v.trim()))
-    throw new ValueError(k + " 需要非空字符串数组");
+    throw new ValueError(k + " 需要非空字符串数组", "missing_field", k);
   const values2 = list.map((v) => v.trim());
   ensure(new Set(values2).size === values2.length, k + " 存在重复项");
   return values2;
@@ -1500,7 +1822,7 @@ function chats(exe, role2) {
 function identity2(exe) {
   const active2 = chats(exe, MANAGER).chats.filter((c) => !c.closed);
   const me = active2.filter((c) => c.self);
-  ensure(me.length === 1, "需从本机研发总负责人自己的聊天使用，不能代入其他会话");
+  ensure(me.length === 1, "需从本机研发总负责人自己的聊天使用，不能代入其他会话", "wrong_chat");
   return [me[0], new Set(active2.map((c) => c.id))];
 }
 function verify_chat(exe, role2, chat, item = null) {
@@ -1587,7 +1909,7 @@ function mail(exe, chat, title2, body, kind2 = "handoff") {
   const folder = temporaryDirectory("rd-message-");
   try {
     const file = (0, import_node_path6.join)(folder.value, "body.txt");
-    (0, import_node_fs4.writeFileSync)(file, body, { mode: 384 });
+    (0, import_node_fs5.writeFileSync)(file, body, { mode: 384 });
     return cli(
       exe,
       "orchestration",
@@ -2338,7 +2660,7 @@ function bound(db, t) {
   const id = at(t, "projectId");
   const p = registry(db, id);
   if (t.environment) Object.assign(p, { environment: t.environment, runtime: select(db, id, t.environment) });
-  require2(at(t, "policyHash") === fingerprint2(p), "项目配置变化，先核实原工作区和分支策略");
+  require2(at(t, "policyHash") === fingerprint2(p), "项目配置变化，先核实原工作区和分支策略", "project_changed");
   return p;
 }
 
@@ -3003,7 +3325,8 @@ function canonical2(name) {
   try {
     return canonical(name);
   } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : "账号池名称无效");
+    if (e instanceof Invalid) throw e;
+    throw new ValueError("账号池名称无效", "config_invalid");
   }
 }
 function load(db, requested) {
@@ -3011,7 +3334,7 @@ function load(db, requested) {
   if (!path2.exists()) return [{}, null];
   try {
     const doc = decodeConfig(path2.readBytes());
-    if (!doc || !isKind(doc.pools, "dict")) throw new Invalid("请检查 pools 或 authDomain 配置");
+    if (!doc || !isKind(doc.pools, "dict")) throw new Invalid("pool_config");
     const sites = inventory(doc);
     let selected2 = null;
     if (requested) {
@@ -3026,7 +3349,8 @@ function load(db, requested) {
     }
     return [Object.fromEntries(sites), selected2];
   } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : "请核对 account-pools.json 格式和可读性");
+    if (e instanceof Invalid) throw e;
+    throw new ValueError("请核对 account-pools.json 格式和可读性", "config_invalid");
   }
 }
 var inventory2 = (db) => load(db)[0];
@@ -3047,7 +3371,7 @@ function snapshot(db, tickets3, request2) {
     try {
       inventory4 = new Map(Object.entries(inventory2(db)));
     } catch (error) {
-      if (!(error instanceof ValueError)) throw error;
+      if (!(error instanceof ValueError) && !(error instanceof Invalid)) throw error;
     }
   }
   return planLocalQueue({
@@ -3659,7 +3983,7 @@ function lookup(db, x) {
   for (const [key8, source2] of Object.entries(runtime.systems ?? {})) {
     if (x.system && key8 !== x.system) continue;
     const sys = cfg.systems?.[source2.site];
-    if (!sys) throw new Error("此环境未登记该系统，核实后再查");
+    if (!sys) throw new DomainError("此环境未登记该系统，核实后再查");
     const item = { entry: origin(sys.url) };
     if (key8 === "jenkins" || key8 === "k8s") {
       item.policy = POLICY;
@@ -3730,24 +4054,24 @@ var CallSignals = class {
   }
 };
 function suggestions(s, en = false) {
-  const reasons3 = [];
+  const reasons4 = [];
   if (s.browserSetup)
-    reasons3.push(
+    reasons4.push(
       en ? "Check installed browser versions, paths and test settings before retrying setup." : "浏览器准备耗时或失败，先核实本机兼容版本、可执行路径和现有测试配置。"
     );
   if (s.checks && s.lookupsBeforeTest >= 30)
-    reasons3.push(
+    reasons4.push(
       en ? "Try a targeted reproduction earlier to narrow the search." : "首次识别到测试命令前检索较多，可提前构造最小复现，缩小检索范围。"
     );
   if (s.duplicateContent >= 3)
-    reasons3.push(
+    reasons4.push(
       en ? "Several reads returned identical content. Check what changed before rereading." : "多次读取相同内容，先核对是否有新变更，仅补差异。"
     );
   if (s.largeReads)
-    reasons3.push(
+    reasons4.push(
       en ? "Some reads returned at least 128 KiB. Narrow the scope to relevant files or lines." : "单次检索输出达 128 KiB，可先定位相关文件和片段。"
     );
-  return reasons3;
+  return reasons4;
 }
 function summarizeSignals(rows, en = false) {
   const samples = rows.flatMap((r) => r.activity?.signals ? [r.activity.signals] : []);
@@ -4004,7 +4328,7 @@ function lookup2(opt, home2, context) {
     if (opt.action === "efficiency") {
       ensure(!opt.sandbox, "真实用量诊断不读模拟会话");
       const t = tickets(db)[int(opt.arg)];
-      ensure(t, "找不到该事项");
+      ensure(t, "找不到该事项", "missing_request");
       return report(db, t);
     }
     if (opt.action === "deliveries") return versions(db, int(opt.arg));
@@ -4023,7 +4347,7 @@ function reference(db, ref, missing) {
     "SELECT t.data as ticket,j.key as job FROM tickets AS t,json_each(t.data,'$.jobs') AS j WHERE json_extract(j.value,'$.ref')=? LIMIT 2",
     ref
   );
-  ensure(hits.length === 1, missing);
+  ensure(hits.length === 1, missing, "assignment_missing");
   return [decodeLedger(hits[0].ticket), hits[0].job];
 }
 
@@ -6107,9 +6431,9 @@ function status2(db, name) {
 function resolveTeam(db, requested) {
   const name = requested ?? defaultTeam(db);
   if (name === void 0) return;
-  if (typeof name !== "string" || !name.trim()) throw Error("团队名称无效");
+  if (typeof name !== "string" || !name.trim()) throw new DomainError("团队名称无效");
   const scope2 = status2(db, name).scope;
-  if (!scope2) throw Error("请先在 Podweft 发布目标团队的岗位绑定");
+  if (!scope2) throw new DomainError("请先在 Podweft 发布目标团队的岗位绑定");
   return scope2;
 }
 function policyRow(db, base, team2) {
@@ -6397,7 +6721,7 @@ function validPair(job) {
 }
 function verifyAfter(job, after) {
   if (equal(job.before, after)) return;
-  if (!job.before?.pid) throw new Error("缺少重启前进程");
+  if (!job.before?.pid) throw new DomainError("缺少重启前进程");
   ensure(
     canRestart(job, job.before, after),
     "运行版本变化。普通实测必须前后一致，指定重启仅允许同产物、同部署说明且进程更新。"
@@ -6419,7 +6743,7 @@ function validateResults(t, j, results) {
 function validateFailure(t, x) {
   if (!t.build?.caseDesign || t.verification || x.result !== "FAIL") return;
   const report3 = t.caseReport;
-  if (!report3) throw new Error("缺少当前候选的测试回执");
+  if (!report3) throw new DomainError("缺少当前候选的测试回执");
   ensure(
     report3?.ref && t.testRef === report3.ref && report3.candidate === t.candidate && report3.version === t.version,
     "缺少当前候选的测试回执"
@@ -7172,7 +7496,9 @@ function inspectCoverage(t) {
 function requireCoverage(t) {
   const issue2 = inspectCoverage(t);
   if (issue2)
-    throw Error(issue2.reason + "。按真实可观测方式更正 cases。仅有模拟证据时保留未验证，不得改标签充当实测。");
+    throw new DomainError(
+      issue2.reason + "。按真实可观测方式更正 cases。仅有模拟证据时保留未验证，不得改标签充当实测。"
+    );
 }
 function merged(t, p) {
   const affected = new Set(p.affected || []);
@@ -7219,14 +7545,14 @@ function repairDefinition(t, history) {
     change && change.version + 1 === t.version && equal(change.criteria, t.criteria) && equal(change.prior, t.criteria),
     "未找到对应版本的原始变更"
   );
-  if (!change) throw new Error("未找到对应版本的原始变更");
+  if (!change) throw new DomainError("未找到对应版本的原始变更");
   const matches2 = history.filter(
     (e) => e.op === "change" && e.item === t.item && e.version === change.version && e.reviewed === true && e.risk === "low" && !e.required && e.cases && ["origin", "criteria", "affected", "note", "impact"].every(
       (k) => equal(Reflect.get(e, k), Reflect.get(change, k))
     )
   );
   const last = matches2.at(-1);
-  if (!last?.cases) throw new Error("变更未核实或同版本有冲突，不能自动恢复");
+  if (!last?.cases) throw new DomainError("变更未核实或同版本有冲突，不能自动恢复");
   ensure(
     matches2.every((e) => equal(e.cases, last.cases)),
     "变更未核实或同版本有冲突，不能自动恢复"
@@ -7234,7 +7560,7 @@ function repairDefinition(t, history) {
   const prior = history.filter(
     (e) => e.item === t.item && e.version === change.version && e.cases && ["build", "candidate"].includes(e.op) && e.rev < last.rev
   ).at(-1);
-  if (!prior?.cases) throw new Error("原用例集合不一致");
+  if (!prior?.cases) throw new DomainError("原用例集合不一致");
   ensure(equal(Object.keys(prior.cases).sort(), Object.keys(last.cases).sort()), "原用例集合不一致");
   const restored = [], cases = structuredClone(t.cases || {});
   for (const [id, c] of Object.entries(last.cases)) {
@@ -7257,7 +7583,7 @@ function repairDefinition(t, history) {
 }
 function recoverCases(db, item, rev, apply3 = false) {
   const row = db.one("SELECT data FROM tickets WHERE id=?", item);
-  if (!row) throw new Error("原事项不存在");
+  if (!row) throw new DomainError("原事项不存在");
   const t = decodeLedger(row.data);
   if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
     return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length };
@@ -7765,9 +8091,9 @@ function plan2(t, x) {
 }
 function reasons2(t, x) {
   if (Object.hasOwn(x, "jointReasons")) {
-    const reasons3 = x.jointReasons;
-    if (!Array.isArray(reasons3) || !reasons3.length) throw new ValueError("关联验证填写实际影响点");
-    t.jointReasons = [.../* @__PURE__ */ new Set([...t.jointReasons ?? [], ...reasons3.map((k) => safeText(k, 120))])].sort();
+    const reasons4 = x.jointReasons;
+    if (!Array.isArray(reasons4) || !reasons4.length) throw new ValueError("关联验证填写实际影响点");
+    t.jointReasons = [.../* @__PURE__ */ new Set([...t.jointReasons ?? [], ...reasons4.map((k) => safeText(k, 120))])].sort();
   }
   return null;
 }
@@ -8256,7 +8582,7 @@ var import_node_crypto6 = require("node:crypto");
 
 // scheduler/casebook-catalog.ts
 var import_node_crypto5 = require("node:crypto");
-var import_node_fs5 = require("node:fs");
+var import_node_fs6 = require("node:fs");
 function cell(text5) {
   return escapeHtml(str(text5)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
 }
@@ -8294,21 +8620,21 @@ function save(path2, old, data) {
   if (old?.equals(data)) return null;
   path2.parent.mkdir();
   const tmp = joinPath(path2.parent, ".rd-" + (0, import_node_crypto5.randomUUID)() + ".tmp");
-  const fd = (0, import_node_fs5.openSync)(String(tmp), "wx", 384);
+  const fd = (0, import_node_fs6.openSync)(String(tmp), "wx", 384);
   try {
     try {
-      (0, import_node_fs5.writeFileSync)(fd, data);
+      (0, import_node_fs6.writeFileSync)(fd, data);
     } finally {
-      (0, import_node_fs5.closeSync)(fd);
+      (0, import_node_fs6.closeSync)(fd);
     }
     if (old === null) {
-      (0, import_node_fs5.linkSync)(String(tmp), String(path2));
+      (0, import_node_fs6.linkSync)(String(tmp), String(path2));
     } else {
       ensure(path2.readBytes().equals(old), "文档已被其他操作更新，重新核对");
-      (0, import_node_fs5.renameSync)(String(tmp), String(path2));
+      (0, import_node_fs6.renameSync)(String(tmp), String(path2));
     }
   } finally {
-    (0, import_node_fs5.rmSync)(String(tmp), { force: true });
+    (0, import_node_fs6.rmSync)(String(tmp), { force: true });
   }
   return null;
 }
@@ -9206,7 +9532,7 @@ function currentTarget(t, j) {
     q?.restartReady && q.before?.artifact && q.ref === j.restartRef && !q.after && !q.restartResult,
     "原测试任务已变化，请先核对"
   );
-  if (!q?.before?.artifact) throw new Error("缺少重启前观测");
+  if (!q?.before?.artifact) throw new DomainError("缺少重启前观测");
   return { ...q, before: q.before, source: q };
 }
 function pinned(t, j) {
@@ -11298,7 +11624,7 @@ function mutate(db, x, actor = null, observedRef = null) {
       if (!x.role) delete previous.role;
       if (previous.op === "resolve-decision" && !("kind" in x)) delete previous.kind;
     }
-    ensure(equal(previous, x), "事件号已被另一条操作使用");
+    ensure(equal(previous, x), "事件号已被另一条操作使用", "event_conflict");
     return { duplicate: true, item };
   }
   const data = readTasks(db), ts = now();
@@ -11307,7 +11633,7 @@ function mutate(db, x, actor = null, observedRef = null) {
   const changesQueue = !recording && !["checkpoint", "handoff", "sync", "attach", "note", "observe"].includes(op);
   const before = changesQueue ? available(db, data) : [];
   if (op === "new") {
-    ensure(!nonempty(t), "已登记，禁止重复建单");
+    ensure(!nonempty(t), "已登记，禁止重复建单", "duplicate_request");
     t = fresh(x, ts);
     begin(t, x);
     const scope2 = resolveTeam(db, x.team);
@@ -11342,7 +11668,7 @@ function mutate(db, x, actor = null, observedRef = null) {
       enqueue(t, x.phaseQueue);
     }
   } else if (!t || at(t, "rev") !== x.rev || at(t, "version") !== x.version) {
-    throw new ValueError("事项不存在或已变更，先重读 show，再判断回执归属");
+    throw new ValueError("事项不存在或已变更，先重读 show，再判断回执归属", "stale_request");
   }
   if (op === "new") bindFirst(db, t);
   checkFirstAction(t, x);
@@ -12267,124 +12593,6 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
   return out;
 }
 
-// scheduler/coord.ts
-function registeredProjects() {
-  const db = ledger(HOME);
-  try {
-    const configured = config(db).projects ?? {};
-    return Object.keys(configured).map((id) => inspect(registry(db, id)));
-  } finally {
-    db.finish(false);
-  }
-}
-function mine(db, me) {
-  const chat = me.id;
-  const context = contextAdvice(me.home ? "home" : "coordinator", contextLoad(chat), thresholds(db));
-  const result3 = routes(db, chat);
-  const cap = policy2(db).summaryLimit ?? 24;
-  const limit = context && context.level !== "watch" ? Math.min(3, cap) : cap;
-  const open2 = result3.routes.filter((r) => !CLOSED.has(r.stage));
-  const closed = result3.routes.filter((r) => CLOSED.has(r.stage)).sort((a, b) => b.item - a.item);
-  return {
-    ...result3,
-    ...context ? { context } : {},
-    routes: [...open2, ...closed.slice(0, limit)],
-    ...closed.length > limit ? { moreClosed: { count: closed.length - limit, full: "rd.cjs routes" } } : {},
-    chat,
-    home: me.home,
-    projectId: get(db, "entry:" + chat),
-    focus: get(db, "focus:" + chat)
-  };
-}
-function reconcile5(exe, me) {
-  const endings = check2(HOME);
-  const turns = inspect2(HOME, exe, true);
-  const state = withLedger2((db) => {
-    const wakes = reconcile(db);
-    const data = readTasks(db);
-    const unattached = data.flatMap(
-      (t) => Object.entries(t.jobs).filter(([, job]) => !job.ref).map(([job]) => ({ item: t.item, job }))
-    );
-    const followup2 = data.filter((t) => t.coordinatorChat === me.id).map((t) => ({
-      item: t.item,
-      stage: t.stage,
-      status: native(db, t.item).status ?? null,
-      needsRun: !t.run,
-      cleanup: pending_tree(t)
-    }));
-    return { wakes, unattached, followup: followup2, starting: routes(db, me.id).starting };
-  });
-  for (const notice of state.wakes) {
-    if (notice.status === "pending" && notice.target.coordinatorChat !== me.id)
-      notice.delivery = deliver(HOME, exe, notice.target);
-  }
-  return { ...state, turns, manualReleased: endings.released, manualHeld: endings.held };
-}
-function review2(db, me, live, x) {
-  const key8 = "wake:" + val(x, "id");
-  const record7 = get(db, key8);
-  const target2 = record7?.target.coordinatorChat;
-  if (!record7 || record7.status !== "verify" || x.confirmedAbsent !== true || !target2 || !live.has(target2) || target2 === me.id)
-    throw new ValueError("请先核实未送达及收件人");
-  record7.status = "pending";
-  put(db, key8, record7);
-  return { pending: record7.id };
-}
-function open(exe, me, live, input) {
-  let requests = input;
-  if (requests.length > 1) {
-    requests = withLedger2((db) => {
-      const batch = input.map((x) => {
-        if (x.nonProject) return { ...x, source: "batch" };
-        const target2 = resolveNew(db, me.id, x);
-        return { ...x, source: "batch", ..."projectId" in target2 ? { projectId: target2.projectId } : {} };
-      });
-      put(db, "focus:" + me.id, null);
-      return batch;
-    });
-  }
-  return requests.map((x) => {
-    try {
-      return start2(exe, me, x, live);
-    } catch (error) {
-      if (error instanceof Exit) throw error;
-      return { error: error instanceof Error ? error.message : String(error) };
-    }
-  });
-}
-function main({ action: action2, orca: orca2, inputText }) {
-  if (action2 === "projects") return registeredProjects();
-  const [me, live] = identity2(orca2);
-  if (action2 === "overview") return overview(HOME, me);
-  if (action2 === "here") return { chat: me.id, home: me.home };
-  if (action2 === "mine") return withLedger2((db) => mine(db, me));
-  if (action2 === "reconcile") return reconcile5(orca2, me);
-  const input = decodeLedger(inputText ?? stdin.read());
-  if (action2 === "open") return open(orca2, me, live, Array.isArray(input) ? input : [input]);
-  if (Array.isArray(input)) throw new ValueError("请传单个操作对象");
-  switch (action2) {
-    case "init":
-      return init(orca2, me, input);
-    case "project":
-      return withLedger2((db) => {
-        ensure(!me.home && Object.hasOwn(input, "projectId"), "Home 保持全局，解绑显式传 null");
-        return bind(db, me.id, input.projectId);
-      });
-    case "focus":
-      return withLedger2((db) => focus(db, me.id, input.item, input.source));
-    case "review":
-      return withLedger2((db) => review2(db, me, live, input));
-    case "resolve":
-      return withLedger2((db) => resolve4(db, me.id, input));
-    case "recover": {
-      const { item } = cli(orca2, "bot", "item", "show", int(input.item));
-      return withLedger2((db) => transfer(db, me, live, input, item));
-    }
-    default:
-      throw new ValueError("请核对协调命令");
-  }
-}
-
 // scheduler/inputs.ts
 var text4 = string2().check(_minLength(1));
 var bool = optional(boolean2());
@@ -12496,6 +12704,237 @@ function eventInput(raw) {
 var testInput = (raw) => checked2(test, raw);
 function specialistDecision(op, value) {
   return op === "resolve-decision" ? { ...checked2(strictObject(choice), value), op } : { ...checked2(strictObject(verification), value), op };
+}
+
+// scheduler/failures.ts
+var guidance = {
+  verify: [
+    "先核对原操作结果，不重复派工或写入。",
+    "Check the original result. Do not repeat a dispatch or write."
+  ],
+  correct: ["核对输入字段和命令参数后再继续。", "Check the input fields and command arguments."],
+  stop: [
+    "停止本动作，反馈原错误。条件改变后传 correction。",
+    "Stop and report the original failure. Supply correction only after conditions change."
+  ],
+  reload: [
+    "先用 next 或 show 核对原事项和版本，只处理未完成项。",
+    "Use next or show to verify the original request and revision. Continue only unfinished work."
+  ],
+  host: [
+    "检查本机 Orca 和 CLI 版本及安装状态，先核对原操作，勿重发。",
+    "Check the local Orca installation and CLI version. Check the original operation. Do not resend."
+  ],
+  ledger: [
+    "保留原台账，打开 Podweft 安装检查核对台账状态。",
+    "Preserve the ledger and check its status in Podweft setup."
+  ],
+  config: ["在资源中心核对项目和环境配置。", "Check project and environment settings in Resources."]
+};
+var reasons3 = {
+  invalid_json: ["Invalid JSON.", "correct"],
+  invalid_input: ["Check the listed fields.", "correct"],
+  invalid_arguments: ["Invalid command or arguments.", "correct"],
+  invalid_file: ["Check the input file path and UTF-8 encoding.", "correct"],
+  invalid_item: ["Specify the original positive request number.", "correct"],
+  missing_field: ["A required field is missing or invalid.", "correct"],
+  invalid_text: ["Use short, redacted text or a local reference.", "correct"],
+  action_stopped: ["The action stopped after two failures.", "stop"],
+  stale_request: ["The request or revision changed.", "reload"],
+  missing_request: ["Request not found. Check the original number.", "reload"],
+  duplicate_request: ["The request is already registered.", "reload"],
+  event_conflict: ["Another operation already used this event ID.", "reload"],
+  partial_steps: ["Some steps were already applied. Do not replay the batch.", "reload"],
+  assignment_missing: [
+    "No unique active assignment. Check the original message and its chat binding.",
+    "verify"
+  ],
+  assignment_active: [
+    "This assignment is still active. Check next and the original message before dispatching.",
+    "reload"
+  ],
+  assignment_duplicate: [
+    "This job was already sent. Check the original receipt. Use a new job only for a new verification round.",
+    "reload"
+  ],
+  candidate_required: ["Verify the candidate before dispatching independent tests.", "reload"],
+  role_invalid: ["Select an active specialist role.", "correct"],
+  note_too_long: [
+    "Keep dispatch notes to 1,000 characters or fewer. Omit details already available in context.",
+    "correct"
+  ],
+  task_inactive: ["The request is paused or closed.", "reload"],
+  wrong_chat: ["Use the original assigned chat for this action.", "verify"],
+  binding_required: ["Bind the original card and run with coord.cjs init first.", "verify"],
+  project_required: ["Specify an unambiguous registered project or full path.", "config"],
+  project_changed: ["Project settings changed. Verify the workspace and branch policy.", "config"],
+  environment_missing: ["The requested environment is missing or unavailable for this project.", "config"],
+  config_invalid: ["Check the local resource configuration.", "config"],
+  ledger_missing: ["Local scheduler ledger not found.", "ledger"],
+  ledger_busy: ["The local ledger is busy.", "verify"],
+  ledger_unavailable: ["The local ledger could not be accessed.", "ledger"],
+  orca_unavailable: ["The configured Orca CLI is unavailable.", "host"],
+  orca_incompatible: ["The Orca CLI returned an incompatible result.", "host"],
+  orca_rejected: ["Orca rejected the request.", "verify"],
+  orca_unconfirmed: ["The result of the Orca command is unknown. Do not resend it.", "verify"],
+  operation_blocked: [
+    "The scheduler blocked this operation. Check the current task and its prerequisites.",
+    "verify"
+  ],
+  operation_failed: ["The operation did not complete.", "verify"]
+};
+function classify(e) {
+  if (e instanceof InputError) return "invalid_input";
+  if (e instanceof SyntaxError) return "invalid_json";
+  if (e instanceof Invalid) return "config_invalid";
+  if (e instanceof ValueError) return e.reason;
+  if (e instanceof DomainError) return "operation_blocked";
+  if (e instanceof Error && "code" in e && e.code === "ERR_SQLITE_ERROR")
+    return "errcode" in e && (e.errcode === 5 || e.errcode === 6) ? "ledger_busy" : "ledger_unavailable";
+  return "operation_failed";
+}
+function failure2(e, lang = "zh") {
+  const code = classify(e);
+  const [english, action2] = reasons3[code];
+  const issues = e instanceof InputError ? e.issues : void 0;
+  const field3 = e instanceof CliShapeError ? e.issue : e instanceof ValueError && e.field && /^[a-zA-Z0-9_.-]{1,80}$/.test(e.field) ? e.field : void 0;
+  const hostCode = e instanceof CliError && e.code && /^[a-z][a-z0-9_]{0,63}$/.test(e.code) ? e.code : void 0;
+  const englishText = e instanceof Invalid ? configMessage(e.code, "en", e.item) : english;
+  const detail = issues?.map((issue2) => issue2.field).join(", ") ?? field3;
+  const zh = code === "invalid_json" ? "输入不是有效 JSON" : code === "ledger_busy" ? "本机调度台账正忙，请稍后核对原操作。" : code === "ledger_unavailable" ? "本机调度台账无法访问。" : e instanceof DomainError || e instanceof Invalid ? e.message : "操作未完成";
+  return {
+    code,
+    error: (lang === "en" ? englishText + (detail ? " " + detail : "") : zh).slice(0, 420),
+    next: guidance[action2][lang === "en" ? 1 : 0],
+    ...issues ? { issues } : {},
+    ...e instanceof Invalid ? { configCode: e.code } : {},
+    ...field3 ? { field: field3 } : {},
+    ...hostCode ? { hostCode } : {},
+    ...e instanceof ValueError && e.completed ? { completed: e.completed } : {}
+  };
+}
+
+// scheduler/coord.ts
+function registeredProjects() {
+  const db = ledger(HOME);
+  try {
+    const configured = config(db).projects ?? {};
+    return Object.keys(configured).map((id) => inspect(registry(db, id)));
+  } finally {
+    db.finish(false);
+  }
+}
+function mine(db, me) {
+  const chat = me.id;
+  const context = contextAdvice(me.home ? "home" : "coordinator", contextLoad(chat), thresholds(db));
+  const result3 = routes(db, chat);
+  const cap = policy2(db).summaryLimit ?? 24;
+  const limit = context && context.level !== "watch" ? Math.min(3, cap) : cap;
+  const open2 = result3.routes.filter((r) => !CLOSED.has(r.stage));
+  const closed = result3.routes.filter((r) => CLOSED.has(r.stage)).sort((a, b) => b.item - a.item);
+  return {
+    ...result3,
+    ...context ? { context } : {},
+    routes: [...open2, ...closed.slice(0, limit)],
+    ...closed.length > limit ? { moreClosed: { count: closed.length - limit, full: "rd.cjs routes" } } : {},
+    chat,
+    home: me.home,
+    projectId: get(db, "entry:" + chat),
+    focus: get(db, "focus:" + chat)
+  };
+}
+function reconcile5(exe, me) {
+  const endings = check2(HOME);
+  const turns = inspect2(HOME, exe, true);
+  const state = withLedger2((db) => {
+    const wakes = reconcile(db);
+    const data = readTasks(db);
+    const unattached = data.flatMap(
+      (t) => Object.entries(t.jobs).filter(([, job]) => !job.ref).map(([job]) => ({ item: t.item, job }))
+    );
+    const followup2 = data.filter((t) => t.coordinatorChat === me.id).map((t) => ({
+      item: t.item,
+      stage: t.stage,
+      status: native(db, t.item).status ?? null,
+      needsRun: !t.run,
+      cleanup: pending_tree(t)
+    }));
+    return { wakes, unattached, followup: followup2, starting: routes(db, me.id).starting };
+  });
+  for (const notice of state.wakes) {
+    if (notice.status === "pending" && notice.target.coordinatorChat !== me.id)
+      notice.delivery = deliver(HOME, exe, notice.target);
+  }
+  return { ...state, turns, manualReleased: endings.released, manualHeld: endings.held };
+}
+function review2(db, me, live, x) {
+  const key8 = "wake:" + val(x, "id");
+  const record7 = get(db, key8);
+  const target2 = record7?.target.coordinatorChat;
+  if (!record7 || record7.status !== "verify" || x.confirmedAbsent !== true || !target2 || !live.has(target2) || target2 === me.id)
+    throw new ValueError("请先核实未送达及收件人");
+  record7.status = "pending";
+  put(db, key8, record7);
+  return { pending: record7.id };
+}
+function open(exe, me, live, input, lang) {
+  let requests = input;
+  if (requests.length > 1) {
+    requests = withLedger2((db) => {
+      const batch = input.map((x) => {
+        if (x.nonProject) return { ...x, source: "batch" };
+        const target2 = resolveNew(db, me.id, x);
+        return { ...x, source: "batch", ..."projectId" in target2 ? { projectId: target2.projectId } : {} };
+      });
+      put(db, "focus:" + me.id, null);
+      return batch;
+    });
+  }
+  return requests.map((x) => {
+    try {
+      return start2(exe, me, x, live);
+    } catch (error) {
+      if (error instanceof Exit) throw error;
+      return failure2(error, lang);
+    }
+  });
+}
+function main({
+  action: action2,
+  orca: orca2,
+  inputText,
+  lang = "zh"
+}) {
+  if (action2 === "projects") return registeredProjects();
+  const [me, live] = identity2(orca2);
+  if (action2 === "overview") return overview(HOME, me);
+  if (action2 === "here") return { chat: me.id, home: me.home };
+  if (action2 === "mine") return withLedger2((db) => mine(db, me));
+  if (action2 === "reconcile") return reconcile5(orca2, me);
+  const input = decodeLedger(inputText ?? stdin.read());
+  if (action2 === "open") return open(orca2, me, live, Array.isArray(input) ? input : [input], lang);
+  if (Array.isArray(input)) throw new ValueError("请传单个操作对象");
+  switch (action2) {
+    case "init":
+      return init(orca2, me, input);
+    case "project":
+      return withLedger2((db) => {
+        ensure(!me.home && Object.hasOwn(input, "projectId"), "Home 保持全局，解绑显式传 null");
+        return bind(db, me.id, input.projectId);
+      });
+    case "focus":
+      return withLedger2((db) => focus(db, me.id, input.item, input.source));
+    case "review":
+      return withLedger2((db) => review2(db, me, live, input));
+    case "resolve":
+      return withLedger2((db) => resolve4(db, me.id, input));
+    case "recover": {
+      const { item } = cli(orca2, "bot", "item", "show", int(input.item));
+      return withLedger2((db) => transfer(db, me, live, input, item));
+    }
+    default:
+      throw new ValueError("请核对协调命令");
+  }
 }
 
 // scheduler/command-source.ts
@@ -12671,11 +13110,11 @@ function isRegistered(t, posted) {
 
 // engine/publication.ts
 var import_node_child_process3 = require("node:child_process");
-var import_node_fs6 = require("node:fs");
+var import_node_fs7 = require("node:fs");
 var import_node_path9 = require("node:path");
 var role = "代码审查工程师";
 function check3(ok, message3) {
-  if (!ok) throw Error(message3);
+  if (!ok) throw new DomainError(message3);
 }
 function git2(root, ...args) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
@@ -12716,7 +13155,7 @@ function prepare4(file, t) {
     t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
     "审批版本不匹配"
   );
-  const projects = JSON.parse((0, import_node_fs6.readFileSync)((0, import_node_path9.join)((0, import_node_path9.dirname)(file), "projects.json"), "utf8")).projects;
+  const projects = JSON.parse((0, import_node_fs7.readFileSync)((0, import_node_path9.join)((0, import_node_path9.dirname)(file), "projects.json"), "utf8")).projects;
   const p = projects[t.projectId];
   check3(
     p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path9.resolve)(p.root) === (0, import_node_path9.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
@@ -12823,7 +13262,7 @@ function executePush(file, item, actor) {
     check3(target2() === plan5.head, "推送结果未知，请先核实远端");
   } catch {
     withDb(file, (db) => record7(db, "unknown"), "write");
-    throw Error("推送未确认，请核实远端，禁止直接重试");
+    throw new DomainError("推送未确认，请核实远端，禁止直接重试");
   }
   withDb(file, (db) => record7(db, "pushed"), "write");
   return { state: "pushed", head: plan5.head };
@@ -12857,7 +13296,8 @@ function check4(db, t, ev, actor) {
   if (seen?.rev === t.rev && seen.count >= 2) {
     ensure(
       ev.correction,
-      "连续两次失败，已停止该动作。向当前会话报告原因，不改全局配置、不代审批。仅在条件确已改变后传 correction 说明变化。"
+      "连续两次失败，已停止该动作。向当前会话报告原因，不改全局配置、不代审批。仅在条件确已改变后传 correction 说明变化。",
+      "action_stopped"
     );
     safeText(ev.correction, 240);
   }
@@ -12891,7 +13331,7 @@ function readLedger(home2, read2) {
 function load2(home2, item) {
   return readLedger(home2, (db) => {
     const row = db.one("SELECT data FROM tickets WHERE id=?", item);
-    if (!row) throw new ValueError("未登记事项，请先核对本单卡号");
+    if (!row) throw new ValueError("未登记事项，请先核对本单卡号", "missing_request");
     return decodeLedger(row.data);
   });
 }
@@ -12923,7 +13363,11 @@ function dispatch_context(db, ref) {
     "未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。"
   );
   const j = t.jobs[id];
-  ensure(nonempty(allowed(db, t)) && !CLOSED.has(t.stage) && !HOLD.has(t.stage), "任务暂停或已结束");
+  ensure(
+    nonempty(allowed(db, t)) && !CLOSED.has(t.stage) && !HOLD.has(t.stage),
+    "任务暂停或已结束",
+    "task_inactive"
+  );
   if (nonempty(t.projectId)) {
     verify(db, t);
   }
@@ -13226,7 +13670,11 @@ function applyRequest(db, opt, home2) {
       db.run("BEGIN IMMEDIATE");
       const signal2 = record6(db, counter, current4, error);
       db.commit();
-      if (signal2) throw new ValueError(signal2 + " " + str(error));
+      if (signal2)
+        throw new ValueError(
+          signal2 + " " + (error instanceof ValueError ? error.message : "核实操作结果"),
+          "action_stopped"
+        );
     }
     throw error;
   }
@@ -13284,7 +13732,7 @@ function inspectLedger(db, opt, board) {
     case "show":
     case "handover": {
       const row = db.one("SELECT data FROM tickets WHERE id=?", int(opt.arg));
-      if (!row) throw new ValueError("事项未登记");
+      if (!row) throw new ValueError("事项未登记", "missing_request");
       const t = parse2(row.data);
       const prior = carry(db, t);
       const out = opt.action === "handover" ? handover(t) : { ...t };
@@ -13367,18 +13815,20 @@ function execute(opt) {
 var import_node_crypto8 = require("node:crypto");
 
 // scheduler/actions-dispatch.ts
-var import_node_fs7 = require("node:fs");
+var import_node_fs8 = require("node:fs");
 var import_node_path10 = require("node:path");
 function checkDispatch(home2, t, x) {
   const { role: role2, job, note } = x;
-  if (!role2 || !SPECIALISTS.has(role2)) throw new ValueError("请用在用岗位");
+  if (!role2 || !SPECIALISTS.has(role2)) throw new ValueError("请用在用岗位", "role_invalid");
   ensure(
     !(role2 === QA && ["build", "fix"].includes(t.stage) && !t.verification),
-    "独立测试先 verify 确定候选再 dispatch，未发送"
+    "独立测试先 verify 确定候选再 dispatch，未发送",
+    "candidate_required"
   );
   ensure(
     typeof note !== "string" || [...note].length <= 1e3,
-    "派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界"
+    "派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界",
+    "note_too_long"
   );
   safeText(note, 1e3);
   checkEncoding("note", note);
@@ -13399,7 +13849,8 @@ function checkDispatch(home2, t, x) {
   }
   ensure(
     !job || !Object.hasOwn(t.jobs, job) || !nonempty(t.jobs[job]),
-    "岗位在途，核对 next 和原消息，不重发"
+    "岗位在途，核对 next 和原消息，不重发",
+    "assignment_active"
   );
   const sent = readLedger(
     home2,
@@ -13411,7 +13862,8 @@ function checkDispatch(home2, t, x) {
   );
   ensure(
     !sent || t.handoffs?.[role2]?.job === job,
-    "该 job 已派过，先核对原回执。仅新一轮复验或明确补验使用新 job。"
+    "该 job 已派过，先核对原回执。仅新一轮复验或明确补验使用新 job。",
+    "assignment_duplicate"
   );
   if (!Object.hasOwn(x, "environmentMode")) {
     if (x.restartFor) x.environmentMode = "exclusive";
@@ -13520,7 +13972,7 @@ function dispatch(exe, t, x, out, apply3) {
   let ref;
   try {
     const file = (0, import_node_path10.join)(folder.value, "body.txt");
-    (0, import_node_fs7.writeFileSync)(file, body, { mode: 384 });
+    (0, import_node_fs8.writeFileSync)(file, body, { mode: 384 });
     ref = cli(
       exe,
       "orchestration",
@@ -14241,8 +14693,8 @@ function step(opt, execute2) {
     const t = load2(homePath(), int(opt.arg));
     const { action: action2, rev, ...fields3 } = request2;
     if (!isAction(action2)) throw new ValueError("请核对本次操作");
-    ensure(t.rev === rev, "事项已变化，读 next 核对当前进度");
-    ensure(t.coordinatorChat && t.run, "先用 coord.cjs init 绑定原卡及 Run");
+    ensure(t.rev === rev, "事项已变化，读 next 核对当前进度", "stale_request");
+    ensure(t.coordinatorChat && t.run, "先用 coord.cjs init 绑定原卡及 Run", "binding_required");
     return perform(opt, t, action2, fields3, execute2);
   };
 }
@@ -14253,7 +14705,7 @@ function close_report(opt, t, x, execute2) {
   return closeReport(t, x, step(opt, execute2));
 }
 function chain(opt, t, request2, execute2) {
-  ensure(request2.rev === t.rev, "事项已变化，先读 next，禁止重放整组");
+  ensure(request2.rev === t.rev, "事项已变化，先读 next，禁止重放整组", "stale_request");
   const raw = request2.steps;
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 3)
     throw new ValueError("steps 需要两至三个相邻动作");
@@ -14289,12 +14741,19 @@ function chain(opt, t, request2, execute2) {
       completed.push(s.action);
       if (s === steps2.at(-1) || out.queued || out.cardNotice || out.approval || out.continuation)
         return { ...out, ...observations2, completed };
-      ensure(out.rev === rev + 1 && out.version === t.version, "其他操作已更新事项，请核实本次版本");
+      ensure(
+        out.rev === rev + 1 && out.version === t.version,
+        "其他操作已更新事项，请核实本次版本",
+        "stale_request"
+      );
       rev = out.rev;
     } catch (error) {
       if (error instanceof Exit || !completed.length) throw error;
       throw new ValueError(
-        "已完成 " + completed.join("/") + "，停在 " + s.action + "。先读 next，只处理未完成项，勿重放。" + (error instanceof Error ? error.message : "核实操作结果")
+        "已完成 " + completed.join("/") + "，停在 " + s.action + "。先读 next，只处理未完成项，勿重放。" + (error instanceof ValueError ? error.message : "核实操作结果"),
+        "partial_steps",
+        void 0,
+        completed
       );
     }
   }
@@ -14309,7 +14768,7 @@ function executeRequest(opt, request2, execute2) {
   const { action: requested, rev = t.rev, ...x } = request2;
   if (requested === "steps") return chain(opt, t, request2, execute2);
   if (requested === "consult") {
-    ensure(t.rev === rev, "事项已变化，请核对本单进度");
+    ensure(t.rev === rev, "事项已变化，请核对本单进度", "stale_request");
     return consult(t, x);
   }
   if (requested === "resume-notice") return resumeNotice(opt, t, x);
@@ -14318,8 +14777,8 @@ function executeRequest(opt, request2, execute2) {
   if (!isAction(action2) && action2 !== "report" && action2 !== "retest")
     throw new ValueError("可用 steps, joint, retest, report, consult, " + Object.keys(ACTIONS).join(", "));
   ensure(!Object.keys(x).some((key8) => reserved2.has(key8)), "勿传底层事件字段");
-  ensure(rev === t.rev, "事项已变化，读 next 核对当前进度");
-  ensure(t.coordinatorChat && t.run, "先用 coord.cjs init 绑定原卡及 Run");
+  ensure(rev === t.rev, "事项已变化，读 next 核对当前进度", "stale_request");
+  ensure(t.coordinatorChat && t.run, "先用 coord.cjs init 绑定原卡及 Run", "binding_required");
   if (action2 === "retest") return retest(opt, t, x, execute2);
   if (action2 === "report") return close_report(opt, t, x, execute2);
   return perform(opt, t, action2, x, execute2);
@@ -14330,7 +14789,7 @@ function run(opt, request2, execute2) {
 
 // scheduler/recover_all.ts
 var import_node_util16 = require("node:util");
-var import_node_fs8 = require("node:fs");
+var import_node_fs9 = require("node:fs");
 var import_node_os3 = require("node:os");
 var import_node_path11 = require("node:path");
 
@@ -14404,7 +14863,7 @@ function disposition2(db, t, card2, owner2, live, data) {
     return ["hold", "等待前置事项或版本确认"];
   return ["inspect", "仅通知原协调者核对在途、检查点和实际结果"];
 }
-function classify(db, t, card2, owner2, live, data) {
+function classify2(db, t, card2, owner2, live, data) {
   const [status4, reason] = disposition2(db, t, card2, owner2, live, data);
   const jobs = Object.values(t.jobs);
   const result3 = {
@@ -14460,7 +14919,7 @@ function discover(owner2, cards, live) {
           continue;
         }
       }
-      items.push(classify(db, t, card2, owner2, live, data));
+      items.push(classify2(db, t, card2, owner2, live, data));
     }
     for (const card2 of Object.values(cards)) {
       if (!known.has(card2.number) && !CLOSED.has(card2.status))
@@ -14477,7 +14936,7 @@ function send(exe, n, record7) {
   const token = record7.notice;
   const text5 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
   const path2 = (0, import_node_path11.join)((0, import_node_os3.tmpdir)(), "rd-recover-" + token + ".txt");
-  (0, import_node_fs8.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
+  (0, import_node_fs9.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
     "orchestration",
@@ -14495,7 +14954,7 @@ function send(exe, n, record7) {
   );
   const ids = new Set(dump(receipt2).match(/\bmsg_[\w-]+/g));
   ensure(ids.size === 1, "发送结果待核对");
-  (0, import_node_fs8.unlinkSync)(path2);
+  (0, import_node_fs9.unlinkSync)(path2);
   return [...ids][0];
 }
 function show2(exe, item) {
@@ -14514,7 +14973,7 @@ function notify_one(exe, n, owner2, home2, listed, rev) {
     const data = readTasks(db);
     const t = data.find((t2) => t2.item === n);
     if (!t || t.rev !== rev) throw new ValueError("扫描后台账已变化");
-    const row2 = classify(db, t, card2, owner2, live, data);
+    const row2 = classify2(db, t, card2, owner2, live, data);
     if (row2.status !== "inspect") return { row: row2 };
     ensure(card2.version === listed.version, "扫描后原生版本已变化");
     const rec2 = {
@@ -15224,7 +15683,7 @@ function recoveryTargets(t, card2, mirror2) {
 }
 
 // engine/ledger.ts
-var import_node_fs10 = require("node:fs");
+var import_node_fs11 = require("node:fs");
 
 // engine/trace.ts
 function proofFor(t) {
@@ -15435,7 +15894,7 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
     for (const [path2, items] of entries(t.sourceImpact))
       if (items.length > 1) area("共同文件 · " + path2.split("/").at(-1), items);
   }
-  const reasons3 = [...[...joint3].filter(([, v]) => v.size > 1).map(([k]) => k), ...t.jointReasons || []];
+  const reasons4 = [...[...joint3].filter(([, v]) => v.size > 1).map(([k]) => k), ...t.jointReasons || []];
   const active2 = jobs.filter((j) => j.ref).length;
   return {
     item: t.item,
@@ -15477,7 +15936,7 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
     cases: cases.slice(0, 50),
     caseCount: cases.length,
     joint: Object.fromEntries([
-      ...reasons3.map((k) => [label(k), ""]),
+      ...reasons4.map((k) => [label(k), ""]),
       ...entries(proof2?.jointEvidence).map(([k, v]) => [label(k), label(v)])
     ]),
     evidence: proof2 || !any(t.assessment) && h.outcome ? label(t.evidence, 170) : "",
@@ -15495,13 +15954,13 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
 }
 
 // engine/usage.ts
-var import_node_fs9 = require("node:fs");
+var import_node_fs10 = require("node:fs");
 var import_node_path12 = require("node:path");
 var import_node_os4 = require("node:os");
 var import_node_zlib = require("node:zlib");
 function saveCache(path2, data) {
   try {
-    (0, import_node_fs9.mkdirSync)((0, import_node_path12.dirname)(path2), { recursive: true });
+    (0, import_node_fs10.mkdirSync)((0, import_node_path12.dirname)(path2), { recursive: true });
     writeFileAtomic(path2, JSON.stringify(data));
     return true;
   } catch {
@@ -15510,14 +15969,14 @@ function saveCache(path2, data) {
 }
 var number2 = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 function* reverseLines(path2) {
-  const fd = (0, import_node_fs9.openSync)(path2, "r");
+  const fd = (0, import_node_fs10.openSync)(path2, "r");
   try {
-    let end = (0, import_node_fs9.statSync)(path2).size, tail = Buffer.alloc(0);
+    let end = (0, import_node_fs10.statSync)(path2).size, tail = Buffer.alloc(0);
     while (end > 0) {
       const size = Math.min(end, 65536);
       end -= size;
       const chunk = Buffer.alloc(size);
-      if ((0, import_node_fs9.readSync)(fd, chunk, 0, size, end) !== size) return;
+      if ((0, import_node_fs10.readSync)(fd, chunk, 0, size, end) !== size) return;
       let finish2 = chunk.length;
       for (let i = chunk.length - 1; i >= 0; i--)
         if (chunk[i] === 10) {
@@ -15530,19 +15989,19 @@ function* reverseLines(path2) {
     }
     yield tail;
   } finally {
-    (0, import_node_fs9.closeSync)(fd);
+    (0, import_node_fs10.closeSync)(fd);
   }
 }
 function breakdown(root, file, key8, folder) {
   if (!file) return {};
   try {
-    const path2 = (0, import_node_fs9.realpathSync)(file.replace(/^\\\\\?\\/, ""));
+    const path2 = (0, import_node_fs10.realpathSync)(file.replace(/^\\\\\?\\/, ""));
     if (!(0, import_node_path12.basename)(path2).endsWith("-" + key8 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = (0, import_node_path12.relative)((0, import_node_path12.join)((0, import_node_fs9.realpathSync)(root), d), path2);
+      const name = (0, import_node_path12.relative)((0, import_node_path12.join)((0, import_node_fs10.realpathSync)(root), d), path2);
       return !!name && !(0, import_node_path12.isAbsolute)(name) && !name.startsWith("..");
     }))
       return {};
-    const st = (0, import_node_fs9.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
+    const st = (0, import_node_fs10.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
     const cache = (0, import_node_path12.join)(folder, "logs", digest(path2 + "\0" + key8) + ".json");
     const old = jsonFile(cache);
     if (old.stamp === stamp && old.counts) return old.counts;
@@ -15574,7 +16033,7 @@ function provider(home2, keys, folder) {
   if (!keys.length) return result3;
   const roots = /* @__PURE__ */ new Set();
   try {
-    for (const r of (0, import_node_fs9.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path12.join)(home2, r));
+    for (const r of (0, import_node_fs10.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path12.join)(home2, r));
   } catch {
   }
   const extras = jsonFile((0, import_node_path12.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
@@ -15585,7 +16044,7 @@ function provider(home2, keys, folder) {
   for (const root of roots) {
     let names3;
     try {
-      names3 = (0, import_node_fs9.readdirSync)(root).filter((n) => /^state_.*\.sqlite$/.test(n));
+      names3 = (0, import_node_fs10.readdirSync)(root).filter((n) => /^state_.*\.sqlite$/.test(n));
     } catch {
       continue;
     }
@@ -15739,7 +16198,7 @@ function usage(p, links, closed, focus2) {
   const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
   if (unique.size)
     try {
-      const raw = (0, import_node_fs9.readFileSync)((0, import_node_path12.join)(p.cache, "orca-codex-usage.json"));
+      const raw = (0, import_node_fs10.readFileSync)((0, import_node_path12.join)(p.cache, "orca-codex-usage.json"));
       for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? (0, import_node_zlib.gunzipSync)(raw) : raw).toString()).sessions)
         if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
     } catch {
@@ -15853,17 +16312,17 @@ function progression(tickets3, events2, summaries, n) {
         }
     return [...found].sort((a, b) => a - b).map((k) => info(k, kind2));
   }
-  const reasons3 = /* @__PURE__ */ new Map();
+  const reasons4 = /* @__PURE__ */ new Map();
   for (const [, x] of events2.get(n) || [])
     if (["reopen", "revise", "change", "answer"].includes(x.op) && x.version)
-      reasons3.set(x.version + 1, label(x.impact || x.note || x.summary, 180));
+      reasons4.set(x.version + 1, label(x.impact || x.note || x.summary, 180));
   const details = versions2.get(n), latest = current4.version || 1;
-  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons3.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version2) => {
+  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons4.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version2) => {
     const d = details.get(version2) || {}, row = {
       version: version2,
       at: d.at ?? null,
       result: d.result ?? null,
-      reason: reasons3.get(version2) ?? null,
+      reason: reasons4.get(version2) ?? null,
       design: d.verification === "design",
       current: version2 === current4.version
     };
@@ -15953,7 +16412,7 @@ var listFields = "item title project stage phase active closed attention created
   " "
 );
 function readCards(p, op, item, capture) {
-  if (!(0, import_node_fs10.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  if (!(0, import_node_fs11.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
   const now2 = iso(), single = op === "run", brief4 = op === "list", tickets3 = /* @__PURE__ */ new Map(), versions2 = /* @__PURE__ */ new Map(), native2 = /* @__PURE__ */ new Map(), events2 = /* @__PURE__ */ new Map();
   const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
   const { owner: owner2, summaries } = withDb(p.db, (db) => {
@@ -16182,6 +16641,7 @@ function options4(args) {
     else {
       ensure(
         [
+          "--lang",
           "--phase",
           "--file",
           "--orca",
@@ -16193,13 +16653,20 @@ function options4(args) {
           "--proof",
           "--rev"
         ].includes(key8) && args[i + 1],
-        "请检查命令参数"
+        "请检查命令参数",
+        "invalid_arguments"
       );
+      if (key8 === "--lang")
+        ensure(
+          !fields3.lang && ["zh", "en"].includes(args[i + 1]),
+          "--lang 仅支持 zh 或 en",
+          "invalid_arguments"
+        );
       if (key8 === "--file") ensure(!fields3.file, "只允许一个 --file");
       fields3[key8.slice(2)] = args[++i];
     }
   }
-  ensure(pos.length > 0 && pos.length <= 2, "请指定调度命令与事项或原消息编号");
+  ensure(pos.length > 0 && pos.length <= 2, "请指定调度命令与事项或原消息编号", "invalid_arguments");
   return {
     ...fields3,
     action: pos[0],
@@ -16226,9 +16693,9 @@ function loadInput(name, opt) {
   ensure(accepting, "该命令不接收 --file");
   if (action2 === "apply") ensure(!opt.arg || opt.arg === "-", "请在 --file 和内联 JSON 中选择一种");
   try {
-    opt.inputText = new TextDecoder("utf-8", { fatal: true }).decode((0, import_node_fs11.readFileSync)(opt.file));
+    opt.inputText = new TextDecoder("utf-8", { fatal: true }).decode((0, import_node_fs12.readFileSync)(opt.file));
   } catch {
-    throw new Error("无法读取 --file，请检查文件路径及 UTF-8 编码");
+    throw new ValueError("无法读取 --file，请检查文件路径及 UTF-8 编码", "invalid_file");
   }
   ensure(!opt.inputText.includes("\0"), "--file 需要 UTF-8 JSON 文件");
   parse2(opt.inputText);
@@ -16237,13 +16704,17 @@ function team(opt) {
   ensure(!opt.apply || opt.action === "restore-cases", "--apply 仅用于恢复定义");
   if (opt.action === "overview") return overview(opt.sandbox ?? HOME);
   if (opt.action === "summary") {
-    ensure(/^[1-9]\d*$/.test(opt.arg ?? "") && Number.isSafeInteger(Number(opt.arg)), "需要原事项编号");
+    ensure(
+      /^[1-9]\d*$/.test(opt.arg ?? "") && Number.isSafeInteger(Number(opt.arg)),
+      "需要原事项编号",
+      "invalid_item"
+    );
     return summaryReport(opt.sandbox, Number(opt.arg), opt.phase);
   }
   const valid3 = "overview summary publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handoff handover patrol restore-cases".split(
     " "
   );
-  ensure(valid3.includes(opt.action), "未知命令，可用 " + valid3.join(", "));
+  ensure(valid3.includes(opt.action), "未知命令，可用 " + valid3.join(", "), "invalid_arguments");
   if (opt.action === "publish") {
     ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ""), "仅限原审查会话按指定事项执行");
     const item = Number(opt.arg), file = (0, import_node_path14.join)(String(HOME), "state.sqlite");
@@ -16277,7 +16748,7 @@ function team(opt) {
     }
   }
   if (["next", "act"].includes(opt.action)) {
-    ensure(/^[1-9]\d*$/.test(opt.arg || ""), "需要原事项编号");
+    ensure(/^[1-9]\d*$/.test(opt.arg || ""), "需要原事项编号", "invalid_item");
     return run(
       opt,
       opt.action === "act" ? actInput(parse2(opt.inputText ?? stdin.read())) : {},
@@ -16289,14 +16760,16 @@ function team(opt) {
 function router(opt) {
   ensure(
     !opt.sandbox && "open init here mine overview project resolve focus recover reconcile projects review".split(" ").includes(opt.action),
-    "请核对协调命令"
+    "请核对协调命令",
+    "invalid_arguments"
   );
   return main(opt);
 }
 function recover2(opt) {
   ensure(
     !opt.sandbox && ["scan", "notify", "take", "finish", "confirm", "resolve"].includes(opt.action),
-    "请核对恢复命令"
+    "请核对恢复命令",
+    "invalid_arguments"
   );
   if (opt.item !== void 0) ensure(opt.action === "notify" && /^[1-9]\d*$/.test(opt.item), "请核对通知范围");
   if (["scan", "notify"].includes(opt.action))
@@ -16311,8 +16784,11 @@ function recover2(opt) {
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
 function main2(name = (0, import_node_path15.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+  const index = argv.indexOf("--lang");
+  const lang = (index >= 0 ? argv[index + 1] : process.env.PODWEFT_LANG) === "en" ? "en" : "zh";
   try {
     const opt = options4(argv);
+    opt.lang = lang;
     if (opt.phase) ensure(name === "rd" && opt.action === "summary", "--phase 仅用于 summary");
     loadInput(name, opt);
     const out = name === "coord" ? router(opt) : name === "recover_all" ? recover2(opt) : team(opt);
@@ -16323,14 +16799,7 @@ function main2(name = (0, import_node_path15.basename)(process.argv[1], ".cjs"),
       process.exitCode = e.status;
       return;
     }
-    const message3 = e instanceof SyntaxError ? "输入不是有效 JSON" : e instanceof Error ? e.message : "操作未完成";
-    console.log(
-      dump({
-        error: message3.slice(0, 420),
-        ...e instanceof InputError ? { issues: e.issues } : {},
-        next: message3.includes("连续两次") ? "停止本动作，反馈原错误。条件改变后传 correction。" : "先核对原操作结果，不重复派工或写入。"
-      })
-    );
+    console.log(dump(failure2(e, lang)));
     process.exitCode = 2;
   }
 }

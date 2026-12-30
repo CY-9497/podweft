@@ -1,3 +1,4 @@
+import { DomainError } from '../engine/domain-error'
 import { equal, ensure, type Connection, processStamp } from './runtime'
 import { canonicalJson, digest } from '../engine/store'
 import { decodeLedger } from '../engine/codec'
@@ -188,7 +189,7 @@ export function validPair(job: TestJob) {
 }
 export function verifyAfter(job: TestJob, after: Observation) {
   if (equal(job.before, after)) return
-  if (!job.before?.pid) throw new Error('缺少重启前进程')
+  if (!job.before?.pid) throw new DomainError('缺少重启前进程')
   ensure(
     canRestart(job, job.before, after),
     '运行版本变化。普通实测必须前后一致，指定重启仅允许同产物、同部署说明且进程更新。',
@@ -213,7 +214,7 @@ export function validateResults(t: Ticket, j: TestJob, results: Record<string, C
 export function validateFailure(t: Ticket, x: { result: string; failed?: string[] }) {
   if (!t.build?.caseDesign || t.verification || x.result !== 'FAIL') return
   const report = t.caseReport
-  if (!report) throw new Error('缺少当前候选的测试回执')
+  if (!report) throw new DomainError('缺少当前候选的测试回执')
   ensure(
     report?.ref &&
       t.testRef === report.ref &&

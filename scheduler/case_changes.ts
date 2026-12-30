@@ -1,3 +1,4 @@
+import { DomainError } from '../engine/domain-error'
 import { ensure, equal, nonempty } from './collections'
 import { define } from './handoff'
 import { current, kind } from './check-baseline'
@@ -37,7 +38,9 @@ export function inspectCoverage(t: Plan) {
 export function requireCoverage(t: Plan) {
   const issue = inspectCoverage(t)
   if (issue)
-    throw Error(issue.reason + '。按真实可观测方式更正 cases。仅有模拟证据时保留未验证，不得改标签充当实测。')
+    throw new DomainError(
+      issue.reason + '。按真实可观测方式更正 cases。仅有模拟证据时保留未验证，不得改标签充当实测。',
+    )
 }
 // Old definitions survive for unaffected criteria. An edited stable ID must
 // belong to the declared impact on both sides of the change.
@@ -135,7 +138,7 @@ export function repairDefinition(t: ArchivedPlan, history: EvidenceRow[]) {
       equal(change.prior, t.criteria),
     '未找到对应版本的原始变更',
   )
-  if (!change) throw new Error('未找到对应版本的原始变更')
+  if (!change) throw new DomainError('未找到对应版本的原始变更')
   const matches = history.filter(
     (e) =>
       e.op === 'change' &&
@@ -150,7 +153,7 @@ export function repairDefinition(t: ArchivedPlan, history: EvidenceRow[]) {
       ),
   )
   const last = matches.at(-1)
-  if (!last?.cases) throw new Error('变更未核实或同版本有冲突，不能自动恢复')
+  if (!last?.cases) throw new DomainError('变更未核实或同版本有冲突，不能自动恢复')
   ensure(
     matches.every((e) => equal(e.cases, last.cases)),
     '变更未核实或同版本有冲突，不能自动恢复',
@@ -165,7 +168,7 @@ export function repairDefinition(t: ArchivedPlan, history: EvidenceRow[]) {
         e.rev < last.rev,
     )
     .at(-1)
-  if (!prior?.cases) throw new Error('原用例集合不一致')
+  if (!prior?.cases) throw new DomainError('原用例集合不一致')
   ensure(equal(Object.keys(prior.cases).sort(), Object.keys(last.cases).sort()), '原用例集合不一致')
   const restored: string[] = [],
     cases: Cases = structuredClone(t.cases || {})
@@ -192,7 +195,7 @@ export function repairDefinition(t: ArchivedPlan, history: EvidenceRow[]) {
 }
 export function recoverCases(db: Connection, item: number, rev: number, apply = false) {
   const row = db.one('SELECT data FROM tickets WHERE id=?', item)
-  if (!row) throw new Error('原事项不存在')
+  if (!row) throw new DomainError('原事项不存在')
   const t = decodeLedger<ArchivedPlan>(row.data)
   if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
     return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length }

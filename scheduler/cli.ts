@@ -8,12 +8,14 @@ import * as actions from './actions'
 import * as coord from './coord'
 import * as recovery from './recover_all'
 import { recoverCases } from './case_changes'
-import { Path, Exit, parse, ensure, stdin, ledger } from './runtime'
+import { Path, Exit, ValueError, parse, ensure, stdin, ledger } from './runtime'
 import { basename } from 'node:path'
-import { actInput, InputError } from './inputs'
+import { actInput } from './inputs'
 import { overview } from './overview'
 import { summaryReport } from './summary-report'
+import { failure, type ErrorLanguage } from './failures'
 type Options = {
+  lang?: ErrorLanguage
   inputText?: string
   file?: string
   phase?: string
@@ -40,6 +42,7 @@ function options(args: string[]): Options {
     else {
       ensure(
         [
+          '--lang',
           '--phase',
           '--file',
           '--orca',
@@ -52,12 +55,19 @@ function options(args: string[]): Options {
           '--rev',
         ].includes(key) && args[i + 1],
         '请检查命令参数',
+        'invalid_arguments',
       )
+      if (key === '--lang')
+        ensure(
+          !fields.lang && ['zh', 'en'].includes(args[i + 1]),
+          '--lang 仅支持 zh 或 en',
+          'invalid_arguments',
+        )
       if (key === '--file') ensure(!fields.file, '只允许一个 --file')
       fields[key.slice(2)] = args[++i]
     }
   }
-  ensure(pos.length > 0 && pos.length <= 2, '请指定调度命令与事项或原消息编号')
+  ensure(pos.length > 0 && pos.length <= 2, '请指定调度命令与事项或原消息编号', 'invalid_arguments')
   return {
     ...fields,
     action: pos[0],
@@ -93,7 +103,7 @@ function loadInput(name: string, opt: Options) {
   try {
     opt.inputText = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(opt.file))
   } catch {
-    throw new Error('无法读取 --file，请检查文件路径及 UTF-8 编码')
+    throw new ValueError('无法读取 --file，请检查文件路径及 UTF-8 编码', 'invalid_file')
   }
   ensure(!opt.inputText.includes('\0'), '--file 需要 UTF-8 JSON 文件')
   parse(opt.inputText)
@@ -102,14 +112,18 @@ function team(opt: Options) {
   ensure(!opt.apply || opt.action === 'restore-cases', '--apply 仅用于恢复定义')
   if (opt.action === 'overview') return overview(opt.sandbox ?? coord.HOME)
   if (opt.action === 'summary') {
-    ensure(/^[1-9]\d*$/.test(opt.arg ?? '') && Number.isSafeInteger(Number(opt.arg)), '需要原事项编号')
+    ensure(
+      /^[1-9]\d*$/.test(opt.arg ?? '') && Number.isSafeInteger(Number(opt.arg)),
+      '需要原事项编号',
+      'invalid_item',
+    )
     return summaryReport(opt.sandbox, Number(opt.arg), opt.phase)
   }
   const valid =
     'overview summary publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handoff handover patrol restore-cases'.split(
       ' ',
     )
-  ensure(valid.includes(opt.action), '未知命令，可用 ' + valid.join(', '))
+  ensure(valid.includes(opt.action), '未知命令，可用 ' + valid.join(', '), 'invalid_arguments')
   if (opt.action === 'publish') {
     ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ''), '仅限原审查会话按指定事项执行')
     const item = Number(opt.arg),
@@ -145,7 +159,7 @@ function team(opt: Options) {
     }
   }
   if (['next', 'act'].includes(opt.action)) {
-    ensure(/^[1-9]\d*$/.test(opt.arg || ''), '需要原事项编号')
+    ensure(/^[1-9]\d*$/.test(opt.arg || ''), '需要原事项编号', 'invalid_item')
     return actions.run(
       opt,
       opt.action === 'act' ? actInput(parse(opt.inputText ?? stdin.read())) : {},
@@ -161,6 +175,7 @@ function router(opt: Options) {
         .split(' ')
         .includes(opt.action),
     '请核对协调命令',
+    'invalid_arguments',
   )
   return coord.main(opt)
 }
@@ -168,6 +183,7 @@ function recover(opt: Options) {
   ensure(
     !opt.sandbox && ['scan', 'notify', 'take', 'finish', 'confirm', 'resolve'].includes(opt.action),
     '请核对恢复命令',
+    'invalid_arguments',
   )
   if (opt.item !== undefined) ensure(opt.action === 'notify' && /^[1-9]\d*$/.test(opt.item), '请核对通知范围')
   if (['scan', 'notify'].includes(opt.action))
@@ -182,8 +198,11 @@ function recover(opt: Options) {
   return recovery.transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null })
 }
 export function main(name = basename(process.argv[1], '.cjs'), argv = process.argv.slice(2)) {
+  const index = argv.indexOf('--lang')
+  const lang: ErrorLanguage = (index >= 0 ? argv[index + 1] : process.env.PODWEFT_LANG) === 'en' ? 'en' : 'zh'
   try {
     const opt = options(argv)
+    opt.lang = lang
     if (opt.phase) ensure(name === 'rd' && opt.action === 'summary', '--phase 仅用于 summary')
     loadInput(name, opt)
     const out = name === 'coord' ? router(opt) : name === 'recover_all' ? recover(opt) : team(opt)
@@ -194,17 +213,7 @@ export function main(name = basename(process.argv[1], '.cjs'), argv = process.ar
       process.exitCode = e.status
       return
     }
-    const message =
-      e instanceof SyntaxError ? '输入不是有效 JSON' : e instanceof Error ? e.message : '操作未完成'
-    console.log(
-      rd.dump({
-        error: message.slice(0, 420),
-        ...(e instanceof InputError ? { issues: e.issues } : {}),
-        next: message.includes('连续两次')
-          ? '停止本动作，反馈原错误。条件改变后传 correction。'
-          : '先核对原操作结果，不重复派工或写入。',
-      }),
-    )
+    console.log(rd.dump(failure(e, lang)))
     process.exitCode = 2
   }
 }

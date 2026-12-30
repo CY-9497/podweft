@@ -10,13 +10,13 @@ export function val(input: object, k: string, n = 200) {
   const limit = k === 'note' && n === 200 ? 1000 : n
   const v = field(input, k)
   if (typeof v !== 'string' || !v.trim() || [...v.trim()].length > limit)
-    throw new ValueError(k + ' 必填，最多 ' + limit + ' 字')
+    throw new ValueError(k + ' 必填，最多 ' + limit + ' 字', 'missing_field', k)
   return v.trim()
 }
 export function names(input: object, k: string): string[] {
   const list = field(input, k)
   if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v === 'string' && v.trim()))
-    throw new ValueError(k + ' 需要非空字符串数组')
+    throw new ValueError(k + ' 需要非空字符串数组', 'missing_field', k)
   const values = list.map((v: string) => v.trim())
   ensure(new Set(values).size === values.length, k + ' 存在重复项')
   return values

@@ -45,6 +45,7 @@ export function check(db: Connection, t: Task | null | undefined, ev: Attempt, a
     ensure(
       ev.correction,
       '连续两次失败，已停止该动作。向当前会话报告原因，不改全局配置、不代审批。仅在条件确已改变后传 correction 说明变化。',
+      'action_stopped',
     )
     safeText(ev.correction, 240)
   }

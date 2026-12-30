@@ -291,6 +291,7 @@ Saving a form updates the local scheduler configuration. Teams share resources o
 | Installation checks | The wizard displays the CLI runtime version and SQLite `user_version` values. It checks response fields, tables, columns, keys and write layouts even when version information is missing. |
 | Task ledger | You can initialize a missing `state.sqlite`. Older readable layouts retain history and first-task status. Incompatible layouts disable first-task submission. Keep the original file if a read fails. Podweft does not migrate the database automatically. |
 | Native items | If `bot-items.sqlite` lacks event or linking fields, only readable status data can be mirrored. If basic status fields are missing, check the item directly in Orca. Team setup remains available. |
+| Session history | Podweft checks `agent-session-domain.db` separately for activity, token attribution, native assignments, context usage, diagnostics and session status. Missing fields only disable affected features. If an idle session cannot be confirmed, the workspace stays reserved. |
 | Installed Skills | Updating the plugin leaves shared files untouched. Review and confirm scheduler updates in Skills. New scheduler features require matching scripts. |
 | Handoffs | Results go to the coordinating chat through the original assignment. A timeout preserves the result. Check delivery before any follow-up. |
 
@@ -303,6 +304,14 @@ The ledger is stored at `~/.orca-rd/state.sqlite`. The account pool and run reco
 The scheduler checks manual completion when requesting a workspace or reconciling work. To check native item changes immediately while the plugin is running, create an empty `~/.orca-rd/manual-workspace-events.enabled` file. Remove it to disable this behavior. Podweft only releases a primary workspace after verifying that handoff is safe. An eligible waiting request can receive one notification in its original lead chat. The event handler does not switch branches, delete files, trigger builds or deploy services.
 
 ## Development
+
+### Scheduler diagnostics
+
+The bundled `rd.cjs`, `coord.cjs` and `recover_all.cjs` commands report failures as JSON with exit code 2. Use `code` for automation. Existing `error`, `next` and validation `issues` remain available. Add `--lang en` or set `PODWEFT_LANG=en` for English error summaries and recovery guidance. An explicit flag overrides the environment. Chinese remains the default. This setting leaves successful task output, history and Bot messages unchanged.
+
+For `stale_request`, read the original request again. For `partial_steps`, check `completed` before continuing. For `orca_unconfirmed`, check the original recipient and message without resending. For `orca_incompatible`, check the reported `field` against the local CLI version. Less common rules may use the general `operation_blocked` summary.
+
+### Local checks
 
 The 0.3.x series focuses on fixes, compatibility, maintenance and regression testing. New roles, scheduling modes and host permissions are evaluated separately.
 
