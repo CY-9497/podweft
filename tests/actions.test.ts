@@ -4,6 +4,8 @@ import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { run } from '../scheduler/actions'
+import { chatChoice } from '../scheduler/session-policy'
+import { dispatch_context } from '../scheduler/dispatch-context'
 import { fresh } from '../scheduler/task-card'
 import * as coord from '../scheduler/coord'
 import { mutate } from '../scheduler/mutation'
@@ -21,6 +23,22 @@ const role = '前端工程师',
   qa = '测试工程师'
 const request = { action: 'dispatch', role, job: 'design', note: '按既有方案补足界面' }
 const opt = { action: 'act', arg: '10', orca: 'fake' }
+it('runs an ordered plan without retrying a dispatch that has an uncertain outcome', () => {
+  const { read, execute, send } = scenario()
+  const steps = [{ action: 'build', note: 'prepare' }, request]
+  expect(() => run(opt, { action: 'steps', rev: 1, steps: [request, request] }, execute)).toThrow()
+  expect(execute).not.toHaveBeenCalled()
+  const result = run(opt, { action: 'steps', rev: 1, steps }, execute)
+  expect(result).toMatchObject({
+    stage: 'build',
+    completed: ['build'],
+    delivery: { pending: expect.any(String) },
+  })
+  expect(send).toHaveBeenCalledOnce()
+  expect(read().jobs?.design.ref).toBe('')
+  expect(() => run(opt, { action: 'steps', rev: 1, steps }, execute)).toThrow()
+  expect(send).toHaveBeenCalledOnce()
+})
 function scenario(extra: object = {}) {
   const p = sandbox()
   const t = fresh({ item: 10, project: 'test', title: '测试派工', criteria: ['A'] }, stamp)
@@ -43,6 +61,141 @@ function scenario(extra: object = {}) {
   })
   return { p, t, send, execute, read: () => withDb(p.db, (db) => db.tickets().find((t) => t.item === 10)!) }
 }
+it('stops an adjacent command when another update lands before the next operation', () => {
+  const { p, execute, send } = scenario()
+  const other = (cmd: Command) => {
+    const result = execute(cmd)
+    withDb(p.db, (db) => db.run("UPDATE tickets SET data=json_set(data,'$.rev',3) WHERE id=10"), 'write')
+    return result
+  }
+  expect(() =>
+    run(opt, { action: 'steps', rev: 1, steps: [{ action: 'build', note: 'prepare' }, request] }, other),
+  ).toThrow('其他操作')
+  expect(send).not.toHaveBeenCalled()
+})
+it('continues the original report through two isolated phases with actual receipts and no extra sends', () => {
+  const { read, execute, send, p } = scenario({
+    stage: 'done',
+    mode: 'report',
+    version: 6,
+    chats: { [role]: chat, [qa]: randomUUID() },
+    intakeId: 'existing',
+  })
+  run(
+    opt,
+    {
+      action: 'reopen',
+      note: 'resume',
+      criteria: ['one'],
+      phaseQueue: [{ criteria: ['two'] }],
+      checks: { one: ['result'] },
+    },
+    execute,
+  )
+  const assigned = new Set<string>([chat])
+  function prepare(r: string, ref: string) {
+    let title = ''
+    const id = randomUUID()
+    send
+      .mockImplementationOnce((_exe, ...args) => {
+        expect(args[args.indexOf('--chat') + 1]).toBe('new')
+        title = String(args[args.indexOf('--subject') + 1])
+        return { messageId: ref }
+      })
+      .mockImplementationOnce(() => ({ bot: r, chats: [{ id, title }] }))
+    return id
+  }
+  for (const ac of ['one', 'two']) {
+    const dev = 'dev' + ac,
+      tester = 'qa' + ac,
+      candidate = 'build-' + ac
+    const devChat = prepare(role, 'msg_' + dev)
+    const via = ac === 'one' ? 'source' : 'ui'
+    const build = {
+      action: 'build',
+      note: 'develop',
+      sessionScope: 'repo@' + ac,
+      checks: { [ac]: [via === 'ui' ? 'flow' : 'result'] },
+      cases: { C1: { ac, action: 'exercise input', via, expect: 'works' } },
+    }
+    const go = (...steps: object[]) => run(opt, { action: 'steps', rev: read().rev, steps }, execute)
+    expect(go(build, { ...request, job: dev })).toMatchObject({ delivery: { attached: true, chat: devChat } })
+    const ticket = read(),
+      db = transaction(Path(p.base))
+    try {
+      mutate(
+        db,
+        {
+          item: 10,
+          rev: ticket.rev,
+          version: ticket.version,
+          op: 'handoff',
+          event: randomUUID(),
+          job: dev,
+          ref: 'msg_' + dev,
+          transfer: { candidate, command: 'test ' + ac },
+        },
+        devChat,
+      )
+      db.finish(true)
+    } catch (e) {
+      db.finish(false)
+      throw e
+    }
+    expect(read().rev).toBe(ticket.rev)
+    const review = (job: string) => ({
+      action: 'review',
+      job,
+      ref: 'msg_' + job,
+      confirmed: true,
+      completed: true,
+      note: 'received',
+    })
+    const qaChat = prepare(qa, 'msg_' + tester)
+    expect(
+      go(
+        review(dev),
+        { action: 'verify', candidate, validation: 'source', note: 'check' },
+        { action: 'dispatch', job: tester, role: qa, chat: 'new', note: 'independent check' },
+      ),
+    ).toMatchObject({ delivery: { attached: true, chat: qaChat } })
+    expect(read().transfer[role].details).toMatchObject({ candidate })
+    const inspection = transaction(Path(p.base))
+    try {
+      const context = dispatch_context(inspection, 'msg_' + tester)
+      expect(context).toMatchObject({
+        handoff: { [role]: { candidate, command: 'test ' + ac } },
+        cases: { C1: { via, ac } },
+      })
+      expect(context).not.toHaveProperty('observe')
+    } finally {
+      inspection.finish(false)
+    }
+    assigned.add(read().chats![qa])
+    assigned.add(read().chats![role])
+    const results = { C1: { status: 'PASS', via, actual: 'input works', evidence: 'verified output' } }
+    expect(
+      go(
+        { ...review(tester), results },
+        {
+          action: 'decide',
+          candidate,
+          result: 'PASS',
+          reviewed: true,
+          evidence: 'confirmed output',
+          note: 'complete',
+        },
+      ),
+    ).toMatchObject({ stage: ac === 'one' ? 'plan' : 'done' })
+    if (ac === 'one') {
+      expect(read().checks).toEqual({ two: ['result'] })
+      expect(read().transfer).toBeUndefined()
+      expect(read().cases).toBeUndefined()
+    }
+  }
+  expect(assigned.size).toBe(5)
+  expect(send).toHaveBeenCalledTimes(8)
+})
 it('reserves before one question, verifies a new chat by title and persists the attach event', () => {
   const { read, send, execute, p } = scenario()
   let subject = '',
@@ -86,6 +239,89 @@ it('reserves before one question, verifies a new chat by title and persists the 
   ).toEqual([{ op: 'reserve' }, { op: 'attach' }])
   expect(() => run(opt, request, execute)).toThrow(/岗位在途/)
   expect(send).toHaveBeenCalledTimes(2)
+})
+it('reuses related chats, replacing them only at project or context boundaries', () => {
+  const { t } = scenario({
+    stage: 'build',
+    version: 4,
+    chats: { [role]: chat },
+    sessionScope: 'repo@v1',
+    chatScopes: { [role]: { key: 'repo@v1', version: 3 } },
+  })
+  expect(chatChoice(t, role, 0.72)).toMatchObject({ chat, contextAdvice: expect.any(String) })
+  expect(chatChoice(t, role, 0.88)).toMatchObject({ chat: 'new' })
+  expect(chatChoice({ ...t, sessionScope: 'repo@v2' }, role)).toMatchObject({ chat: 'new' })
+  expect(chatChoice({ ...t, stage: 'fix' }, role, 0.92)).toEqual({ chat })
+})
+it('carries the original developer transfer to QA, strips private fields and isolates phases', () => {
+  const { p, read, execute } = scenario({
+    stage: 'build',
+    mode: 'report',
+    chats: { [role]: chat },
+    jobs: { dev: { chat, role, ref: 'msg_dev', resources: [] } },
+  })
+  const details = {
+    baseline: 'abc',
+    candidate: 'v1',
+    setup: 'install offline',
+    command: 'test local',
+    limits: 'unit only',
+  }
+  function post(actor: string, transfer: object) {
+    const db = transaction(Path(p.base))
+    try {
+      const result = mutate(
+        db,
+        {
+          item: 10,
+          rev: 1,
+          version: 1,
+          op: 'handoff',
+          event: randomUUID(),
+          job: 'dev',
+          ref: 'msg_dev',
+          transfer,
+        },
+        actor,
+      )
+      db.finish(true)
+      return result
+    } catch (e) {
+      db.finish(false)
+      throw e
+    }
+  }
+  expect(() => post(randomUUID(), details)).toThrow()
+  expect(() => post(chat, { ...details, results: 'PASS' })).toThrow()
+  expect(() => post(chat, { ...details, command: 'password=sample' })).toThrow()
+  post(chat, details)
+  run(
+    opt,
+    { action: 'review', job: 'dev', ref: 'msg_dev', confirmed: true, completed: true, note: 'received' },
+    execute,
+  )
+  expect(read().transfer[role].details).toEqual(details)
+  run(opt, { action: 'verify', candidate: 'v1', validation: 'source', note: 'QA' }, execute)
+  const qaChat = randomUUID()
+  withDb(
+    p.db,
+    (db) => {
+      const ticket = db.tickets()[0]
+      ticket.jobs = {
+        qa: { role: qa, ref: 'msg_qa', chat: qaChat, resources: [], instruction: 'independent check' },
+      }
+      db.run('UPDATE tickets SET data=? WHERE id=10', JSON.stringify(ticket))
+    },
+    'write',
+  )
+  const db = transaction(Path(p.base))
+  try {
+    const ctx = dispatch_context(db, 'msg_qa')
+    expect(ctx).toMatchObject({ handoff: { [role]: details }, instruction: 'independent check' })
+    expect(ctx).not.toHaveProperty('observe')
+  } finally {
+    db.finish(false)
+  }
 })
 it.each(['ambiguous', 'missing', 'failure'])(
   'does not retry %s delivery when a reservation exists',

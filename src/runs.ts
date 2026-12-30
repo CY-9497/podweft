@@ -247,9 +247,6 @@ function metrics(): VNodeChild {
   const tools = sum(indexed, 'tools'),
     turns = sum(indexed, 'turns')
   const longest = roles.filter((r) => r.seconds > 0).sort((a, b) => b.seconds - a.seconds)[0]
-  const busiest = indexed
-    .filter((r) => r.activity.tools)
-    .sort((a, b) => b.activity.tools - a.activity.tools)[0]
   const retry = roles.filter((r) => r.attempts > 1).sort((a, b) => b.attempts - a.attempts)[0]
   const count = s.known || 0,
     partial = s.partial || used.length < count || s.unlinked
@@ -290,6 +287,7 @@ function metrics(): VNodeChild {
     cached = totals(used, 'cached')
   const snapshots = used.filter((r) => r.usage?.snapshot).length
   const failure = [...groups].sort((a, b) => b.failed - a.failed)[0]
+  const busiest = groups.filter((g) => g.tools).sort((a, b) => b.tools - a.tools)[0]
   const repeat = [...groups].sort((a, b) => b.repeat - a.repeat)[0]
   if (language !== 'en') {
     if (failure?.failed)
@@ -332,9 +330,9 @@ function metrics(): VNodeChild {
     if (busiest)
       tips.push([
         '工具调用最多 · ' + busiest.role,
-        busiest.activity.tools +
+        busiest.tools +
           ' 次，占已记录调用的 ' +
-          Math.round((busiest.activity.tools * 100) / tools) +
+          Math.round((busiest.tools * 100) / tools) +
           '%。建议先检查重复检索和重复验证，再判断能否合并。',
       ])
     if (!tips.length) tips.push(['暂无足够执行记录', '可切换到已有派工回执的需求查看具体耗时和建议。'])
@@ -372,7 +370,7 @@ function metrics(): VNodeChild {
     if (busiest)
       tips.push([
         'Most tool calls · ' + tr(busiest.role),
-        busiest.activity.tools + ' calls. Check for duplicate searches and tests.',
+        busiest.tools + ' calls. Check for duplicate searches and tests.',
       ])
     if (!tips.length) tips.push(['Insufficient history', 'Select a request with recorded replies.'])
   }
@@ -460,6 +458,34 @@ function metrics(): VNodeChild {
   ])
   return h('div', { class: 'stack' }, [
     summary,
+    s.phaseActivity?.length || s.directChats
+      ? h('section', { class: 'box pad stack' }, [
+          h('h2', ui('各阶段工具调用', 'Tool calls by phase')),
+          s.directChats
+            ? h(
+                'small',
+                ui(
+                  '已按同一负责人和 Run 补计 ' + s.directChats + ' 个直派会话，仅计用量。',
+                  s.directChats + ' verified direct chats included for usage only.',
+                ),
+              )
+            : null,
+          s.phasePartial
+            ? h('small', ui('部分会话缺少可归属的时间记录。', 'Some chats lack timestamped records.'))
+            : null,
+          ...(s.phaseActivity ?? []).map((row) =>
+            h('div', { class: 'bar', style: { flexWrap: 'wrap', gap: '4px' } }, [
+              h('b', 'v' + row.version + ' · ' + row.label),
+              h(
+                'small',
+                Object.entries(row.calls)
+                  .map(([role, n]) => tr(role) + ' ' + fmt(n))
+                  .join(' · ') || '—',
+              ),
+            ]),
+          ),
+        ])
+      : null,
     decisionAnalysis(s.decisionStats, duration),
     usage,
     h('section', { class: 'box pad stack' }, [

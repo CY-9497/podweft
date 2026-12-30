@@ -15,6 +15,7 @@ import { val } from './fields'
 import { firstReceipt } from './first-task'
 
 type Submission =
+  | 'handoff'
   | 'resolve-decision'
   | 'decision-result'
   | 'commit'
@@ -24,6 +25,7 @@ type Submission =
   | 'code-review'
 export const submission = (op: string): op is Submission =>
   [
+    'handoff',
     'resolve-decision',
     'decision-result',
     'commit',
@@ -64,7 +66,10 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
         ),
       '原岗位仅登记本次决策或验证结果',
     )
-  else if (op === 'code-review') {
+  else if (op === 'handoff') {
+    ensure(!opt.sandbox, '开发交接仅限在途原岗')
+    fields = { transfer: input }
+  } else if (op === 'code-review') {
     ensure(!opt.sandbox, '代码审查仅由在途审查岗提交')
     fields = { report: input }
   } else if (op === 'commit')
@@ -84,7 +89,9 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
     const j = ticket.jobs[job]
     ensure(
       (recording ||
-        (op === 'commit' ? ENGINEERS.has(j.role) : j.role === (op === 'code-review' ? REVIEWER : QA))) &&
+        (op === 'commit' || op === 'handoff'
+          ? ENGINEERS.has(j.role)
+          : j.role === (op === 'code-review' ? REVIEWER : QA))) &&
         j.chat,
       '仅对应的在途岗位可提交',
     )
@@ -115,6 +122,8 @@ export function preflightSubmission(db: Connection, opt: Command, op: Submission
 }
 
 const requiresCard = new Set([
+  'phase-blocked',
+  'phases',
   'request-decision',
   'authority',
   'resolve-decision',
@@ -156,8 +165,8 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
   const ev = eventInput(parse(raw.replace(/^\uFEFF/, '')))
   const { item, op } = ev
   ensure(
-    !['commit', 'test-plan', 'test-results', 'code-review'].includes(op),
-    '请由原岗位使用 rd.cjs commit、code-review 或 test-plan/test-results <ref>',
+    !['commit', 'test-plan', 'test-results', 'code-review', 'handoff'].includes(op),
+    '请由原岗位使用 rd.cjs commit、handoff、code-review 或 test-plan/test-results <ref>',
   )
   const store = new Store(db.db)
   const sender: Sender = { actor: null }

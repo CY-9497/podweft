@@ -129,6 +129,7 @@ export function closeReport(t: ActionTask, x: Fields, run: Step) {
     ensure(out.rev === t.rev, '进度变化，先核对 next')
   }
   if (jobs.length) step('review', { job: jobs[0][0], ref, confirmed: true, completed: true, note })
+  const reportFile = t.caseReport?.file
   if (t.stage === 'test') {
     const extra: Fields = {}
     if (result === 'FAIL') {
@@ -140,6 +141,15 @@ export function closeReport(t: ActionTask, x: Fields, run: Step) {
     }
     step('decide', { candidate: t.candidate, result, reviewed: true, note, evidence: summaryText, ...extra })
   }
+  if (t.stage === 'plan' || t.phaseQueue?.length)
+    return {
+      item: t.item,
+      stage: t.stage,
+      rev: t.rev,
+      reportFile,
+      next: t.stage === 'plan' ? '继续当前阶段' : '保留未通过记录，核对队首续办',
+      ...d,
+    }
   if (t.stage === 'done' && t.synced !== t.rev) step('finish', { note: summaryText })
   if (!t.caseReport) throw new ValueError('缺少字段 caseReport')
   return {

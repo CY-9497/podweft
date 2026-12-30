@@ -1,6 +1,7 @@
 import { botName } from '../engine/role-binding'
 import { delegatedStep, consult } from './delegation'
 import { randomUUID } from 'node:crypto'
+import { actInput } from './inputs'
 import { checkDispatch, dispatch } from './actions-dispatch'
 import { homePath, load } from './actions-ledger'
 import { closeReport, retestReport } from './actions-report'
@@ -33,6 +34,9 @@ export const ACTIONS = {
   'reconcile-history': 'reconcile-history',
   guides: 'guides',
   resume: 'resume',
+  reopen: 'reopen',
+  phases: 'phases',
+  'phase-blocked': 'phase-blocked',
   checked: 'checked',
   plan: 'plan',
   workspace: 'workspace',
@@ -106,6 +110,7 @@ function isApplied(result: unknown): result is Applied {
 }
 
 function perform(opt: Options, t: ActionTask, action: Action, x: Fields, execute: Execute) {
+  let contextAdvice: string | undefined
   const home = homePath(),
     exe = opt.orca ?? null
   switch (action) {
@@ -119,7 +124,7 @@ function perform(opt: Options, t: ActionTask, action: Action, x: Fields, execute
       build(home, t, x)
       break
     case 'dispatch':
-      checkDispatch(home, t, x)
+      contextAdvice = checkDispatch(home, t, x)
       break
     case 'review':
       review(t, x)
@@ -216,7 +221,12 @@ function perform(opt: Options, t: ActionTask, action: Action, x: Fields, execute
   if (out.continuation) result.continuation = out.continuation
   if (action === 'finish' && final.requestRef)
     result.replyHint = '核实以原 requestRef 关联回复入口一次，勿重复发送'
-  return { ...status(final), ...result }
+  return {
+    ...status(final),
+    ...result,
+    ...(contextAdvice ? { contextAdvice } : {}),
+    ...(out.approval ? { approval: out.approval } : {}),
+  }
 }
 
 function step(opt: Options, execute: Execute) {
@@ -237,6 +247,58 @@ export function close_report(opt: Options, t: ActionTask, x: Fields, execute: Ex
   return closeReport(t, x, step(opt, execute))
 }
 
+// A chain only combines adjacent operations. Each one keeps the same actor,
+// revision and evidence checks as a single call. Dispatch is always last.
+function chain(opt: Options, t: ActionTask, request: Request, execute: Execute) {
+  ensure(request.rev === t.rev, '事项已变化，先读 next，禁止重放整组')
+  const raw = request.steps
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > 3)
+    throw new ValueError('steps 需要两至三个相邻动作')
+  const steps = raw.map((x) => actInput(x) as Request & { action: string })
+  const route = steps.map((s) => s.action).join('/')
+  ensure(
+    [
+      'build/dispatch',
+      'review/verify',
+      'review/verify/dispatch',
+      'review/decide',
+      'verify/dispatch',
+    ].includes(route),
+    '仅支持 build/dispatch、review/verify[/dispatch]、verify/dispatch 或 review/decide',
+  )
+  ensure(
+    steps.every((s) => !Object.hasOwn(s, 'rev') && !Object.keys(s).some((k) => reserved.has(k))),
+    '版本号只传在最外层',
+  )
+  if (steps[0].action === 'review')
+    ensure(steps[0].completed === true && steps[0].confirmed === true, '先核对原回执')
+  const runStep = step(opt, execute)
+  const completed: string[] = []
+  let rev = t.rev
+  for (const s of steps) {
+    try {
+      const out = runStep({ ...s, rev })
+      if (s.action === 'dispatch' && (out.queued || (out.delivery && 'pending' in out.delivery)))
+        return { ...out, completed }
+      completed.push(s.action)
+      if (s === steps.at(-1) || out.queued || out.cardNotice || out.approval || out.continuation)
+        return { ...out, completed }
+      ensure(out.rev === rev + 1 && out.version === t.version, '其他操作已更新事项，请核实本次版本')
+      rev = out.rev
+    } catch (error) {
+      if (error instanceof Exit || !completed.length) throw error
+      throw new ValueError(
+        '已完成 ' +
+          completed.join('/') +
+          '，停在 ' +
+          s.action +
+          '。先读 next，只处理未完成项，勿重放。' +
+          (error instanceof Error ? error.message : '核实操作结果'),
+      )
+    }
+  }
+  throw new ValueError('缺少步骤')
+}
 function executeRequest(opt: Options, request: Request, execute: Execute) {
   ensure(!opt.sandbox, '现场操作由真实协调聊天执行，沙盒用离线模拟')
   const home = homePath()
@@ -244,6 +306,7 @@ function executeRequest(opt: Options, request: Request, execute: Execute) {
   if (opt.action === 'next') return next(home, opt.orca ?? null, t)
   ensure(request && typeof request === 'object' && !Array.isArray(request), '传一个 JSON 对象')
   const { action: requested, rev = t.rev, ...x } = request
+  if (requested === 'steps') return chain(opt, t, request, execute)
   if (requested === 'consult') {
     ensure(t.rev === rev, '事项已变化，请核对本单进度')
     return consult(t, x)
@@ -252,7 +315,7 @@ function executeRequest(opt: Options, request: Request, execute: Execute) {
   if (requested === 'joint') joint(t, x)
   const action = requested === 'joint' ? 'dispatch' : requested
   if (!isAction(action) && action !== 'report' && action !== 'retest')
-    throw new ValueError('可用 joint, retest, report, consult, ' + Object.keys(ACTIONS).join(', '))
+    throw new ValueError('可用 steps, joint, retest, report, consult, ' + Object.keys(ACTIONS).join(', '))
   ensure(!Object.keys(x).some((key) => reserved.has(key)), '勿传底层事件字段')
   ensure(rev === t.rev, '事项已变化，读 next 核对当前进度')
   ensure(t.coordinatorChat && t.run, '先用 coord.cjs init 绑定原卡及 Run')

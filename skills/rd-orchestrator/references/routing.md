@@ -8,7 +8,7 @@
 
 - 先核对业务对象和预期结果。纯问答直接答。项目已知后用 rd.cjs related（标准输入传 projectId、title，可带 topic、brief、materials）匹配同项目的历史版本。rd.cjs deliveries N 查看旧摘要。原文档、旧事项号和主题是线索，用户目标和实际交付边界决定关系。用户主动开的新聊天也先查相关记录。
 - 同一目标的调查、修订、深化、实施和复验沿用原单。Home 用 coord.cjs open，传原字段和 relation=continue、relatedItem=原号、source=user。引用单一旧报告的 research / amend 可自动续办。checkRelated 是未派发的备选，先按目标核实，再以原受理号明确关系。只在无法区分且会影响结果时询问。action=here 就地处理，hold 或 recover 只核实原授权和现场。已投递不再补发，delivery=verify 先核查原消息。
-- 原协调者收到 [RD-CONTINUE] 先核对本单、版本、原文与授权。只按本次消息 ID 回复。活动单走原变更或合批流程。已结单先将原生卡恢复为进行中，rd.cjs apply 的 reopen 一次传本轮 criteria、checks、note、workType、materials 等变化，进入 plan 后重新绑定 workspace，不重复 plan 或 init。由报告转实施需明确授权，带 mode=delivery、scopeReason、size、hasUI，按本轮审批，不沿用自动免审。新环境传 environment。指南有差异按 guides 核对。原岗位聊天可用则复用，不可用按 replacementReason 换同岗。
+- 原协调者收到 [RD-CONTINUE] 先核对本单、版本、原文与授权。只按本次消息 ID 回复。活动单走原变更或合批流程。已结单先将原生卡恢复为进行中，rd.cjs act <事项号> 用 action=reopen 一次传本轮 criteria、checks、note、workType、materials 等变化。已授权串行批次可带后续 phaseQueue，详见主指南。进入 plan 后已登记项目重新绑定 workspace，不重复 plan 或 init。由报告转实施需明确授权，带 mode=delivery、scopeReason、size、hasUI，按本轮审批，不沿用自动免审。新环境传 environment。指南有差异按 guides 核对。岗位聊天默认按当前范围与上下文余量选择，失效时按 replacementReason 换同岗。
 - 同项目独立交付且需要旧背景用 relation=linked 和 relatedItem，独立无关用 relation=independent。原协调聊天丢失且原单已关闭时可建关联单，用 priorDelivery 接手。取消单不能直接重开。活动单失联先核实移交。新单不使用旧聊天作收件人。跨项目只按明确目标独立受理。显式项目入口、既有聊天和普通交接均保留原身份校验。
 
 

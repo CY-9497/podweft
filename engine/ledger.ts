@@ -1,4 +1,5 @@
 import { auditSummary } from './audit-summary'
+import { phaseActivity } from './phase-activity'
 import { botName } from './role-binding'
 import { authorityView } from './authority'
 import { decisionReport } from './decision-log'
@@ -289,6 +290,15 @@ export function readCards(
     }
     if (t.stage === 'done' || t.stage === 'canceled') closed.set(id, [t.created, t.updated])
   }
+  const details =
+    op === 'detail' && item != null && tickets.has(item)
+      ? phaseActivity(p, tickets.get(item)!, events.get(item) ?? [], traces.get(item)!.roles, links)
+      : undefined
+  if (details && item != null)
+    for (const [chat, role] of details.extra) {
+      links.set(chat, new Set([item]))
+      traces.get(item)!.roles.set(chat, role)
+    }
   const { stats, at } = brief || single ? { stats: new Map(), at: null } : usage(p, links, closed, item)
   if (op === 'snapshot') return { covered: [...stats.values()].filter((s) => s.usage).length }
   const cards: Card[] = []
@@ -374,7 +384,15 @@ export function readCards(
     card.closed ? card.updated : now,
     !card.closed && !['paused', 'decision', 'blocked'].includes(card.stage),
   )
-  return { ...card, timing, usageAt: at, evolution: progression(tickets, events, summaries, item!) }
+  return {
+    ...card,
+    timing,
+    usageAt: at,
+    evolution: progression(tickets, events, summaries, item!),
+    ...(details
+      ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size }
+      : {}),
+  }
 }
 export function snapshot(p: Paths) {
   if (!existsSync(p.db)) return

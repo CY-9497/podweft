@@ -18,6 +18,7 @@ import { requireCoverage } from './case_changes'
 import { card } from './task-card'
 
 const needsActiveCard = new Set<LedgerEvent['op']>([
+  'phase-blocked',
   'request-decision',
   'resolve-decision',
   'graph',
@@ -29,6 +30,8 @@ const needsActiveCard = new Set<LedgerEvent['op']>([
   'code-review',
   'review-decision',
   'append',
+  'phases',
+  'handoff',
   'reserve',
   'candidate',
   'build',
@@ -52,7 +55,7 @@ function checkSource(t: LedgerTask, x: LedgerEvent, actor: string | null, observ
     ensure(!Object.hasOwn(x, 'receipt'), '测试结果由原岗在实测后登记')
     ensure(!['独立评审员', '技术裁决专家'].includes(x.role), '评审和裁决由本单负责人完成')
   }
-  if (op === 'commit') {
+  if (op === 'commit' || op === 'handoff') {
     const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : undefined
     ensure(
       job &&
@@ -64,7 +67,7 @@ function checkSource(t: LedgerTask, x: LedgerEvent, actor: string | null, observ
         actor !== t.coordinatorChat &&
         !job.parentRef &&
         t.chats?.[job.role] === actor,
-      '仅限在途原开发岗按本次 ref 分批提交',
+      '仅限在途原开发岗按本次 ref 提交代码或登记交接',
     )
   } else if (op === 'code-review') {
     ensure(t.coordinatorChat && actor && actor !== t.coordinatorChat, '代码审查须由原审查岗独立提交')
@@ -174,6 +177,8 @@ export function checkMutation(
 ) {
   const { op } = x
   checkSource(t, x, actor, observedRef)
+  if (op === 'phase-blocked')
+    ensure(!t.workflow && !t.changeDraft && !t.firstHandoff, '原流程待处理，不能跳过当前阶段')
   maintenance.guard(t, x)
   approval.guard(t, x)
   ops.guard(t, x)

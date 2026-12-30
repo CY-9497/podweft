@@ -37,6 +37,7 @@ export interface QueueTicket {
   dependsOn?: number[]
   dependencyVersions?: Record<string, number>
   reportedFailures?: unknown
+  phaseIssues?: unknown
   externalClosure?: boolean
   startedNative?: boolean
   nativeVersion?: number

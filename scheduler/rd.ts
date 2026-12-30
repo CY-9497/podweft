@@ -61,7 +61,7 @@ function submit(db: Connection, opt: Command, home: FilePath, p: Posted) {
     db.commit()
     return { item, rev, job, ...(op === 'resolve-decision' ? { decisionId: e.event } : { registered: true }) }
   }
-  if (op === 'code-review') {
+  if (op === 'code-review' || op === 'handoff') {
     db.commit()
     return { item, rev, job, registered: true }
   }

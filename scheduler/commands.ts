@@ -24,6 +24,7 @@ export interface Envelope {
   version?: number
 }
 type LocalOps =
+  | 'handoff'
   | 'workspace'
   | 'commit'
   | 'integrate'
@@ -39,7 +40,14 @@ type LocalOps =
   | 'checkpoint'
   | 'guides'
 type LocalEvent = {
-  [K in LocalOps]: { op: K; job?: string; ref?: string; reviewed?: boolean; report?: unknown }
+  [K in LocalOps]: {
+    op: K
+    job?: string
+    ref?: string
+    reviewed?: boolean
+    report?: unknown
+    transfer?: unknown
+  }
 }[LocalOps]
 interface Origin {
   job?: string

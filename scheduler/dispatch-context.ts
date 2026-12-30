@@ -8,7 +8,7 @@ import * as evolution from './evolution'
 import * as policy from './routing_policy'
 import * as projects from './projects'
 import * as schedule from './schedule'
-import { QA, REVIEWER } from './roles'
+import { QA, REVIEWER, ENGINEERS } from './roles'
 import { now, dump } from './task-helpers'
 import { HOLD, CLOSED } from '../engine/queue-policy'
 import { rows, reference } from './queries'
@@ -97,6 +97,32 @@ export function dispatch_context(db: R.Connection, ref: string) {
   if (R.nonempty(j.testData)) out.testData = j.testData
   if (j.chat) out.chat = j.chat
   policy.compact(t, j, out)
+  if (ENGINEERS.has(j.role) && ['build', 'fix'].includes(t.stage) && !j.jointCheck && !j.parentRef)
+    out.transferCommand =
+      '将脱敏 JSON 交给 node $rd handoff <本次原消息ID>。按需填写 root 工作目录、baseline 基线、candidate 候选、setup 安装参数及生成步骤、command 验证命令、entry 操作入口、changed 变更定位、limits 限制、cache 可复用工具、evidence 证据位置。每项为短字符串，勿传凭据。已登记后仍须回复原消息。'
+  if (
+    t.transfer &&
+    ['test', 'fix', 'diagnose'].includes(t.stage) &&
+    [QA, '前端工程师', '后端工程师', '架构师'].includes(j.role)
+  ) {
+    const current = Object.entries(t.transfer).filter(
+      ([, v]) => v.version === t.version && v.scope.some((k) => (j.scope ?? t.criteria).includes(k)),
+    )
+    if (current.length) out.handoff = Object.fromEntries(current.map(([role, v]) => [role, v.details]))
+  }
+  if (
+    !t.projectId &&
+    t.mode === 'report' &&
+    t.stage === 'test' &&
+    j.role === QA &&
+    t.cases &&
+    Object.keys(t.cases).length &&
+    !casebook.required(t) &&
+    t.build?.validation !== 'runtime'
+  ) {
+    out.goal =
+      '隔离复验同版结果。优先复用 handoff 中的工作目录、命令和依赖缓存。自行验证边界，UI 题必须真实交互。直接按原消息回复 results，勿执行 observe 或 test-results。'
+  }
   if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
     const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role)
     if (task) out.workflowTask = { label: task.label, work: task.work }
@@ -145,7 +171,8 @@ export function dispatch_context(db: R.Connection, ref: string) {
   if (
     R.nonempty(R.get(j, 'jointCheck')) ||
     (R.at(t, 'stage') === 'test' &&
-      R.get(R.get(t, 'build', {}), 'validation') !== 'source' &&
+      (R.get(R.get(t, 'build', {}), 'validation') === 'runtime' ||
+        (!!t.projectId && t.build?.validation !== 'source')) &&
       R.equal(R.at(j, 'role'), QA))
   ) {
     out['observe'] =

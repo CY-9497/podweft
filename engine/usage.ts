@@ -281,6 +281,7 @@ export function usage(p: Paths, links: Links, closed: Closed, focus?: number) {
           !keys.length ||
           (keys.length === old.keys.length &&
             keys.every((k) => old.keys.includes(digest(k))) &&
+            focus === undefined &&
             !old.usage.partial &&
             old.usage.inputs != null)
         )
@@ -335,7 +336,13 @@ export function usage(p: Paths, links: Links, closed: Closed, focus?: number) {
     const path = paths.get(chat)
     if (path) {
       const old = frozen.get(chat)
-      if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k]))) continue
+      if (old && old.usage.total > u.total) continue
+      if (
+        old &&
+        Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) &&
+        JSON.stringify(old.activity) === JSON.stringify(s.activity)
+      )
+        continue
       const record = {
         version: 2,
         keys: keys.map(digest).sort(),
@@ -347,7 +354,11 @@ export function usage(p: Paths, links: Links, closed: Closed, focus?: number) {
       else frozen.delete(chat)
     }
   }
-  for (const [chat, r] of frozen)
-    stats.set(chat, { ...stats.get(chat), usage: { ...r.usage, snapshot: r.at }, activity: r.activity })
+  for (const [chat, r] of frozen) {
+    const live = stats.get(chat)
+    const activity =
+      live?.activity && (!r.activity || live.activity.tools >= r.activity.tools) ? live.activity : r.activity
+    stats.set(chat, { ...live, usage: { ...r.usage, snapshot: r.at }, activity })
+  }
   return { stats, at: [...stats.values()].some((s) => s.usage) ? now : null }
 }

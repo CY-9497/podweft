@@ -56,6 +56,9 @@ var OPS = {
   route: "确认修复人",
   cancel: "取消",
   reopen: "续办",
+  phases: "追加阶段",
+  "phase-blocked": "登记阶段阻塞",
+  handoff: "登记开发交接",
   checkpoint: "进展",
   unqueue: "退出排队",
   priority: "调整优先级",
@@ -1052,7 +1055,7 @@ function permits(t, card) {
 function unmet(t, all) {
   return (t.dependsOn ?? []).filter((id) => {
     const d = all.get(id);
-    return d?.stage !== "done" || d.version == null || occupied(d.reportedFailures) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
+    return d?.stage !== "done" || d.version == null || occupied(d.reportedFailures) || occupied(d.phaseIssues) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
   });
 }
 function fences(data) {
@@ -1783,13 +1786,15 @@ function trace(t, records, now, brief = false) {
       add2("alert", j.attention.at || t.updated || now, { send, note: describe(j.attention.stopReason, 80) });
   }
   const proof = proofFor(t);
-  if (t.stage === "plan" || any(t.assessment) && !proof) verdict = null;
+  if (t.stage === "plan" || t.currentPhase && t.stage === "build" || any(t.assessment) && !proof)
+    verdict = null;
   if (any(t.reportedFailures)) verdict = "FAIL";
   if (["done", "canceled"].includes(t.stage)) {
     for (const a of slots.values())
       if (a.ref) add2("unknown", t.updated || now, { send: a.idx, note: "事项已结束，缺少对应回执。" });
   }
-  const outcome = t.externalClosure || t.stage === "canceled" ? null : proof?.result ?? verdict;
+  const batch = t.stage === "done" && Array.isArray(t.phaseIssues) && t.phaseIssues.length ? t.phaseIssues.some((i) => i.result === "FAIL") ? "FAIL" : "BLOCKED" : null;
+  const outcome = t.externalClosure || t.stage === "canceled" ? null : batch ?? proof?.result ?? verdict;
   return { roles: chats, timeline, runs, outcome, unfinished, changes, fails, flow };
 }
 function project(t, h, metrics, now, native = {}, brief = false) {
@@ -2842,7 +2847,7 @@ function createOrcaCli() {
 // worker.ts
 import { watch, existsSync as existsSync11 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { join as join17 } from "node:path";
+import { join as join18 } from "node:path";
 
 // engine/audit-summary.ts
 function auditSummary(t, grant) {
@@ -2864,6 +2869,134 @@ function auditSummary(t, grant) {
     available: t.stage === "done" && !t.externalClosure && !!t.testRef && r.status === "passed" && r.head === t.workspace?.head && r.candidate === t.candidate && t.version === r.version,
     ...grant && (!grant.head || grant.head === r.head) ? { publication: grant.state, ...grant.state === "approved" ? { stamp: grant.digest } : {} } : {}
   };
+}
+
+// engine/phase-activity.ts
+import { join as join11 } from "node:path";
+function directChats(db, t, links) {
+  const extra = /* @__PURE__ */ new Map();
+  if (!t.run || !valid(t.coordinatorChat) || !db.columns("journal_items").has("message_role")) return extra;
+  const from = "orca_session_id:" + t.coordinatorChat;
+  const sql = `SELECT session_id chat,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') firstLine
+    FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.messages[0].runId')=?`;
+  const refused = /* @__PURE__ */ new Set();
+  for (const row of db.all(sql, t.run)) {
+    const { chat } = row;
+    if (!valid(chat) || links.has(chat) || refused.has(chat) || typeof row.firstLine !== "string") continue;
+    const env2 = JSON.parse(row.envelope);
+    const m = env2.messages?.[0];
+    if (env2.message !== "mail-notice" || env2.mailbox !== "orca_session_id:" + chat || env2.messages.length !== 1 || m.from !== from || !m.messageId)
+      continue;
+    if (!Array.isArray(m.content?.subject)) continue;
+    const [a, b] = m.content.subject;
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
+      continue;
+    const parts = row.firstLine.slice(a, b).split(" · ");
+    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
+    if (parts[0] !== "#" + t.item || role2.length !== 1) {
+      extra.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    if (extra.has(chat) && extra.get(chat) !== role2[0]) {
+      extra.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    extra.set(chat, role2[0]);
+  }
+  for (const chat of extra.keys()) {
+    const mixed = db.one(
+      `SELECT 1 FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user'
+      AND (NOT json_valid(payload_json) OR json_extract(payload_json,'$.body.from.orchestration.messages[0].runId') IS NOT ?
+        OR json_extract(payload_json,'$.body.from.orchestration.messages[0].from') IS NOT ?) LIMIT 1`,
+      chat,
+      t.run,
+      from
+    );
+    if (mixed) extra.delete(chat);
+  }
+  return extra;
+}
+function boundaries(db, t, events) {
+  const list = [];
+  const turns = valid(t.coordinatorChat) ? db.all(
+    `SELECT json_extract(payload_json,'$.body.startedAt') start,
+    json_extract(payload_json,'$.body.completedAt') finish FROM journal_items
+    WHERE session_id=? AND kind='turn' AND json_valid(payload_json)`,
+    t.coordinatorChat
+  ) : [];
+  let priorVerdict = 0;
+  const queue = [];
+  for (const [ts, e] of events) {
+    let time = Date.parse(ts);
+    if (!Number.isFinite(time)) continue;
+    if (e.op === "phases") {
+      queue.push(...e.phaseQueue ?? []);
+      continue;
+    }
+    if (e.op === "phase-blocked") priorVerdict = time;
+    if (e.op === "verdict") {
+      priorVerdict = time;
+      if (e.result !== "PASS" || !queue.length) continue;
+      const phase = queue.shift();
+      list.push({ time, version: e.version + 1, label: text(phase.label || phase.criteria.join("、"), 60) });
+    }
+    if (e.op !== "new" && e.op !== "reopen") continue;
+    if (e.op === "reopen") {
+      const turn = turns.find((r) => r.start <= time + 999 && r.finish >= time && r.start > priorVerdict);
+      if (turn) time = turn.start;
+    }
+    if (e.op === "reopen" && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria))
+      queue.shift();
+    if (e.phaseQueue) queue.push(...e.phaseQueue);
+    list.push({
+      time,
+      version: e.op === "new" ? 1 : e.version + 1,
+      label: text(e.criteria?.join("、") ?? "", 60)
+    });
+  }
+  return list;
+}
+function phaseActivity(p, t, events, roles, links) {
+  try {
+    return withDb(join11(p.cache, "agent-session-domain.db"), (db) => {
+      const extra = directChats(db, t, links);
+      const timeline = boundaries(db, t, events);
+      const phases = timeline.map(({ label: label2, version }) => ({ label: label2, version, calls: {} }));
+      let partial = false;
+      if (phases.length > 1)
+        for (const [chat, role2] of [...roles, ...extra]) {
+          if ((links.get(chat)?.size ?? 1) !== 1) {
+            partial = true;
+            continue;
+          }
+          const rows = db.all(
+            "SELECT json_extract(payload_json,'$.observedAt') atMs FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)",
+            chat
+          );
+          if (!rows.length) partial = true;
+          for (const { atMs } of rows) {
+            if (!Number.isSafeInteger(atMs)) {
+              partial = true;
+              continue;
+            }
+            const idx = Math.max(
+              0,
+              timeline.findLastIndex((r) => r.time <= atMs)
+            );
+            const counts = phases[idx].calls;
+            counts[role2] = (counts[role2] ?? 0) + 1;
+          }
+        }
+      return { extra, phases: phases.length > 1 ? phases : [], partial };
+    });
+  } catch {
+    return void 0;
+  }
 }
 
 // engine/decision-log.ts
@@ -3224,7 +3357,7 @@ function recoveryTargets(t, card, mirror2) {
 
 // engine/ledger.ts
 import { existsSync as existsSync7 } from "node:fs";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 
 // engine/usage.ts
 import {
@@ -3237,7 +3370,7 @@ import {
   readSync,
   closeSync as closeSync2
 } from "node:fs";
-import { join as join11, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname6 } from "node:path";
+import { join as join12, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname6 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 import { gunzipSync } from "node:zlib";
 function saveCache(path2, data) {
@@ -3279,12 +3412,12 @@ function breakdown(root2, file, key6, folder) {
   try {
     const path2 = realpathSync3(file.replace(/^\\\\\?\\/, ""));
     if (!basename(path2).endsWith("-" + key6 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = relative4(join11(realpathSync3(root2), d), path2);
+      const name = relative4(join12(realpathSync3(root2), d), path2);
       return !!name && !isAbsolute4(name) && !name.startsWith("..");
     }))
       return {};
     const st = statSync3(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
-    const cache = join11(folder, "logs", digest(path2 + "\0" + key6) + ".json");
+    const cache = join12(folder, "logs", digest(path2 + "\0" + key6) + ".json");
     const old = jsonFile(cache);
     if (old.stamp === stamp && old.counts) return old.counts;
     for (const line of reverseLines(path2)) {
@@ -3315,10 +3448,10 @@ function provider(home, keys, folder) {
   if (!keys.length) return result2;
   const roots = /* @__PURE__ */ new Set();
   try {
-    for (const r of readdirSync2(home)) if (r.startsWith(".codex")) roots.add(join11(home, r));
+    for (const r of readdirSync2(home)) if (r.startsWith(".codex")) roots.add(join12(home, r));
   } catch {
   }
-  const extras = jsonFile(join11(home, ".orca-rd", "podweft-usage.json")).roots;
+  const extras = jsonFile(join12(home, ".orca-rd", "podweft-usage.json")).roots;
   if (Array.isArray(extras)) {
     for (const p of extras) if (typeof p === "string" && isAbsolute4(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
   }
@@ -3332,7 +3465,7 @@ function provider(home, keys, folder) {
     }
     for (const name of names3)
       try {
-        const rows = withDb(join11(root2, name), (db) => {
+        const rows = withDb(join12(root2, name), (db) => {
           const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
           const rows2 = [];
           for (let i = 0; i < keys.length; i += 500) {
@@ -3410,11 +3543,11 @@ function frozenKey(item, range, chat) {
 }
 function usage(p, links, closed, focus) {
   const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
-  const folder = join11(p.base, "podweft-usage");
+  const folder = join12(p.base, "podweft-usage");
   const filtered = [...links].filter(([, items2]) => focus === void 0 || items2.has(focus));
   if (!filtered.length) return { stats, at: null };
   try {
-    withDb(join11(p.cache, "agent-session-domain.db"), (db) => {
+    withDb(join12(p.cache, "agent-session-domain.db"), (db) => {
       const cols = db.columns("journal_items"), hasRecords = db.has("agent_session_records");
       for (const { chat, k } of db.all(
         "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
@@ -3457,7 +3590,7 @@ function usage(p, links, closed, focus) {
     const [item] = items2, keys = [...ids.get(chat) || []];
     const range = closed.get(item);
     if (range) {
-      const path2 = join11(folder, "closed", frozenKey(item, range, chat) + ".json");
+      const path2 = join12(folder, "closed", frozenKey(item, range, chat) + ".json");
       paths.set(chat, path2);
       const old = jsonFile(path2);
       if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
@@ -3465,7 +3598,7 @@ function usage(p, links, closed, focus) {
         return !s || s.size === 1 && s.has(chat);
       })) {
         frozen.set(chat, old);
-        if (!keys.length || keys.length === old.keys.length && keys.every((k) => old.keys.includes(digest(k))) && !old.usage.partial && old.usage.inputs != null)
+        if (!keys.length || keys.length === old.keys.length && keys.every((k) => old.keys.includes(digest(k))) && focus === void 0 && !old.usage.partial && old.usage.inputs != null)
           continue;
       }
     }
@@ -3475,7 +3608,7 @@ function usage(p, links, closed, focus) {
   const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
   if (unique.size)
     try {
-      const raw = readFileSync5(join11(p.cache, "orca-codex-usage.json"));
+      const raw = readFileSync5(join12(p.cache, "orca-codex-usage.json"));
       for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? gunzipSync(raw) : raw).toString()).sessions)
         if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
     } catch {
@@ -3513,7 +3646,9 @@ function usage(p, links, closed, focus) {
     const path2 = paths.get(chat);
     if (path2) {
       const old = frozen.get(chat);
-      if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k]))) continue;
+      if (old && old.usage.total > u.total) continue;
+      if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) && JSON.stringify(old.activity) === JSON.stringify(s.activity))
+        continue;
       const record = {
         version: 2,
         keys: keys.map(digest).sort(),
@@ -3525,8 +3660,11 @@ function usage(p, links, closed, focus) {
       else frozen.delete(chat);
     }
   }
-  for (const [chat, r] of frozen)
-    stats.set(chat, { ...stats.get(chat), usage: { ...r.usage, snapshot: r.at }, activity: r.activity });
+  for (const [chat, r] of frozen) {
+    const live = stats.get(chat);
+    const activity2 = live?.activity && (!r.activity || live.activity.tools >= r.activity.tools) ? live.activity : r.activity;
+    stats.set(chat, { ...live, usage: { ...r.usage, snapshot: r.at }, activity: activity2 });
+  }
   return { stats, at: [...stats.values()].some((s) => s.usage) ? now : null };
 }
 
@@ -3648,7 +3786,7 @@ function activeSpan(chats, stats, created, until, live) {
 function reflect(p, cards, owner, versions) {
   if (!owner || !cards.length) return;
   try {
-    const states = withDb(join12(p.cache, "bot-items.sqlite"), (db) => {
+    const states = withDb(join13(p.cache, "bot-items.sqlite"), (db) => {
       const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
       return new Map(
         db.all(
@@ -3738,6 +3876,12 @@ function readCards(p, op, item, capture) {
     }
     if (t2.stage === "done" || t2.stage === "canceled") closed.set(id, [t2.created, t2.updated]);
   }
+  const details = op === "detail" && item != null && tickets.has(item) ? phaseActivity(p, tickets.get(item), events.get(item) ?? [], traces.get(item).roles, links) : void 0;
+  if (details && item != null)
+    for (const [chat, role2] of details.extra) {
+      links.set(chat, /* @__PURE__ */ new Set([item]));
+      traces.get(item).roles.set(chat, role2);
+    }
   const { stats, at } = brief || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item);
   if (op === "snapshot") return { covered: [...stats.values()].filter((s) => s.usage).length };
   const cards = [];
@@ -3816,11 +3960,17 @@ function readCards(p, op, item, capture) {
     card.closed ? card.updated : now,
     !card.closed && !["paused", "decision", "blocked"].includes(card.stage)
   );
-  return { ...card, timing, usageAt: at, evolution: progression(tickets, events, summaries, item) };
+  return {
+    ...card,
+    timing,
+    usageAt: at,
+    evolution: progression(tickets, events, summaries, item),
+    ...details ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size } : {}
+  };
 }
 function snapshot2(p) {
   if (!existsSync7(p.db)) return;
-  const stamp = join12(p.base, "podweft-usage", "closed-state.json");
+  const stamp = join13(p.base, "podweft-usage", "closed-state.json");
   const closed = withDb(
     p.db,
     (db) => db.tickets().filter((t) => ["canceled", "done"].includes(t.stage)).map((t) => [String(t.item), t.updated]).sort()
@@ -4093,7 +4243,7 @@ async function recoverHandoff(p, { item, key: key6, action }, run) {
 
 // engine/resources.ts
 import { existsSync as existsSync9, readFileSync as readFileSync7, unlinkSync as unlinkSync4 } from "node:fs";
-import { join as join14, isAbsolute as isAbsolute6 } from "node:path";
+import { join as join15, isAbsolute as isAbsolute6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function resourceView(p) {
   const load = (db) => ({ raw: bytes(p), state: resources(db) });
@@ -4496,7 +4646,7 @@ function saveResources(p, request, write = writeFileAtomic) {
         db.put("podweft:resources", state2.meta);
         requireValid(isDeepStrictEqual(bytes(p), raw), "文件已变化，请核对后重试");
         for (const k of changed) {
-          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join14(p.base, k + ".json"), prior = raw[k];
+          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join15(p.base, k + ".json"), prior = raw[k];
           write(file, content);
           rollback.push(() => {
             if (readFileSync7(file).equals(content)) {
@@ -4518,13 +4668,13 @@ function saveResources(p, request, write = writeFileAtomic) {
 
 // engine/native.ts
 import { existsSync as existsSync10, readFileSync as readFileSync8, realpathSync as realpathSync5, lstatSync as lstatSync4 } from "node:fs";
-import { join as join16, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
+import { join as join17, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
 import { execFileSync } from "node:child_process";
 
 // engine/manual-policy.ts
-import { join as join15 } from "node:path";
+import { join as join16 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-var cardPath = (cache) => join15(cache, "bot-items.sqlite");
+var cardPath = (cache) => join16(cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current(db, owner, t) {
@@ -4551,7 +4701,7 @@ function current(db, owner, t) {
 function idle(cache, t) {
   const chats = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
   return withDb(
-    join15(cache, "agent-session-domain.db"),
+    join16(cache, "agent-session-domain.db"),
     (db) => [...chats].every(
       (c) => !!c && db.one(
         "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
@@ -4727,7 +4877,7 @@ function baseline(cfg, t) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   const rev = (...args) => git2("rev-parse", ...args).trim();
-  if (realpathSync5.native(rev("--show-toplevel")) !== root2 || realpathSync5.native(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync5.native(join16(root2, ".git")))
+  if (realpathSync5.native(rev("--show-toplevel")) !== root2 || realpathSync5.native(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync5.native(join17(root2, ".git")))
     return false;
   if (git2("branch", "--show-current").trim() !== w.branch || git2("check-ref-format", "--branch", w.branch).trim() !== w.branch)
     return false;
@@ -4818,7 +4968,7 @@ async function notify2(p, target, cli) {
   return "sent";
 }
 async function nativeEvent(p, cli) {
-  if (!existsSync10(join16(p.base, "manual-workspace-events.enabled")) || !existsSync10(p.db))
+  if (!existsSync10(join17(p.base, "manual-workspace-events.enabled")) || !existsSync10(p.db))
     return { enabled: false };
   const { released, held, wake } = sync(p);
   const notified = [];
@@ -5249,7 +5399,7 @@ function start(orca, paths, run) {
   function watchLedger() {
     if (watcher) return;
     try {
-      watcher = watch(join17(home, ".orca-rd"), { persistent: false }, (_, file) => {
+      watcher = watch(join18(home, ".orca-rd"), { persistent: false }, (_, file) => {
         if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
         reads.clear();
         clearTimeout(initial);

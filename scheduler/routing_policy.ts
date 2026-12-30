@@ -91,6 +91,7 @@ export function reset(t: Task, x: PolicyInput, nextBatch = false) {
     'casePlan',
     'caseSource',
     'usage',
+    'transfer',
     'integration',
     'sourceReason',
     'developers',

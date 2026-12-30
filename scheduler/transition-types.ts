@@ -49,6 +49,7 @@ export interface WaitingJob extends Wait, Placement, Routing {
   role: string
 }
 interface Receipt {
+  transfer?: import('./transfer').Transfer
   results?: Record<string, { via: string; status: Outcome | 'UNTESTED'; actual: string; evidence: string }>
   fixture?: { name: string; method: 'copy' | 'new'; retained: boolean; note: string }
   services?: Record<
@@ -63,6 +64,7 @@ interface Receipt {
   regression?: { scenario: string; expect: string; actual: string; status: Outcome }[]
 }
 export interface DispatchJob extends RestartJob, Placement, Routing {
+  transfer?: import('./transfer').Transfer
   since?: string
   instruction?: string
   engine?: { tier: string; args: string[]; source: string }
@@ -193,6 +195,11 @@ export interface TransitionTask
   reportGaps?: Record<string, string>
   phaseQueue?: { criteria: string[]; label?: string }[]
   currentPhase?: string
+  phaseIssues?: { version: number; criteria: string[]; result: 'FAIL' | 'BLOCKED' }[]
+  sessionScope?: string
+  smallBatch?: boolean
+  transfer?: import('./transfer').Transfers
+  chatScopes?: Record<string, { key: string; version: number }>
 }
 
 interface Maintenance {
@@ -213,6 +220,7 @@ interface Scope {
   jointReasons?: string[]
 }
 interface Reopen extends Note, Scope {
+  phaseQueue?: import('./phases').Phase[]
   reviewMode?: 'smart' | 'staged' | 'specified' | 'auto'
   reviewSteps?: string[]
   requiredSteps?: string[]
@@ -230,6 +238,7 @@ interface Reopen extends Note, Scope {
   independentRequired?: boolean
 }
 interface Build extends Note, Scope {
+  sessionScope?: string
   codeReviewRequired?: boolean
   fromItem?: number
   copyFrom?: string
@@ -315,6 +324,8 @@ interface TransitionFields {
   'ops-drop': Note & { request: string }
   'ops-result': Note & { request: string; outcome: 'succeeded' | 'failed' | 'not-started' }
   reopen: Reopen
+  'phase-blocked': Note & { reviewed: true; evidence: string }
+  phases: { phaseQueue: import('./phases').Phase[] }
   append: Note &
     Scope & {
       criteria: string[]

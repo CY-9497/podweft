@@ -15,6 +15,11 @@ import type { FilePath } from './runtime'
 import { dump } from './task-helpers'
 
 export function build(home: FilePath, t: ActionTask, x: Fields) {
+  ensure(t.stage !== 'build', '已进入 build，直接派工，不重复 build。')
+  if (!t.projectId && (x.integration || x.verification === 'self'))
+    throw new ValueError(
+      '非项目单无写工作区。去掉 integration、verification=self，以 cases.via=source 登记源码验收；页面或接口仍需实际验证。',
+    )
   if (Object.hasOwn(x, 'fromItem')) {
     if (!Object.hasOwn(x, 'select')) x.select = Object.fromEntries(t.criteria.map((k) => [k, k]))
     if (Array.isArray(x.select)) x.select = Object.fromEntries(x.select.map((k) => [k, k]))
@@ -90,6 +95,7 @@ function show(exe: Executable, item: number): Card {
 export function finish(home: FilePath, exe: Executable, t: ActionTask, x: Fields) {
   ensure(
     t.stage === 'done' &&
+      !t.phaseQueue?.length &&
       !t.externalClosure &&
       !nonempty(t.jobs) &&
       !nonempty(waits(t)) &&

@@ -23,6 +23,7 @@ export function card(t: LedgerTask) {
       .map((j) => j.role)
       .join('、') || t.owner
   let phase = t.stage === 'done' && nonempty(t.reportedFailures) ? '报告完成，产品未通过' : PHASES[t.stage]
+  if (t.stage === 'done' && t.phaseIssues?.length) phase = '分阶段报告含失败或阻塞'
   if (nonempty(active(t)) && t.stage === 'plan') phase = '本地 Git 维护'
   if (t.externalClosure) phase = '原生结束 · 未判通过'
   if (t.smallBatch)

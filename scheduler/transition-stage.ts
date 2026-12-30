@@ -1,4 +1,7 @@
 import { decideReview } from './code-review'
+import { enqueue, recordIssue } from './phases'
+import { gaps } from './handoff'
+import { scopeValue } from './session-policy'
 import { assignment, waits } from './assignment'
 import { engineer, route_failure } from './failure'
 import { HOLD } from '../engine/queue-policy'
@@ -19,6 +22,7 @@ import type { Hold, TransitionEvent, TransitionTask } from './transition-types'
 
 type StageEvent = TransitionEvent<
   | Hold
+  | 'phase-blocked'
   | 'cancel'
   | 'resume'
   | 'reassign'
@@ -66,6 +70,14 @@ export function reopen(t: TransitionTask, event: TransitionEvent<'reopen'>): nul
     )
   }
   evolution.reopen(t, event)
+  delete t.currentPhase
+  delete t.sessionScope
+  if (t.phaseQueue?.length) {
+    ensure(equal(t.criteria, t.phaseQueue[0].criteria), '上轮仍有排队阶段，请按原队首续办')
+    const resumed = t.phaseQueue.shift()!
+    t.currentPhase = resumed.label ?? t.criteria.join('、')
+  } else delete t.phaseIssues
+  if (event.phaseQueue !== undefined) enqueue(t, event.phaseQueue)
   // Reopening starts another request version. An exception was granted only
   // to the original request, so restore its frozen role defaults.
   if (t.authority?.override) {
@@ -79,6 +91,7 @@ export function reopen(t: TransitionTask, event: TransitionEvent<'reopen'>): nul
   delete t.reportedFailures
   delete t.reportGaps
   delete t.externalClosure
+  delete t.extraRepair
   delete t.repair
   reset_check(t)
   const next: string = val(event, 'note')
@@ -191,6 +204,7 @@ function revise(t: TransitionTask, event: TransitionEvent<'revise'>): null {
 
 function build(t: TransitionTask, event: TransitionEvent<'build'>, db: Connection | null): null {
   ensure(t.stage === 'plan', '请先定义方案及验收条件')
+  if (event.sessionScope !== undefined) t.sessionScope = scopeValue(event.sessionScope)
   ensure(!Object.hasOwn(event, 'copyFrom') || Object.hasOwn(event, 'fromItem'), '复制来源须关联原测试事项')
   if (Object.hasOwn(event, 'fromItem')) {
     const prior: { cases: NonNullable<TransitionTask['cases']>; source: TransitionTask['caseSource'] } =
@@ -332,6 +346,38 @@ export function advance(t: TransitionTask, event: StageEvent, db: Connection | n
   )
   ensure(!nonempty(waits(t)) || event.op === 'revise', '仍有资源排队项，先核实处理')
   switch (event.op) {
+    case 'phase-blocked': {
+      // Isolated reports can hit a prerequisite failure before any candidate
+      // exists. No pass, test reference or development evidence is invented.
+      ensure(
+        t.mode === 'report' &&
+          !t.projectId &&
+          t.currentPhase &&
+          event.reviewed === true &&
+          !t.verification &&
+          ['plan', 'build', 'test'].includes(t.stage) &&
+          !t.approval &&
+          !casebook.required(t) &&
+          (!t.candidate || !!t.testRef),
+        '仅限已核实且无在途的非项目分阶段报告。',
+      )
+      const missing = t.testRef ? gaps(t) : Object.fromEntries(t.criteria.map((k) => [k, 'BLOCKED']))
+      if (t.testRef)
+        ensure(
+          t.stage === 'test' &&
+            t.caseReport?.candidate === t.candidate &&
+            Object.keys(missing).length &&
+            Object.values(missing).every((v) => v === 'BLOCKED'),
+          '仅可登记本候选已确认的阻塞。失败和通过仍需按原回执裁定。',
+        )
+      t.evidence = policy.safe(event.evidence, 500)
+      t.next = val(event, 'note')
+      t.reportGaps = missing
+      recordIssue(t, 'BLOCKED')
+      t.stage = 'done'
+      t.owner = '研发总负责人'
+      return null
+    }
     case 'reassign':
       return reassign(t, event)
     case 'revise':

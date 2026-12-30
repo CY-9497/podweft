@@ -19,6 +19,7 @@ type Step =
   | Record<string, never>
 
 import { assignment, waits } from './assignment'
+import { chatChoice } from './session-policy'
 export { assignment, waits }
 // Precedence is intentional. A manual hold, an unconfirmed stop or an existing
 // assignment takes priority over suggestions. No CLI, files or wall clock here.
@@ -71,7 +72,7 @@ export function next_step(t: Task): Step {
   if (check) return { devCheck: check }
   const role = assignment(t)
   if (!role) return {}
-  const chat = t.chats?.[role] ?? 'new'
+  const chat = chatChoice(t, role).chat
   if (step === 'build' || step === 'fix') {
     const failed: string[] = unfinished(t)
     if (failed.length) return { dispatch: { role, chat, failed, step } }

@@ -17,6 +17,16 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 一般跨岗实施有实际产物依赖时，可按[依赖建议](references/flow.md)登记 graph。在回执或释放时参考 graph.ready，核实当前授权、角色、资源再派。简单需求合批和单岗自测保持原流程。
 # 研发流程调度
 
+## 串行批次与交接
+
+独立非项目报告遇到单题无法复现或环境受阻，已核实无在途、未取得候选或仅剩有证据的阻塞项且计划允许继续，才用 act 的 action=phase-blocked，附 reviewed=true、evidence 和 note，不造候选。实测失败仍用 decide FAIL。按 phase.next 用 reopen 续办队首，不重复加入队列，汇总保留 phaseIssues。影响后续的风险或用户要求停下时暂停。
+
+同一事项内，只有用户已放行的独立阶段才登记。已结单先恢复原生卡为进行中，沿用原协调聊天和 Run，用 `rd.cjs act <事项号>` 输入 `{"action":"reopen","criteria":["A"],"note":"本轮范围","phaseQueue":[{"criteria":["B"]},{"criteria":["C"]}]}`。活动单追加用 action=phases，只传新增的 phaseQueue。队列只存编号和可选 label，按当前题读材料、分配资源、登记 checks 和 cases。PASS 自动进入下题 plan，直接 build，勿再次 reopen 或预派后续任务。报告中有失败先保留原证据，按已授权的停止条件决定是否续办队首。到授权边界即汇报并停止。
+
+负责人用[日常操作](references/actions.md)的 act。已核实的相邻动作可合并成 PowerShell 对象 `$action=@{action='steps';rev=$state.rev;steps=@($build,$dispatch)}`。每个对象保留 action 和业务字段。仅支持 build → dispatch、review → verify → dispatch（可省末步）、verify → dispatch、review → decide。只在末步发消息，已登记的回执不重抄。沿用返回的 rev，遇到中断先看 next，只补未完成项。投递未知核实原消息，禁止重发。不要另行裸发 orchestration send。负责人核对候选、原始证据和未验项，证据无冲突不代跑开发命令，不研究调度源码，缺失用量标未知。
+
+build 可传 sessionScope，值为仓库与基线组合。相同范围复用岗位会话，跨范围或独立题默认换会话，修复和恢复保留原派工关系。dispatch 省略 chat，由调度器选择。非项目隔离验证不传 integration 或 verification=self。源码用 via=source，页面用 via=ui 并实际操作浏览器，按原授权和验收要求执行。开发岗先按 context.transferCommand 登记脱敏复现信息，再回原消息；如未登记，负责人仅可据原回执补 review.transfer。测试岗核对 context.handoff 和候选后独立执行，缺入口先索取，避免全盘搜索。只复用兼容工具和依赖缓存，浏览器配置、数据和写目录隔离。严禁照搬开发结论。
+
 独立验收的真实代码交付，前后端分批提交、自测、归还资源。核对开发齐备和同版服务后，按 next 的 devCheck 用 act joint 接续原岗。页面由前端牵头，纯接口由后端牵头，成功再 verify 并独立验收。单岗自测、独立复验、纯设计和无运行路径的源码核查不额外联调。具体字段见 [日常操作](references/actions.md)。
 
 同项目同环境的独立复验，优先用 actions.md 中的关联复验快捷方式。Home 用 verify、mode=report 和 linked。协调岗按原编号 init 后，核对当前版本，用 act retest 一次组织选测与派工，按原岗结构化回执核实后用 act report 交付，保留未通过项。

@@ -1,4 +1,6 @@
 import { requireReview } from './code-review'
+import { recordIssue } from './phases'
+import * as evolution from './evolution'
 import { delegatedStep } from './delegation'
 import { assignment } from './assignment'
 import { dump, reset_check } from './task-helpers'
@@ -82,17 +84,31 @@ function pass(t: TransitionTask, event: Verdict): null {
     reset_check(t)
     t.stage = 'plan'
     t.version++
-    t.criteria = [...phase.criteria]
+    evolution.reopen(t, { criteria: phase.criteria })
+    delete t.cases
+    delete t.sessionScope
+    if (t.authority?.override) {
+      delete t.authority.override
+      t.authority.revision++
+    }
+    delete t.codeReview
+    delete t.reviewRisk
+    delete t.extraRepair
+    delete t.reportedFailures
+    delete t.reportGaps
+    t.rounds = 0
+    t.causes = {}
+    policy.reset(t, { checks: {} })
     t.candidate = ''
     t.evidence = ''
     t.owner = '研发总负责人'
     t.next = (phase.label ? phase.label + ' · ' : '') + '上一阶段已通过，继续本事项'
-    t.currentPhase = phase.label ?? ''
+    t.currentPhase = phase.label ?? phase.criteria.join('、')
     return null
   }
   t.stage = 'done'
   t.owner = '研发总负责人'
-  t.next = '已验收'
+  t.next = t.phaseIssues?.length ? '本阶段通过，汇总时保留此前失败与阻塞' : '已验收'
   return null
 }
 
@@ -104,7 +120,9 @@ function block(t: TransitionTask, event: Verdict): null {
     equal(new Set(Object.keys(t.caseReport?.results ?? {})), new Set(Object.keys(at(t, 'cases')))) &&
     Object.values(receipt.gaps(t)).includes('BLOCKED')
   ) {
-    return casebook.blocked_report(t)
+    casebook.blocked_report(t)
+    recordIssue(t, 'BLOCKED')
+    return null
   }
   if (nonempty(t.verification)) {
     reset_check(t)
@@ -127,6 +145,7 @@ function fail(t: TransitionTask, event: Verdict): null {
   if (t.verification?.kind === 'design') {
     event = { owner: '架构师', ...event }
   } else if (t.mode === 'report') {
+    recordIssue(t, 'FAIL')
     t.stage = 'done'
     t.owner = '研发总负责人'
     t.next = '仅报告完成，产品未通过'

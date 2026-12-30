@@ -222,7 +222,7 @@ try {
       to: task.coordinatorChat,
       run: 'r1',
       candidate: 'v1',
-      version: 1,
+      version: task.version,
     }
     Object.assign(task, {
       teamScope: { team: '测试组', revision: 1, bots: {} },
@@ -512,11 +512,14 @@ try {
   await click('close')
   await go(7)
   await el('.metricsRow').first().waitFor()
+  await page.getByText('各阶段工具调用', { exact: true }).waitFor()
+  assert.match(await page.getByText('v2 · second', { exact: true }).locator('..').innerText(), /测试工程师 2/)
   assert.match(await el('.stat').first().innerText(), /无可归属的执行时段/)
   await click('language')
   await page.waitForFunction(() => document.documentElement.lang === 'en')
   assert.equal(await el('.intro h1').textContent(), '测试任务 1')
   assert.equal(await subtitle.textContent(), 'Example · Efficiency')
+  await page.getByText('Tool calls by phase', { exact: true }).waitFor()
   const teamButton = el('header [data-a="teams"]')
   assert.equal(await teamButton.getAttribute('title'), await teamButton.innerText())
   await page.reload()

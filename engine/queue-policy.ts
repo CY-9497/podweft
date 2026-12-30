@@ -36,6 +36,7 @@ export function unmet(t: QueueTicket, all: ReadonlyMap<number, QueueTicket>) {
       d?.stage !== 'done' ||
       d.version == null ||
       occupied(d.reportedFailures) ||
+      occupied(d.phaseIssues) ||
       !!d.externalClosure ||
       t.dependencyVersions?.[id] !== d.version
     )

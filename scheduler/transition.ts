@@ -1,4 +1,5 @@
 import { append_small } from './batches'
+import { enqueue } from './phases'
 import { clear_wait } from './clear-wait'
 import { CLOSED } from '../engine/queue-policy'
 import { names, val } from './fields'
@@ -59,6 +60,9 @@ export function apply(
 
   ensure(!CLOSED.has(task.stage), '已关闭')
   switch (event.op) {
+    case 'phases':
+      ensure(['queued', 'plan', 'build', 'test', 'fix'].includes(task.stage), '请在活动需求中追加阶段')
+      return enqueue(task, event.phaseQueue)
     case 'append':
       return append_small(task, event)
     case 'priority':
@@ -100,6 +104,10 @@ export function apply(
       if (Object.hasOwn(event, 'owner')) task.owner = val(event, 'owner')
       return null
     case 'revise':
+      if (task.phaseQueue?.length) {
+        const pending = new Set(task.phaseQueue.flatMap((p) => p.criteria))
+        ensure(!names(event, 'criteria').some((id) => pending.has(id)), '不得把后续阶段重复计入当前阶段')
+      }
       if (task.nextBatch?.length) {
         const pending = new Set(task.nextBatch)
         const criteria: string[] = names(event, 'criteria')

@@ -166,7 +166,91 @@ describe('stage transitions', () => {
     })
     expect(t.verification).toMatchObject({ kind: 'self', role: developer, validation: 'source' })
   })
+  it('reopens with a queue, appends a phase and clears previous evidence on promotion', () => {
+    const t = task({ stage: 'done', coordinatorChat: 'lead', version: 3 })
+    send(t, { op: 'reopen', note, criteria: ['new'], phaseQueue: [{ criteria: ['follow'], label: 'Next' }] })
+    send(t, { op: 'phases', phaseQueue: [{ criteria: ['last'] }] })
+    expect(() => send(t, { op: 'phases', phaseQueue: [{ criteria: ['last'] }] })).toThrow()
+    send(t, { op: 'build', note })
+    send(t, { op: 'candidate', candidate })
+    Object.assign(t, {
+      testRef: ref,
+      usage: { dev: { text: 'previous', ac: ['new'] } },
+      transfer: {},
+      rounds: 1,
+    })
+    send(t, { op: 'verdict', result: 'PASS', candidate, evidence, passed: ['new'], independent: true })
+    expect(t).toMatchObject({
+      version: 5,
+      criteria: ['follow'],
+      currentPhase: 'Next',
+      stage: 'plan',
+      rounds: 0,
+      phaseQueue: [{ criteria: ['last'] }],
+    })
+    for (const name of ['usage', 'caseReport', 'transfer', 'testRef', 'assessment'])
+      expect(t).not.toHaveProperty(name)
+  })
 
+  it('leaves the remaining queue untouched on failure, resuming only the named next report', () => {
+    const t = testing({ mode: 'report', phaseQueue: [{ criteria: ['second'] }, { criteria: ['third'] }] })
+    send(t, { op: 'verdict', candidate, result: 'FAIL', failed: ['list'], evidence })
+    expect(t).toMatchObject({
+      stage: 'done',
+      reportedFailures: ['list'],
+      phaseQueue: [{ criteria: ['second'] }, { criteria: ['third'] }],
+    })
+    const wrong = structuredClone(t)
+    expect(() => send(wrong, { op: 'reopen', criteria: ['third'], note })).toThrow('队首')
+    send(t, { op: 'reopen', criteria: ['second'], note })
+    expect(t).toMatchObject({ stage: 'plan', criteria: ['second'], phaseQueue: [{ criteria: ['third'] }] })
+    expect(t.phaseIssues).toEqual([{ version: 1, criteria: ['list'], result: 'FAIL' }])
+  })
+  it('can record an isolated blocked report without a fabricated candidate or a false batch pass', () => {
+    const t = task({
+      stage: 'build',
+      currentPhase: 'first',
+      mode: 'report',
+      phaseQueue: [{ criteria: ['second'] }],
+    })
+    const blocked = { op: 'phase-blocked', note, evidence, reviewed: true } as const
+    const measured = testing({
+      mode: 'report',
+      currentPhase: 'first',
+      cases: { case1: { ac: 'list', action: 'view', expect: 'ready', via: 'ui' } },
+    })
+    const status = (value: 'FAIL' | 'BLOCKED') =>
+      Object.assign(structuredClone(measured), {
+        caseReport: {
+          ref,
+          version: measured.version,
+          candidate,
+          results: { case1: { status: value, via: 'ui', actual: 'error', evidence } },
+        },
+      })
+    expect(() => send(status('FAIL'), blocked)).toThrow()
+    const unavailable = status('BLOCKED')
+    send(unavailable, blocked)
+    expect(unavailable.reportGaps).toEqual({ case1: 'BLOCKED' })
+    expect(() => send({ ...t, mode: 'delivery' }, blocked)).toThrow()
+    expect(() => send({ ...t, projectId: 'prod' }, blocked)).toThrow()
+    expect(() => send({ ...t, jobs: { work: { role: developer, ref, resources: [] } } }, blocked)).toThrow()
+    send(t, blocked)
+    expect(t).toMatchObject({
+      stage: 'done',
+      reportGaps: { list: 'BLOCKED' },
+      phaseQueue: [{ criteria: ['second'] }],
+    })
+    send(t, { op: 'reopen', criteria: ['second'], note })
+    send(t, { op: 'build', note })
+    send(t, { op: 'candidate', candidate })
+    t.testRef = ref
+    send(t, { op: 'verdict', candidate, result: 'PASS', independent: true, passed: ['second'], evidence })
+    expect(t).toMatchObject({
+      stage: 'done',
+      phaseIssues: [{ version: 1, criteria: ['list'], result: 'BLOCKED' }],
+    })
+  })
   it('keeps waiting work until unqueued and refuses a revision that duplicates the next batch', () => {
     const t = task({
       stage: 'build',

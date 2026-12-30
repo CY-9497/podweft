@@ -99,6 +99,7 @@ function jobStatus(t: ActionTask) {
       } = {}
       for (const field of fields) if (Object.hasOwn(j, field)) Object.assign(state, { [field]: j[field] })
       if (nonempty(j.receipt)) state.receipt = j.receipt
+      if (j.transfer) Object.assign(state, { transferReady: Object.keys(j.transfer) })
       const progress = efficiency.progress_hint(j)
       if (progress) state.progressHint = progress
       return [key, state] as const
@@ -109,6 +110,8 @@ function jobStatus(t: ActionTask) {
 function initialHint(t: ActionTask, n: Hints, current: boolean) {
   const step = t.stage,
     jobs = Object.values(t.jobs)
+  if (step === 'done' && t.phaseQueue?.length)
+    return '保留失败或阻塞记录，若已授权继续仅 reopen 队首，不重复追加队列'
   if (step === 'done' && t.synced !== t.rev) return 'finish'
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction!
   if (jobs.length) return jobs.some((j) => !j.ref) ? '核实未绑定消息，勿重发' : '收到终态回执后 review'
@@ -320,6 +323,31 @@ export function status(t: Ticket | ActionTask) {
     rev: t.rev,
     stage: t.stage,
     criteria: t.criteria,
+    ...(t.currentPhase || t.phaseQueue?.length
+      ? {
+          phase: {
+            current: t.currentPhase ?? t.criteria.join('、'),
+            remaining: t.phaseQueue?.length ?? 0,
+            next: t.phaseQueue?.[0]?.criteria,
+          },
+        }
+      : {}),
+    ...(t.phaseIssues?.length ? { phaseIssues: t.phaseIssues } : {}),
+    ...(t.transfer ? { handoffRoles: Object.keys(t.transfer) } : {}),
+    ...(t.stage === 'done' && !t.phaseQueue?.length
+      ? {
+          continueWith:
+            '用户已放行续办时先确认原生卡为进行中，再 act reopen，传 note、criteria，有后续才加 phaseQueue。',
+        }
+      : {}),
+    ...(t.stage === 'plan' && (!t.projectId || t.workspace?.mode === 'write')
+      ? {
+          buildHint:
+            t.workspace?.mode === 'write'
+              ? '按验收风险选择自测或独立验收。可用 steps 合并 build/dispatch。'
+              : '无写工作区时不传 integration 或 verification=self。非项目源码题用 cases.via=source，按独立证据验收。',
+        }
+      : {}),
     jobs,
     candidate: t.candidate ?? null,
     ...(t.codeReview ? { codeReview: t.codeReview } : {}),

@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 export function seedPanel(paths) {
   const db = new DatabaseSync(paths.db)
   const id = randomUUID(),
@@ -13,7 +14,7 @@ export function seedPanel(paths) {
         item,
         JSON.stringify({
           item,
-          version: 1,
+          version: item === 1 ? 2 : 1,
           stage,
           coordinatorChat: randomUUID(),
           title: '测试任务 ' + item,
@@ -25,7 +26,22 @@ export function seedPanel(paths) {
         }),
       )
     }
+    const journal = new DatabaseSync(join(paths.cache, 'agent-session-domain.db'))
+    try {
+      journal.exec('CREATE TABLE journal_items(session_id,kind,payload_json,message_role,codex_thread_id)')
+      const call = journal.prepare("INSERT INTO journal_items VALUES(?,'tool-call',?,NULL,NULL)")
+      for (const delta of [100, 5 * 86400000 + 10, 5 * 86400000 + 20])
+        call.run(id, JSON.stringify({ observedAt: startAt + delta, body: { name: 'shell' } }))
+    } finally {
+      journal.close()
+    }
     for (let i = 0; i < 12; i++) {
+      if (i === 0 || i === 6)
+        db.prepare('INSERT INTO events VALUES(?,1,?,?)').run(
+          randomUUID(),
+          at(i ? 4 * 86400000 : 0),
+          JSON.stringify({ op: i ? 'reopen' : 'new', version: 1, criteria: [i ? 'second' : 'first'] }),
+        )
       const rows = [
         { op: 'reserve', role: '测试工程师', note: 'Check ' + i },
         { op: 'attach', chat: id, ref: 'run' + i },

@@ -1,4 +1,6 @@
 import { applyFailurePolicy } from './workflow-failure'
+import { saveTransfer } from './transfer'
+import { enqueue } from './phases'
 import { Path, joinPath, casefold, parse, type Connection } from './runtime'
 import { requireReviewBinding, submitReview } from './code-review'
 import { bindFirst, checkFirstAction, completeFirst } from './first-task'
@@ -85,7 +87,8 @@ export function mutate(
     ts = now()
   let t = data.find((row) => row.item === item)
   const recording = op === 'resolve-decision' || op === 'decision-result' || op === 'authority'
-  const changesQueue = !recording && !['checkpoint', 'sync', 'attach', 'note', 'observe'].includes(op)
+  const changesQueue =
+    !recording && !['checkpoint', 'handoff', 'sync', 'attach', 'note', 'observe'].includes(op)
   const before = changesQueue ? available(db, data) : []
   if (op === 'new') {
     ensure(!nonempty(t), '已登记，禁止重复建单')
@@ -122,18 +125,8 @@ export function mutate(
       t.smallBatch = true
     }
     if (x.phaseQueue !== undefined) {
-      ensure(
-        Array.isArray(x.phaseQueue) &&
-          x.phaseQueue.every(
-            (phase) =>
-              phase &&
-              Array.isArray(phase.criteria) &&
-              phase.criteria.length > 0 &&
-              phase.criteria.every((criterion) => typeof criterion === 'string' && criterion.trim()),
-          ),
-        '阶段队列必须是非空验收项列表',
-      )
-      t.phaseQueue = x.phaseQueue.map((phase) => ({ ...phase, criteria: [...phase.criteria] }))
+      delete t.phaseQueue
+      enqueue(t, x.phaseQueue)
     }
   } else if (!t || at(t, 'rev') !== x.rev || at(t, 'version') !== x.version) {
     throw new ValueError('事项不存在或已变更，先重读 show，再判断回执归属')
@@ -161,7 +154,9 @@ export function mutate(
   if (op === 'request-decision') entry = requestChoice(t, x, actor)
   else if (op === 'authority') entry = grantRequest(new Store(db.db), t, x, actor)
   else if (recording) entry = recordDecision(new Store(db.db), t, x, actor)
-  else if (op === 'code-review') {
+  else if (op === 'handoff') {
+    saveTransfer(t, val(x, 'job'), val(x, 'ref'), actor, x.transfer)
+  } else if (op === 'code-review') {
     delivery.verify(db, t, true)
     submitReview(t, x, actor)
   } else if (op === 'test-results') {
@@ -302,7 +297,7 @@ export function mutate(
   }
   if (
     (!recording || (op === 'resolve-decision' && x.step)) &&
-    !['sync', 'checkpoint', 'observe'].includes(op)
+    !['sync', 'checkpoint', 'handoff', 'observe'].includes(op)
   ) {
     t.rev++
     t.updated = ts

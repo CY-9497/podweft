@@ -12,6 +12,8 @@ import { safe } from './routing_policy'
 import { ENGINEERS, QA, OPS, SPECIALISTS, REVIEWER } from './roles'
 import { tempfile, type FilePath } from './runtime'
 import { readLedger } from './actions-ledger'
+import { chatChoice, contextLoad } from './session-policy'
+import { waits } from './assignment'
 import type { ActionTask, Applied, Apply, Fields } from './actions-types'
 
 export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
@@ -26,6 +28,20 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
     '派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界',
   )
   safe(note, 1000)
+  const prior = t.chats?.[role]
+  let contextAdvice: string | undefined
+  if (
+    prior &&
+    !x.restartFor &&
+    !t.handoffs?.[role] &&
+    !Object.values(waits(t)).some((w) => w.role === role) &&
+    (x.chat === undefined || x.chat === prior || (x.chat === 'new' && !x.replacementReason))
+  ) {
+    const choice = chatChoice(t, role, contextLoad(prior))
+    contextAdvice = choice.contextAdvice ?? choice.replacementReason
+    if (choice.replacementReason)
+      Object.assign(x, { chat: 'new', replacementReason: choice.replacementReason })
+  }
   ensure(
     !job || !Object.hasOwn(t.jobs, job) || !nonempty(t.jobs[job]),
     '岗位在途，核对 next 和原消息，不重发',
@@ -55,6 +71,7 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
       '实施岗自动关联本机资源，去掉 resources 和 dataMode，更新时指定 environmentMode=exclusive',
     )
   }
+  return contextAdvice
 }
 
 export function qa_note(t: ActionTask) {
@@ -91,8 +108,8 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
   let body =
     subject +
     '\n' +
-    x.note +
-    '\n只执行本次范围。先用本条原消息 ID 读取 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，核对版本及资源。终态按 context-manager 关联回复并在岗位聊天写结果。'
+    (x.note && x.note.length > 150 ? x.note.slice(0, 120) + '…（摘要）' : x.note) +
+    '\n先用本条原消息 ID 执行 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。终态只回复原消息一次，勿查调度源码或用 next 传消息 ID。'
   if (role === REVIEWER)
     return (
       body +
@@ -122,7 +139,7 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
       body = body + '\n公共逻辑变更，回传 regression，覆盖新行为和既有调用。'
     }
     body +=
-      '\n若有项目特有操作，终态附 usage 操作说明（按业务需要展开，长内容按场景分段）：入口、前置条件、最小配置、节点出口或交互要点。省略常规控件，不给测试结论。'
+      '\n有后续交接时，先按 context.transferCommand 登记可复用的环境和验证入口，再回复原消息。项目特有操作附 usage。'
   }
   if (x.accountPool || out.account) {
     body +=
@@ -148,7 +165,7 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
         body +=
           '\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。'
       body +=
-        '\n先看 context.usage 和 caseSource。先跑最短可观察路径；副本就绪、首条结果、卡住时用原 ref 记 checkpoint。两次失败换方式仍受阻或五分钟无进展时报告具体障碍，保留现场，继续其他可验项。'
+        '\n先看 context.handoff、usage 和 caseSource。继承环境、安装参数和定位，核对版本后独立验证，不能沿用开发结论。只读必要文件，检索优先用 git grep 或 rg 限定目录，避免扫描依赖。两次失败换方式仍受阻或五分钟无进展时报告具体障碍。'
     }
   }
   if (x.restartFor) {
@@ -186,7 +203,9 @@ export function dispatch(
   if (route?.kind !== 'bot' || route.type !== 'question') throw new ValueError('只处理在用岗位 Bot')
   const { role, job } = x
   if (!role || !job) throw new ValueError('核实本次派工岗位和 job')
-  const subject = ['#' + t.item, role, x.event.slice(-10), t.title.slice(0, 22)].join(' · ')
+  const subject = ['#' + t.item, role, x.event.slice(-10), (t.currentPhase || t.title).slice(0, 22)].join(
+    ' · ',
+  )
   const body = question(t, x, role, out, subject)
   const folder = tempfile.TemporaryDirectory({ prefix: 'rd-question-' })
   let ref: string | undefined

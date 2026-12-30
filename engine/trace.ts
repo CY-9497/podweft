@@ -180,12 +180,19 @@ export function trace(t: Ticket, records: EventRow[], now: string, brief = false
       add('alert', j.attention.at || t.updated || now, { send, note: describe(j.attention.stopReason, 80) })
   }
   const proof = proofFor(t)
-  if (t.stage === 'plan' || (any(t.assessment) && !proof)) verdict = null
+  if (t.stage === 'plan' || (t.currentPhase && t.stage === 'build') || (any(t.assessment) && !proof))
+    verdict = null
   if (any(t.reportedFailures)) verdict = 'FAIL'
   if (['done', 'canceled'].includes(t.stage))
     for (const a of slots.values())
       if (a.ref) add('unknown', t.updated || now, { send: a.idx, note: '事项已结束，缺少对应回执。' })
-  const outcome = t.externalClosure || t.stage === 'canceled' ? null : (proof?.result ?? verdict)
+  const batch =
+    t.stage === 'done' && Array.isArray(t.phaseIssues) && t.phaseIssues.length
+      ? t.phaseIssues.some((i: { result: string }) => i.result === 'FAIL')
+        ? 'FAIL'
+        : 'BLOCKED'
+      : null
+  const outcome = t.externalClosure || t.stage === 'canceled' ? null : (batch ?? proof?.result ?? verdict)
   return { roles: chats, timeline, runs, outcome, unfinished, changes, fails, flow }
 }
 

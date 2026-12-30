@@ -89,6 +89,19 @@ it('never reports context occupancy as token consumption', () => {
   writeFileSync(join(p.base, 'podweft-usage.json'), JSON.stringify({ roots: [root] }))
   expect(lookup().usage).toMatchObject({ total: 123, inputs: null })
 })
+it('refreshes a closed snapshot when final reporting appends calls after the verdict', () => {
+  const { lookup, add, journal, p } = setup()
+  add('.codex', 100)
+  expect(lookup(closed).activity.tools).toBe(2)
+  withDb(
+    journal,
+    (db) => db.run("INSERT INTO journal_items VALUES('chat-a','thread-a','tool-call','{}')"),
+    'write',
+  )
+  expect(lookup(closed).activity.tools).toBe(3)
+  renameSync(journal, join(p.cache, 'closed.db'))
+  expect(lookup(closed).activity.tools).toBe(3)
+})
 it('prefers newer totals and keeps unknown breakdowns empty', () => {
   const { lookup, add, cache } = setup()
   add('.codex', 80)

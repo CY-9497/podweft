@@ -1,4 +1,6 @@
 import { check_chat, val } from './fields'
+import { scopeKey } from './session-policy'
+import { acceptTransfer } from './transfer'
 import { HOLD } from '../engine/queue-policy'
 import { now, save_proof } from './task-helpers'
 import { QA, REVIEWER } from './roles'
@@ -33,6 +35,7 @@ export function checked(t: TransitionTask, event: TransitionEvent<'checked'>): n
       delivery.inline_release(t, job, event)
     }
     if (job.role === REVIEWER) finishReview(t, job)
+    acceptTransfer(t, job)
     receipt.record(t, job, event)
     if (job.restartFor) restart.complete(t, job, { completed: true, services: event.services ?? {} })
     save_proof(t, job, true)
@@ -92,6 +95,7 @@ function attachChat(t: TransitionTask, event: Attach, rows: readonly TransitionT
   }
   job.chat = chat
   routes[job.role] = chat
+  ;(t.chatScopes ??= {})[job.role] = { key: scopeKey(t), version: t.version }
   t.usedChats = [...new Set([...(t.usedChats ?? []), chat])].sort()
 }
 
@@ -150,6 +154,7 @@ function requireStopped(t: TransitionTask, event: Release, key: string, job: Dis
 }
 
 function recordCompleted(t: TransitionTask, event: Release, job: DispatchJob) {
+  acceptTransfer(t, job, event.transfer)
   const runtimeTest = t.build?.validation === 'runtime' && t.stage === 'test' && job.role === at(t, 'tester')
   if (runtimeTest) ensure(validPair(job), '缺少本次运行验收的前后观测，未完成请如实停操')
   if (nonempty(t.verification) && (t.stage === 'build' || t.stage === 'fix')) {

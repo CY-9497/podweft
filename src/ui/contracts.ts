@@ -174,6 +174,9 @@ export interface RunRole {
   activity?: (Record<ActivityCount, number> & { peak?: number }) | null
 }
 export interface RunCard extends BoardItem, RunStatus {
+  phaseActivity?: import('../../engine/phase-activity').PhaseActivity[]
+  phasePartial?: boolean
+  directChats?: number
   coordinator: string | null
   flow: FlowEvent[]
   roles: RunRole[]
