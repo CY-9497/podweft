@@ -12,14 +12,14 @@
     "build": "node tools/build.mjs",
     "build:check": "node tools/build.mjs --check",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.panel.json",
-    "test": "vitest run",
+    "test": "vitest run --minWorkers=1 --maxWorkers=4",
     "status-events": "node tools/status-events.mjs",
     "preview": "node tools/preview.mjs",
     "test:panel": "node tests/panel.mjs",
     "check": "npm run typecheck && npm run format:check && npm run build:check && npm test",
     "format:check": "prettier --check \"scheduler/**/*.ts\" \"engine/**/*.ts\" \"host/**/*.ts\" \"src/**/*.ts\" \"tests/**/*.{ts,mjs}\" \"tools/*.mjs\" worker.ts library.ts worker.test.mjs",
     "format": "prettier --write \"scheduler/**/*.ts\" \"engine/**/*.ts\" \"host/**/*.ts\" \"src/**/*.ts\" \"tests/**/*.{ts,mjs}\" \"tools/*.mjs\" worker.ts library.ts worker.test.mjs",
-    "test:coverage": "vitest run --coverage.enabled --coverage.provider=v8 --coverage.include=scheduler/**/*.ts --coverage.include=engine/**/*.ts --coverage.include=host/**/*.ts --coverage.include=worker.ts --coverage.include=library.ts --coverage.reporter=text --coverage.reporter=json-summary",
+    "test:coverage": "npm test -- --coverage.enabled --coverage.provider=v8 --coverage.include=scheduler/**/*.ts --coverage.include=engine/**/*.ts --coverage.include=host/**/*.ts --coverage.include=worker.ts --coverage.include=library.ts --coverage.reporter=text --coverage.reporter=json-summary",
     "test:cli": "node tools/cli-smoke.mjs"
   },
   "dependencies": {
