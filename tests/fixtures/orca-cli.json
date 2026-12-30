@@ -1,0 +1,91 @@
+{
+  "version": "1.4.324",
+  "responses": {
+    "status": {
+      "app": {
+        "running": true
+      },
+      "target": {
+        "kind": "local"
+      },
+      "runtime": {
+        "reachable": true,
+        "appVersion": "1.0.0"
+      }
+    },
+    "bot list": {
+      "bots": [
+        {
+          "id": "sample",
+          "name": "sample",
+          "paused": true
+        }
+      ]
+    },
+    "plugin list": {
+      "plugins": [
+        {
+          "pluginKey": "sample"
+        }
+      ]
+    },
+    "bot chats": {
+      "bot": "sample",
+      "chats": [
+        {
+          "id": "sample",
+          "home": true,
+          "self": true,
+          "closed": true
+        }
+      ]
+    },
+    "bot item list": {
+      "botName": "sample",
+      "botId": "sample",
+      "items": [
+        {
+          "number": 1,
+          "version": 1,
+          "status": "sample",
+          "title": "sample",
+          "updatedAt": 1,
+          "owner": {
+            "botId": "sample"
+          },
+          "chat": {
+            "id": "sample"
+          }
+        }
+      ]
+    },
+    "bot item show": {
+      "item": {
+        "number": 1,
+        "version": 1,
+        "status": "sample",
+        "title": "sample",
+        "updatedAt": 1,
+        "owner": {
+          "botId": "sample"
+        },
+        "chat": {
+          "id": "sample"
+        }
+      }
+    },
+    "orchestration inbox": {
+      "messages": [
+        {
+          "id": "sample",
+          "run_id": "sample",
+          "type": "sample",
+          "from_handle": "sample",
+          "to_handle": "sample",
+          "thread_id": "sample",
+          "delivered_at": "sample"
+        }
+      ]
+    }
+  }
+}
