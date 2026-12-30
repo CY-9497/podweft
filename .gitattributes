@@ -1,1 +1,6 @@
 * -text
+
+# Keep bundles installable from Git tags and collapse them in GitHub reviews.
+/worker.mjs linguist-generated=true
+/src/panel.js linguist-generated=true
+/skills/rd-orchestrator/scripts/engine.cjs linguist-generated=true

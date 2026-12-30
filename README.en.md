@@ -276,7 +276,11 @@ The scheduler checks manual completion when requesting a workspace or reconcilin
 
 The 0.3.x series focuses on fixes, compatibility, maintenance and regression testing. New roles, scheduling modes and host permissions are evaluated separately.
 
-Use Node.js 22.16 or later. The repository includes `worker.mjs`, `src/panel.js` and `skills/rd-orchestrator/scripts/engine.cjs`. After editing source files, run `npm run build` to regenerate the bundles. `npm run build:check` compares them with an in-memory build without changing files.
+Use Node.js 22.16 or later. The repository tracks `worker.mjs`, `src/panel.js` and `skills/rd-orchestrator/scripts/engine.cjs` so users can install directly from Git tags. GitHub collapses these generated diffs by default. Reviewers can expand them when needed.
+
+Edit the TypeScript sources, run `npm run build`, and commit any changed bundles with their sources. If bundles conflict during a merge, resolve the source changes first and rebuild instead of editing the bundles by hand.
+
+`npm run build:check` compares the bundles byte for byte with an in-memory build without changing files.
 
 ```powershell
 npm ci

@@ -279,7 +279,9 @@ Orca 或 Codex 重启后，可在负责人主聊天说「把之前没完成的�
 
 运行 `npm run preview` 可在系统临时目录生成只读演示页。它使用面板测试的模拟数据，引用本地构建的脚本和样式，不连接 Orca。需要验证编辑和保存时运行浏览器回归。
 
-源码构建使用 Node.js 22.16 及以上。安装包随附 `worker.mjs`、`src/panel.js` 与 `skills/rd-orchestrator/scripts/engine.cjs`。改动源码后用 `npm run build` 重新生成。
+源码构建使用 Node.js 22.16 及以上。为支持从 Git 标签直接安装，仓库保留 `worker.mjs`、`src/panel.js` 与 `skills/rd-orchestrator/scripts/engine.cjs`。GitHub 默认折叠这三个生成文件的差异，审查时可按需展开。
+
+请修改 TypeScript 源码，运行 `npm run build`，把有变化的产物和对应源码一起提交。产物发生合并冲突时，先合并源码，再重新构建，避免手工编辑产物。
 
 `npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 持续集成会检查类型、Prettier 格式、构建一致性、调度规则与面板交互。
 
