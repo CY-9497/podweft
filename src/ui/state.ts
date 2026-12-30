@@ -26,15 +26,36 @@ export const Page = {
   Metrics: 7,
 } as const
 export type PageId = (typeof Page)[keyof typeof Page]
-export const pages: Record<PageId, { title: MessageKey; icon: string; section?: MessageKey }> = {
-  [Page.Board]: { title: '任务看板', icon: 'board', section: '工作空间' },
-  [Page.Run]: { title: '运行工作台', icon: 'run' },
-  [Page.Organization]: { title: '组织架构', icon: 'tree', section: '团队设计' },
-  [Page.Roles]: { title: '岗位配置', icon: 'bot' },
-  [Page.Workflows]: { title: '流程编排', icon: 'flow' },
-  [Page.Skills]: { title: '能力中心', icon: 'skill' },
-  [Page.Resources]: { title: '资源中心', icon: 'res', section: '管理' },
-  [Page.Metrics]: { title: '效能分析', icon: 'data' },
+interface PageDefinition {
+  title: MessageKey
+  subtitle: MessageKey
+  icon: string
+  section?: MessageKey
+}
+export const pages: Record<PageId, PageDefinition> = {
+  [Page.Board]: {
+    title: '任务看板',
+    subtitle: '跨项目查看任务状态与执行时间',
+    icon: 'board',
+    section: '工作空间',
+  },
+  [Page.Run]: { title: '运行工作台', subtitle: '暂无选择', icon: 'run' },
+  [Page.Organization]: {
+    title: '组织架构',
+    subtitle: '分组只用于展示 · 发布绑定后用于新需求',
+    icon: 'tree',
+    section: '团队设计',
+  },
+  [Page.Roles]: { title: '岗位配置', subtitle: '编辑后发布岗位绑定 · 在途任务保留原设置', icon: 'bot' },
+  [Page.Workflows]: { title: '流程编排', subtitle: '编辑团队流程模板 · 不触发实际派工', icon: 'flow' },
+  [Page.Skills]: { title: '能力中心', subtitle: '团队配置、本机挂载和内置 Skill 版本', icon: 'skill' },
+  [Page.Resources]: {
+    title: '资源中心',
+    subtitle: '本机项目、账号池与资源占用',
+    icon: 'res',
+    section: '管理',
+  },
+  [Page.Metrics]: { title: '效能分析', subtitle: '按真实派工与本机可归属用量统计', icon: 'data' },
 }
 export const isPage = (id: number): id is PageId => Object.hasOwn(pages, id)
 export const among = (id: PageId, ...others: PageId[]) => others.includes(id)
@@ -91,10 +112,10 @@ export const state = {
   saveQueue: Promise.resolve(),
   stale: false,
   schema: undefined as import('../../engine/schema').DbProbe | undefined,
-  loadNotice: '',
+  loadNotice: '' as MessageKey | '',
   saving: 0,
   sharedMounts: null as Pick<Bot, 'shared' | 'name'>[] | null,
-  mountStatus: '正在读取本机目录',
+  mountStatus: '正在读取本机目录' as MessageKey,
 }
 
 export function currentTeam(): Team {

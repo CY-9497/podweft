@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { catalog, check } from '../library'
 import { skillGuide } from '../src/ui/guides'
-import { setLanguage, tr } from '../src/ui/i18n'
+import { msg, setLanguage } from '../src/ui/i18n'
+import { Page, pages } from '../src/ui/state'
 import { actInput, eventInput, testInput } from '../scheduler/inputs'
 import { parse } from '../scheduler/runtime'
 import { join } from 'node:path'
@@ -38,25 +39,25 @@ describe('CLI inputs', () => {
     expect(testInput(test)).toEqual(test)
   })
 })
-it('ships one valid Skill per catalog entry and documents its plugin entry and build commands', () => {
-  expect(readdirSync('skills').sort()).toEqual(Object.keys(catalog).sort())
-  expect(Object.keys(skillGuide).sort()).toEqual(Object.keys(catalog).sort())
+it('translates every page title, default subtitle and navigation section', () => {
   try {
-    setLanguage('en')
-    for (const key of [
-      '任务看板',
-      '运行工作台',
-      '组织架构',
-      '岗位配置',
-      '流程编排',
-      '能力中心',
-      '资源中心',
-      '效能分析',
-    ])
-      expect(tr(key)).not.toBe(key)
+    for (const id of Object.values(Page)) {
+      const { title, subtitle, section } = pages[id]
+      for (const key of [title, subtitle, ...(section ? [section] : [])]) {
+        setLanguage('zh')
+        expect(msg(key), title).toMatch(/\p{Script=Han}/u)
+        setLanguage('en')
+        expect(msg(key), key).toMatch(/[a-z]/i)
+        expect(msg(key), key).not.toMatch(/\p{Script=Han}/u)
+      }
+    }
   } finally {
     setLanguage('zh')
   }
+})
+it('ships one valid Skill per catalog entry and documents its plugin entry and build commands', () => {
+  expect(readdirSync('skills').sort()).toEqual(Object.keys(catalog).sort())
+  expect(Object.keys(skillGuide).sort()).toEqual(Object.keys(catalog).sort())
   for (const name of Object.keys(catalog)) check(name, readFileSync(join('skills', name, 'SKILL.md'), 'utf8'))
   const manifest = JSON.parse(readFileSync('orca-plugin.json', 'utf8'))
   const readme = readFileSync('README.md', 'utf8')

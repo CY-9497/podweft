@@ -1,4 +1,4 @@
-import { tr, language, setLanguage, ui, msg } from './ui/i18n'
+import { tr, language, setLanguage, ui, msg, type MessageKey } from './ui/i18n'
 import { h, render as renderVue } from 'vue'
 import { confirmPush } from './ui/review-panel'
 import { scopeDialog } from './ui/team-dialog'
@@ -92,6 +92,17 @@ function editorBody(page: PageId) {
       return emptyBoard()
   }
 }
+function pageHeading() {
+  const { page, selected } = state
+  const { title, subtitle } = pages[page]
+  if (selected && page === Page.Run) {
+    const context = [selected.team, selected.project].filter(Boolean).join(' · ')
+    return { title: selected.title, subtitle: `${context} · ${tr(selected.phase)} · ${dt(selected.updated)}` }
+  }
+  if (selected && page === Page.Metrics)
+    return { title: selected.title, subtitle: selected.project + ' · ' + msg(title) }
+  return { title: msg(title), subtitle: msg(subtitle) }
+}
 // Vue reuses button elements across language and selection changes. Keep
 // generated tooltips in sync without replacing explicit titles such as dates.
 const generatedTitles = new WeakMap<HTMLButtonElement, string>()
@@ -99,25 +110,6 @@ function render() {
   document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN'
   document.body.classList.toggle('isrun', state.page === Page.Run)
   document.body.classList.toggle('enlarge', state.page === Page.Run && state.full)
-  const title =
-    among(state.page, Page.Run, Page.Metrics) && state.selected
-      ? state.selected.title
-      : msg(pages[state.page].title)
-  const subtitles: Record<PageId, string> = {
-    [Page.Run]: state.selected
-      ? `${[state.selected.team, state.selected.project].filter(Boolean).join(' · ')} · ${tr(state.selected.phase)} · ${dt(state.selected.updated)}`
-      : '暂无选择',
-    [Page.Organization]: msg('分组只用于展示 · 发布绑定后用于新需求'),
-    [Page.Roles]: msg('编辑后发布岗位绑定 · 在途任务保留原设置'),
-    [Page.Workflows]: '编辑团队流程模板 · 不触发实际派工',
-    [Page.Skills]: '团队配置、本机挂载和内置 Skill 版本',
-    [Page.Resources]: '本机项目、账号池与资源占用',
-    [Page.Metrics]: state.selected
-      ? state.selected.project + ' · ' + msg('效能分析')
-      : '按真实派工与本机可归属用量统计',
-    [Page.Board]: '跨项目查看任务状态与执行时间',
-  }
-
   const board =
     state.page === Page.Board && !loading && !!state.data.length
       ? {
@@ -161,8 +153,7 @@ function render() {
     page: state.page,
     language,
     team: teams[state.team],
-    title,
-    subtitle: subtitles[state.page],
+    ...pageHeading(),
     stale: state.stale,
     notice: state.loadNotice,
     schema: state.schema,
@@ -465,8 +456,8 @@ function guard(action: string) {
   }
   return false
 }
-const confirmation = (label: string, action: string) =>
-  h('div', { class: 'endrow' }, [B(msg('取消'), 'close'), B(label, action, 'primary')])
+const confirmation = (label: MessageKey, action: string) =>
+  h('div', { class: 'endrow' }, [B(msg('取消'), 'close'), B(msg(label), action, 'primary')])
 async function click(e: MouseEvent) {
   if (!(e.target instanceof Element)) return
   const b = e.target.closest<HTMLElement>('[data-a]')

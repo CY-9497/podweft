@@ -96,6 +96,24 @@ try {
   } finally {
     oldLedger.close()
   }
+  // With no tickets, Runs and Efficiency show their default headings too.
+  const subtitle = el('.intro p')
+  assert.equal(await subtitle.textContent(), '跨项目查看任务状态与执行时间')
+  await click('language')
+  await page.waitForFunction(() => document.documentElement.lang === 'en')
+  for (const id of [1, 7, 2, 3, 4, 5, 6, 8]) {
+    await go(id)
+    await el('aside [aria-current="page"][data-a="go:' + id + '"]').waitFor({ state: 'attached' })
+    await el('article > .box.pad[role="status"]').waitFor({ state: 'detached' })
+    const text = await subtitle.textContent()
+    assert.match(text, /[a-z]/i)
+    assert.doesNotMatch(text, /\p{Script=Han}/u)
+    if (id === 1) assert.equal(text, 'No request selected')
+    if (id === 7) assert.equal(text, 'Usage linked to recorded assignments')
+  }
+  await click('language')
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-CN')
+  assert.equal(await subtitle.textContent(), '跨项目查看任务状态与执行时间')
   seedPanel(paths)
   const count = el('[data-a="status:-1"] strong')
   await count.waitFor()
@@ -402,6 +420,8 @@ try {
   assert.match(await el('.stat').first().innerText(), /无可归属的执行时段/)
   await click('language')
   await page.waitForFunction(() => document.documentElement.lang === 'en')
+  assert.equal(await el('.intro h1').textContent(), '测试任务 1')
+  assert.equal(await subtitle.textContent(), 'Example · Efficiency')
   const teamButton = el('header [data-a="teams"]')
   assert.equal(await teamButton.getAttribute('title'), await teamButton.innerText())
   await page.reload()

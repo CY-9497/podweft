@@ -46,7 +46,7 @@ function matrix(s: SkillsState) {
         'aria-label': msg('搜索能力'),
         value: s.capabilityQuery,
       }),
-      h('small', { id: 'syncHint' }, tr(actual ? s.mountStatus : '配置只保存在本团队')),
+      h('small', { id: 'syncHint' }, msg(actual ? s.mountStatus : '配置只保存在本团队')),
     ]),
     h('div', { class: 'tablebox capGrid' }, [
       h('table', [

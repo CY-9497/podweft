@@ -1,4 +1,4 @@
-import { tr, msg } from './i18n'
+import { tr, msg, type MessageKey } from './i18n'
 import metadata from '../../orca-plugin.json'
 import { defineComponent, h, Fragment, render, type VNodeChild, type PropType } from 'vue'
 import { Board, type BoardState } from './board'
@@ -17,7 +17,7 @@ interface PanelState {
   subtitle: string
   loading: boolean
   stale: boolean
-  notice: string
+  notice: MessageKey | ''
   schema?: import('../../engine/schema').DbProbe
   symbol: (name: string) => VNodeChild
   brand: VNodeChild
@@ -135,14 +135,14 @@ const Panel = defineComponent({
                             .join(' · '),
                         ),
                       ])
-                    : tr(s.notice),
+                    : s.notice && msg(s.notice),
                   h('button', { 'data-a': 'setup', class: 'tiny' }, msg('安装检查')),
                 ])
               : s.notice
-                ? h('div', { class: 'rule' }, tr(s.notice))
+                ? h('div', { class: 'rule' }, msg(s.notice))
                 : null,
             h('div', { class: 'bar intro' }, [
-              h('div', [h('h1', s.title), h('p', tr(s.subtitle))]),
+              h('div', [h('h1', s.title), h('p', s.subtitle)]),
               h('div', { class: 'controls' }, [
                 s.page === Page.Run || s.page === Page.Metrics
                   ? h('button', { class: 'tiny', 'data-a': 'pickTicketMenu' }, [
