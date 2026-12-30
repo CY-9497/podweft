@@ -34,6 +34,11 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Fixed · 修复
 
+- Leave unconfirmed messages pending verification. An obsolete wake cannot delay a new version of the same job. Process the next native item change even when an earlier read failed.
+  消息回执缺失时保留待核实状态。过期通知不会延后新版本的同名任务。上次读取失败后仍会处理期间新到的原生事项变化。
+- Validate panel requests before applying changes and retain existing stale-action responses during upgrades.
+  在写入前核对面板请求，升级时保留原有的过期操作提示。
+
 - Include identifiable native assignments and late reporting activity in efficiency metrics. Show coordination time separately from assignment duration.
   补计可核实的原生直派及结单后的汇报活动，区分协调用时和派工耗时。
 - Align arrowheads with curved paths in dense collaboration graphs.

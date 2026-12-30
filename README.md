@@ -335,12 +335,15 @@ orca plugin check . --json
 | Command | Purpose |
 | --- | --- |
 | `npm run preview` | Generate a read-only HTML preview in the system temporary directory using synthetic data. It never connects to Orca. |
+| `npm run lint` | Check TypeScript sources and tests with ESLint. The panel and scheduler disallow explicit `any`. |
 | `npm run format` / `npm run format:check` | Format source files or check formatting only. |
 | `npm run test:coverage` | Measure lines, branches and functions in `scheduler/`, `engine/`, `host/`, `worker.ts` and `library.ts`. The summary is in `coverage/coverage-summary.json`. Browser interactions and bundled subprocesses are checked separately. |
 | `npm run test:cli` | With Orca running, verify local `status`, `bot list` and `plugin list` responses. It reports versions, command results and incompatible field names without sending messages or assigning work. |
 | `npm run status-events -- on` / `npm run status-events -- off` | Opt into or out of session events in a development checkout. This changes the manifest. Orca pauses the plugin until you approve the updated access. |
 
-The Windows CI workflow checks types, formatting, bundle consistency, coverage and browser interactions.
+For additional read-only checks, run `npm run test:cli -- --bot <name> --item <number> --run <run_id> --databases` with values from an existing test case. This checks chat and item lists, a single item, the selected Run inbox and SQLite capabilities. Empty lists are reported as skipped. Add `--snapshot` to print a sanitized fixture for review. Only known fields and placeholder values are included, along with the Orca version. Keep raw replies local.
+
+Windows CI checks types, lint, formatting, bundle consistency, a 90% overall line coverage floor and browser interactions. It replays the sanitized fixture offline.
 
 - `worker.ts` handles Orca messages, caching and file events. `host/` and `library.ts` manage role templates, Bot instructions and Skill links.
 - `src/ui/` and `src/model.ts` implement the Vue 3 panel, timeline and replay. Use Vue render functions and pass dynamic content as text. Register fixed labels in `src/ui/i18n.ts` and call `msg` at render time. Use `tr` for dynamic or legacy labels that may need to retain the original text.

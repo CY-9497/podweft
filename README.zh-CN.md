@@ -324,9 +324,13 @@ Orca 或 Codex 重启后，可在负责人主聊天说「把之前没完成的�
 
 `npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 持续集成会检查类型、Prettier 格式、构建一致性、调度规则与面板交互。
 
+运行 `npm run lint` 检查 TypeScript 源码与测试。面板和调度器禁止显式使用 `any`。Windows CI 要求整体行覆盖率至少达到 90%。
+
 运行 `npm run format` 统一源码格式，`npm run format:check` 仅检查。`npm run test:coverage` 统计 `scheduler/`、`engine/`、`host/`、`worker.ts` 和 `library.ts` 的行、分支和函数覆盖率，摘要写入 `coverage/coverage-summary.json`。独立进程执行的打包脚本和浏览器交互单独验证。
 
 已启动本机 Orca 的开发者可另行运行 `npm run test:cli`。它使用 Worker 的本机 CLI 适配器，只读验证 `status`、`bot list` 和 `plugin list` 的返回结构。输出仅包含版本、命令结果及不兼容的字段名。请核对 CLI 与桌面端使用同一实例。此项不发消息、不派工，也不要求离线 CI 启动 Orca。
+
+需要检查更多接口时，使用已有测试样本的参数执行 `npm run test:cli -- --bot <名称> --item <事项号> --run <运行编号> --databases`，只读核对聊天列表、事项列表、事项详情、指定运行的收件箱及 SQLite 能力。空列表标为跳过。加 `--snapshot` 可输出待审核的脱敏样本，仅含 Orca 版本、指定字段和替代值。CI 使用脱敏样本离线回放。
 
 ```powershell
 npm ci
