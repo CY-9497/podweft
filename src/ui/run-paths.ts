@@ -8,8 +8,8 @@ function measure(loom: HTMLElement) {
   const right = lead.offsetLeft + lead.offsetWidth
   const center = lead.offsetTop + lead.offsetHeight / 2
   const members = loom.querySelectorAll<HTMLElement>('.member')
-  // Keep the outside ports clear of the lead card's rounded corners.
-  const spacing = Math.min(39, (lead.offsetHeight - 34) / Math.max(1, members.length - 1))
+  const spacing = Math.min(39, lead.offsetHeight / (members.length + 1))
+  const probe = document.createElementNS('http://www.w3.org/2000/svg', 'path')
   const routes = []
   for (const [i, member] of members.entries()) {
     const id = Number(member.dataset.rid)
@@ -18,17 +18,23 @@ function measure(loom: HTMLElement) {
     const x = member.offsetLeft
     const y = member.offsetTop + member.offsetHeight / 2
     const start = center + (i - (members.length - 1) / 2) * spacing
-    // A horizontal tangent alone bends away under the arrow on tall graphs.
-    // Reserve a straight shaft at both ends, including during reverse playback.
-    const from = right + 2
-    const to = x - 8
-    const shaft = Math.min(16, (to - from) / 4)
-    const mid = (from + to) / 2
+    const a = right + (x - right) * 0.48
+    const b = right + (x - right) * 0.52
+    const assignment = `M${right + 2} ${start} C${a} ${start},${b} ${y},${x - 8} ${y}`
+    const status = Number(member.dataset.state)
+    const size = status === 0 ? 12 : Math.min(12, spacing * 0.8)
+    // SVG auto orientation only sees the horizontal endpoint tangent.
+    // Aim along the chord from the arrow's notch to its tip on the original curve.
+    probe.setAttribute('d', assignment)
+    const length = status === 0 ? probe.getTotalLength() : 0
+    const tip = probe.getPointAtLength(length)
+    const notch = probe.getPointAtLength(length + ((status === 0 ? -1 : 1) * size * 5) / 7)
     routes.push({
       id,
-      status: Number(member.dataset.state),
-      spacing,
-      assignment: `M${from} ${start} H${from + shaft} C${mid} ${start},${mid} ${y},${to - shaft} ${y} H${to}`,
+      status,
+      size,
+      angle: (Math.atan2(tip.y - notch.y, tip.x - notch.x) * 180) / Math.PI,
+      assignment,
       delivery: `M${x + member.offsetWidth + 6} ${y} H${result.offsetLeft - 7}`,
     })
   }
@@ -75,29 +81,31 @@ export const RunPaths = defineComponent({
       h('svg', { ref: svg, class: 'paths' }, [
         h(
           'defs',
-          props.state.stroke.flatMap((color) =>
-            [true, false].map((inbound) => {
-              const key = inbound ? 'return-' + color : color
-              // Only return arrows share the lead's edge. Keep other markers full size.
-              const size = inbound ? Math.min(12, (routes.value[0]?.spacing ?? 16) * 0.8) : 12
-              return h(
-                'marker',
-                {
-                  key,
-                  id: key,
-                  markerUnits: 'userSpaceOnUse',
-                  viewBox: '0 0 7 7',
-                  preserveAspectRatio: 'none',
-                  markerWidth: Math.min(12, size * 1.35),
-                  markerHeight: size,
-                  orient: 'auto-start-reverse',
-                  refX: 6.5,
-                  refY: 3.5,
-                },
-                [h('path', { d: 'M0 0L7 3.5 0 7 2 3.5Z', fill: 'var(--' + color + ')' })],
-              )
-            }),
-          ),
+          [
+            ...props.state.stroke.map((color) => ({ key: color, color, size: 12, angle: 0 })),
+            ...routes.value.map(({ id, status, size, angle }) => ({
+              key: 'assignment-' + id,
+              color: props.state.stroke[status],
+              size,
+              angle,
+            })),
+          ].map(({ key, color, size, angle }) => {
+            return h(
+              'marker',
+              {
+                key,
+                id: key,
+                markerUnits: 'userSpaceOnUse',
+                viewBox: '0 0 7 7',
+                markerWidth: size,
+                markerHeight: size,
+                orient: angle,
+                refX: 7,
+                refY: 3.5,
+              },
+              [h('path', { d: 'M0 0L7 3.5 0 7 2 3.5Z', fill: 'var(--' + color + ')' })],
+            )
+          }),
         ),
         ...routes.value.flatMap(({ id, status, assignment, delivery }) => {
           const color = props.state.stroke[status]
@@ -110,7 +118,8 @@ export const RunPaths = defineComponent({
               'data-rid': id,
               class: ['route', { live, lit }],
               style: { '--state': 'var(--' + color + ')' },
-              [start ? 'marker-start' : 'marker-end']: 'url(#' + (start ? 'return-' : '') + color + ')',
+              [start ? 'marker-start' : 'marker-end']:
+                'url(#' + (part === 'assignment' ? 'assignment-' + id : color) + ')',
             })
           return [
             path(assignment, !live, 'assignment'),

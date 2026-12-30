@@ -173,25 +173,35 @@ try {
   await el('.member').nth(31).waitFor({ state: 'attached' })
   const checkArrows = async () => {
     const result = await el('svg.paths .route').evaluateAll((paths) => {
-      let deviation = 0
+      let deviation = 0,
+        tilted = 0
       const starts = []
       for (const path of paths) {
         const inbound = path.hasAttribute('marker-start')
-        const tip = inbound ? 0 : path.getTotalLength()
-        if (inbound) starts.push(path.getPointAtLength(0).y)
-        const tail = tip + (inbound ? 12 : -12)
-        deviation = Math.max(
-          deviation,
-          Math.abs(path.getPointAtLength(tip).y - path.getPointAtLength(tail).y),
+        if (!path.getAttribute('d').includes('C')) continue
+        if (path.getAttribute('d').includes('H')) throw Error('unexpected horizontal segment')
+        const marker = path.ownerSVGElement.querySelector(
+          path.getAttribute(inbound ? 'marker-start' : 'marker-end').slice(4, -1),
         )
+        const angle = (Number(marker.getAttribute('orient')) * Math.PI) / 180
+        const at = inbound ? 0 : path.getTotalLength()
+        const tip = path.getPointAtLength(at)
+        if (inbound) starts.push(tip.y)
+        const tail = path.getPointAtLength(at + (inbound ? 1 : -1) * marker.markerWidth.baseVal.value * 0.68)
+        const dx = tip.x - tail.x,
+          dy = tip.y - tail.y
+        if (dx * Math.cos(angle) + dy * Math.sin(angle) <= 0) throw Error('reversed arrow')
+        deviation = Math.max(deviation, Math.abs(dx * Math.sin(angle) - dy * Math.cos(angle)))
+        if (Math.abs(Math.sin(angle)) > 0.1) tilted++
       }
       const marker = paths[0].ownerSVGElement.querySelector(
         paths[0].getAttribute('marker-start').slice(4, -1),
       )
-      return { deviation, starts, height: marker.markerHeight.baseVal.value }
+      return { deviation, tilted, starts, height: marker.markerHeight.baseVal.value }
     })
     assert.equal(result.starts.length, 31)
-    assert.ok(result.deviation < 0.05, 'arrow shaft deviates by ' + result.deviation + 'px')
+    assert.ok(result.tilted > 20)
+    assert.ok(result.deviation < 0.5, 'arrow shaft deviates by ' + result.deviation + 'px')
     assert.ok(result.starts.every((y, i) => !i || y - result.starts[i - 1] > result.height))
   }
   await checkArrows()
