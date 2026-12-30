@@ -14,6 +14,7 @@ import {
   releasable,
 } from '../engine/manual-policy'
 import type { Destination } from '../engine/model'
+import { cardPath } from '../host/items'
 import { orcaProfile } from '../host/cli'
 import { cli, MANAGER, type Executable } from './coord-host'
 import { changed_files, file_states, verify_root } from './delivery-workspace'
@@ -65,8 +66,7 @@ export function sync(
 ): Releases {
   const cache = String(root ?? source())
   const empty: Releases = { released: [], held: [], wake: [] }
-  if (!joinPath(cache, 'bot-items.sqlite').is_file() || !joinPath(home, 'state.sqlite').is_file())
-    return empty
+  if (!Path(cardPath(cache)).is_file() || !joinPath(home, 'state.sqlite').is_file()) return empty
   const expected = withLedger(home, false, (db) => {
     const tasks = rows(db).filter((t) => (!only || only === t.item) && (!project || t.projectId === project))
     return candidates(new Store(db.db), cache, tasks)

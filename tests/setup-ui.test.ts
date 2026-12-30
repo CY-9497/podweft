@@ -32,6 +32,7 @@ function preview(): SetupPreview {
         cli: { status: 'ready', version: '1.4.299' },
         state: { status: 'ready', userVersion: 0, issues: [] },
         items: { status: 'limited', userVersion: 3, issues: ['items.uid'] },
+        sessions: { status: 'limited', userVersion: 19, issues: ['threads', 'settlement'] },
       },
       node: 'v22.20.0',
       nodeReady: true,
@@ -63,6 +64,9 @@ it('keeps consent available when only item mirroring has restrictions', async ()
   expect(html).toContain('state.sqlite · user_version 0')
   expect(html).toContain('bot-items.sqlite · user_version 3')
   expect(html).toContain('items.uid')
+  expect(html).toContain('Session database')
+  expect(html).toContain('Token attribution')
+  expect(html).toContain('workspace')
   expect(html).toContain('Only status mirroring')
   expect(html).toContain('&lt;Office&gt; &amp; lab')
   expect(html).toContain('id="firstRole"')

@@ -1,3 +1,4 @@
+import { nativeStates } from '../host/items'
 import { auditSummary } from './audit-summary'
 import { phaseActivity } from './phase-activity'
 import { efficiencyScope } from './efficiency-scope'
@@ -169,17 +170,7 @@ export function activeSpan(
 function reflect(p: Paths, cards: Card[], owner: string, versions: Map<number, number>) {
   if (!owner || !cards.length) return
   try {
-    const states = withDb(join(p.cache, 'bot-items.sqlite'), (db) => {
-      const closed = db.columns('items').has('closed_at') ? 'closed_at' : 'NULL'
-      return new Map(
-        db
-          .all(
-            'SELECT number,status,version,' + closed + ' ended,updated_at FROM items WHERE owner_bot_id=?',
-            owner,
-          )
-          .map((r) => [r.number, r]),
-      )
-    })
+    const states = nativeStates(p.cache, owner)
     for (const c of cards) {
       const v = versions.get(c.item),
         r = states.get(c.item)

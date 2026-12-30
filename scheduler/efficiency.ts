@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { readSessions } from '../host/sessions'
 import { CallSignals, suggestions, type SignalCounts } from '../engine/call-signals'
 import { orcaProfile } from '../host/cli'
 import { decodeLedger } from '../engine/codec'
@@ -188,14 +188,6 @@ export function advice(stats: { family?: string | null }) {
   return '同类异常重复出现。核对首错和实际环境，先验证最小步骤，不重放不确定的写入。'
 }
 
-const journalQuery =
-  "SELECT json_extract(payload_json,'$.observedAt')," +
-  " json_extract(payload_json,'$.body.input.command')," +
-  " json_extract(payload_json,'$.body.exitCode'),json_extract(payload_json,'$.body.durationMs')," +
-  " substr(json_extract(payload_json,'$.body.output.head'),1,512),json_extract(payload_json,'$.body.state')" +
-  ",json_extract(payload_json,'$.body.output.digest'),json_extract(payload_json,'$.body.output.byteLength'),json_extract(payload_json,'$.body.name')" +
-  " FROM journal_items WHERE session_id=? AND kind='tool-call' AND hidden=0 AND json_valid(payload_json)" +
-  " AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ? ORDER BY 1"
 function milliseconds(stamp: string) {
   const time = Date.parse(stamp)
   if (!Number.isFinite(time)) throw new ValueError('日期格式不正确')
@@ -211,15 +203,13 @@ export function probe(
   try {
     const lo = milliseconds(since),
       hi = until ? milliseconds(until) + 999 : 2 ** 62
-    const filename = path?.resolve() ?? join(orcaProfile(), 'agent-session-domain.db')
-    const con = new Connection(filename, { readOnly: true, timeout: 0.12 })
-    try {
-      con.execute('PRAGMA query_only=ON')
-      const rows: ToolCall[] = con.execute(journalQuery, [chat.replace(/^orca_session_id:/, ''), lo, hi])
-      return aggregate(rows)
-    } finally {
-      con.finish(false)
-    }
+    const rows = readSessions(
+      orcaProfile(),
+      (db) => db.calls(chat.replace(/^orca_session_id:/, ''), lo, hi),
+      path?.resolve().toString(),
+      120,
+    )
+    return rows ? aggregate(rows) : null
   } catch (error) {
     if (error instanceof Exit) throw error
     return null

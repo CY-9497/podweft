@@ -12,7 +12,8 @@ import { join, relative, isAbsolute, basename, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { CallSignals } from './call-signals'
 import { gunzipSync } from 'node:zlib'
-import { type Row, type Store, type Paths, withDb, digest, iso, jsonFile, writeFileAtomic } from './store'
+import { readSessions, type Sessions } from '../host/sessions'
+import { type Row, type Paths, withDb, digest, iso, jsonFile, writeFileAtomic } from './store'
 
 export type Links = Map<string, Set<number>>
 export type Closed = Map<number, [string | undefined, string]>
@@ -147,11 +148,8 @@ function provider(home: string, keys: string[], folder: string) {
 }
 // Only timestamps leave the journal. Keep these out of the panel payload and token snapshots.
 export type TurnWindow = [number, number | null]
-function executionWindows(db: Store, chat: string) {
-  const rows = db.all(
-    "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
-    chat,
-  )
+function executionWindows(db: Sessions, chat: string) {
+  const rows = db.turns(chat)
   const windows: TurnWindow[] = []
   for (const [i, { start, finish, state }] of rows.entries()) {
     if (!Number.isSafeInteger(start) || start <= 0) continue
@@ -161,20 +159,15 @@ function executionWindows(db: Store, chat: string) {
   return { windows, incomplete: windows.length !== rows.length }
 }
 
-function activity(db: Store, chat: string) {
+function activity(db: Sessions, chat: string) {
   const signals = new CallSignals()
   const seen = new Set<string>()
   let failed = 0,
     reads = 0,
     repeat = 0
-  const stats = db.one(
-    "SELECT count(*) n,sum(kind='tool-call') tools,sum(kind='turn') turns,MAX(CASE WHEN kind='turn' AND json_valid(payload_json) THEN json_extract(payload_json,'$.body.contextUsage.used.usedTokens') END) peak FROM journal_items WHERE session_id=? AND kind in ('tool-call','turn')",
-    chat,
-  )
+  const stats = db.stats(chat)
   if (!stats?.n) return
-  const sql =
-    "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')"
-  for (const { name, state, code, raw, hash, bytes, ms } of db.db.prepare(sql).iterate(chat)) {
+  for (const { name, state, code, raw, hash, bytes, ms } of db.tools(chat)) {
     if (state === 'failed' || (Number.isInteger(code) && code !== 0)) failed++
     let command = typeof raw === 'string' ? raw : ''
     try {
@@ -231,12 +224,8 @@ export function usage(p: Paths, links: Links, closed: Closed, focus?: number) {
   const filtered = [...links].filter(([, items]) => focus === undefined || items.has(focus))
   if (!filtered.length) return { stats, at: null }
   try {
-    withDb(join(p.cache, 'agent-session-domain.db'), (db) => {
-      const cols = db.columns('journal_items'),
-        hasRecords = db.has('agent_session_records')
-      for (const { chat, k } of db.all(
-        'SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL',
-      )) {
+    readSessions(p.cache, (db) => {
+      for (const { chat, k } of db.threads()) {
         if (!k) continue
         add(owners, k, chat)
         if (links.has(chat)) add(ids, chat, k)
@@ -245,18 +234,15 @@ export function usage(p: Paths, links: Links, closed: Closed, focus?: number) {
         const s: Row = { gap: '该会话没有可读取的 Orca 运行记录' }
         if (items.size !== 1) s.gap = '同一会话关联多个需求，暂不归属'
         else {
-          if (cols.has('kind') && cols.has('payload_json')) {
+          if (db.features.activity) {
             s.activity = activity(db, chat)
             if (focus !== undefined) s.execution = executionWindows(db, chat)
             if (s.activity) s.gap = '已有活动记录，缺少 Codex 线程关联'
           }
           if (ids.has(chat)) s.gap = '已关联线程，Orca 用量缓存不可用'
         }
-        if (hasRecords) {
-          const r = db.one(
-            "SELECT json_extract(record_json,'$.lastTurn.state') state,json_extract(record_json,'$.lastTurn.outcome') outcome FROM agent_session_records WHERE session_id=?",
-            chat,
-          )
+        if (db.features.settlement) {
+          const r = db.lastTurn(chat)
           if (r)
             s.state =
               ({ success: '上一轮已结束', failure: '上一轮失败', cancellation: '上一轮已取消' } as Row)[

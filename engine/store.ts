@@ -100,7 +100,7 @@ export class Store {
   has(table: string) {
     return !!this.one('SELECT 1 FROM sqlite_master WHERE name=?', table)
   }
-  columns(table: 'items' | 'threads' | 'journal_items') {
+  columns(table: 'items' | 'threads' | 'journal_items' | 'agent_session_records') {
     return new Set(this.all('PRAGMA table_info(' + table + ')').map((r) => r.name))
   }
   tickets(): Ticket[] {
@@ -114,13 +114,16 @@ export function withDb<T>(
   path: string,
   work: (db: Store) => T,
   mode: 'read' | 'write' | 'create' = 'read',
+  readTimeoutMs = 450,
 ): T {
   if (mode !== 'create' && !existsSync(path)) throw Error('台账不存在')
   const ro = mode === 'read'
   const con = new DatabaseSync(path, { readOnly: ro })
   try {
     con.exec(
-      ro ? 'PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN' : 'PRAGMA busy_timeout=3000;BEGIN IMMEDIATE',
+      ro
+        ? 'PRAGMA busy_timeout=' + Math.max(0, Math.trunc(readTimeoutMs)) + ';PRAGMA query_only=ON;BEGIN'
+        : 'PRAGMA busy_timeout=3000;BEGIN IMMEDIATE',
     )
     const result = work(new Store(con))
     if (result instanceof Promise) throw Error('Database transactions must be synchronous')

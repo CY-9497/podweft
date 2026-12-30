@@ -42,6 +42,8 @@ export function cliIssue(args: string[], result: Row): string | undefined {
     }
   }
   if (command === 'bot' && sub === 'chats' && action !== 'open') {
+    if (result?.bot != null && !text(result.bot)) return 'bot'
+    if (!flag(result?.truncated)) return 'truncated'
     if (!Array.isArray(result?.chats)) return 'chats'
     for (const chat of result.chats) {
       if (!text(chat?.id)) return 'chats[].id'
@@ -55,9 +57,20 @@ export function cliIssue(args: string[], result: Row): string | undefined {
       if (!Number.isSafeInteger(card?.number)) return 'item.number'
       if (!Number.isSafeInteger(card.version)) return 'item.version'
       if (!text(card.status)) return 'item.status'
+      if (card.chat != null && !text(card.chat.id)) return 'item.chat.id'
+      if (card.owner != null && !text(card.owner.botId)) return 'item.owner.botId'
+    }
+    if (action === 'list' && result.nextCursor != null && typeof result.nextCursor !== 'string')
+      return 'nextCursor'
+  }
+  if (command === 'orchestration' && sub === 'inbox') {
+    if (!Array.isArray(result?.messages)) return 'messages'
+    for (const entry of result.messages) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'messages[]'
+      for (const field of ['id', 'run_id', 'from_handle', 'to_handle'])
+        if (entry[field] != null && !text(entry[field])) return 'messages[].' + field
     }
   }
-  if (command === 'orchestration' && sub === 'inbox' && !Array.isArray(result?.messages)) return 'messages'
 }
 
 export function runtimeVersion(status: Row) {

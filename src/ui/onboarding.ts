@@ -33,6 +33,15 @@ export function checks(s: Readiness) {
   const cli = s.compatibility?.cli
   const ledger = s.compatibility?.state
   const items = s.compatibility?.items
+  const sessions = s.compatibility?.sessions
+  const capabilities: Record<keyof NonNullable<NonNullable<typeof sessions>['features']>, string> = {
+    activity: ui('执行时长与调用记录', 'Execution time and calls'),
+    threads: ui('Token 归属', 'Token attribution'),
+    notices: ui('原生派工归属', 'Native assignment attribution'),
+    context: ui('上下文提醒', 'Context warnings'),
+    signals: ui('派工诊断', 'Assignment diagnostics'),
+    settlement: ui('工作区交接所需的停止状态', 'Settled state for workspace handoff'),
+  }
   return step(1, msg('安装检查'), [
     h('div', { class: 'startChecks' }, [
       check('Orca · Worker', true, msg('已连接')),
@@ -51,11 +60,27 @@ export function checks(s: Readiness) {
             s.ledger === 'ready' ? ready : s.ledger === 'missing' ? msg('待创建') : msg('读取失败'),
           ),
       items ? database(msg('事项库') + ' · bot-items.sqlite', items) : null,
+      sessions
+        ? database(ui('会话库', 'Session database'), {
+            ...sessions,
+            issues: sessions.issues.map((key) =>
+              Object.hasOwn(capabilities, key) ? capabilities[key as keyof typeof capabilities] : key,
+            ),
+          })
+        : null,
       ...versionBadges(s.parity).map((item) =>
         h('div', [h('small', item.label), chip(item.text, item.tone)]),
       ),
     ]),
     h('p', msg('宿主要求 Orca ≥ 1.4.291。Node.js 取自插件环境的 PATH，Bot 环境可能不同。')),
+    sessions && sessions.status !== 'ready'
+      ? warning(
+          ui(
+            '会话库部分信息不可用。可继续使用看板和正常派工。无法核实会话已停止时，保留工作区占用。',
+            'Some session data is unavailable. The board and normal dispatch remain usable. A workspace stays reserved until the session is confirmed idle.',
+          ),
+        )
+      : null,
     cli?.status === 'incompatible'
       ? warning(msg('Orca CLI 的返回字段不兼容。请核对 Orca 和 CLI 版本后重新检查。'))
       : !s.cli

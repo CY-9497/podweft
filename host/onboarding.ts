@@ -1,5 +1,6 @@
+import { cardPath } from './items'
+import { checkSessions } from './sessions'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { bytes, config } from '../engine/config'
 import { firstTaskKey as key, firstJob, type FirstRequest } from '../engine/first-task'
 import { LEAD } from '../engine/labels'
@@ -125,7 +126,8 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
   })
   const { owner, first } = details
   const ledger = state.status === 'ready' || state.status === 'missing' ? state.status : 'unknown'
-  const items = checkDatabase(join(paths.cache, 'bot-items.sqlite'), 'items')
+  const items = checkDatabase(cardPath(paths.cache), 'items')
+  const sessions = checkSessions(paths.cache)
   let projects: number | null = null
   try {
     projects = Object.keys(config(bytes(paths)).projects.projects ?? {}).length
@@ -175,7 +177,7 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
       node,
       nodeReady,
       cli: cli.status === 'ready',
-      compatibility: { cli, state, items },
+      compatibility: { cli, state, items, sessions },
       ledger,
       projects,
       parity,

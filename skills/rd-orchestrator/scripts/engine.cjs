@@ -33,7 +33,7 @@ __export(cli_exports, {
   main: () => main2
 });
 module.exports = __toCommonJS(cli_exports);
-var import_node_path17 = require("node:path");
+var import_node_path14 = require("node:path");
 var import_node_fs11 = require("node:fs");
 
 // engine/labels.ts
@@ -269,13 +269,13 @@ var Store = class {
     this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key8, JSON.stringify(value));
   }
 };
-function withDb(path2, work, mode = "read") {
+function withDb(path2, work, mode = "read", readTimeoutMs = 450) {
   if (mode !== "create" && !(0, import_node_fs2.existsSync)(path2)) throw Error("台账不存在");
   const ro = mode === "read";
   const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
   try {
     con.exec(
-      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
+      ro ? "PRAGMA busy_timeout=" + Math.max(0, Math.trunc(readTimeoutMs)) + ";PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
     );
     const result3 = work(new Store(con));
     if (result3 instanceof Promise) throw Error("Database transactions must be synchronous");
@@ -404,6 +404,8 @@ function cliIssue(args, result3) {
     }
   }
   if (command2 === "bot" && sub === "chats" && action2 !== "open") {
+    if (result3?.bot != null && !text2(result3.bot)) return "bot";
+    if (!flag(result3?.truncated)) return "truncated";
     if (!Array.isArray(result3?.chats)) return "chats";
     for (const chat of result3.chats) {
       if (!text2(chat?.id)) return "chats[].id";
@@ -417,9 +419,20 @@ function cliIssue(args, result3) {
       if (!Number.isSafeInteger(card2?.number)) return "item.number";
       if (!Number.isSafeInteger(card2.version)) return "item.version";
       if (!text2(card2.status)) return "item.status";
+      if (card2.chat != null && !text2(card2.chat.id)) return "item.chat.id";
+      if (card2.owner != null && !text2(card2.owner.botId)) return "item.owner.botId";
+    }
+    if (action2 === "list" && result3.nextCursor != null && typeof result3.nextCursor !== "string")
+      return "nextCursor";
+  }
+  if (command2 === "orchestration" && sub === "inbox") {
+    if (!Array.isArray(result3?.messages)) return "messages";
+    for (const entry of result3.messages) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
+      for (const field3 of ["id", "run_id", "from_handle", "to_handle"])
+        if (entry[field3] != null && !text2(entry[field3])) return "messages[]." + field3;
     }
   }
-  if (command2 === "orchestration" && sub === "inbox" && !Array.isArray(result3?.messages)) return "messages";
 }
 
 // host/cli.ts
@@ -1003,8 +1016,208 @@ var waits = (t) => ({
   ...t.accountWait
 });
 
-// scheduler/session-policy.ts
+// host/sessions.ts
 var import_node_path5 = require("node:path");
+var sessionPath = (cache) => (0, import_node_path5.join)(cache, "agent-session-domain.db");
+function capabilities(db) {
+  const journal = db.columns("journal_items"), records = db.columns("agent_session_records");
+  const activity2 = ["session_id", "kind", "payload_json"].every((k) => journal.has(k));
+  const features = {
+    activity: activity2,
+    threads: journal.has("session_id") && journal.has("codex_thread_id"),
+    context: activity2 && journal.has("ordinal"),
+    notices: activity2 && journal.has("message_role"),
+    signals: activity2 && journal.has("hidden"),
+    settlement: records.has("session_id") && records.has("record_json")
+  };
+  return features;
+}
+var journalQuery = `SELECT json_extract(payload_json,'$.observedAt') atMs,
+ json_extract(payload_json,'$.body.input.command') command,
+ json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.durationMs') ms,
+ substr(json_extract(payload_json,'$.body.output.head'),1,512) head,json_extract(payload_json,'$.body.state') state,
+ json_extract(payload_json,'$.body.output.digest') digest,json_extract(payload_json,'$.body.output.byteLength') size,json_extract(payload_json,'$.body.name') name
+ FROM journal_items WHERE session_id=? AND kind='tool-call' AND hidden=0 AND json_valid(payload_json)
+ AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ? ORDER BY atMs`;
+var Sessions = class {
+  constructor(db) {
+    this.db = db;
+    this.features = capabilities(db);
+  }
+  db;
+  features;
+  threads() {
+    const db = this.db;
+    return this.features.threads ? db.all(
+      "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
+    ) : [];
+  }
+  lastTurn(chat) {
+    if (!this.features.settlement) return;
+    const rows = this.db.all(
+      "SELECT CASE WHEN json_valid(record_json) THEN json_extract(record_json,'$.lastTurn.state') END state,CASE WHEN json_valid(record_json) THEN json_extract(record_json,'$.lastTurn.outcome') END outcome FROM agent_session_records WHERE session_id=? LIMIT 2",
+      chat
+    );
+    return rows.length === 1 ? rows[0] : void 0;
+  }
+  context(chat) {
+    if (!this.features.context) return;
+    const db = this.db;
+    const row = db.one(
+      "SELECT json_extract(payload_json,'$.body.contextUsage.used') AS usage FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) AND json_type(payload_json,'$.body.contextUsage.used')='object' ORDER BY ordinal DESC LIMIT 1",
+      chat
+    );
+    const usage2 = JSON.parse(row?.usage ?? "null");
+    if (Number.isFinite(usage2?.windowTokens) && usage2.windowTokens > 0 && Number.isFinite(usage2.usedTokens) && usage2.usedTokens >= 0)
+      return usage2.usedTokens / usage2.windowTokens;
+    if (Number.isFinite(usage2?.percentage) && usage2.percentage >= 0) return usage2.percentage / 100;
+  }
+  turns(chat) {
+    if (!this.features.activity) return [];
+    const db = this.db;
+    return db.all(
+      "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
+      chat
+    );
+  }
+  toolTimes(chat) {
+    if (!this.features.activity) return [];
+    const db = this.db;
+    return db.all(
+      "SELECT json_extract(payload_json,'$.observedAt') atMs FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)",
+      chat
+    );
+  }
+  stats(chat) {
+    if (!this.features.activity) return;
+    const db = this.db;
+    return db.one(
+      "SELECT count(*) n,sum(kind='tool-call') tools,sum(kind='turn') turns,MAX(CASE WHEN kind='turn' AND json_valid(payload_json) THEN json_extract(payload_json,'$.body.contextUsage.used.usedTokens') END) peak FROM journal_items WHERE session_id=? AND kind in ('tool-call','turn')",
+      chat
+    );
+  }
+  tools(chat) {
+    if (!this.features.activity) return [];
+    const db = this.db;
+    const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')";
+    return db.db.prepare(sql).iterate(chat);
+  }
+  calls(chat, lo, hi) {
+    if (!this.features.signals) return null;
+    const q = this.db.db.prepare(journalQuery);
+    const text5 = (x) => typeof x === "string" ? x : null;
+    const num = (x) => typeof x === "number" && Number.isFinite(x) ? x : null;
+    return Array.from(q.iterate(chat, lo, hi), (row) => {
+      const { atMs: at2, command: command2, code, ms, head, state, digest: digest3, size, name } = row;
+      return [
+        num(at2),
+        text5(command2),
+        num(code),
+        num(ms),
+        text5(head),
+        text5(state),
+        text5(digest3),
+        num(size),
+        text5(name) ?? void 0
+      ];
+    });
+  }
+  direct(t, links, assignments) {
+    if (!this.features.notices) return /* @__PURE__ */ new Map();
+    return directChats(this.db, t, links, assignments);
+  }
+};
+function readSessions(cache, read2, file = sessionPath(cache), timeoutMs = 450) {
+  return withDb(file, (db) => read2(new Sessions(db)), "read", timeoutMs);
+}
+function directChats(db, t, links, assignments) {
+  const extra2 = /* @__PURE__ */ new Map();
+  if (!t.run || !valid(t.coordinatorChat)) return extra2;
+  const from = "orca_session_id:" + t.coordinatorChat;
+  const sql = `SELECT session_id chat,
+    json_extract(payload_json,'$.observedAt') sent,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') firstLine
+    FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.messages[0].runId')=?`;
+  const refused = /* @__PURE__ */ new Set();
+  for (const row of db.all(sql, t.run)) {
+    const { chat } = row;
+    if (!valid(chat) || links.has(chat) || refused.has(chat) || typeof row.firstLine !== "string") continue;
+    if (typeof row.envelope !== "string" || !row.envelope.startsWith("{")) continue;
+    const env2 = JSON.parse(row.envelope);
+    const m = env2?.messages?.[0];
+    if (!m || typeof m.messageId !== "string" || !Array.isArray(env2.messages) || !Number.isSafeInteger(row.sent))
+      continue;
+    if (env2.message !== "mail-notice" || env2.mailbox !== "orca_session_id:" + chat || env2.messages.length !== 1 || m.from !== from || !m.messageId)
+      continue;
+    if (!Array.isArray(m.content?.subject)) continue;
+    const [a, b] = m.content.subject;
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
+      continue;
+    const parts = row.firstLine.slice(a, b).split(" · ");
+    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
+    if (parts[0] !== "#" + t.item || role2.length !== 1) {
+      extra2.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    if (extra2.has(chat) && extra2.get(chat) !== role2[0]) {
+      extra2.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    extra2.set(chat, role2[0]);
+    const previous = assignments.get(m.messageId);
+    if (!previous) assignments.set(m.messageId, { chat, start: row.sent });
+    else if (previous.chat !== chat) {
+      for (const id of [previous.chat, chat]) {
+        refused.add(id);
+        extra2.delete(id);
+      }
+    } else if (Number.isSafeInteger(row.sent)) previous.start = Math.min(previous.start ?? row.sent, row.sent);
+  }
+  for (const chat of extra2.keys()) {
+    const mixed = db.one(
+      `SELECT 1 FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user'
+      AND (NOT json_valid(payload_json) OR json_extract(payload_json,'$.body.from.orchestration.messages[0].runId') IS NOT ?
+        OR json_extract(payload_json,'$.body.from.orchestration.messages[0].from') IS NOT ?) LIMIT 1`,
+      chat,
+      t.run,
+      from
+    );
+    if (mixed) extra2.delete(chat);
+  }
+  for (const [ref, a] of assignments) if (!extra2.has(a.chat)) assignments.delete(ref);
+  if (assignments.size)
+    for (const row of db.all(
+      `SELECT json_extract(payload_json,'$.observedAt') atMs,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') content
+    FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
+      t.coordinatorChat
+    )) {
+      const env2 = JSON.parse(row.envelope);
+      if (env2.mailbox !== "run:" + t.run || !Array.isArray(env2.messages) || typeof row.content !== "string")
+        continue;
+      for (const m of env2.messages) {
+        const range = m?.content?.payload;
+        if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
+          continue;
+        try {
+          const payload = JSON.parse(row.content.slice(...range));
+          const a = assignments.get(payload.requestId);
+          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
+            continue;
+          a.end = Math.max(a.end ?? 0, row.atMs);
+        } catch {
+          continue;
+        }
+      }
+    }
+  return extra2;
+}
 
 // scheduler/registry.ts
 function requireConnection(db) {
@@ -1100,16 +1313,7 @@ function inferScope(x) {
 }
 function contextLoad(chat) {
   try {
-    return withDb((0, import_node_path5.join)(orcaProfile(), "agent-session-domain.db"), (db) => {
-      const row = db.one(
-        "SELECT json_extract(payload_json,'$.body.contextUsage.used') AS usage FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) AND json_type(payload_json,'$.body.contextUsage.used')='object' ORDER BY ordinal DESC LIMIT 1",
-        chat
-      );
-      const usage2 = JSON.parse(row?.usage ?? "null");
-      if (usage2?.windowTokens > 0 && Number.isFinite(usage2.usedTokens))
-        return usage2.usedTokens / usage2.windowTokens;
-      if (Number.isFinite(usage2?.percentage)) return usage2.percentage / 100;
-    });
+    return readSessions(orcaProfile(), (db) => db.context(chat));
   } catch {
   }
 }
@@ -3577,9 +3781,6 @@ function lookup(db, x) {
   return result3;
 }
 
-// scheduler/efficiency.ts
-var import_node_path8 = require("node:path");
-
 // engine/call-signals.ts
 var read = /(?:^|[\s;|"'&])(?:Get-Content|Select-String|Get-ChildItem|cat|type|more|head|tail|sed\s+-n|rg(?:\.exe)?|git\s+(?:grep|show))\s/i;
 var check = /(?:^|[\s"';&|/\\])(?:(?:jest|vitest|pytest)(?:\.cmd|\.exe)?|playwright(?:\.cmd)?\s+test|(?:npm|pnpm|bun|yarn)(?:\.cmd)?\s+(?:run\s+)?test(?::[\w-]+)?|(?:mvnw?|gradlew?)(?:\.cmd|\.bat)?\s+(?:[^;|\r\n]*\s)?(?:test|verify))(?=$|[\s"';&|])/i;
@@ -3782,7 +3983,6 @@ function advice(stats) {
     return "同一轮多批测试工具失败。先定位失败组、页面实际状态和首个异常。仅定向复测，保留原断言，最终同版回归。";
   return "同类异常重复出现。核对首错和实际环境，先验证最小步骤，不重放不确定的写入。";
 }
-var journalQuery = "SELECT json_extract(payload_json,'$.observedAt'), json_extract(payload_json,'$.body.input.command'), json_extract(payload_json,'$.body.exitCode'),json_extract(payload_json,'$.body.durationMs'), substr(json_extract(payload_json,'$.body.output.head'),1,512),json_extract(payload_json,'$.body.state'),json_extract(payload_json,'$.body.output.digest'),json_extract(payload_json,'$.body.output.byteLength'),json_extract(payload_json,'$.body.name') FROM journal_items WHERE session_id=? AND kind='tool-call' AND hidden=0 AND json_valid(payload_json) AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ? ORDER BY 1";
 function milliseconds(stamp) {
   const time3 = Date.parse(stamp);
   if (!Number.isFinite(time3)) throw new ValueError("日期格式不正确");
@@ -3792,15 +3992,13 @@ function probe(chat, since, until, path2) {
   if (!chat || !since) return null;
   try {
     const lo = milliseconds(since), hi = until ? milliseconds(until) + 999 : 2 ** 62;
-    const filename = path2?.resolve() ?? (0, import_node_path8.join)(orcaProfile(), "agent-session-domain.db");
-    const con = new Connection(filename, { readOnly: true, timeout: 0.12 });
-    try {
-      con.execute("PRAGMA query_only=ON");
-      const rows = con.execute(journalQuery, [chat.replace(/^orca_session_id:/, ""), lo, hi]);
-      return aggregate(rows);
-    } finally {
-      con.finish(false);
-    }
+    const rows = readSessions(
+      orcaProfile(),
+      (db) => db.calls(chat.replace(/^orca_session_id:/, ""), lo, hi),
+      path2?.resolve().toString(),
+      120
+    );
+    return rows ? aggregate(rows) : null;
   } catch (error) {
     if (error instanceof Exit) throw error;
     return null;
@@ -8076,6 +8274,28 @@ function retry(t) {
   return null;
 }
 
+// host/items.ts
+var import_node_path8 = require("node:path");
+var cardPath = (cache) => (0, import_node_path8.join)(cache, "bot-items.sqlite");
+function nativeStates(cache, owner2) {
+  return withDb(cardPath(cache), (db) => {
+    const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
+    return new Map(
+      db.all(
+        "SELECT number,status,version," + closed + " ended,updated_at FROM items WHERE owner_bot_id=?",
+        owner2
+      ).map((r) => [r.number, r])
+    );
+  });
+}
+function statusEvents(db, owner2, item) {
+  return db.all(
+    "SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
+    owner2,
+    item
+  );
+}
+
 // engine/authority-store.ts
 var key5 = "podweft:authority";
 function published(db, team2) {
@@ -11757,17 +11977,11 @@ function init(exe, me, x) {
 var import_node_util11 = require("node:util");
 
 // engine/manual-policy.ts
-var import_node_path9 = require("node:path");
 var import_node_util10 = require("node:util");
-var cardPath = (cache) => (0, import_node_path9.join)(cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current3(db, owner2, t) {
-  const found = db.all(
-    "SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
-    owner2,
-    t.item
-  );
+  const found = statusEvents(db, owner2, t.item);
   const r = found[0];
   if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null;
   return {
@@ -11785,15 +11999,11 @@ function current3(db, owner2, t) {
 }
 function idle(cache, t) {
   const chats2 = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
-  return withDb(
-    (0, import_node_path9.join)(cache, "agent-session-domain.db"),
-    (db) => [...chats2].every(
-      (c) => !!c && db.one(
-        "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
-        c
-      )?.state === "settled"
-    )
-  );
+  try {
+    return readSessions(cache, (db) => [...chats2].every((c) => !!c && db.lastTurn(c)?.state === "settled"));
+  } catch {
+    return false;
+  }
 }
 function eligible3(t) {
   const w = t.workspace;
@@ -11934,8 +12144,7 @@ function safe(db, t, root, review4) {
 function sync(home2, root = null, only = null, project3 = null, review4 = null, local = null) {
   const cache = String(root ?? source());
   const empty = { released: [], held: [], wake: [] };
-  if (!joinPath(cache, "bot-items.sqlite").is_file() || !joinPath(home2, "state.sqlite").is_file())
-    return empty;
+  if (!Path(cardPath(cache)).is_file() || !joinPath(home2, "state.sqlite").is_file()) return empty;
   const expected = withLedger(home2, false, (db) => {
     const tasks = readTasks(db).filter((t) => (!only || only === t.item) && (!project3 || t.projectId === project3));
     return candidates2(new Store(db.db), cache, tasks);
@@ -12550,7 +12759,7 @@ function isRegistered(t, posted) {
 // engine/publication.ts
 var import_node_child_process3 = require("node:child_process");
 var import_node_fs6 = require("node:fs");
-var import_node_path10 = require("node:path");
+var import_node_path9 = require("node:path");
 var role = "代码审查工程师";
 function check3(ok, message3) {
   if (!ok) throw Error(message3);
@@ -12594,10 +12803,10 @@ function prepare4(file, t) {
     t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
     "审批版本不匹配"
   );
-  const projects = JSON.parse((0, import_node_fs6.readFileSync)((0, import_node_path10.join)((0, import_node_path10.dirname)(file), "projects.json"), "utf8")).projects;
+  const projects = JSON.parse((0, import_node_fs6.readFileSync)((0, import_node_path9.join)((0, import_node_path9.dirname)(file), "projects.json"), "utf8")).projects;
   const p = projects[t.projectId];
   check3(
-    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path10.resolve)(p.root) === (0, import_node_path10.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
+    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path9.resolve)(p.root) === (0, import_node_path9.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
     "仅支持登记的个人开发分支"
   );
   const { root, personalBranch: branch2, remote } = p;
@@ -13255,7 +13464,7 @@ var import_node_crypto9 = require("node:crypto");
 
 // scheduler/actions-dispatch.ts
 var import_node_fs7 = require("node:fs");
-var import_node_path11 = require("node:path");
+var import_node_path10 = require("node:path");
 function checkDispatch(home2, t, x) {
   const { role: role2, job, note } = x;
   if (!role2 || !SPECIALISTS.has(role2)) throw new ValueError("请用在用岗位");
@@ -13406,7 +13615,7 @@ function dispatch(exe, t, x, out, apply3) {
   const folder = tempfile.TemporaryDirectory({ prefix: "rd-question-" });
   let ref;
   try {
-    const file = (0, import_node_path11.join)(folder.value, "body.txt");
+    const file = (0, import_node_path10.join)(folder.value, "body.txt");
     (0, import_node_fs7.writeFileSync)(file, body, { mode: 384 });
     ref = cli(
       exe,
@@ -14219,7 +14428,7 @@ function run(opt, request2, execute2) {
 var import_node_util16 = require("node:util");
 var import_node_fs8 = require("node:fs");
 var import_node_os2 = require("node:os");
-var import_node_path12 = require("node:path");
+var import_node_path11 = require("node:path");
 
 // scheduler/recovery-inspection.ts
 var import_node_util15 = require("node:util");
@@ -14364,7 +14573,7 @@ var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
 function send(exe, n, record7) {
   const token = record7.notice;
   const text5 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
-  const path2 = (0, import_node_path12.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
+  const path2 = (0, import_node_path11.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
   (0, import_node_fs8.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
@@ -14571,10 +14780,10 @@ function transition(args) {
 }
 
 // scheduler/cli.ts
-var import_node_path18 = require("node:path");
+var import_node_path15 = require("node:path");
 
 // scheduler/summary-report.ts
-var import_node_path16 = require("node:path");
+var import_node_path13 = require("node:path");
 var import_node_os4 = require("node:os");
 
 // engine/audit-summary.ts
@@ -14600,92 +14809,6 @@ function auditSummary(t, grant) {
 }
 
 // engine/phase-activity.ts
-var import_node_path13 = require("node:path");
-function directChats(db, t, links, assignments) {
-  const extra2 = /* @__PURE__ */ new Map();
-  if (!t.run || !valid(t.coordinatorChat) || !db.columns("journal_items").has("message_role")) return extra2;
-  const from = "orca_session_id:" + t.coordinatorChat;
-  const sql = `SELECT session_id chat,
-    json_extract(payload_json,'$.observedAt') sent,
-    json_extract(payload_json,'$.body.from.orchestration') envelope,
-    json_extract(payload_json,'$.body.blocks[0].text') firstLine
-    FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
-    AND json_extract(payload_json,'$.body.from.orchestration.messages[0].runId')=?`;
-  const refused = /* @__PURE__ */ new Set();
-  for (const row of db.all(sql, t.run)) {
-    const { chat } = row;
-    if (!valid(chat) || links.has(chat) || refused.has(chat) || typeof row.firstLine !== "string") continue;
-    const env2 = JSON.parse(row.envelope);
-    const m = env2.messages?.[0];
-    if (env2.message !== "mail-notice" || env2.mailbox !== "orca_session_id:" + chat || env2.messages.length !== 1 || m.from !== from || !m.messageId)
-      continue;
-    if (!Array.isArray(m.content?.subject)) continue;
-    const [a, b] = m.content.subject;
-    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
-      continue;
-    const parts = row.firstLine.slice(a, b).split(" · ");
-    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
-    if (parts[0] !== "#" + t.item || role2.length !== 1) {
-      extra2.delete(chat);
-      refused.add(chat);
-      continue;
-    }
-    if (extra2.has(chat) && extra2.get(chat) !== role2[0]) {
-      extra2.delete(chat);
-      refused.add(chat);
-      continue;
-    }
-    extra2.set(chat, role2[0]);
-    const previous = assignments.get(m.messageId);
-    if (!previous) assignments.set(m.messageId, { chat, start: row.sent });
-    else if (previous.chat !== chat) {
-      for (const id of [previous.chat, chat]) {
-        refused.add(id);
-        extra2.delete(id);
-      }
-    } else if (Number.isSafeInteger(row.sent)) previous.start = Math.min(previous.start ?? row.sent, row.sent);
-  }
-  for (const chat of extra2.keys()) {
-    const mixed = db.one(
-      `SELECT 1 FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user'
-      AND (NOT json_valid(payload_json) OR json_extract(payload_json,'$.body.from.orchestration.messages[0].runId') IS NOT ?
-        OR json_extract(payload_json,'$.body.from.orchestration.messages[0].from') IS NOT ?) LIMIT 1`,
-      chat,
-      t.run,
-      from
-    );
-    if (mixed) extra2.delete(chat);
-  }
-  for (const [ref, a] of assignments) if (!extra2.has(a.chat)) assignments.delete(ref);
-  if (assignments.size)
-    for (const row of db.all(
-      `SELECT json_extract(payload_json,'$.observedAt') atMs,
-    json_extract(payload_json,'$.body.from.orchestration') envelope,
-    json_extract(payload_json,'$.body.blocks[0].text') content
-    FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user' AND json_valid(payload_json)
-    AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
-      t.coordinatorChat
-    )) {
-      const env2 = JSON.parse(row.envelope);
-      if (env2.mailbox !== "run:" + t.run || !Array.isArray(env2.messages) || typeof row.content !== "string")
-        continue;
-      for (const m of env2.messages) {
-        const range = m?.content?.payload;
-        if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
-          continue;
-        try {
-          const payload = JSON.parse(row.content.slice(...range));
-          const a = assignments.get(payload.requestId);
-          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
-            continue;
-          a.end = Math.max(a.end ?? 0, row.atMs);
-        } catch {
-          continue;
-        }
-      }
-    }
-  return extra2;
-}
 function batchName(e) {
   const heading = /^\s*([A-Z]\d*)\s*(?:阶段|·|Phase\b)/i.exec(e.note ?? "")?.[1];
   const scope2 = /(?:^|\s)([A-Z]\d*)\s*(?:评测阶段|阶段|phase\b)/i.exec(e.scopeReason ?? "")?.[1];
@@ -14694,12 +14817,7 @@ function batchName(e) {
 }
 function boundaries(db, t, events2) {
   const list = [];
-  const turns = valid(t.coordinatorChat) ? db.all(
-    `SELECT json_extract(payload_json,'$.body.startedAt') start,
-    json_extract(payload_json,'$.body.completedAt') finish FROM journal_items
-    WHERE session_id=? AND kind='turn' AND json_valid(payload_json)`,
-    t.coordinatorChat
-  ) : [];
+  const turns = valid(t.coordinatorChat) ? db.turns(t.coordinatorChat) : [];
   let priorVerdict = 0;
   const queue = [];
   for (const [ts, e] of events2) {
@@ -14741,9 +14859,9 @@ function boundaries(db, t, events2) {
 }
 function phaseActivity(p, t, events2, roles, links) {
   try {
-    return withDb((0, import_node_path13.join)(p.cache, "agent-session-domain.db"), (db) => {
+    return readSessions(p.cache, (db) => {
       const assignments = /* @__PURE__ */ new Map();
-      const extra2 = directChats(db, t, links, assignments);
+      const extra2 = db.direct(t, links, assignments);
       for (const [, event2] of events2) if (event2.op === "attach") assignments.delete(event2.ref);
       const retained = new Set([...assignments.values()].map((a) => a.chat));
       for (const chat of extra2.keys()) if (!retained.has(chat)) extra2.delete(chat);
@@ -14780,17 +14898,14 @@ function phaseActivity(p, t, events2, roles, links) {
           }
         }
       }
-      let partial2 = false;
+      let partial2 = !db.features.activity;
       if (phases.length > 1)
         for (const [chat, role2] of [...roles, ...extra2]) {
           if ((links.get(chat)?.size ?? 1) !== 1) {
             partial2 = true;
             continue;
           }
-          const rows = db.all(
-            "SELECT json_extract(payload_json,'$.observedAt') atMs FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)",
-            chat
-          );
+          const rows = db.toolTimes(chat);
           if (!rows.length) partial2 = true;
           for (const { atMs } of rows) {
             if (!Number.isSafeInteger(atMs)) {
@@ -15207,7 +15322,6 @@ function recoveryTargets(t, card2, mirror2) {
 
 // engine/ledger.ts
 var import_node_fs10 = require("node:fs");
-var import_node_path15 = require("node:path");
 
 // engine/trace.ts
 function proofFor(t) {
@@ -15479,12 +15593,12 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
 
 // engine/usage.ts
 var import_node_fs9 = require("node:fs");
-var import_node_path14 = require("node:path");
+var import_node_path12 = require("node:path");
 var import_node_os3 = require("node:os");
 var import_node_zlib = require("node:zlib");
 function saveCache(path2, data) {
   try {
-    (0, import_node_fs9.mkdirSync)((0, import_node_path14.dirname)(path2), { recursive: true });
+    (0, import_node_fs9.mkdirSync)((0, import_node_path12.dirname)(path2), { recursive: true });
     writeFileAtomic(path2, JSON.stringify(data));
     return true;
   } catch {
@@ -15520,13 +15634,13 @@ function breakdown(root, file, key8, folder) {
   if (!file) return {};
   try {
     const path2 = (0, import_node_fs9.realpathSync)(file.replace(/^\\\\\?\\/, ""));
-    if (!(0, import_node_path14.basename)(path2).endsWith("-" + key8 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = (0, import_node_path14.relative)((0, import_node_path14.join)((0, import_node_fs9.realpathSync)(root), d), path2);
-      return !!name && !(0, import_node_path14.isAbsolute)(name) && !name.startsWith("..");
+    if (!(0, import_node_path12.basename)(path2).endsWith("-" + key8 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
+      const name = (0, import_node_path12.relative)((0, import_node_path12.join)((0, import_node_fs9.realpathSync)(root), d), path2);
+      return !!name && !(0, import_node_path12.isAbsolute)(name) && !name.startsWith("..");
     }))
       return {};
     const st = (0, import_node_fs9.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
-    const cache = (0, import_node_path14.join)(folder, "logs", digest(path2 + "\0" + key8) + ".json");
+    const cache = (0, import_node_path12.join)(folder, "logs", digest(path2 + "\0" + key8) + ".json");
     const old = jsonFile(cache);
     if (old.stamp === stamp && old.counts) return old.counts;
     for (const line of reverseLines(path2)) {
@@ -15557,12 +15671,12 @@ function provider(home2, keys, folder) {
   if (!keys.length) return result3;
   const roots = /* @__PURE__ */ new Set();
   try {
-    for (const r of (0, import_node_fs9.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path14.join)(home2, r));
+    for (const r of (0, import_node_fs9.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path12.join)(home2, r));
   } catch {
   }
-  const extras = jsonFile((0, import_node_path14.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
+  const extras = jsonFile((0, import_node_path12.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
   if (Array.isArray(extras)) {
-    for (const p of extras) if (typeof p === "string" && (0, import_node_path14.isAbsolute)(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
+    for (const p of extras) if (typeof p === "string" && (0, import_node_path12.isAbsolute)(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
   }
   if (home2 === (0, import_node_os3.homedir)() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
   for (const root of roots) {
@@ -15574,7 +15688,7 @@ function provider(home2, keys, folder) {
     }
     for (const name of names3)
       try {
-        const rows = withDb((0, import_node_path14.join)(root, name), (db) => {
+        const rows = withDb((0, import_node_path12.join)(root, name), (db) => {
           const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
           const rows2 = [];
           for (let i = 0; i < keys.length; i += 500) {
@@ -15604,10 +15718,7 @@ function provider(home2, keys, folder) {
   return result3;
 }
 function executionWindows(db, chat) {
-  const rows = db.all(
-    "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
-    chat
-  );
+  const rows = db.turns(chat);
   const windows2 = [];
   for (const [i, { start: start3, finish: finish2, state }] of rows.entries()) {
     if (!Number.isSafeInteger(start3) || start3 <= 0) continue;
@@ -15620,13 +15731,9 @@ function activity(db, chat) {
   const signals = new CallSignals();
   const seen = /* @__PURE__ */ new Set();
   let failed2 = 0, reads = 0, repeat = 0;
-  const stats = db.one(
-    "SELECT count(*) n,sum(kind='tool-call') tools,sum(kind='turn') turns,MAX(CASE WHEN kind='turn' AND json_valid(payload_json) THEN json_extract(payload_json,'$.body.contextUsage.used.usedTokens') END) peak FROM journal_items WHERE session_id=? AND kind in ('tool-call','turn')",
-    chat
-  );
+  const stats = db.stats(chat);
   if (!stats?.n) return;
-  const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')";
-  for (const { name, state, code, raw, hash, bytes, ms } of db.db.prepare(sql).iterate(chat)) {
+  for (const { name, state, code, raw, hash, bytes, ms } of db.tools(chat)) {
     if (state === "failed" || Number.isInteger(code) && code !== 0) failed2++;
     let command2 = typeof raw === "string" ? raw : "";
     try {
@@ -15670,15 +15777,12 @@ function frozenKey(item, range, chat) {
 }
 function usage(p, links, closed, focus2) {
   const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
-  const folder = (0, import_node_path14.join)(p.base, "podweft-usage");
+  const folder = (0, import_node_path12.join)(p.base, "podweft-usage");
   const filtered = [...links].filter(([, items]) => focus2 === void 0 || items.has(focus2));
   if (!filtered.length) return { stats, at: null };
   try {
-    withDb((0, import_node_path14.join)(p.cache, "agent-session-domain.db"), (db) => {
-      const cols = db.columns("journal_items"), hasRecords = db.has("agent_session_records");
-      for (const { chat, k } of db.all(
-        "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
-      )) {
+    readSessions(p.cache, (db) => {
+      for (const { chat, k } of db.threads()) {
         if (!k) continue;
         add(owners, k, chat);
         if (links.has(chat)) add(ids, chat, k);
@@ -15687,18 +15791,15 @@ function usage(p, links, closed, focus2) {
         const s = { gap: "该会话没有可读取的 Orca 运行记录" };
         if (items.size !== 1) s.gap = "同一会话关联多个需求，暂不归属";
         else {
-          if (cols.has("kind") && cols.has("payload_json")) {
+          if (db.features.activity) {
             s.activity = activity(db, chat);
             if (focus2 !== void 0) s.execution = executionWindows(db, chat);
             if (s.activity) s.gap = "已有活动记录，缺少 Codex 线程关联";
           }
           if (ids.has(chat)) s.gap = "已关联线程，Orca 用量缓存不可用";
         }
-        if (hasRecords) {
-          const r = db.one(
-            "SELECT json_extract(record_json,'$.lastTurn.state') state,json_extract(record_json,'$.lastTurn.outcome') outcome FROM agent_session_records WHERE session_id=?",
-            chat
-          );
+        if (db.features.settlement) {
+          const r = db.lastTurn(chat);
           if (r)
             s.state = { success: "上一轮已结束", failure: "上一轮失败", cancellation: "上一轮已取消" }[r.outcome] || (["running", "active"].includes(r.state) ? "执行中" : "已关联");
         }
@@ -15717,7 +15818,7 @@ function usage(p, links, closed, focus2) {
     const [item] = items, keys = [...ids.get(chat) || []];
     const range = closed.get(item);
     if (range) {
-      const path2 = (0, import_node_path14.join)(folder, "closed", frozenKey(item, range, chat) + ".json");
+      const path2 = (0, import_node_path12.join)(folder, "closed", frozenKey(item, range, chat) + ".json");
       paths.set(chat, path2);
       const old = jsonFile(path2);
       if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
@@ -15735,7 +15836,7 @@ function usage(p, links, closed, focus2) {
   const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
   if (unique.size)
     try {
-      const raw = (0, import_node_fs9.readFileSync)((0, import_node_path14.join)(p.cache, "orca-codex-usage.json"));
+      const raw = (0, import_node_fs9.readFileSync)((0, import_node_path12.join)(p.cache, "orca-codex-usage.json"));
       for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? (0, import_node_zlib.gunzipSync)(raw) : raw).toString()).sessions)
         if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
     } catch {
@@ -15913,15 +16014,7 @@ function activeSpan(chats2, stats, created, until, live) {
 function reflect(p, cards, owner2, versions2) {
   if (!owner2 || !cards.length) return;
   try {
-    const states = withDb((0, import_node_path15.join)(p.cache, "bot-items.sqlite"), (db) => {
-      const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
-      return new Map(
-        db.all(
-          "SELECT number,status,version," + closed + " ended,updated_at FROM items WHERE owner_bot_id=?",
-          owner2
-        ).map((r) => [r.number, r])
-      );
-    });
+    const states = nativeStates(p.cache, owner2);
     for (const c of cards) {
       const v = versions2.get(c.item), r = states.get(c.item);
       if (v == null || !r || r.version < v) continue;
@@ -16140,11 +16233,11 @@ function compact2(scope2) {
   };
 }
 function summaryReport(sandbox, item, phase) {
-  const paths = locations(sandbox ? (0, import_node_path16.dirname)(String(sandbox)) : (0, import_node_os4.homedir)());
+  const paths = locations(sandbox ? (0, import_node_path13.dirname)(String(sandbox)) : (0, import_node_os4.homedir)());
   if (sandbox) {
     paths.base = String(sandbox);
-    paths.db = (0, import_node_path16.join)(paths.base, "state.sqlite");
-    paths.cache = (0, import_node_path16.join)(paths.home, "Orca");
+    paths.db = (0, import_node_path13.join)(paths.base, "state.sqlite");
+    paths.cache = (0, import_node_path13.join)(paths.home, "Orca");
   } else paths.cache = orcaProfile();
   const detail = readCards(paths, "detail", item);
   if (!detail || !("phaseGroups" in detail)) throw new ValueError("未找到原事项");
@@ -16250,7 +16343,7 @@ function team(opt) {
   ensure(valid3.includes(opt.action), "未知命令，可用 " + valid3.join(", "));
   if (opt.action === "publish") {
     ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ""), "仅限原审查会话按指定事项执行");
-    const item = Number(opt.arg), file = (0, import_node_path17.join)(String(HOME), "state.sqlite");
+    const item = Number(opt.arg), file = (0, import_node_path14.join)(String(HOME), "state.sqlite");
     const { reviewer, chat } = publicationActor(file, item);
     const roster = cli(opt.orca, "bot", "list");
     ensure(matchesBinding(roster.bots, reviewer.name, reviewer.id), "核实独立审查岗位身份");
@@ -16314,7 +16407,7 @@ function recover2(opt) {
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
-function main2(name = (0, import_node_path18.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+function main2(name = (0, import_node_path15.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
   try {
     const opt = options4(argv);
     if (opt.phase) ensure(name === "rd" && opt.action === "summary", "--phase 仅用于 summary");

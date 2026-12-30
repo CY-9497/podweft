@@ -122,6 +122,18 @@ it.each([
   { args: ['bot', 'chats'], result: { chats: [{}] }, issue: 'chats[].id' },
   { args: ['bot', 'item', 'show'], result: { item: { number: 1 } }, issue: 'item.version' },
   { args: ['orchestration', 'inbox'], result: { messages: {} }, issue: 'messages' },
+  { args: ['orchestration', 'inbox'], result: { messages: [null] }, issue: 'messages[]' },
+  {
+    args: ['orchestration', 'inbox'],
+    result: { messages: [{ from_handle: 42 }] },
+    issue: 'messages[].from_handle',
+  },
+  { args: ['bot', 'chats'], result: { chats: [], truncated: 'false' }, issue: 'truncated' },
+  {
+    args: ['bot', 'item', 'show'],
+    result: { item: { number: 1, version: 2, status: 'done', chat: { id: 3 } } },
+    issue: 'item.chat.id',
+  },
 ])(
   'rejects malformed $issue on both CLI paths without returning CLI text',
   async ({ args, result, issue }) => {

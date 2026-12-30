@@ -1,4 +1,5 @@
-import { join } from 'node:path'
+import { readSessions } from '../host/sessions'
+import { cardPath, statusEvents } from '../host/items'
 import { isDeepStrictEqual } from 'node:util'
 import { LEAD } from './labels'
 import type { Destination, NativeCard, QueueTicket } from './model'
@@ -56,20 +57,12 @@ export interface Releases {
   unavailable?: boolean
 }
 
-export const cardPath = (cache: string) => join(cache, 'bot-items.sqlite')
+export { cardPath }
 const ownerOf = (db: Store): string | undefined => db.one("SELECT data FROM config WHERE name='bot'")?.data
 const populated = (v: unknown) => (v && typeof v === 'object' ? Object.keys(v).length > 0 : !!v)
 
 export function current(db: Store, owner: string, t: ManualTask): Card | null {
-  const found = db.all(
-    'SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, ' +
-      "json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target " +
-      'FROM items i JOIN item_events e ON e.id=(' +
-      "SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') " +
-      'WHERE i.owner_bot_id=? AND i.number=?',
-    owner,
-    t.item,
-  )
+  const found = statusEvents(db, owner, t.item)
   const r = found[0]
   if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null
   return {
@@ -88,16 +81,11 @@ export function current(db: Store, owner: string, t: ManualTask): Card | null {
 
 export function idle(cache: string, t: ManualTask) {
   const chats = new Set([...(t.usedChats ?? []), ...Object.values(t.chats ?? {}), t.coordinatorChat])
-  return withDb(join(cache, 'agent-session-domain.db'), (db) =>
-    [...chats].every(
-      (c) =>
-        !!c &&
-        db.one(
-          "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
-          c,
-        )?.state === 'settled',
-    ),
-  )
+  try {
+    return readSessions(cache, (db) => [...chats].every((c) => !!c && db.lastTurn(c)?.state === 'settled'))
+  } catch {
+    return false
+  }
 }
 
 export function eligible(t: ManualTask) {

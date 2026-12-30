@@ -303,13 +303,13 @@ var Store = class {
     this.run("INSERT OR REPLACE INTO config(name,data) VALUES(?,?)", key6, JSON.stringify(value));
   }
 };
-function withDb(path2, work, mode = "read") {
+function withDb(path2, work, mode = "read", readTimeoutMs = 450) {
   if (mode !== "create" && !existsSync(path2)) throw Error("台账不存在");
   const ro = mode === "read";
   const con = new DatabaseSync(path2, { readOnly: ro });
   try {
     con.exec(
-      ro ? "PRAGMA busy_timeout=450;PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
+      ro ? "PRAGMA busy_timeout=" + Math.max(0, Math.trunc(readTimeoutMs)) + ";PRAGMA query_only=ON;BEGIN" : "PRAGMA busy_timeout=3000;BEGIN IMMEDIATE"
     );
     const result2 = work(new Store(con));
     if (result2 instanceof Promise) throw Error("Database transactions must be synchronous");
@@ -918,7 +918,31 @@ function roleProfiles(language) {
 
 // engine/authority-store.ts
 import { existsSync as existsSync3 } from "node:fs";
+
+// host/items.ts
 import { join as join3 } from "node:path";
+var cardPath = (cache) => join3(cache, "bot-items.sqlite");
+function nativeStates(cache, owner) {
+  return withDb(cardPath(cache), (db) => {
+    const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
+    return new Map(
+      db.all(
+        "SELECT number,status,version," + closed + " ended,updated_at FROM items WHERE owner_bot_id=?",
+        owner
+      ).map((r) => [r.number, r])
+    );
+  });
+}
+function liveItem(db, owner, item) {
+  return db.one("SELECT status,version FROM items WHERE owner_bot_id=? AND number=?", owner, item);
+}
+function statusEvents(db, owner, item) {
+  return db.all(
+    "SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
+    owner,
+    item
+  );
+}
 
 // engine/authority.ts
 var LABELS = {
@@ -1172,12 +1196,9 @@ function nativeClosed(p, db, item) {
   const owner = db.one("SELECT data FROM config WHERE name='bot'")?.data;
   const mirror2 = db.has("native") ? db.one("SELECT version,json_extract(data,'$.status') as status FROM native WHERE id=?", item) : null;
   let status2 = mirror2?.status;
-  const cache = join3(p.cache, "bot-items.sqlite");
+  const cache = cardPath(p.cache);
   if (owner && existsSync3(cache)) {
-    const live = withDb(
-      cache,
-      (c) => c.one("SELECT status,version FROM items WHERE owner_bot_id=? AND number=?", owner, item)
-    );
+    const live = withDb(cache, (c) => liveItem(c, owner, item));
     if (live && live.version >= (mirror2?.version ?? 0)) status2 = live.status;
   }
   return CLOSED.has(status2) || status2 === "cancelled";
@@ -1412,13 +1433,234 @@ async function installSkills({
   return result2;
 }
 
+// host/sessions.ts
+import { existsSync as existsSync5 } from "node:fs";
+import { join as join4 } from "node:path";
+var sessionPath = (cache) => join4(cache, "agent-session-domain.db");
+function capabilities(db) {
+  const journal = db.columns("journal_items"), records = db.columns("agent_session_records");
+  const activity2 = ["session_id", "kind", "payload_json"].every((k) => journal.has(k));
+  const features = {
+    activity: activity2,
+    threads: journal.has("session_id") && journal.has("codex_thread_id"),
+    context: activity2 && journal.has("ordinal"),
+    notices: activity2 && journal.has("message_role"),
+    signals: activity2 && journal.has("hidden"),
+    settlement: records.has("session_id") && records.has("record_json")
+  };
+  return features;
+}
+function checkSessions(cache) {
+  const file = sessionPath(cache);
+  if (!existsSync5(file)) return { status: "missing", issues: [] };
+  try {
+    return withDb(file, (db) => {
+      const features = capabilities(db);
+      const issues = Object.entries(features).filter(([, enabled]) => !enabled).map(([name]) => name);
+      return {
+        features,
+        userVersion: Number(db.one("PRAGMA user_version")?.user_version),
+        issues,
+        status: !issues.length ? "ready" : Object.values(features).some(Boolean) ? "limited" : "incompatible"
+      };
+    });
+  } catch {
+    return { status: "unavailable", issues: [] };
+  }
+}
+var journalQuery = `SELECT json_extract(payload_json,'$.observedAt') atMs,
+ json_extract(payload_json,'$.body.input.command') command,
+ json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.durationMs') ms,
+ substr(json_extract(payload_json,'$.body.output.head'),1,512) head,json_extract(payload_json,'$.body.state') state,
+ json_extract(payload_json,'$.body.output.digest') digest,json_extract(payload_json,'$.body.output.byteLength') size,json_extract(payload_json,'$.body.name') name
+ FROM journal_items WHERE session_id=? AND kind='tool-call' AND hidden=0 AND json_valid(payload_json)
+ AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ? ORDER BY atMs`;
+var Sessions = class {
+  constructor(db) {
+    this.db = db;
+    this.features = capabilities(db);
+  }
+  db;
+  features;
+  threads() {
+    const db = this.db;
+    return this.features.threads ? db.all(
+      "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
+    ) : [];
+  }
+  lastTurn(chat) {
+    if (!this.features.settlement) return;
+    const rows = this.db.all(
+      "SELECT CASE WHEN json_valid(record_json) THEN json_extract(record_json,'$.lastTurn.state') END state,CASE WHEN json_valid(record_json) THEN json_extract(record_json,'$.lastTurn.outcome') END outcome FROM agent_session_records WHERE session_id=? LIMIT 2",
+      chat
+    );
+    return rows.length === 1 ? rows[0] : void 0;
+  }
+  context(chat) {
+    if (!this.features.context) return;
+    const db = this.db;
+    const row = db.one(
+      "SELECT json_extract(payload_json,'$.body.contextUsage.used') AS usage FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) AND json_type(payload_json,'$.body.contextUsage.used')='object' ORDER BY ordinal DESC LIMIT 1",
+      chat
+    );
+    const usage2 = JSON.parse(row?.usage ?? "null");
+    if (Number.isFinite(usage2?.windowTokens) && usage2.windowTokens > 0 && Number.isFinite(usage2.usedTokens) && usage2.usedTokens >= 0)
+      return usage2.usedTokens / usage2.windowTokens;
+    if (Number.isFinite(usage2?.percentage) && usage2.percentage >= 0) return usage2.percentage / 100;
+  }
+  turns(chat) {
+    if (!this.features.activity) return [];
+    const db = this.db;
+    return db.all(
+      "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
+      chat
+    );
+  }
+  toolTimes(chat) {
+    if (!this.features.activity) return [];
+    const db = this.db;
+    return db.all(
+      "SELECT json_extract(payload_json,'$.observedAt') atMs FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)",
+      chat
+    );
+  }
+  stats(chat) {
+    if (!this.features.activity) return;
+    const db = this.db;
+    return db.one(
+      "SELECT count(*) n,sum(kind='tool-call') tools,sum(kind='turn') turns,MAX(CASE WHEN kind='turn' AND json_valid(payload_json) THEN json_extract(payload_json,'$.body.contextUsage.used.usedTokens') END) peak FROM journal_items WHERE session_id=? AND kind in ('tool-call','turn')",
+      chat
+    );
+  }
+  tools(chat) {
+    if (!this.features.activity) return [];
+    const db = this.db;
+    const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')";
+    return db.db.prepare(sql).iterate(chat);
+  }
+  calls(chat, lo, hi) {
+    if (!this.features.signals) return null;
+    const q = this.db.db.prepare(journalQuery);
+    const text4 = (x) => typeof x === "string" ? x : null;
+    const num = (x) => typeof x === "number" && Number.isFinite(x) ? x : null;
+    return Array.from(q.iterate(chat, lo, hi), (row) => {
+      const { atMs: at, command, code, ms, head, state: state2, digest: digest4, size, name } = row;
+      return [
+        num(at),
+        text4(command),
+        num(code),
+        num(ms),
+        text4(head),
+        text4(state2),
+        text4(digest4),
+        num(size),
+        text4(name) ?? void 0
+      ];
+    });
+  }
+  direct(t, links, assignments) {
+    if (!this.features.notices) return /* @__PURE__ */ new Map();
+    return directChats(this.db, t, links, assignments);
+  }
+};
+function readSessions(cache, read2, file = sessionPath(cache), timeoutMs = 450) {
+  return withDb(file, (db) => read2(new Sessions(db)), "read", timeoutMs);
+}
+function directChats(db, t, links, assignments) {
+  const extra = /* @__PURE__ */ new Map();
+  if (!t.run || !valid(t.coordinatorChat)) return extra;
+  const from = "orca_session_id:" + t.coordinatorChat;
+  const sql = `SELECT session_id chat,
+    json_extract(payload_json,'$.observedAt') sent,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') firstLine
+    FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.messages[0].runId')=?`;
+  const refused = /* @__PURE__ */ new Set();
+  for (const row of db.all(sql, t.run)) {
+    const { chat } = row;
+    if (!valid(chat) || links.has(chat) || refused.has(chat) || typeof row.firstLine !== "string") continue;
+    if (typeof row.envelope !== "string" || !row.envelope.startsWith("{")) continue;
+    const env2 = JSON.parse(row.envelope);
+    const m = env2?.messages?.[0];
+    if (!m || typeof m.messageId !== "string" || !Array.isArray(env2.messages) || !Number.isSafeInteger(row.sent))
+      continue;
+    if (env2.message !== "mail-notice" || env2.mailbox !== "orca_session_id:" + chat || env2.messages.length !== 1 || m.from !== from || !m.messageId)
+      continue;
+    if (!Array.isArray(m.content?.subject)) continue;
+    const [a, b] = m.content.subject;
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
+      continue;
+    const parts = row.firstLine.slice(a, b).split(" · ");
+    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
+    if (parts[0] !== "#" + t.item || role2.length !== 1) {
+      extra.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    if (extra.has(chat) && extra.get(chat) !== role2[0]) {
+      extra.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    extra.set(chat, role2[0]);
+    const previous2 = assignments.get(m.messageId);
+    if (!previous2) assignments.set(m.messageId, { chat, start: row.sent });
+    else if (previous2.chat !== chat) {
+      for (const id of [previous2.chat, chat]) {
+        refused.add(id);
+        extra.delete(id);
+      }
+    } else if (Number.isSafeInteger(row.sent)) previous2.start = Math.min(previous2.start ?? row.sent, row.sent);
+  }
+  for (const chat of extra.keys()) {
+    const mixed = db.one(
+      `SELECT 1 FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user'
+      AND (NOT json_valid(payload_json) OR json_extract(payload_json,'$.body.from.orchestration.messages[0].runId') IS NOT ?
+        OR json_extract(payload_json,'$.body.from.orchestration.messages[0].from') IS NOT ?) LIMIT 1`,
+      chat,
+      t.run,
+      from
+    );
+    if (mixed) extra.delete(chat);
+  }
+  for (const [ref, a] of assignments) if (!extra.has(a.chat)) assignments.delete(ref);
+  if (assignments.size)
+    for (const row of db.all(
+      `SELECT json_extract(payload_json,'$.observedAt') atMs,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') content
+    FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
+      t.coordinatorChat
+    )) {
+      const env2 = JSON.parse(row.envelope);
+      if (env2.mailbox !== "run:" + t.run || !Array.isArray(env2.messages) || typeof row.content !== "string")
+        continue;
+      for (const m of env2.messages) {
+        const range = m?.content?.payload;
+        if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
+          continue;
+        try {
+          const payload = JSON.parse(row.content.slice(...range));
+          const a = assignments.get(payload.requestId);
+          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
+            continue;
+          a.end = Math.max(a.end ?? 0, row.atMs);
+        } catch {
+          continue;
+        }
+      }
+    }
+  return extra;
+}
+
 // host/onboarding.ts
-import { existsSync as existsSync6 } from "node:fs";
-import { join as join8 } from "node:path";
+import { existsSync as existsSync7 } from "node:fs";
 
 // engine/config.ts
 import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2 } from "node:fs";
-import { dirname as dirname3, join as join4 } from "node:path";
+import { dirname as dirname3, join as join5 } from "node:path";
 import { createHash as createHash2 } from "node:crypto";
 var Invalid = class extends Error {
 };
@@ -1494,7 +1736,7 @@ function busy(tickets) {
 function bytes(p) {
   return Object.fromEntries(
     names2.map((k) => {
-      const f = join4(p.base, k + ".json"), st = lstatSync(f, { throwIfNoEntry: false });
+      const f = join5(p.base, k + ".json"), st = lstatSync(f, { throwIfNoEntry: false });
       if (!st) return [k, null];
       requireValid(
         st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync2(f)) === realpathSync2(p.base),
@@ -1930,7 +2172,7 @@ import {
   cp,
   symlink
 } from "node:fs/promises";
-import { join as join5, dirname as dirname4, relative as relative2, isAbsolute } from "node:path";
+import { join as join6, dirname as dirname4, relative as relative2, isAbsolute } from "node:path";
 import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { fileURLToPath } from "node:url";
 var root = fileURLToPath(new URL("./skills/", import.meta.url));
@@ -1954,7 +2196,7 @@ var catalog = {
 };
 var digest2 = (text4) => createHash3("sha256").update(text4).digest("hex");
 var normalize = (text4) => text4.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
-var pathFor = (folder, id) => join5(folder, id, "SKILL.md");
+var pathFor = (folder, id) => join6(folder, id, "SKILL.md");
 var valid3 = (id) => typeof id === "string" && Object.hasOwn(catalog, id);
 async function maybe(f) {
   try {
@@ -1973,19 +2215,19 @@ function check2(id, raw) {
   return text4;
 }
 async function mounts(home) {
-  const dir = join5(home, ".orca", "bots"), rows = [];
+  const dir = join6(home, ".orca", "bots"), rows = [];
   for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
     if (!entry.isDirectory()) continue;
     try {
-      const base = join5(dir, entry.name);
-      const bot = JSON.parse(await readFile(join5(base, "bot.json"), "utf8"));
+      const base = join6(dir, entry.name);
+      const bot = JSON.parse(await readFile(join6(base, "bot.json"), "utf8"));
       if (!bot.name || !bot.id) continue;
       const skills = [], shared = [];
       for (const id of Object.keys(catalog)) {
-        const m = await realpath(pathFor(join5(base, "skills"), id)).catch(() => null);
+        const m = await realpath(pathFor(join6(base, "skills"), id)).catch(() => null);
         if (!m) continue;
         skills.push(id);
-        if (m === await realpath(pathFor(join5(home, ".agents", "skills"), id)).catch(() => null))
+        if (m === await realpath(pathFor(join6(home, ".agents", "skills"), id)).catch(() => null))
           shared.push(id);
       }
       rows.push({ name: bot.name, id: bot.id, skills, shared });
@@ -1995,14 +2237,14 @@ async function mounts(home) {
   return rows;
 }
 function library(home, storage, onSchedulerInstall) {
-  const active = join5(home, ".agents", "skills");
+  const active = join6(home, ".agents", "skills");
   async function read2(id) {
     if (!valid3(id)) throw Error("unknown");
     const builtin = check2(id, await maybe(pathFor(root, id)));
     const f = pathFor(active, id);
     const resolved = await realpath(f).catch(() => null);
     const rel = resolved ? relative2(active, resolved) : "";
-    if (resolved && (isAbsolute(rel) || rel.startsWith("..") || rel !== join5(id, "SKILL.md")))
+    if (resolved && (isAbsolute(rel) || rel.startsWith("..") || rel !== join6(id, "SKILL.md")))
       throw Error("external link");
     const local = await maybe(f);
     const override = await storage.get("skill." + id);
@@ -2035,9 +2277,9 @@ function library(home, storage, onSchedulerInstall) {
     if (await realpath(active) !== active) throw Error("redirected skill root");
     if (value.local === null) {
       if (await lstat(dirname4(target)).catch(() => null)) throw Error("existing skill directory");
-      const stage = join5(active, ".podweft-" + randomUUID2());
-      await cp(join5(root, id), stage, { recursive: true, force: false, errorOnExist: true });
-      await writeFile(join5(stage, "SKILL.md"), text4);
+      const stage = join6(active, ".podweft-" + randomUUID2());
+      await cp(join6(root, id), stage, { recursive: true, force: false, errorOnExist: true });
+      await writeFile(join6(stage, "SKILL.md"), text4);
       await rename(stage, dirname4(target));
       if (id === "rd-orchestrator") await onSchedulerInstall?.();
     } else if (text4 !== value.local) {
@@ -2058,21 +2300,21 @@ function library(home, storage, onSchedulerInstall) {
 async function setMount(home, { botId, id, attach, confirmed }) {
   if (!valid3(id) || confirmed !== true || typeof attach !== "boolean" || typeof botId !== "string")
     throw Error("invalid request");
-  const agents = join5(home, ".orca", "bots");
+  const agents = join6(home, ".orca", "bots");
   const roots = [];
   for (const entry of await readdir(agents, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const root2 = join5(agents, entry.name);
+    const root2 = join6(agents, entry.name);
     try {
-      if (JSON.parse(await readFile(join5(root2, "bot.json"), "utf8")).id === botId) roots.push(root2);
+      if (JSON.parse(await readFile(join6(root2, "bot.json"), "utf8")).id === botId) roots.push(root2);
     } catch {
     }
   }
   if (roots.length !== 1) throw Error("unknown Bot");
-  const dir = join5(roots[0], "skills"), local = join5(home, ".agents", "skills", id), link = join5(dir, id);
+  const dir = join6(roots[0], "skills"), local = join6(home, ".agents", "skills", id), link = join6(dir, id);
   if (await realpath(roots[0]) !== roots[0] || await realpath(local) !== local)
     throw Error("unexpected path");
-  if (!await maybe(join5(local, "SKILL.md"))) throw Error("missing skill");
+  if (!await maybe(join6(local, "SKILL.md"))) throw Error("missing skill");
   if (attach) await mkdir(dir, { recursive: true });
   if (await realpath(dir) !== dir) throw Error("redirected directory");
   const stat2 = await lstat(link).catch((e) => {
@@ -2106,11 +2348,11 @@ var SPECIALISTS = /* @__PURE__ */ new Set([
 // host/diagnostics.ts
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { delimiter, isAbsolute as isAbsolute2, join as join7 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute2, join as join8 } from "node:path";
 
 // host/scheduler-sync.ts
-import { existsSync as existsSync5, lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, readdirSync, unlinkSync as unlinkSync2 } from "node:fs";
-import { dirname as dirname5, join as join6, relative as relative3 } from "node:path";
+import { existsSync as existsSync6, lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, readdirSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { dirname as dirname5, join as join7, relative as relative3 } from "node:path";
 var receipt = "rd-orchestrator.installed";
 var previous = {
   "SKILL.md": [
@@ -2143,7 +2385,7 @@ var fingerprint = (b) => digest(text2(b));
 function plainFile(base, file) {
   let path2 = base;
   for (const segment of relative3(base, file).split(/[\\/]/)) {
-    path2 = join6(path2, segment);
+    path2 = join7(path2, segment);
     const info = lstatSync2(path2, { throwIfNoEntry: false });
     if (!info) return null;
     if (path2 === file ? !info.isFile() : !info.isDirectory()) throw Error("unexpected file type");
@@ -2151,20 +2393,20 @@ function plainFile(base, file) {
   return readFileSync4(file);
 }
 function schedulerFiles(home, bundled) {
-  const local = join6(home, ".agents", "skills", "rd-orchestrator");
+  const local = join7(home, ".agents", "skills", "rd-orchestrator");
   const names3 = ["SKILL.md"];
   for (const [dir, pattern] of [
     ["scripts", /\.(?:cjs|js|mjs|ps1)$/i],
     ["references", /\.md$/i]
   ]) {
-    const files = readdirSync(join6(bundled, dir)).filter((n) => pattern.test(n)).sort();
+    const files = readdirSync(join7(bundled, dir)).filter((n) => pattern.test(n)).sort();
     if (!files.length) throw Error("incomplete bundle");
     names3.push(...files.map((f) => dir + "/" + f));
   }
   return names3.map((name) => {
-    const file = join6(local, name);
+    const file = join7(local, name);
     try {
-      const bytes2 = plainFile(bundled, join6(bundled, name));
+      const bytes2 = plainFile(bundled, join7(bundled, name));
       if (!bytes2?.length) throw Error("incomplete bundle");
       const original = plainFile(home, file);
       const target = fingerprint(bytes2);
@@ -2198,7 +2440,7 @@ function versionState(r, base) {
 var matches = (rows) => Object.fromEntries(rows.filter((r) => r.status === "match").map((r) => [r.name, r.target]));
 function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped = () => false) {
   const scan = () => schedulerFiles(paths.home, bundled);
-  const occupied2 = () => existsSync5(paths.db) && withDb(paths.db, inUse);
+  const occupied2 = () => existsSync6(paths.db) && withDb(paths.db, inUse);
   async function recordInstall() {
     await storage.set(receipt, { ...await storage.get(receipt), ...matches(scan()) });
   }
@@ -2279,7 +2521,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
       if (plan.blocked || !changes.length) return "blocked";
       return replace(changes);
     };
-    const result2 = existsSync5(paths.db) ? withDb(paths.db, (db) => inUse(db) ? "busy" : run(), "write") : run();
+    const result2 = existsSync6(paths.db) ? withDb(paths.db, (db) => inUse(db) ? "busy" : run(), "write") : run();
     if (result2 === "updated") {
       try {
         await recordInstall();
@@ -2330,7 +2572,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
   async function resume() {
     if (stopped() || pending2?.state !== "waiting") return false;
     const request = pending2;
-    const present = existsSync5(paths.db);
+    const present = existsSync6(paths.db);
     if (present && occupied2()) return false;
     await save({ ...request, state: "review" });
     if (!present || stopped()) return true;
@@ -2355,7 +2597,7 @@ async function nodeVersion(path2 = process.env.PATH || "") {
   const file = process.platform === "win32" ? "node.exe" : "node";
   for (const dir of path2.split(delimiter)) {
     if (!isAbsolute2(dir)) continue;
-    const exe = join7(dir, file);
+    const exe = join8(dir, file);
     if (!(await stat(exe).catch(() => null))?.isFile()) continue;
     const { stdout } = await promisify(execFile)(exe, ["--version"], {
       windowsHide: true,
@@ -2462,6 +2704,8 @@ function cliIssue(args, result2) {
     }
   }
   if (command === "bot" && sub === "chats" && action !== "open") {
+    if (result2?.bot != null && !text3(result2.bot)) return "bot";
+    if (!flag(result2?.truncated)) return "truncated";
     if (!Array.isArray(result2?.chats)) return "chats";
     for (const chat of result2.chats) {
       if (!text3(chat?.id)) return "chats[].id";
@@ -2475,9 +2719,20 @@ function cliIssue(args, result2) {
       if (!Number.isSafeInteger(card?.number)) return "item.number";
       if (!Number.isSafeInteger(card.version)) return "item.version";
       if (!text3(card.status)) return "item.status";
+      if (card.chat != null && !text3(card.chat.id)) return "item.chat.id";
+      if (card.owner != null && !text3(card.owner.botId)) return "item.owner.botId";
+    }
+    if (action === "list" && result2.nextCursor != null && typeof result2.nextCursor !== "string")
+      return "nextCursor";
+  }
+  if (command === "orchestration" && sub === "inbox") {
+    if (!Array.isArray(result2?.messages)) return "messages";
+    for (const entry of result2.messages) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
+      for (const field2 of ["id", "run_id", "from_handle", "to_handle"])
+        if (entry[field2] != null && !text3(entry[field2])) return "messages[]." + field2;
     }
   }
-  if (command === "orchestration" && sub === "inbox" && !Array.isArray(result2?.messages)) return "messages";
 }
 function runtimeVersion(status2) {
   const value = status2?.runtime?.appVersion;
@@ -2517,7 +2772,7 @@ function progress(db) {
   };
 }
 function firstProgress(paths) {
-  if (!existsSync6(paths.db)) return;
+  if (!existsSync7(paths.db)) return;
   try {
     return withDb(paths.db, progress);
   } catch {
@@ -2565,7 +2820,8 @@ async function onboarding(paths, storage, run, skillRoot) {
   });
   const { owner, first } = details;
   const ledger = state2.status === "ready" || state2.status === "missing" ? state2.status : "unknown";
-  const items2 = checkDatabase(join8(paths.cache, "bot-items.sqlite"), "items");
+  const items2 = checkDatabase(cardPath(paths.cache), "items");
+  const sessions = checkSessions(paths.cache);
   let projects = null;
   try {
     projects = Object.keys(config(bytes(paths)).projects.projects ?? {}).length;
@@ -2596,7 +2852,7 @@ async function onboarding(paths, storage, run, skillRoot) {
       node,
       nodeReady,
       cli: cli.status === "ready",
-      compatibility: { cli, state: state2, items: items2 },
+      compatibility: { cli, state: state2, items: items2, sessions },
       ledger,
       projects,
       parity,
@@ -2845,9 +3101,9 @@ function createOrcaCli() {
 }
 
 // worker.ts
-import { watch, existsSync as existsSync11 } from "node:fs";
+import { watch, existsSync as existsSync12 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { join as join18 } from "node:path";
+import { join as join16 } from "node:path";
 
 // engine/audit-summary.ts
 function auditSummary(t, grant) {
@@ -2872,92 +3128,6 @@ function auditSummary(t, grant) {
 }
 
 // engine/phase-activity.ts
-import { join as join11 } from "node:path";
-function directChats(db, t, links, assignments) {
-  const extra = /* @__PURE__ */ new Map();
-  if (!t.run || !valid(t.coordinatorChat) || !db.columns("journal_items").has("message_role")) return extra;
-  const from = "orca_session_id:" + t.coordinatorChat;
-  const sql = `SELECT session_id chat,
-    json_extract(payload_json,'$.observedAt') sent,
-    json_extract(payload_json,'$.body.from.orchestration') envelope,
-    json_extract(payload_json,'$.body.blocks[0].text') firstLine
-    FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
-    AND json_extract(payload_json,'$.body.from.orchestration.messages[0].runId')=?`;
-  const refused = /* @__PURE__ */ new Set();
-  for (const row of db.all(sql, t.run)) {
-    const { chat } = row;
-    if (!valid(chat) || links.has(chat) || refused.has(chat) || typeof row.firstLine !== "string") continue;
-    const env2 = JSON.parse(row.envelope);
-    const m = env2.messages?.[0];
-    if (env2.message !== "mail-notice" || env2.mailbox !== "orca_session_id:" + chat || env2.messages.length !== 1 || m.from !== from || !m.messageId)
-      continue;
-    if (!Array.isArray(m.content?.subject)) continue;
-    const [a, b] = m.content.subject;
-    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
-      continue;
-    const parts = row.firstLine.slice(a, b).split(" · ");
-    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
-    if (parts[0] !== "#" + t.item || role2.length !== 1) {
-      extra.delete(chat);
-      refused.add(chat);
-      continue;
-    }
-    if (extra.has(chat) && extra.get(chat) !== role2[0]) {
-      extra.delete(chat);
-      refused.add(chat);
-      continue;
-    }
-    extra.set(chat, role2[0]);
-    const previous2 = assignments.get(m.messageId);
-    if (!previous2) assignments.set(m.messageId, { chat, start: row.sent });
-    else if (previous2.chat !== chat) {
-      for (const id of [previous2.chat, chat]) {
-        refused.add(id);
-        extra.delete(id);
-      }
-    } else if (Number.isSafeInteger(row.sent)) previous2.start = Math.min(previous2.start ?? row.sent, row.sent);
-  }
-  for (const chat of extra.keys()) {
-    const mixed = db.one(
-      `SELECT 1 FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user'
-      AND (NOT json_valid(payload_json) OR json_extract(payload_json,'$.body.from.orchestration.messages[0].runId') IS NOT ?
-        OR json_extract(payload_json,'$.body.from.orchestration.messages[0].from') IS NOT ?) LIMIT 1`,
-      chat,
-      t.run,
-      from
-    );
-    if (mixed) extra.delete(chat);
-  }
-  for (const [ref, a] of assignments) if (!extra.has(a.chat)) assignments.delete(ref);
-  if (assignments.size)
-    for (const row of db.all(
-      `SELECT json_extract(payload_json,'$.observedAt') atMs,
-    json_extract(payload_json,'$.body.from.orchestration') envelope,
-    json_extract(payload_json,'$.body.blocks[0].text') content
-    FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user' AND json_valid(payload_json)
-    AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
-      t.coordinatorChat
-    )) {
-      const env2 = JSON.parse(row.envelope);
-      if (env2.mailbox !== "run:" + t.run || !Array.isArray(env2.messages) || typeof row.content !== "string")
-        continue;
-      for (const m of env2.messages) {
-        const range = m?.content?.payload;
-        if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
-          continue;
-        try {
-          const payload = JSON.parse(row.content.slice(...range));
-          const a = assignments.get(payload.requestId);
-          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
-            continue;
-          a.end = Math.max(a.end ?? 0, row.atMs);
-        } catch {
-          continue;
-        }
-      }
-    }
-  return extra;
-}
 function batchName(e) {
   const heading = /^\s*([A-Z]\d*)\s*(?:阶段|·|Phase\b)/i.exec(e.note ?? "")?.[1];
   const scope = /(?:^|\s)([A-Z]\d*)\s*(?:评测阶段|阶段|phase\b)/i.exec(e.scopeReason ?? "")?.[1];
@@ -2966,12 +3136,7 @@ function batchName(e) {
 }
 function boundaries(db, t, events) {
   const list = [];
-  const turns = valid(t.coordinatorChat) ? db.all(
-    `SELECT json_extract(payload_json,'$.body.startedAt') start,
-    json_extract(payload_json,'$.body.completedAt') finish FROM journal_items
-    WHERE session_id=? AND kind='turn' AND json_valid(payload_json)`,
-    t.coordinatorChat
-  ) : [];
+  const turns = valid(t.coordinatorChat) ? db.turns(t.coordinatorChat) : [];
   let priorVerdict = 0;
   const queue = [];
   for (const [ts, e] of events) {
@@ -3013,9 +3178,9 @@ function boundaries(db, t, events) {
 }
 function phaseActivity(p, t, events, roles, links) {
   try {
-    return withDb(join11(p.cache, "agent-session-domain.db"), (db) => {
+    return readSessions(p.cache, (db) => {
       const assignments = /* @__PURE__ */ new Map();
-      const extra = directChats(db, t, links, assignments);
+      const extra = db.direct(t, links, assignments);
       for (const [, event] of events) if (event.op === "attach") assignments.delete(event.ref);
       const retained = new Set([...assignments.values()].map((a) => a.chat));
       for (const chat of extra.keys()) if (!retained.has(chat)) extra.delete(chat);
@@ -3052,17 +3217,14 @@ function phaseActivity(p, t, events, roles, links) {
           }
         }
       }
-      let partial = false;
+      let partial = !db.features.activity;
       if (phases.length > 1)
         for (const [chat, role2] of [...roles, ...extra]) {
           if ((links.get(chat)?.size ?? 1) !== 1) {
             partial = true;
             continue;
           }
-          const rows = db.all(
-            "SELECT json_extract(payload_json,'$.observedAt') atMs FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)",
-            chat
-          );
+          const rows = db.toolTimes(chat);
           if (!rows.length) partial = true;
           for (const { atMs } of rows) {
             if (!Number.isSafeInteger(atMs)) {
@@ -3558,8 +3720,8 @@ function recoveryTargets(t, card, mirror2) {
 }
 
 // engine/ledger.ts
-import { existsSync as existsSync7 } from "node:fs";
-import { join as join13 } from "node:path";
+import { existsSync as existsSync8 } from "node:fs";
+import { join as join12 } from "node:path";
 
 // engine/usage.ts
 import {
@@ -3572,7 +3734,7 @@ import {
   readSync,
   closeSync as closeSync2
 } from "node:fs";
-import { join as join12, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname6 } from "node:path";
+import { join as join11, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname6 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 
 // engine/call-signals.ts
@@ -3659,12 +3821,12 @@ function breakdown(root2, file, key6, folder) {
   try {
     const path2 = realpathSync3(file.replace(/^\\\\\?\\/, ""));
     if (!basename(path2).endsWith("-" + key6 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = relative4(join12(realpathSync3(root2), d), path2);
+      const name = relative4(join11(realpathSync3(root2), d), path2);
       return !!name && !isAbsolute4(name) && !name.startsWith("..");
     }))
       return {};
     const st = statSync3(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
-    const cache = join12(folder, "logs", digest(path2 + "\0" + key6) + ".json");
+    const cache = join11(folder, "logs", digest(path2 + "\0" + key6) + ".json");
     const old = jsonFile(cache);
     if (old.stamp === stamp && old.counts) return old.counts;
     for (const line of reverseLines(path2)) {
@@ -3695,10 +3857,10 @@ function provider(home, keys, folder) {
   if (!keys.length) return result2;
   const roots = /* @__PURE__ */ new Set();
   try {
-    for (const r of readdirSync2(home)) if (r.startsWith(".codex")) roots.add(join12(home, r));
+    for (const r of readdirSync2(home)) if (r.startsWith(".codex")) roots.add(join11(home, r));
   } catch {
   }
-  const extras = jsonFile(join12(home, ".orca-rd", "podweft-usage.json")).roots;
+  const extras = jsonFile(join11(home, ".orca-rd", "podweft-usage.json")).roots;
   if (Array.isArray(extras)) {
     for (const p of extras) if (typeof p === "string" && isAbsolute4(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
   }
@@ -3712,7 +3874,7 @@ function provider(home, keys, folder) {
     }
     for (const name of names3)
       try {
-        const rows = withDb(join12(root2, name), (db) => {
+        const rows = withDb(join11(root2, name), (db) => {
           const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
           const rows2 = [];
           for (let i = 0; i < keys.length; i += 500) {
@@ -3742,10 +3904,7 @@ function provider(home, keys, folder) {
   return result2;
 }
 function executionWindows(db, chat) {
-  const rows = db.all(
-    "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
-    chat
-  );
+  const rows = db.turns(chat);
   const windows2 = [];
   for (const [i, { start: start2, finish, state: state2 }] of rows.entries()) {
     if (!Number.isSafeInteger(start2) || start2 <= 0) continue;
@@ -3758,13 +3917,9 @@ function activity(db, chat) {
   const signals = new CallSignals();
   const seen = /* @__PURE__ */ new Set();
   let failed = 0, reads = 0, repeat = 0;
-  const stats = db.one(
-    "SELECT count(*) n,sum(kind='tool-call') tools,sum(kind='turn') turns,MAX(CASE WHEN kind='turn' AND json_valid(payload_json) THEN json_extract(payload_json,'$.body.contextUsage.used.usedTokens') END) peak FROM journal_items WHERE session_id=? AND kind in ('tool-call','turn')",
-    chat
-  );
+  const stats = db.stats(chat);
   if (!stats?.n) return;
-  const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')";
-  for (const { name, state: state2, code, raw, hash, bytes: bytes2, ms } of db.db.prepare(sql).iterate(chat)) {
+  for (const { name, state: state2, code, raw, hash, bytes: bytes2, ms } of db.tools(chat)) {
     if (state2 === "failed" || Number.isInteger(code) && code !== 0) failed++;
     let command = typeof raw === "string" ? raw : "";
     try {
@@ -3808,15 +3963,12 @@ function frozenKey(item, range, chat) {
 }
 function usage(p, links, closed, focus) {
   const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
-  const folder = join12(p.base, "podweft-usage");
+  const folder = join11(p.base, "podweft-usage");
   const filtered = [...links].filter(([, items2]) => focus === void 0 || items2.has(focus));
   if (!filtered.length) return { stats, at: null };
   try {
-    withDb(join12(p.cache, "agent-session-domain.db"), (db) => {
-      const cols = db.columns("journal_items"), hasRecords = db.has("agent_session_records");
-      for (const { chat, k } of db.all(
-        "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
-      )) {
+    readSessions(p.cache, (db) => {
+      for (const { chat, k } of db.threads()) {
         if (!k) continue;
         add(owners, k, chat);
         if (links.has(chat)) add(ids, chat, k);
@@ -3825,18 +3977,15 @@ function usage(p, links, closed, focus) {
         const s = { gap: "该会话没有可读取的 Orca 运行记录" };
         if (items2.size !== 1) s.gap = "同一会话关联多个需求，暂不归属";
         else {
-          if (cols.has("kind") && cols.has("payload_json")) {
+          if (db.features.activity) {
             s.activity = activity(db, chat);
             if (focus !== void 0) s.execution = executionWindows(db, chat);
             if (s.activity) s.gap = "已有活动记录，缺少 Codex 线程关联";
           }
           if (ids.has(chat)) s.gap = "已关联线程，Orca 用量缓存不可用";
         }
-        if (hasRecords) {
-          const r = db.one(
-            "SELECT json_extract(record_json,'$.lastTurn.state') state,json_extract(record_json,'$.lastTurn.outcome') outcome FROM agent_session_records WHERE session_id=?",
-            chat
-          );
+        if (db.features.settlement) {
+          const r = db.lastTurn(chat);
           if (r)
             s.state = { success: "上一轮已结束", failure: "上一轮失败", cancellation: "上一轮已取消" }[r.outcome] || (["running", "active"].includes(r.state) ? "执行中" : "已关联");
         }
@@ -3855,7 +4004,7 @@ function usage(p, links, closed, focus) {
     const [item] = items2, keys = [...ids.get(chat) || []];
     const range = closed.get(item);
     if (range) {
-      const path2 = join12(folder, "closed", frozenKey(item, range, chat) + ".json");
+      const path2 = join11(folder, "closed", frozenKey(item, range, chat) + ".json");
       paths.set(chat, path2);
       const old = jsonFile(path2);
       if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
@@ -3873,7 +4022,7 @@ function usage(p, links, closed, focus) {
   const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
   if (unique.size)
     try {
-      const raw = readFileSync5(join12(p.cache, "orca-codex-usage.json"));
+      const raw = readFileSync5(join11(p.cache, "orca-codex-usage.json"));
       for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? gunzipSync(raw) : raw).toString()).sessions)
         if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
     } catch {
@@ -4051,15 +4200,7 @@ function activeSpan(chats, stats, created, until, live) {
 function reflect(p, cards, owner, versions) {
   if (!owner || !cards.length) return;
   try {
-    const states = withDb(join13(p.cache, "bot-items.sqlite"), (db) => {
-      const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
-      return new Map(
-        db.all(
-          "SELECT number,status,version," + closed + " ended,updated_at FROM items WHERE owner_bot_id=?",
-          owner
-        ).map((r) => [r.number, r])
-      );
-    });
+    const states = nativeStates(p.cache, owner);
     for (const c of cards) {
       const v = versions.get(c.item), r = states.get(c.item);
       if (v == null || !r || r.version < v) continue;
@@ -4095,7 +4236,7 @@ var listFields = "item title project stage phase active closed attention created
   " "
 );
 function readCards(p, op, item, capture) {
-  if (!existsSync7(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  if (!existsSync8(p.db)) return op === "list" ? { cards: [], missing: true } : null;
   const now = iso(), single = op === "run", brief = op === "list", tickets = /* @__PURE__ */ new Map(), versions = /* @__PURE__ */ new Map(), native = /* @__PURE__ */ new Map(), events = /* @__PURE__ */ new Map();
   const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
   const { owner, summaries } = withDb(p.db, (db) => {
@@ -4228,8 +4369,8 @@ function readCards(p, op, item, capture) {
   };
 }
 function snapshot2(p) {
-  if (!existsSync7(p.db)) return;
-  const stamp = join13(p.base, "podweft-usage", "closed-state.json");
+  if (!existsSync8(p.db)) return;
+  const stamp = join12(p.base, "podweft-usage", "closed-state.json");
   const closed = withDb(
     p.db,
     (db) => db.tickets().filter((t) => ["canceled", "done"].includes(t.stage)).map((t) => [String(t.item), t.updated]).sort()
@@ -4241,7 +4382,7 @@ function snapshot2(p) {
   if (out?.covered) saveCache(stamp, { key: key6 });
 }
 async function openChat(p, item, chat, run) {
-  if (!valid(chat) || !existsSync7(p.db)) return false;
+  if (!valid(chat) || !existsSync8(p.db)) return false;
   const role2 = withDb(p.db, (db) => {
     const row = db.one("SELECT data FROM tickets WHERE id=?", item);
     if (!row) return;
@@ -4501,12 +4642,12 @@ async function recoverHandoff(p, { item, key: key6, action }, run) {
 }
 
 // engine/resources.ts
-import { existsSync as existsSync9, readFileSync as readFileSync7, unlinkSync as unlinkSync4 } from "node:fs";
-import { join as join15, isAbsolute as isAbsolute6 } from "node:path";
+import { existsSync as existsSync10, readFileSync as readFileSync7, unlinkSync as unlinkSync4 } from "node:fs";
+import { join as join14, isAbsolute as isAbsolute6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function resourceView(p) {
   const load = (db) => ({ raw: bytes(p), state: resources(db) });
-  const { raw, state: state2 } = existsSync9(p.db) ? withDb(p.db, load) : load();
+  const { raw, state: state2 } = existsSync10(p.db) ? withDb(p.db, load) : load();
   const { tickets, held, meta } = state2, cfg = config(raw), projects = cfg.projects, e = cfg.environments, a = cfg["account-pools"];
   const domain = a.authDomain || "", sites = a.pools || {}, systems = e.systems || {}, lookup = /* @__PURE__ */ new Map(), used = busy(tickets);
   const accounts = [], pools = [], jobs = [], shared = /* @__PURE__ */ new Map();
@@ -4868,7 +5009,7 @@ function editAccount(db, cfg, state2, d, create) {
 }
 function saveResources(p, request, write = writeFileAtomic) {
   requireValid(request.confirmed === true, "请核对本次保存内容");
-  requireValid(existsSync9(p.db), "找不到本机调度台账，请先初始化研发团队");
+  requireValid(existsSync10(p.db), "找不到本机调度台账，请先初始化研发团队");
   const rollback = [];
   try {
     return withDb(
@@ -4905,7 +5046,7 @@ function saveResources(p, request, write = writeFileAtomic) {
         db.put("podweft:resources", state2.meta);
         requireValid(isDeepStrictEqual(bytes(p), raw), "文件已变化，请核对后重试");
         for (const k of changed) {
-          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join15(p.base, k + ".json"), prior = raw[k];
+          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join14(p.base, k + ".json"), prior = raw[k];
           write(file, content);
           rollback.push(() => {
             if (readFileSync7(file).equals(content)) {
@@ -4926,22 +5067,16 @@ function saveResources(p, request, write = writeFileAtomic) {
 }
 
 // engine/native.ts
-import { existsSync as existsSync10, readFileSync as readFileSync8, realpathSync as realpathSync5, lstatSync as lstatSync4 } from "node:fs";
-import { join as join17, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
+import { existsSync as existsSync11, readFileSync as readFileSync8, realpathSync as realpathSync5, lstatSync as lstatSync4 } from "node:fs";
+import { join as join15, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
 import { execFileSync } from "node:child_process";
 
 // engine/manual-policy.ts
-import { join as join16 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-var cardPath = (cache) => join16(cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current(db, owner, t) {
-  const found = db.all(
-    "SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
-    owner,
-    t.item
-  );
+  const found = statusEvents(db, owner, t.item);
   const r = found[0];
   if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null;
   return {
@@ -4959,15 +5094,11 @@ function current(db, owner, t) {
 }
 function idle(cache, t) {
   const chats = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
-  return withDb(
-    join16(cache, "agent-session-domain.db"),
-    (db) => [...chats].every(
-      (c) => !!c && db.one(
-        "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
-        c
-      )?.state === "settled"
-    )
-  );
+  try {
+    return readSessions(cache, (db) => [...chats].every((c) => !!c && db.lastTurn(c)?.state === "settled"));
+  } catch {
+    return false;
+  }
 }
 function eligible(t) {
   const w = t.workspace;
@@ -5136,12 +5267,12 @@ function baseline(cfg, t) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   const rev = (...args) => git2("rev-parse", ...args).trim();
-  if (realpathSync5.native(rev("--show-toplevel")) !== root2 || realpathSync5.native(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync5.native(join17(root2, ".git")))
+  if (realpathSync5.native(rev("--show-toplevel")) !== root2 || realpathSync5.native(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync5.native(join15(root2, ".git")))
     return false;
   if (git2("branch", "--show-current").trim() !== w.branch || git2("check-ref-format", "--branch", w.branch).trim() !== w.branch)
     return false;
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"])
-    if (existsSync10(rev("--path-format=absolute", "--git-path", marker))) return false;
+    if (existsSync11(rev("--path-format=absolute", "--git-path", marker))) return false;
   if (rev("HEAD") !== w.head || git2("diff", "--cached", "--name-only")) return false;
   const changed = new Set(
     (git2("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", t.workspace.head, "--") + git2("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
@@ -5163,7 +5294,7 @@ function baseline(cfg, t) {
 }
 function sync(p) {
   const cache = p.cache;
-  const expected = existsSync10(cardPath(cache)) ? withDb(p.db, (db) => candidates(db, cache, db.tickets())) : [];
+  const expected = existsSync11(cardPath(cache)) ? withDb(p.db, (db) => candidates(db, cache, db.tickets())) : [];
   if (!expected.length) return { released: [], held: [], wake: [] };
   return withDb(
     p.db,
@@ -5227,7 +5358,7 @@ async function notify2(p, target, cli) {
   return "sent";
 }
 async function nativeEvent(p, cli) {
-  if (!existsSync10(join17(p.base, "manual-workspace-events.enabled")) || !existsSync10(p.db))
+  if (!existsSync11(join15(p.base, "manual-workspace-events.enabled")) || !existsSync11(p.db))
     return { enabled: false };
   const { released, held, wake } = sync(p);
   const notified = [];
@@ -5277,7 +5408,7 @@ function start(orca, paths, run) {
     subscription?.dispose();
   };
   function available2() {
-    return !existsSync11(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
+    return !existsSync12(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
   }
   function freeze() {
     try {
@@ -5658,7 +5789,7 @@ function start(orca, paths, run) {
   function watchLedger() {
     if (watcher) return;
     try {
-      watcher = watch(join18(home, ".orca-rd"), { persistent: false }, (_, file) => {
+      watcher = watch(join16(home, ".orca-rd"), { persistent: false }, (_, file) => {
         if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
         reads.clear();
         clearTimeout(initial);
@@ -5683,7 +5814,7 @@ function start(orca, paths, run) {
     if (!orca.grantedCapabilities || orca.grantedCapabilities.includes("agent:read"))
       subscription = orca.events?.on("agent.status.changed", (event) => {
         if (stopped || !["working", "waiting", "blocked", "done"].includes(event?.state)) return;
-        if (!existsSync11(paths.db)) return;
+        if (!existsSync12(paths.db)) return;
         reads.clear();
         if (timer || itemTimer || statusTimer) return;
         statusTimer = setTimeout(() => {

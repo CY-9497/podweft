@@ -1,6 +1,6 @@
-import { join } from 'node:path'
+import { readSessions } from '../host/sessions'
 import { orcaProfile } from '../host/cli'
-import { withDb } from '../engine/store'
+
 import type { TransitionTask } from './transition-types'
 import { safeText } from './collections'
 import { waits } from './assignment'
@@ -73,16 +73,7 @@ export function inferScope(x: { repository?: unknown; baseline?: unknown; note?:
 
 export function contextLoad(chat: string) {
   try {
-    return withDb(join(orcaProfile(), 'agent-session-domain.db'), (db) => {
-      const row = db.one(
-        "SELECT json_extract(payload_json,'$.body.contextUsage.used') AS usage FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) AND json_type(payload_json,'$.body.contextUsage.used')='object' ORDER BY ordinal DESC LIMIT 1",
-        chat,
-      )
-      const usage = JSON.parse(row?.usage ?? 'null')
-      if (usage?.windowTokens > 0 && Number.isFinite(usage.usedTokens))
-        return usage.usedTokens / usage.windowTokens
-      if (Number.isFinite(usage?.percentage)) return usage.percentage / 100
-    })
+    return readSessions(orcaProfile(), (db) => db.context(chat))
   } catch {
     /* Older hosts may have no context telemetry. */
   }

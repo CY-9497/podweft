@@ -45,6 +45,7 @@ it('probes known fields and capabilities in-place without imposing a version cei
     state: { status: 'ready', userVersion: 9999, issues: [] },
     items: { status: 'ready', userVersion: 801, issues: [] },
     cli: { status: 'ready', version: '4.8.200' },
+    sessions: { status: 'missing', issues: [] },
   })
   expect(readiness.ledger).toBe('ready')
   for (const [i, path] of [p.db, file].entries()) expect(readFileSync(path).equals(before[i])).toBe(true)

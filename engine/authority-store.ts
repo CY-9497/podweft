@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { cardPath, liveItem } from '../host/items'
 import { type Store, type Paths, withDb, uid, iso } from './store'
 import { LEAD, ROLES } from './labels'
 import { authorityView, validAuthority, preset, type Authority, type AuthorityPolicy } from './authority'
@@ -93,11 +93,9 @@ function nativeClosed(p: Paths, db: Store, item: number) {
     ? db.one("SELECT version,json_extract(data,'$.status') as status FROM native WHERE id=?", item)
     : null
   let status = mirror?.status
-  const cache = join(p.cache, 'bot-items.sqlite')
+  const cache = cardPath(p.cache)
   if (owner && existsSync(cache)) {
-    const live = withDb(cache, (c) =>
-      c.one('SELECT status,version FROM items WHERE owner_bot_id=? AND number=?', owner, item),
-    )
+    const live = withDb(cache, (c) => liveItem(c, owner, item))
     if (live && live.version >= (mirror?.version ?? 0)) status = live.status
   }
   return CLOSED.has(status) || status === 'cancelled'
