@@ -413,7 +413,7 @@ it('carries the original developer transfer to QA, strips private fields and iso
     db.finish(false)
   }
 })
-it.each(['ambiguous', 'missing', 'failure'])(
+it.each(['ambiguous', 'missing', 'failure', 'blank'])(
   'does not retry %s delivery when a reservation exists',
   (kind) => {
     const { read, send, execute } = scenario()
@@ -422,7 +422,7 @@ it.each(['ambiguous', 'missing', 'failure'])(
       .mockImplementationOnce((_exe, ...args) => {
         if (kind === 'failure') throw Error('unknown')
         title = String(args[args.indexOf('--subject') + 1])
-        return kind === 'missing' ? {} : { messageId: 'msg_sent' }
+        return kind === 'blank' ? { messageId: ' ' } : kind === 'missing' ? {} : { messageId: 'msg_sent' }
       })
       .mockImplementationOnce(() => ({
         bot: role,
@@ -436,6 +436,7 @@ it.each(['ambiguous', 'missing', 'failure'])(
       delivery: { pending: expect.stringContaining('重发') },
     })
     expect(read().jobs?.design.ref).toBe('')
+    if (kind === 'blank') expect(send).toHaveBeenCalledOnce()
     expect(() => run(opt, request, execute)).toThrow(/岗位在途/)
     expect(execute).toHaveBeenCalledOnce()
   },

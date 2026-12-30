@@ -1,3 +1,4 @@
+import { hasReference } from '../host/cli-contract'
 import { DomainError } from '../engine/domain-error'
 import { botName } from '../engine/role-binding'
 import { ensure, processStamp, fileDigest, Path } from './runtime'
@@ -264,7 +265,7 @@ export function notify(
       '--body',
       body + marker,
     )
-    if (sent?.messageId) return { job, delivered: true, messageId: sent.messageId }
+    if (hasReference(sent?.messageId)) return { job, delivered: true, messageId: sent.messageId }
   } catch {}
   return {
     job,

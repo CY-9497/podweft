@@ -13,7 +13,8 @@ export class CliShapeError extends CliError {
   }
 }
 
-const text = (value: unknown) => typeof value === 'string' && !!value.trim()
+export const hasReference = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
+const text = hasReference
 const flag = (value: unknown) => value === undefined || typeof value === 'boolean'
 
 // Only classify a malformed response as a read failure for known queries.
@@ -76,6 +77,8 @@ export function cliIssue(args: string[], result: Row): string | undefined {
       if (!Number.isSafeInteger(card?.number)) return 'item.number'
       if (!Number.isSafeInteger(card.version)) return 'item.version'
       if (!text(card.status)) return 'item.status'
+      if (card.updatedAt != null && !Number.isSafeInteger(card.updatedAt)) return 'item.updatedAt'
+      if (card.doneMeans != null && typeof card.doneMeans !== 'string') return 'item.doneMeans'
       if (card.title != null && typeof card.title !== 'string') return 'item.title'
       if (card.chat != null && !text(card.chat.id)) return 'item.chat.id'
       if (card.owner != null && !text(card.owner.botId)) return 'item.owner.botId'
@@ -87,8 +90,10 @@ export function cliIssue(args: string[], result: Row): string | undefined {
     if (!Array.isArray(result?.messages)) return 'messages'
     for (const entry of result.messages) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'messages[]'
-      for (const field of ['id', 'run_id', 'from_handle', 'to_handle'])
+      for (const field of ['id', 'run_id', 'from_handle', 'to_handle', 'thread_id', 'type'])
         if (entry[field] != null && !text(entry[field])) return 'messages[].' + field
+      if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text(entry.delivered_at))
+        return 'messages[].delivered_at'
     }
   }
 }

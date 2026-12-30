@@ -1,3 +1,4 @@
+import { hasReference } from './cli-contract'
 import { LEAD } from '../engine/labels'
 import { roleKey, matchesBinding } from '../engine/role-binding'
 import type { Bot } from './types'
@@ -57,7 +58,7 @@ export async function requestReviewer(
       '--body',
       body,
     )
-    return result?.messageId ? 'sent' : 'pending'
+    return hasReference(result?.messageId) ? 'sent' : 'pending'
   } catch {
     return 'pending'
   }

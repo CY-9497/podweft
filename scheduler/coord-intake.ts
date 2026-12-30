@@ -123,7 +123,7 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
     note
   const receipt = mail(exe, follow.coordinatorChat, title, body)
   withLedger((db) =>
-    projects.put(db, 'follow:' + id, { ...follow, delivery: 'sent', sentRef: receipt.messageId ?? null }),
+    projects.put(db, 'follow:' + id, { ...follow, delivery: 'sent', sentRef: receipt.messageId }),
   )
   return { ...follow, sent: true, receipt }
 }

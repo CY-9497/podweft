@@ -1,3 +1,4 @@
+import { hasReference } from '../host/cli-contract'
 import { decodeLedger, encodeLedger } from '../engine/codec'
 import { summarize, type Notice, noticeTarget as target, matchesNotice as match } from '../engine/health'
 import { withDb, uid, type Ticket } from '../engine/store'
@@ -177,7 +178,7 @@ export function deliverNotice(
     } else {
       id = notify(t, job, ref, send, notice.marker)?.messageId
     }
-    if (typeof id === 'string' && id && change(id)?.state === 'notified') return { state: 'notified' }
+    if (hasReference(id) && change(id)?.state === 'notified') return { state: 'notified' }
   } catch {
     // The business transaction is already durable. The command must never
     // suggest repeating a test or restart just because delivery is ambiguous.

@@ -1,3 +1,4 @@
+import { hasReference } from '../host/cli-contract'
 import { readSessions } from '../host/sessions'
 import { cardPath, statusEvents } from '../host/items'
 import { isDeepStrictEqual } from 'node:util'
@@ -292,7 +293,11 @@ interface Response {
   receipt?: { orcaSessionId?: string; requestId?: string }
 }
 export function accepted(out: Response, chat: string) {
-  return out.status === 'accepted' && out.receipt?.orcaSessionId === chat ? out.receipt.requestId : undefined
+  return out.status === 'accepted' &&
+    out.receipt?.orcaSessionId === chat &&
+    hasReference(out.receipt.requestId)
+    ? out.receipt.requestId
+    : undefined
 }
 export function markSent(db: Store, id: string, requestId: string) {
   const record = pending(db).find((r) => r.id === id && r.status === 'verify')

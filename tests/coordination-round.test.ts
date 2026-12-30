@@ -244,48 +244,54 @@ it('retains the original mixed-channel evidence on an isolated report and valida
   expect(gaps(next)).toEqual({})
   expect(next.caseReport?.results.one.via).toBe('source+ui')
 })
-it('sends an isolated UTF-8 tester receipt to the original coordinator exactly once after registration', () => {
-  const p = sandbox(),
-    file = join(p.home, '验收 结果.json')
-  const t = task({
-    stage: 'test',
-    tester: qa,
-    candidate: 'v1',
-    cases: { page: { ...page, via: 'ui' } },
-    chats: { [qa]: chat },
-    jobs: { qa: { chat, role: qa, ref: 'msg_page', resources: [] } },
-  })
-  insert(p, t)
-  const body = { results: { page: row('ui') }, temporary: 'removed' }
-  writeFileSync(file, '\ufeff' + JSON.stringify(body))
-  vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
-  vi.spyOn(coord, 'manager_item').mockReturnValue({
-    number: 1,
-    version: 1,
-    title: t.title,
-    chat: { id: lead },
-    owner: { botId: 'bot' },
-    status: 'in-progress',
-    updatedAt: Date.now(),
-  })
-  const notify = vi.fn()
-  vi.spyOn(coord, 'cli').mockImplementation((_exe, ...args) => {
-    if (args[0] === 'bot') return { bot: qa, chats: [{ id: chat, self: true }] }
-    expect(withDb(p.db, (db) => db.tickets()[0].jobs?.qa.receipt)).toEqual(body)
-    notify(args.slice(0, 4))
-    return { messageId: 'msg_ack' }
-  })
-  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-  for (let i = 0; i < 2; i++) {
-    main('rd', ['test-results', 'msg_page', '--file', file])
-    expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
-      registered: true,
-      continuation: { state: 'notified' },
+it.each(['confirmed', 'timeout', 'empty', 'blank'])(
+  'persists an isolated UTF-8 QA receipt once when notification is %s',
+  (outcome) => {
+    const p = sandbox(),
+      file = join(p.home, '验收 结果.json')
+    const t = task({
+      stage: 'test',
+      tester: qa,
+      candidate: 'v1',
+      cases: { page: { ...page, via: 'ui' } },
+      chats: { [qa]: chat },
+      jobs: { qa: { chat, role: qa, ref: 'msg_page', resources: [] } },
     })
-  }
-  expect(notify).toHaveBeenCalledExactlyOnceWith(['orchestration', 'reply', '--id', 'msg_page'])
-  expect(withDb(p.db, (db) => db.one('SELECT count(*) AS n FROM events')?.n)).toBe(1)
-})
+    insert(p, t)
+    const body = { results: { page: row('ui') }, temporary: 'removed' }
+    writeFileSync(file, '\ufeff' + JSON.stringify(body))
+    vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
+    vi.spyOn(coord, 'manager_item').mockReturnValue({
+      number: 1,
+      version: 1,
+      title: t.title,
+      chat: { id: lead },
+      owner: { botId: 'bot' },
+      status: 'in-progress',
+      updatedAt: Date.now(),
+    })
+    const notify = vi.fn()
+    vi.spyOn(coord, 'cli').mockImplementation((_exe, ...args) => {
+      if (args[0] === 'bot') return { bot: qa, chats: [{ id: chat, self: true }] }
+      expect(withDb(p.db, (db) => db.tickets()[0].jobs?.qa.receipt)).toEqual(body)
+      notify(args.slice(0, 4))
+      if (outcome === 'timeout') throw Error('timeout after commit')
+      if (outcome === 'empty') return {}
+      if (outcome === 'blank') return { messageId: ' ' }
+      return { messageId: 'msg_ack' }
+    })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (let i = 0; i < 2; i++) {
+      main('rd', ['test-results', 'msg_page', '--file', file])
+      expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+        registered: true,
+        continuation: { state: outcome === 'confirmed' ? 'notified' : 'unknown' },
+      })
+    }
+    expect(notify).toHaveBeenCalledExactlyOnceWith(['orchestration', 'reply', '--id', 'msg_page'])
+    expect(withDb(p.db, (db) => db.one('SELECT count(*) AS n FROM events')?.n)).toBe(1)
+  },
+)
 it('withholds prior answers from blind QA and restricts cache reuse to identical scope', () => {
   const p = sandbox(),
     scope = 'org/app@' + 'b'.repeat(40)

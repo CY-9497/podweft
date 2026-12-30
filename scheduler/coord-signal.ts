@@ -14,7 +14,7 @@ export function signal(
   if (!chat || !live.has(chat) || chat === me.id) throw new ValueError('目标聊天不在线，先核实原事项')
   const db = transaction(HOME)
   try {
-    if (!ready(db).some((dest) => isDeepStrictEqual(dest, target))) return '已变化，无需唤醒'
+    if (!ready(db).some((dest) => isDeepStrictEqual(dest, target))) return false
   } finally {
     db.finish(false)
   }
@@ -45,5 +45,5 @@ export function signal(
         ' 可重查。仅按本会话原单 show 和 coord.cjs mine 核实等待项，按原资源重新 reserve，成功才派工。已在途、已结、暂停或版本变化则忽略。这是资源通知，不建单、不反馈给通知者。',
     )
   }
-  return '已通知'
+  return true
 }

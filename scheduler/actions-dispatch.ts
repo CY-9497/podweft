@@ -1,3 +1,4 @@
+import { hasReference } from '../host/cli-contract'
 import { botName } from '../engine/role-binding'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -256,7 +257,7 @@ export function dispatch(
   } finally {
     folder.finish()
   }
-  if (!ref) return { pending: '核实原消息后 attach，勿重发', subject }
+  if (!hasReference(ref)) return { pending: '核实原消息后 attach，勿重发', subject }
   try {
     const chat = route.chat === 'new' ? newChat(exe, botName(t, role), subject) : route.chat
     const latest = apply('attach', { job, ref, chat }, out.rev)

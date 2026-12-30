@@ -509,16 +509,21 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     try {
       do {
         changedAgain = false
-        const result = await nativeEvent(paths, run)
-        if (result.unavailable || result.held?.length)
-          orca.log('原生事项仍有占用或证据不足，保留工作区待核实。')
-        if (result.released?.length) {
-          reads.clear()
-          notify('pw.changed', {})
+        try {
+          const result = await nativeEvent(paths, run)
+          if (stopped) return
+          if (result.unavailable || result.held?.length)
+            orca.log('原生事项仍有占用或证据不足，保留工作区待核实。')
+          if (result.released?.length) {
+            reads.clear()
+            notify('pw.changed', {})
+          }
+        } catch {
+          // Handle an event received during this attempt even when it failed.
+          // Without a new event we never repeat an uncertain notification.
+          if (!stopped) orca.log('原生事项核对或通知结果待确认。请在原负责人会话核实后再续办。')
         }
       } while (changedAgain && !stopped)
-    } catch {
-      orca.log('原生事项核对或通知结果待确认。请在原负责人会话核实后再续办。')
     } finally {
       reconciling = false
     }

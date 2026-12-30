@@ -207,7 +207,14 @@ export function main(name = basename(process.argv[1], '.cjs'), argv = process.ar
     loadInput(name, opt)
     const out = name === 'coord' ? router(opt) : name === 'recover_all' ? recover(opt) : team(opt)
     if (out != null) console.log(rd.dump(out))
-    if (name === 'coord' && Array.isArray(out) && out.some((x) => x?.error)) process.exitCode = 2
+    if (name === 'coord') {
+      const rows = Array.isArray(out)
+        ? out
+        : out && typeof out === 'object' && 'wakes' in out && Array.isArray(out.wakes)
+          ? out.wakes
+          : []
+      if (rows.some((x) => x?.error)) process.exitCode = 2
+    }
   } catch (e) {
     if (e instanceof Exit) {
       process.exitCode = e.status

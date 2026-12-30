@@ -36,7 +36,7 @@ export { start, start_new, intake_options, init } from './coord-intake'
 export { claim, intake, update, routes, prepare, transfer } from './coord-ledger'
 
 export function signal(exe: Executable, target: Destination) {
-  return notify(exe, target, (db) => schedule.available(db, rows(db)))
+  return notify(exe, target, (db) => schedule.available(db, rows(db))) ? '已通知' : '已变化，无需唤醒'
 }
 
 function registeredProjects() {
@@ -75,7 +75,7 @@ interface Wake {
   target: Destination
   delivery?: string
 }
-function reconcile(exe: Executable, me: Chat) {
+function reconcile(exe: Executable, me: Chat, lang: ErrorLanguage) {
   const endings = manual_state.check(HOME)
   const turns = turn_cleanup.inspect(HOME, exe, true)
   const state = withLedger((db) => {
@@ -97,11 +97,22 @@ function reconcile(exe: Executable, me: Chat) {
       }))
     return { wakes, unattached, followup, starting: routes(db, me.id).starting }
   })
+  // Each destination owns a separate claim. One unconfirmed send must not
+  // stop unrelated requests or leave their displayed status at "pending".
+  const results = new Map<string, { delivery: string } | ReturnType<typeof failure>>()
   for (const notice of state.wakes) {
-    if (notice.status === 'pending' && notice.target.coordinatorChat !== me.id)
-      notice.delivery = schedule.deliver(HOME, exe, notice.target)
+    if (notice.status !== 'pending' || notice.target.coordinatorChat === me.id) continue
+    try {
+      results.set(notice.id, { delivery: schedule.deliver(HOME, exe, notice.target) })
+    } catch (error) {
+      if (error instanceof Exit) throw error
+      results.set(notice.id, failure(error, lang))
+    }
   }
-  return { ...state, turns, manualReleased: endings.released, manualHeld: endings.held }
+  const wakes = results.size
+    ? withLedger((db) => schedule.pending(db)).map((row) => ({ ...row, ...results.get(row.id) }))
+    : state.wakes
+  return { ...state, wakes, turns, manualReleased: endings.released, manualHeld: endings.held }
 }
 
 interface Input extends IntakeInput, TransferInput {
@@ -166,7 +177,7 @@ export function main({
   if (action === 'overview') return overview(HOME, me)
   if (action === 'here') return { chat: me.id, home: me.home }
   if (action === 'mine') return withLedger((db) => mine(db, me))
-  if (action === 'reconcile') return reconcile(orca, me)
+  if (action === 'reconcile') return reconcile(orca, me, lang)
   const input = decodeLedger<Input | Input[]>(inputText ?? stdin.read())
   if (action === 'open') return open(orca, me, live, Array.isArray(input) ? input : [input], lang)
   if (Array.isArray(input)) throw new ValueError('请传单个操作对象')

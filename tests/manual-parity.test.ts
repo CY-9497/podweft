@@ -1,3 +1,4 @@
+import { accepted } from '../engine/manual-policy'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,6 +16,11 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('requires a nonblank request ID for a workspace wake', () => {
+  expect(
+    accepted({ status: 'accepted', receipt: { orcaSessionId: 'c', requestId: '  ' } }, 'c'),
+  ).toBeUndefined()
+})
 describe.each(['CLI', 'Worker'])('%s handles owner events', (entry) => {
   function setup(status: string, wrongReceipt = false) {
     const { p, first, next, root } = scenario(status)

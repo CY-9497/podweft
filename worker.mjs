@@ -1,3 +1,129 @@
+// engine/domain-error.ts
+var DomainError = class extends Error {
+};
+
+// scheduler/collections.ts
+var ValueError = class extends DomainError {
+  constructor(s, reason = "operation_blocked", field2, completed) {
+    super(s);
+    this.reason = reason;
+    this.field = field2;
+    this.completed = completed;
+    this.name = "ValueError";
+  }
+  reason;
+  field;
+  completed;
+};
+var CliError = class extends ValueError {
+  code;
+  constructor(err, reason = "orca_rejected") {
+    super(
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
+      reason
+    );
+    this.code = err?.code;
+  }
+};
+function ensure(ok, why, reason) {
+  if (!nonempty(ok)) throw new ValueError(why, reason);
+}
+function nonempty(v) {
+  if (!v) return false;
+  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
+  if (v instanceof Map || v instanceof Set) return v.size > 0;
+  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
+}
+
+// host/cli-contract.ts
+var CliShapeError = class extends CliError {
+  constructor(issue) {
+    super(
+      {
+        code: "incompatible_output",
+        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue + "。"
+      },
+      "orca_incompatible"
+    );
+    this.issue = issue;
+  }
+  issue;
+};
+var hasReference = (value) => typeof value === "string" && !!value.trim();
+var text = hasReference;
+var flag = (value) => value === void 0 || typeof value === "boolean";
+function isReadCommand([command, sub, action]) {
+  return command === "status" || command === "plugin" && sub === "list" || command === "bot" && (sub === "list" || sub === "chats" && (!action || action.startsWith("--")) || sub === "item" && (action === "list" || action === "show")) || command === "orchestration" && sub === "inbox";
+}
+function cliIssue(args, result2) {
+  if (!isReadCommand(args)) return;
+  const [command, sub, action] = args;
+  if (command === "status") {
+    if (typeof result2?.app?.running !== "boolean") return "app.running";
+    if (result2.target && result2.target.kind !== "local") return "target.kind";
+    if (!flag(result2.runtime?.reachable)) return "runtime.reachable";
+  }
+  if (command === "bot" && sub === "list") {
+    if (!Array.isArray(result2?.bots)) return "bots";
+    for (const bot of result2.bots) {
+      if (!text(bot?.id)) return "bots[].id";
+      if (!text(bot.name)) return "bots[].name";
+      if (!flag(bot.paused)) return "bots[].paused";
+    }
+  }
+  if (command === "plugin" && sub === "list") {
+    if (!Array.isArray(result2?.plugins)) return "plugins";
+    for (const plugin of result2.plugins) {
+      if (!text(plugin?.pluginKey)) return "plugins[].pluginKey";
+      for (const key6 of ["commands", "panels"]) {
+        const entries2 = plugin[key6];
+        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text(e?.id))))
+          return "plugins[]." + key6;
+      }
+    }
+  }
+  if (command === "bot" && sub === "chats" && action !== "open") {
+    if (result2?.bot != null && !text(result2.bot)) return "bot";
+    if (!flag(result2?.truncated)) return "truncated";
+    if (!Array.isArray(result2?.chats)) return "chats";
+    for (const chat of result2.chats) {
+      if (!text(chat?.id)) return "chats[].id";
+      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
+      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
+    }
+  }
+  if (command === "bot" && sub === "item" && (action === "show" || action === "list")) {
+    const cards = action === "list" ? result2?.items : [result2?.item];
+    if (!Array.isArray(cards)) return "items";
+    for (const card of cards) {
+      if (!Number.isSafeInteger(card?.number)) return "item.number";
+      if (!Number.isSafeInteger(card.version)) return "item.version";
+      if (!text(card.status)) return "item.status";
+      if (card.updatedAt != null && !Number.isSafeInteger(card.updatedAt)) return "item.updatedAt";
+      if (card.doneMeans != null && typeof card.doneMeans !== "string") return "item.doneMeans";
+      if (card.title != null && typeof card.title !== "string") return "item.title";
+      if (card.chat != null && !text(card.chat.id)) return "item.chat.id";
+      if (card.owner != null && !text(card.owner.botId)) return "item.owner.botId";
+    }
+    if (action === "list" && result2.nextCursor != null && typeof result2.nextCursor !== "string")
+      return "nextCursor";
+  }
+  if (command === "orchestration" && sub === "inbox") {
+    if (!Array.isArray(result2?.messages)) return "messages";
+    for (const entry of result2.messages) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
+      for (const field2 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "type"])
+        if (entry[field2] != null && !text(entry[field2])) return "messages[]." + field2;
+      if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text(entry.delivered_at))
+        return "messages[].delivered_at";
+    }
+  }
+}
+function runtimeVersion(status2) {
+  const value = status2?.runtime?.appVersion;
+  return typeof value === "string" ? /^\d{1,6}\.\d{1,6}\.\d{1,6}(?=$|[-+])/.exec(value)?.[0] : void 0;
+}
+
 // engine/labels.ts
 var STAGES = {
   queued: "待安排",
@@ -85,7 +211,7 @@ function ownership(t) {
   for (const [role2, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role2);
   return links;
 }
-function text(s, n = 120) {
+function text2(s, n = 120) {
   const v = String(s || "").trim().replace(/\s+/g, " ");
   if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
     v
@@ -94,7 +220,7 @@ function text(s, n = 120) {
   return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
 }
 function display(s, n) {
-  return text(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+  return text2(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
     /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
     ""
   );
@@ -108,10 +234,6 @@ function secs(a, b) {
   const diff = (Date.parse(b || "") - Date.parse(a || "")) / 1e3;
   return Number.isFinite(diff) ? Math.max(0, Math.trunc(diff)) : null;
 }
-
-// engine/domain-error.ts
-var DomainError = class extends Error {
-};
 
 // engine/role-binding.ts
 var roleKey = (role2) => role2.roleKey || role2.name;
@@ -177,7 +299,7 @@ async function requestReviewer(run, storage, config2, input) {
       "--body",
       body
     );
-    return result2?.messageId ? "sent" : "pending";
+    return hasReference(result2?.messageId) ? "sent" : "pending";
   } catch {
     return "pending";
   }
@@ -2211,7 +2333,7 @@ function trace(t, records, now, brief = false) {
     if (chat) chats.set(chat, role2);
     const task = stage === "test" && role2 === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role2 ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
     const idx = add2("send", ts, {
-      role: brief ? role2 : text(role2, 26),
+      role: brief ? role2 : text2(role2, 26),
       chat,
       task,
       note: describe(a.note, 210),
@@ -2318,7 +2440,7 @@ function trace(t, records, now, brief = false) {
       "verdict"
     ].includes(op))
       note = describe(x.stopReason || x.evidence || x.note, 115);
-    if (name) timeline.push({ ts, op, role: text(role2, 26), name, info, note });
+    if (name) timeline.push({ ts, op, role: text2(role2, 26), name, info, note });
   }
   for (const j of values(t.jobs)) {
     if (!j.ref) continue;
@@ -2359,7 +2481,7 @@ function project(t, h, metrics, now, native = {}, brief = false) {
         const running = jobs.filter((j) => j.role === role2 && (j.chat ?? null) === chat && j.ref);
         const completed = runs.filter((r) => r.role === role2 && r.chat === chat);
         people.push({
-          role: text(role2, 26),
+          role: text2(role2, 26),
           chat,
           openable: !!chat && ROLES.has(role2) && owners.get(chat) === role2 && !t.coordinatorHistory?.includes(chat),
           state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
@@ -2375,8 +2497,8 @@ function project(t, h, metrics, now, native = {}, brief = false) {
       }
     }
   const closed = ["done", "canceled"].includes(t.stage), waits = [...values(t.slotWait), ...values(t.accountWait)];
-  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
-  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
+  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text2(j.role) + " · " + text2(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues.push(text2(e.role) + " · 待核实中断现场");
   if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
   if (any(t.handoffs)) issues.push("中断已核实，待接管");
   const cases = (brief ? [] : t.criteria || []).map((k) => ({
@@ -2434,7 +2556,7 @@ function project(t, h, metrics, now, native = {}, brief = false) {
     batch: t.batches?.length || 0,
     attempts: flow.filter((e) => e.kind === "send").length,
     fails: h.fails,
-    waitingRoles: waits.map((w) => text(w.role)),
+    waitingRoles: waits.map((w) => text2(w.role)),
     unfinished: h.unfinished,
     events: timeline.length,
     changes: h.changes,
@@ -2681,8 +2803,8 @@ function inUse(db) {
     (t) => any(t.jobs) || any(t.checkStop) || !!t.integrationOwner || t.run && (executing.has(t.stage) || t.stage === "plan" && t.currentPhase)
   );
 }
-var text2 = (b) => b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
-var fingerprint = (b) => digest(text2(b));
+var text3 = (b) => b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var fingerprint = (b) => digest(text3(b));
 function plainFile(base, file) {
   let path2 = base;
   for (const segment of relative3(base, file).split(/[\\/]/)) {
@@ -2776,7 +2898,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
     const { plan, readable } = prepare2(await baseline2(), false);
     if (plan.rev !== input?.rev) return null;
     const row = readable.find((r) => r.name === input.name);
-    return row ? { local: row.original ? text2(row.original) : null, builtin: text2(row.bytes) } : null;
+    return row ? { local: row.original ? text3(row.original) : null, builtin: text3(row.bytes) } : null;
   }
   function replace(changes) {
     const written = [];
@@ -2937,123 +3059,6 @@ async function diagnostics(home, bundled, storage) {
   } catch {
     return { skill: "unknown", scripts: "unknown", references: "unknown" };
   }
-}
-
-// scheduler/collections.ts
-var ValueError = class extends DomainError {
-  constructor(s, reason = "operation_blocked", field2, completed) {
-    super(s);
-    this.reason = reason;
-    this.field = field2;
-    this.completed = completed;
-    this.name = "ValueError";
-  }
-  reason;
-  field;
-  completed;
-};
-var CliError = class extends ValueError {
-  code;
-  constructor(err, reason = "orca_rejected") {
-    super(
-      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
-      reason
-    );
-    this.code = err?.code;
-  }
-};
-function ensure(ok, why, reason) {
-  if (!nonempty(ok)) throw new ValueError(why, reason);
-}
-function nonempty(v) {
-  if (!v) return false;
-  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
-  if (v instanceof Map || v instanceof Set) return v.size > 0;
-  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
-}
-
-// host/cli-contract.ts
-var CliShapeError = class extends CliError {
-  constructor(issue) {
-    super(
-      {
-        code: "incompatible_output",
-        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue + "。"
-      },
-      "orca_incompatible"
-    );
-    this.issue = issue;
-  }
-  issue;
-};
-var text3 = (value) => typeof value === "string" && !!value.trim();
-var flag = (value) => value === void 0 || typeof value === "boolean";
-function isReadCommand([command, sub, action]) {
-  return command === "status" || command === "plugin" && sub === "list" || command === "bot" && (sub === "list" || sub === "chats" && (!action || action.startsWith("--")) || sub === "item" && (action === "list" || action === "show")) || command === "orchestration" && sub === "inbox";
-}
-function cliIssue(args, result2) {
-  if (!isReadCommand(args)) return;
-  const [command, sub, action] = args;
-  if (command === "status") {
-    if (typeof result2?.app?.running !== "boolean") return "app.running";
-    if (result2.target && result2.target.kind !== "local") return "target.kind";
-    if (!flag(result2.runtime?.reachable)) return "runtime.reachable";
-  }
-  if (command === "bot" && sub === "list") {
-    if (!Array.isArray(result2?.bots)) return "bots";
-    for (const bot of result2.bots) {
-      if (!text3(bot?.id)) return "bots[].id";
-      if (!text3(bot.name)) return "bots[].name";
-      if (!flag(bot.paused)) return "bots[].paused";
-    }
-  }
-  if (command === "plugin" && sub === "list") {
-    if (!Array.isArray(result2?.plugins)) return "plugins";
-    for (const plugin of result2.plugins) {
-      if (!text3(plugin?.pluginKey)) return "plugins[].pluginKey";
-      for (const key6 of ["commands", "panels"]) {
-        const entries2 = plugin[key6];
-        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text3(e?.id))))
-          return "plugins[]." + key6;
-      }
-    }
-  }
-  if (command === "bot" && sub === "chats" && action !== "open") {
-    if (result2?.bot != null && !text3(result2.bot)) return "bot";
-    if (!flag(result2?.truncated)) return "truncated";
-    if (!Array.isArray(result2?.chats)) return "chats";
-    for (const chat of result2.chats) {
-      if (!text3(chat?.id)) return "chats[].id";
-      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
-      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
-    }
-  }
-  if (command === "bot" && sub === "item" && (action === "show" || action === "list")) {
-    const cards = action === "list" ? result2?.items : [result2?.item];
-    if (!Array.isArray(cards)) return "items";
-    for (const card of cards) {
-      if (!Number.isSafeInteger(card?.number)) return "item.number";
-      if (!Number.isSafeInteger(card.version)) return "item.version";
-      if (!text3(card.status)) return "item.status";
-      if (card.title != null && typeof card.title !== "string") return "item.title";
-      if (card.chat != null && !text3(card.chat.id)) return "item.chat.id";
-      if (card.owner != null && !text3(card.owner.botId)) return "item.owner.botId";
-    }
-    if (action === "list" && result2.nextCursor != null && typeof result2.nextCursor !== "string")
-      return "nextCursor";
-  }
-  if (command === "orchestration" && sub === "inbox") {
-    if (!Array.isArray(result2?.messages)) return "messages";
-    for (const entry of result2.messages) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
-      for (const field2 of ["id", "run_id", "from_handle", "to_handle"])
-        if (entry[field2] != null && !text3(entry[field2])) return "messages[]." + field2;
-    }
-  }
-}
-function runtimeVersion(status2) {
-  const value = status2?.runtime?.appVersion;
-  return typeof value === "string" ? /^\d{1,6}\.\d{1,6}\.\d{1,6}(?=$|[-+])/.exec(value)?.[0] : void 0;
 }
 
 // host/onboarding.ts
@@ -3395,6 +3400,8 @@ function result(status2, stdout, parse2, args) {
   }
   if (status2 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
     throw invalid();
+  if (args[0] === "orchestration" && ["send", "reply"].includes(args[1]) && (doc.result.sent === false || doc.result.ok === false))
+    throw uncertain();
   const issue = cliIssue(args, doc.result);
   if (issue) throw new CliShapeError(issue);
   return doc.result;
@@ -3428,16 +3435,16 @@ function auditSummary(t, grant) {
   return {
     item: t.item,
     status: r.status,
-    reason: text(r.reason, 100),
-    head: text(r.head, 12),
-    evidence: text(r.evidence, 240),
+    reason: text2(r.reason, 100),
+    head: text2(r.head, 12),
+    evidence: text2(r.evidence, 240),
     findings: (r.findings ?? []).map((f) => ({
       level: f.level,
-      file: text(f.file, 140),
+      file: text2(f.file, 140),
       line: f.line,
-      problem: text(f.problem, 300),
-      evidence: text(f.evidence, 300),
-      suggestion: text(f.suggestion, 300)
+      problem: text2(f.problem, 300),
+      evidence: text2(f.evidence, 300),
+      suggestion: text2(f.suggestion, 300)
     })),
     available: t.stage === "done" && !t.externalClosure && !!t.testRef && r.status === "passed" && r.head === t.workspace?.head && r.candidate === t.candidate && t.version === r.version,
     ...grant && (!grant.head || grant.head === r.head) ? { publication: grant.state, ...grant.state === "approved" ? { stamp: grant.digest } : {} } : {}
@@ -3471,7 +3478,7 @@ function boundaries(db, t, events) {
       list.push({
         time,
         version: e.version + 1,
-        label: text(phase.label || phase.criteria.join("、"), 60),
+        label: text2(phase.label || phase.criteria.join("、"), 60),
         group: list.at(-1)?.group ?? "v" + (e.version + 1)
       });
     }
@@ -3488,7 +3495,7 @@ function boundaries(db, t, events) {
       time,
       version,
       group: resume && list.at(-1)?.group || batchName(e) || "v" + version,
-      label: text(e.criteria?.join("、") ?? "", 60)
+      label: text2(e.criteria?.join("、") ?? "", 60)
     });
   }
   return list;
@@ -4993,7 +5000,7 @@ function resourceView(p) {
     for (const j of values(t.jobs)) {
       const key6 = j.account || j.resources?.find((r) => r.startsWith("account:"));
       jobs.push({
-        role: text(j.role),
+        role: text2(j.role),
         title: title(t.title),
         project: label(t.project),
         account: lookup.get(key6 + "\0" + j.accountPool) ?? lookup.get(key6) ?? (key6 ? "待核对" : ""),
@@ -5531,7 +5538,7 @@ function claimWake(db, cache, target, tasks, ready) {
   return { id, text: readyText(t) };
 }
 function accepted(out, chat) {
-  return out.status === "accepted" && out.receipt?.orcaSessionId === chat ? out.receipt.requestId : void 0;
+  return out.status === "accepted" && out.receipt?.orcaSessionId === chat && hasReference(out.receipt.requestId) ? out.receipt.requestId : void 0;
 }
 function markSent(db, id, requestId) {
   const record = pending(db).find((r) => r.id === id && r.status === "verify");
@@ -6126,16 +6133,19 @@ function start(orca, paths, run) {
     try {
       do {
         changedAgain = false;
-        const result2 = await nativeEvent(paths, run);
-        if (result2.unavailable || result2.held?.length)
-          orca.log("原生事项仍有占用或证据不足，保留工作区待核实。");
-        if (result2.released?.length) {
-          reads.clear();
-          notify3("pw.changed", {});
+        try {
+          const result2 = await nativeEvent(paths, run);
+          if (stopped) return;
+          if (result2.unavailable || result2.held?.length)
+            orca.log("原生事项仍有占用或证据不足，保留工作区待核实。");
+          if (result2.released?.length) {
+            reads.clear();
+            notify3("pw.changed", {});
+          }
+        } catch {
+          if (!stopped) orca.log("原生事项核对或通知结果待确认。请在原负责人会话核实后再续办。");
         }
       } while (changedAgain && !stopped);
-    } catch {
-      orca.log("原生事项核对或通知结果待确认。请在原负责人会话核实后再续办。");
     } finally {
       reconciling = false;
     }

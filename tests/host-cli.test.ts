@@ -139,6 +139,21 @@ it.each([
     result: { plugins: [{ pluginKey: 'p', panels: [null] }] },
     issue: 'plugins[].panels',
   },
+  {
+    args: ['orchestration', 'inbox', '--full'],
+    result: { messages: [{ delivered_at: {} }] },
+    issue: 'messages[].delivered_at',
+  },
+  {
+    args: ['orchestration', 'inbox', '--full'],
+    result: { messages: [{ thread_id: 3 }] },
+    issue: 'messages[].thread_id',
+  },
+  {
+    args: ['bot', 'item', 'show'],
+    result: { item: { number: 1, version: 1, status: 'open', updatedAt: 'bad' } },
+    issue: 'item.updatedAt',
+  },
   { args: ['bot', 'chats'], result: { chats: [{}] }, issue: 'chats[].id' },
   { args: ['bot', 'item', 'show'], result: { item: { number: 1 } }, issue: 'item.version' },
   { args: ['orchestration', 'inbox'], result: { messages: {} }, issue: 'messages' },
@@ -231,3 +246,18 @@ it('rejects a nonzero worker exit even if stdout says success', async () => {
   await expect(adapter.createOrcaCli()('orchestration', 'send')).rejects.toThrow(CliError)
   expect(fake.execFile).toHaveBeenCalledTimes(1)
 })
+
+it.each(['send', 'reply'])(
+  'treats contradictory orchestration %s acknowledgements as uncertain',
+  async (action) => {
+    host()
+    const stdout = JSON.stringify({ ok: true, result: { sent: false, messageId: 'msg_one' } })
+    fake.spawnSync.mockReturnValueOnce({ status: 0, stdout })
+    fake.execFile.mockImplementationOnce((_exe, _args, _options, done) => done(null, stdout))
+    const failure = expect.objectContaining({ reason: 'orca_unconfirmed' })
+    expect(() => orca(null, 'orchestration', action)).toThrow(failure)
+    await expect(adapter.createOrcaCli()('orchestration', action)).rejects.toThrow(failure)
+    expect(fake.spawnSync).toHaveBeenCalledOnce()
+    expect(fake.execFile).toHaveBeenCalledOnce()
+  },
+)

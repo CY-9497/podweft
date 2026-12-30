@@ -127,12 +127,16 @@ export function deliver(home: FilePath, exe: string | null, dest: Destination) {
     return record
   })
   if (!record) return '已由其他事件处理'
-  const answer = signal(exe, dest, (db) => available(db, readTasks(db)))
+  const sent = signal(exe, dest, (db) => available(db, readTasks(db)))
   withLedger(home, true, (db) => {
     const key = 'wake:' + record.id
-    if (get(db, key)) put(db, key, { ...record, status: 'sent' })
+    // The queue may have changed while the host was answering. Never
+    // recreate a removed wake or overwrite a separately reviewed claim.
+    if (!equal(get(db, key), record)) return
+    if (sent) put(db, key, { ...record, status: 'sent' })
+    else db.run('DELETE FROM config WHERE name=?', key)
   })
-  return answer
+  return sent ? '已通知' : '已变化，无需唤醒'
 }
 export function reconcile(db: Connection) {
   const data = readTasks(db),
@@ -142,7 +146,8 @@ export function reconcile(db: Connection) {
     if (record.status !== 'sent' || Date.now() / 1000 - record.since < ttl) continue
     const target = record.target,
       t = data.find((t) => t.item === target.item)
-    if (!t) continue
+    if (!t || target.step || t.version !== target.version || t.coordinatorChat !== target.coordinatorChat)
+      continue
     const w = waits(t)[target.job]
     if (w && !w.deferred) {
       Object.assign(w, { since: Date.now() / 1000, deferred: true })

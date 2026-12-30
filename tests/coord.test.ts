@@ -107,6 +107,33 @@ it('claims before sending, binds the original receipt and run, and never recreat
   ])
 })
 
+it('keeps both new and continued requests in verify when the host returns no message reference', async () => {
+  const { p, coord, config } = await scenario()
+  insert(
+    p,
+    sample(8, {
+      parentChat: entry.id,
+      stage: 'done',
+      mode: 'report',
+      run: 'report',
+      coordinatorChat: owner.id,
+    }),
+  )
+  for (const action of ['intake', 'follow']) {
+    const input = {
+      ...request,
+      intakeId: action,
+      ...(action === 'follow' ? { relation: 'continue', relatedItem: 8, source: 'user' } : {}),
+    }
+    orca.mockReturnValueOnce({})
+    const send = () => coord.start('fake', entry, input, new Set([owner.id]))
+    expect(send).toThrow(expect.objectContaining({ reason: 'orca_unconfirmed' }))
+    expect(config(action + ':' + action)).toMatchObject({ delivery: 'verify' })
+    expect(send()).toMatchObject({ duplicate: true, check: { delivery: 'verify' } })
+  }
+  expect(orca).toHaveBeenCalledTimes(2)
+})
+
 it('keeps an uncertain send visible for verification, removes its body file and blocks a replay', async () => {
   const { coord, log, messages } = await scenario()
   orca.mockImplementationOnce((_exe, args) => {
@@ -407,4 +434,56 @@ it('rejects an injected grant in a routed init before adding a native item', asy
     }),
   ).toThrow(/授权/)
   expect(orca).toHaveBeenCalledTimes(1)
+})
+
+it('isolates a missing wake receipt from another request in the same reconciliation', async () => {
+  const { p, run, config } = await scenario()
+  const second = { ...owner, id: randomUUID() }
+  const targets = [owner, second].map(({ id }, i) => ({
+    coordinatorChat: id,
+    item: i + 1,
+    job: 'dev',
+    version: 1,
+  }))
+  insert(
+    p,
+    ...targets.map((t) =>
+      sample(t.item, {
+        priority: 'P1',
+        coordinatorChat: t.coordinatorChat,
+        slotWait: { dev: { resources: [] } },
+      }),
+    ),
+  )
+  withDb(
+    p.db,
+    (db) => {
+      for (const target of targets)
+        db.put('wake:' + target.item, {
+          target,
+          id: String(target.item),
+          since: Date.now() / 1000,
+          status: 'pending',
+        })
+    },
+    'write',
+  )
+  const sends: string[] = []
+  orca.mockImplementation((_exe, args) => {
+    if (args[0] === 'bot') return { chats: [entry, owner, second] }
+    const to = args[args.indexOf('--chat') + 1]
+    sends.push(to)
+    return to === owner.id ? {} : { messageId: 'msg_second' }
+  })
+  const result = run('reconcile', {})
+  expect(result).toMatchObject({
+    wakes: expect.arrayContaining([
+      expect.objectContaining({ id: '1', status: 'verify', code: 'orca_unconfirmed' }),
+      expect.objectContaining({ id: '2', status: 'sent' }),
+    ]),
+  })
+  expect(config('wake:1')).toMatchObject({ status: 'verify' })
+  expect(config('wake:2')).toMatchObject({ status: 'sent' })
+  run('reconcile', {})
+  expect(sends.sort()).toEqual([owner.id, second.id].sort())
 })

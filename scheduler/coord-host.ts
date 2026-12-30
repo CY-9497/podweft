@@ -1,7 +1,8 @@
+import { hasReference } from '../host/cli-contract'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Path, joinPath, UUID, orca, temporaryDirectory } from './runtime'
-import { ensure, Exit, ValueError } from './collections'
+import { ensure, Exit, ValueError, CliError } from './collections'
 import { names, val } from './fields'
 import { botName, matchesBinding, type TeamScope } from '../engine/role-binding'
 import { SPECIALISTS } from './roles'
@@ -157,12 +158,12 @@ export function mail(
   title: string,
   body: string,
   kind = 'handoff',
-): { messageId?: string } {
+): { messageId: string } {
   const folder = temporaryDirectory('rd-message-')
   try {
     const file = join(folder.value, 'body.txt')
     writeFileSync(file, body, { mode: 0o600 })
-    return cli(
+    const receipt = cli(
       exe,
       'orchestration',
       'send',
@@ -177,6 +178,11 @@ export function mail(
       '--body-file',
       file,
     )
+    // A successful process exit alone does not acknowledge a message. Keep
+    // the pre-committed verify claim so recovery cannot resend the task.
+    const id: unknown = receipt?.messageId
+    if (!hasReference(id)) throw new CliError({ message: '消息回执缺少有效编号。' }, 'orca_unconfirmed')
+    return { ...receipt, messageId: id }
   } finally {
     folder.finish()
   }

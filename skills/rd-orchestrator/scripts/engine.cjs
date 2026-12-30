@@ -251,7 +251,8 @@ var CliShapeError = class extends CliError {
   }
   issue;
 };
-var text2 = (value) => typeof value === "string" && !!value.trim();
+var hasReference = (value) => typeof value === "string" && !!value.trim();
+var text2 = hasReference;
 var flag = (value) => value === void 0 || typeof value === "boolean";
 function isReadCommand([command2, sub, action2]) {
   return command2 === "status" || command2 === "plugin" && sub === "list" || command2 === "bot" && (sub === "list" || sub === "chats" && (!action2 || action2.startsWith("--")) || sub === "item" && (action2 === "list" || action2 === "show")) || command2 === "orchestration" && sub === "inbox";
@@ -300,6 +301,8 @@ function cliIssue(args, result3) {
       if (!Number.isSafeInteger(card2?.number)) return "item.number";
       if (!Number.isSafeInteger(card2.version)) return "item.version";
       if (!text2(card2.status)) return "item.status";
+      if (card2.updatedAt != null && !Number.isSafeInteger(card2.updatedAt)) return "item.updatedAt";
+      if (card2.doneMeans != null && typeof card2.doneMeans !== "string") return "item.doneMeans";
       if (card2.title != null && typeof card2.title !== "string") return "item.title";
       if (card2.chat != null && !text2(card2.chat.id)) return "item.chat.id";
       if (card2.owner != null && !text2(card2.owner.botId)) return "item.owner.botId";
@@ -311,8 +314,10 @@ function cliIssue(args, result3) {
     if (!Array.isArray(result3?.messages)) return "messages";
     for (const entry of result3.messages) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
-      for (const field3 of ["id", "run_id", "from_handle", "to_handle"])
+      for (const field3 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "type"])
         if (entry[field3] != null && !text2(entry[field3])) return "messages[]." + field3;
+      if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text2(entry.delivered_at))
+        return "messages[].delivered_at";
     }
   }
 }
@@ -368,6 +373,8 @@ function result(status4, stdout, parse4, args) {
   }
   if (status4 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
     throw invalid();
+  if (args[0] === "orchestration" && ["send", "reply"].includes(args[1]) && (doc.result.sent === false || doc.result.ok === false))
+    throw uncertain();
   const issue2 = cliIssue(args, doc.result);
   if (issue2) throw new CliShapeError(issue2);
   return doc.result;
@@ -1910,7 +1917,7 @@ function mail(exe, chat, title2, body, kind2 = "handoff") {
   try {
     const file = (0, import_node_path6.join)(folder.value, "body.txt");
     (0, import_node_fs5.writeFileSync)(file, body, { mode: 384 });
-    return cli(
+    const receipt2 = cli(
       exe,
       "orchestration",
       "send",
@@ -1925,6 +1932,9 @@ function mail(exe, chat, title2, body, kind2 = "handoff") {
       "--body-file",
       file
     );
+    const id = receipt2?.messageId;
+    if (!hasReference(id)) throw new CliError({ message: "消息回执缺少有效编号。" }, "orca_unconfirmed");
+    return { ...receipt2, messageId: id };
   } finally {
     folder.finish();
   }
@@ -3289,7 +3299,7 @@ function signal(exe, target2, ready3) {
   if (!chat || !live.has(chat) || chat === me.id) throw new ValueError("目标聊天不在线，先核实原事项");
   const db = transaction(HOME);
   try {
-    if (!ready3(db).some((dest) => (0, import_node_util2.isDeepStrictEqual)(dest, target2))) return "已变化，无需唤醒";
+    if (!ready3(db).some((dest) => (0, import_node_util2.isDeepStrictEqual)(dest, target2))) return false;
   } finally {
     db.finish(false);
   }
@@ -3317,7 +3327,7 @@ function signal(exe, target2, ready3) {
       prefix2 + "的 " + job + " 可重查。仅按本会话原单 show 和 coord.cjs mine 核实等待项，按原资源重新 reserve，成功才派工。已在途、已结、暂停或版本变化则忽略。这是资源通知，不建单、不反馈给通知者。"
     );
   }
-  return "已通知";
+  return true;
 }
 
 // scheduler/account-source.ts
@@ -3592,12 +3602,14 @@ function deliver(home2, exe, dest) {
     return record8;
   });
   if (!record7) return "已由其他事件处理";
-  const answer2 = signal(exe, dest, (db) => available(db, readTasks(db)));
+  const sent = signal(exe, dest, (db) => available(db, readTasks(db)));
   withLedger(home2, true, (db) => {
     const key8 = "wake:" + record7.id;
-    if (get(db, key8)) put(db, key8, { ...record7, status: "sent" });
+    if (!equal(get(db, key8), record7)) return;
+    if (sent) put(db, key8, { ...record7, status: "sent" });
+    else db.run("DELETE FROM config WHERE name=?", key8);
   });
-  return answer2;
+  return sent ? "已通知" : "已变化，无需唤醒";
 }
 function reconcile(db) {
   const data = readTasks(db), before = available(db, data);
@@ -3605,7 +3617,8 @@ function reconcile(db) {
   for (const record7 of pending3(db)) {
     if (record7.status !== "sent" || Date.now() / 1e3 - record7.since < ttl) continue;
     const target2 = record7.target, t = data.find((t2) => t2.item === target2.item);
-    if (!t) continue;
+    if (!t || target2.step || t.version !== target2.version || t.coordinatorChat !== target2.coordinatorChat)
+      continue;
     const w = waits(t)[target2.job];
     if (w && !w.deferred) {
       Object.assign(w, { since: Date.now() / 1e3, deferred: true });
@@ -9609,7 +9622,7 @@ function notify(t, job, ref, send2, marker = "") {
       "--body",
       body + marker
     );
-    if (sent?.messageId) return { job, delivered: true, messageId: sent.messageId };
+    if (hasReference(sent?.messageId)) return { job, delivered: true, messageId: sent.messageId };
   } catch {
   }
   return {
@@ -11581,7 +11594,7 @@ function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
     } else {
       id = notify(t, job, ref, send2, notice.marker)?.messageId;
     }
-    if (typeof id === "string" && id && change(id)?.state === "notified") return { state: "notified" };
+    if (hasReference(id) && change(id)?.state === "notified") return { state: "notified" };
   } catch {
   }
   return { state: "unknown", note: "原结果已保存，请核对原会话收件记录，勿重复回复、重派或重启。" };
@@ -12019,7 +12032,7 @@ function start2(exe, me, x, live = null) {
   const body = "[RD-CONTINUE] 原事项 #" + follow.continueItem + " v" + follow.version + "。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执，只回结论、边界、待决定项与事项入口，明细留在本单。\n" + note;
   const receipt2 = mail(exe, follow.coordinatorChat, title2, body);
   withLedger2(
-    (db) => put(db, "follow:" + id, { ...follow, delivery: "sent", sentRef: receipt2.messageId ?? null })
+    (db) => put(db, "follow:" + id, { ...follow, delivery: "sent", sentRef: receipt2.messageId })
   );
   return { ...follow, sent: true, receipt: receipt2 };
 }
@@ -12843,11 +12856,11 @@ function mine(db, me) {
     focus: get(db, "focus:" + chat)
   };
 }
-function reconcile5(exe, me) {
+function reconcile5(exe, me, lang) {
   const endings = check2(HOME);
   const turns = inspect2(HOME, exe, true);
   const state = withLedger2((db) => {
-    const wakes = reconcile(db);
+    const wakes2 = reconcile(db);
     const data = readTasks(db);
     const unattached = data.flatMap(
       (t) => Object.entries(t.jobs).filter(([, job]) => !job.ref).map(([job]) => ({ item: t.item, job }))
@@ -12859,13 +12872,20 @@ function reconcile5(exe, me) {
       needsRun: !t.run,
       cleanup: pending_tree(t)
     }));
-    return { wakes, unattached, followup: followup2, starting: routes(db, me.id).starting };
+    return { wakes: wakes2, unattached, followup: followup2, starting: routes(db, me.id).starting };
   });
+  const results = /* @__PURE__ */ new Map();
   for (const notice of state.wakes) {
-    if (notice.status === "pending" && notice.target.coordinatorChat !== me.id)
-      notice.delivery = deliver(HOME, exe, notice.target);
+    if (notice.status !== "pending" || notice.target.coordinatorChat === me.id) continue;
+    try {
+      results.set(notice.id, { delivery: deliver(HOME, exe, notice.target) });
+    } catch (error) {
+      if (error instanceof Exit) throw error;
+      results.set(notice.id, failure2(error, lang));
+    }
   }
-  return { ...state, turns, manualReleased: endings.released, manualHeld: endings.held };
+  const wakes = results.size ? withLedger2((db) => pending3(db)).map((row) => ({ ...row, ...results.get(row.id) })) : state.wakes;
+  return { ...state, wakes, turns, manualReleased: endings.released, manualHeld: endings.held };
 }
 function review2(db, me, live, x) {
   const key8 = "wake:" + val(x, "id");
@@ -12910,7 +12930,7 @@ function main({
   if (action2 === "overview") return overview(HOME, me);
   if (action2 === "here") return { chat: me.id, home: me.home };
   if (action2 === "mine") return withLedger2((db) => mine(db, me));
-  if (action2 === "reconcile") return reconcile5(orca2, me);
+  if (action2 === "reconcile") return reconcile5(orca2, me, lang);
   const input = decodeLedger(inputText ?? stdin.read());
   if (action2 === "open") return open(orca2, me, live, Array.isArray(input) ? input : [input], lang);
   if (Array.isArray(input)) throw new ValueError("请传单个操作对象");
@@ -13993,7 +14013,7 @@ function dispatch(exe, t, x, out, apply3) {
   } finally {
     folder.finish();
   }
-  if (!ref) return { pending: "核实原消息后 attach，勿重发", subject };
+  if (!hasReference(ref)) return { pending: "核实原消息后 attach，勿重发", subject };
   try {
     const chat = route2.chat === "new" ? newChat(exe, botName(t, role2), subject) : route2.chat;
     const latest = apply3("attach", { job, ref, chat }, out.rev);
@@ -16793,7 +16813,10 @@ function main2(name = (0, import_node_path15.basename)(process.argv[1], ".cjs"),
     loadInput(name, opt);
     const out = name === "coord" ? router(opt) : name === "recover_all" ? recover2(opt) : team(opt);
     if (out != null) console.log(dump(out));
-    if (name === "coord" && Array.isArray(out) && out.some((x) => x?.error)) process.exitCode = 2;
+    if (name === "coord") {
+      const rows = Array.isArray(out) ? out : out && typeof out === "object" && "wakes" in out && Array.isArray(out.wakes) ? out.wakes : [];
+      if (rows.some((x) => x?.error)) process.exitCode = 2;
+    }
   } catch (e) {
     if (e instanceof Exit) {
       process.exitCode = e.status;

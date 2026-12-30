@@ -78,6 +78,13 @@ function result(status: number | null, stdout: string, parse: Parser, args: stri
     Array.isArray(doc.result)
   )
     throw invalid()
+  // A contradictory receipt is never positive evidence of delivery.
+  if (
+    args[0] === 'orchestration' &&
+    ['send', 'reply'].includes(args[1]) &&
+    (doc.result.sent === false || doc.result.ok === false)
+  )
+    throw uncertain()
   const issue = cliIssue(args, doc.result)
   if (issue) throw new CliShapeError(issue)
   return doc.result

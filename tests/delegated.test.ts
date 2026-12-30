@@ -239,7 +239,10 @@ it('does not grant a ticket from a missing user instruction or a replayed reply'
     const grant = { op: 'authority', level: 2, note: '本单自主', replyRef: 'user_1', verified: true }
     expect(() => send({ ...grant, verified: false })).toThrow()
     expect(() => send(grant, 'other')).toThrow()
-    send(grant)
+    const event = { ...grant, event: 'one-off', rev: 1 }
+    send(event)
+    expect(send(event)).toEqual({ duplicate: true, item: 1 })
+    expect(() => send({ ...event, level: 1 })).toThrow('事件号')
     expect(read().authority?.override).toMatchObject({ level: 2, source: 'user' })
     expect(() => send(grant)).toThrow()
   } finally {
