@@ -26,6 +26,7 @@ export {
   open_tab,
   preflight,
   update_batch,
+  update_phase,
   verify_chat,
 } from './coord-host'
 export { start, start_new, intake_options, init } from './coord-intake'

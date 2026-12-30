@@ -131,6 +131,42 @@ describe('stage transitions', () => {
     expect(() => send(t, { op: 'resume', note })).toThrow('无需恢复')
   })
 
+  it('keeps a staged assessment item open and advances its phase queue after PASS', () => {
+    const t = task({ phaseQueue: [{ criteria: ['second'], label: 'H02' }] })
+    send(t, { op: 'plan', note })
+    send(t, { op: 'build', note })
+    send(t, { op: 'candidate', candidate })
+    t.testRef = ref
+    send(t, { op: 'verdict', result: 'PASS', candidate, evidence, passed: ['list'], independent: true })
+    expect(t).toMatchObject({
+      stage: 'plan',
+      version: 2,
+      criteria: ['second'],
+      next: 'H02 · 上一阶段已通过，继续本事项',
+    })
+    expect(t.phaseQueue).toEqual([])
+  })
+
+  it('defaults a bounded low-risk source build to the implementing role self-check', () => {
+    const t = task({
+      projectId: 'demo',
+      coordinatorChat: 'coord',
+      strategy: { exposure: 'low' },
+      review: { size: 'S', steps: [], accepted: {} },
+      workspace: { mode: 'write', head: 'h' },
+    })
+    send(t, { op: 'plan', note })
+    send(t, {
+      op: 'build',
+      note,
+      risk: 'low',
+      integration: 'source',
+      role: developer,
+      sourceReason: '低风险源码变更',
+    })
+    expect(t.verification).toMatchObject({ kind: 'self', role: developer, validation: 'source' })
+  })
+
   it('keeps waiting work until unqueued and refuses a revision that duplicates the next batch', () => {
     const t = task({
       stage: 'build',

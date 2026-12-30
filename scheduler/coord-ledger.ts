@@ -44,6 +44,7 @@ export interface IntakeInput extends Planning {
   relation?: string
   checks?: Record<string, string[]>
   touches?: Record<string, string[]>
+  phaseQueue?: { criteria: string[]; label?: string }[]
 }
 export interface Intake {
   intakeId: string

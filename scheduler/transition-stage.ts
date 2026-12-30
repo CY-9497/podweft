@@ -201,6 +201,19 @@ function build(t: TransitionTask, event: TransitionEvent<'build'>, db: Connectio
     )
     t.caseSource = prior.source
   }
+  // A bounded low-risk source change may use the implementing engineer's
+  // same-version proof. An explicit independent request still wins.
+  if (
+    event.verification === undefined &&
+    event.risk === 'low' &&
+    t.strategy?.exposure === 'low' &&
+    t.review?.size === 'S' &&
+    t.workspace?.mode === 'write' &&
+    event.integration === 'source' &&
+    !t.independentRequired
+  ) {
+    event = { ...event, verification: 'self', validation: 'source', role: event.role ?? t.owner }
+  }
   policy.plan(t, event)
   if (
     t.projectId &&

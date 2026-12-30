@@ -55,7 +55,7 @@ export function configure(t: DevTask, x: Plan): null {
   ensure(
     ['ui', 'api', 'source'].includes(integration ?? '') &&
       t.workspace?.mode === 'write' &&
-      verification === 'independent',
+      (verification === 'independent' || (verification === 'self' && integration === 'source')),
     'integration 仅用于独立验收前的代码任务，填 ui、api 或 source',
   )
   ensure(
@@ -63,7 +63,7 @@ export function configure(t: DevTask, x: Plan): null {
     '有页面用例时由前端牵头',
   )
   if (integration === 'source') {
-    t.sourceReason = safeText(x.sourceReason)
+    t.sourceReason = safeText(x.sourceReason ?? '低风险源码变更由实施岗位同版自测')
     ensure(!hasRuntimeCases(t), '真实页面或接口用例不能降为纯源码验证')
   }
   t.integration = integration

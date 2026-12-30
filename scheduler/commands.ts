@@ -109,6 +109,7 @@ export interface Mutation {
   approval?: NonNullable<TransitionTask['approval']>
   scopeUpdate?: { criteria: string[]; affected: string[]; impact: string }
   batch?: { criteria: string[]; nextBatch: string[]; passed: number }
+  phase?: { criteria: string[]; next: string }
   resumeJob?: string
   workflow?: ReturnType<typeof workflowNext>
   account?: string

@@ -2989,6 +2989,12 @@ function update_batch(exe, card2, out, ev) {
   cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, ...opts, "--comment", msg);
   return "已更新原卡";
 }
+function update_phase(exe, card2, out) {
+  ensure(Object.hasOwn(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
+  const msg = "本阶段已通过，继续同一事项。\n当前阶段 · " + out.phase.criteria.join("、") + "\n" + out.phase.next;
+  cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, "--comment", msg);
+  return "已更新阶段进度";
+}
 
 // scheduler/coord-intake.ts
 var import_node_util9 = require("node:util");
@@ -4929,7 +4935,8 @@ function fresh(x, ts) {
     next: "需求分析",
     created: ts,
     updated: ts,
-    synced: 0
+    synced: 0,
+    ...x.phaseQueue?.length ? { phaseQueue: x.phaseQueue.map((phase) => ({ ...phase, criteria: [...phase.criteria] })) } : {}
   };
 }
 
@@ -6308,7 +6315,7 @@ function configure(t, x) {
   if (!Object.hasOwn(x, "integration")) return null;
   const { integration, verification: verification2 = "independent" } = x;
   ensure(
-    ["ui", "api", "source"].includes(integration ?? "") && t.workspace?.mode === "write" && verification2 === "independent",
+    ["ui", "api", "source"].includes(integration ?? "") && t.workspace?.mode === "write" && (verification2 === "independent" || verification2 === "self" && integration === "source"),
     "integration 仅用于独立验收前的代码任务，填 ui、api 或 source"
   );
   ensure(
@@ -6316,7 +6323,7 @@ function configure(t, x) {
     "有页面用例时由前端牵头"
   );
   if (integration === "source") {
-    t.sourceReason = safeText(x.sourceReason);
+    t.sourceReason = safeText(x.sourceReason ?? "低风险源码变更由实施岗位同版自测");
     ensure(!hasRuntimeCases(t), "真实页面或接口用例不能降为纯源码验证");
   }
   t.integration = integration;
@@ -9951,6 +9958,19 @@ function pass(t, event2) {
     if (t.criteria.includes(defect.criterion)) defect.state = "passed";
   }
   delete t.repair;
+  const phase = t.phaseQueue?.shift();
+  if (phase) {
+    reset_check(t);
+    t.stage = "plan";
+    t.version++;
+    t.criteria = [...phase.criteria];
+    t.candidate = "";
+    t.evidence = "";
+    t.owner = "研发总负责人";
+    t.next = (phase.label ? phase.label + " · " : "") + "上一阶段已通过，继续本事项";
+    t.currentPhase = phase.label ?? "";
+    return null;
+  }
   t.stage = "done";
   t.owner = "研发总负责人";
   t.next = "已验收";
@@ -10180,6 +10200,9 @@ function build(t, event2, db) {
       "原定义已变化，重新确认本次范围"
     );
     t.caseSource = prior.source;
+  }
+  if (event2.verification === void 0 && event2.risk === "low" && t.strategy?.exposure === "low" && t.review?.size === "S" && t.workspace?.mode === "write" && event2.integration === "source" && !t.independentRequired) {
+    event2 = { ...event2, verification: "self", validation: "source", role: event2.role ?? t.owner };
   }
   plan2(t, event2);
   if (t.projectId && (event2.verification ?? "independent") === "independent" && event2.integration !== "source" && nonempty(t.cases)) {
@@ -10803,6 +10826,15 @@ function mutate(db, x, actor = null, observedRef = null) {
       );
       t.smallBatch = true;
     }
+    if (x.phaseQueue !== void 0) {
+      ensure(
+        Array.isArray(x.phaseQueue) && x.phaseQueue.every(
+          (phase) => phase && Array.isArray(phase.criteria) && phase.criteria.length > 0 && phase.criteria.every((criterion) => typeof criterion === "string" && criterion.trim())
+        ),
+        "阶段队列必须是非空验收项列表"
+      );
+      t.phaseQueue = x.phaseQueue.map((phase) => ({ ...phase, criteria: [...phase.criteria] }));
+    }
   } else if (!t || at(t, "rev") !== x.rev || at(t, "version") !== x.version) {
     throw new ValueError("事项不存在或已变更，先重读 show，再判断回执归属");
   }
@@ -11046,6 +11078,9 @@ function mutate(db, x, actor = null, observedRef = null) {
       result3.nextAction = "plan";
     }
   }
+  if (op === "verdict" && x.result === "PASS" && t.stage === "plan" && t.phaseQueue) {
+    result3.phase = { criteria: [...t.criteria], next: t.next };
+  }
   if (op === "ops-take") {
     result3.permit = {
       request: at(at(t, "opsRunning"), "request"),
@@ -11093,7 +11128,8 @@ function intake_options(x) {
     "relatedItem",
     "independentRequired",
     "mode",
-    "scopeReason"
+    "scopeReason",
+    "phaseQueue"
   ];
   return {
     ...Object.fromEntries(fields2.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]])),
@@ -11296,6 +11332,7 @@ function init(exe, me, x) {
     ...planningFields,
     ...projectId ? { projectId } : {},
     ...record7.smallBatch || x.smallBatch === true ? { smallBatch: true } : {},
+    ...x.phaseQueue?.length ? { phaseQueue: x.phaseQueue } : {},
     ...requestRef ? { parentChat, requestRef } : {}
   };
   const created = withLedger2((db) => {
@@ -12050,6 +12087,24 @@ function stopped(db, t) {
   });
 }
 
+// scheduler/actions-ledger.ts
+var homePath = () => joinPath(Path.home(), ".orca-rd");
+function readLedger(home2, read) {
+  const db = new Connection(joinPath(home2, "state.sqlite"), { readOnly: true });
+  try {
+    return read(db);
+  } finally {
+    db.finish(false);
+  }
+}
+function load2(home2, item) {
+  return readLedger(home2, (db) => {
+    const row = new Store(db.db).one("SELECT data FROM tickets WHERE id=?", item);
+    if (!row) throw new ValueError("未登记事项，请先核对本单卡号");
+    return decodeLedger(row.data);
+  });
+}
+
 // scheduler/dispatch-context.ts
 function close_tree(db, t) {
   const n = t.item, native2 = native(db, n);
@@ -12288,7 +12343,20 @@ function afterApply(db, opt, home2, sender, ev, out) {
       out.cardNotice = "本地已保存，核对原生卡后仅补缺，勿重复执行。" + str(error).slice(0, 160);
     }
   }
-  if (live && out.batch && (ev.op === "append" || out.nextAction === "plan")) {
+  if (live && out.phase) {
+    try {
+      const current4 = load2(home2, ev.item);
+      const card2 = manager_item(opt.orca, current4, true);
+      out.cardUpdate = update_phase(
+        opt.orca,
+        { version: card2.version, doneMeans: card2.doneMeans },
+        { item: ev.item, phase: out.phase }
+      );
+    } catch (error) {
+      if (error instanceof Exit) throw error;
+      out.cardNotice = "本地已进入下一阶段，原生卡评论待核实，勿重复更新。" + str(error).slice(0, 160);
+    }
+  } else if (live && out.batch && (ev.op === "append" || out.nextAction === "plan")) {
     try {
       out.cardUpdate = update_batch(opt.orca, live, { ...out, batch: out.batch }, ev);
     } catch (error) {
@@ -12465,26 +12533,6 @@ var import_node_crypto9 = require("node:crypto");
 // scheduler/actions-dispatch.ts
 var import_node_fs7 = require("node:fs");
 var import_node_path10 = require("node:path");
-
-// scheduler/actions-ledger.ts
-var homePath = () => joinPath(Path.home(), ".orca-rd");
-function readLedger(home2, read) {
-  const db = new Connection(joinPath(home2, "state.sqlite"), { readOnly: true });
-  try {
-    return read(db);
-  } finally {
-    db.finish(false);
-  }
-}
-function load2(home2, item) {
-  return readLedger(home2, (db) => {
-    const row = new Store(db.db).one("SELECT data FROM tickets WHERE id=?", item);
-    if (!row) throw new ValueError("未登记事项，请先核对本单卡号");
-    return decodeLedger(row.data);
-  });
-}
-
-// scheduler/actions-dispatch.ts
 function checkDispatch(home2, t, x) {
   const { role: role2, job, note } = x;
   if (!role2 || !SPECIALISTS.has(role2)) throw new ValueError("请用在用岗位");

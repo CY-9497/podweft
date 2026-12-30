@@ -77,6 +77,19 @@ function pass(t: TransitionTask, event: Verdict): null {
     if (t.criteria.includes(defect.criterion)) defect.state = 'passed'
   }
   delete t.repair
+  const phase = t.phaseQueue?.shift()
+  if (phase) {
+    reset_check(t)
+    t.stage = 'plan'
+    t.version++
+    t.criteria = [...phase.criteria]
+    t.candidate = ''
+    t.evidence = ''
+    t.owner = '研发总负责人'
+    t.next = (phase.label ? phase.label + ' · ' : '') + '上一阶段已通过，继续本事项'
+    t.currentPhase = phase.label ?? ''
+    return null
+  }
   t.stage = 'done'
   t.owner = '研发总负责人'
   t.next = '已验收'

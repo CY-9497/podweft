@@ -168,6 +168,7 @@ export interface TransitionTask
   review?: {
     steps: string[]
     accepted: AcceptedReviews
+    size?: string
     required?: string[]
     manual?: string[]
     mode?: string
@@ -190,6 +191,8 @@ export interface TransitionTask
   inlineProof?: { role: string; ref: string; version: number; rounds: number; evidence: string }
   approval?: { id: string; step: string; version: number; prior: Stage; artifact: string; summary: string }
   reportGaps?: Record<string, string>
+  phaseQueue?: { criteria: string[]; label?: string }[]
+  currentPhase?: string
 }
 
 interface Maintenance {
@@ -279,7 +282,13 @@ interface Check extends Note, Receipt {
   completed?: boolean
 }
 interface TransitionFields {
-  new: { title?: string; project?: string; criteria?: string[]; smallBatch?: boolean }
+  new: {
+    title?: string
+    project?: string
+    criteria?: string[]
+    smallBatch?: boolean
+    phaseQueue?: { criteria: string[]; label?: string }[]
+  }
   sync: { nativeVersion?: number }
   graph: { nodes: { job: string; role: string; artifact: string; after?: string[]; minutes?: number }[] }
   answer: Note & {

@@ -26,6 +26,7 @@ import { now, dump } from './task-helpers'
 import { next_step } from './next-step'
 import { rows, reference, statistics, lookup } from './queries'
 import { card } from './task-card'
+import { load } from './actions-ledger'
 import { mutate } from './mutation'
 import { import_native, native_view, render } from './native-cards'
 import { deliverNotice } from './notices'
@@ -154,7 +155,20 @@ function afterApply(
       out.cardNotice = '本地已保存，核对原生卡后仅补缺，勿重复执行。' + str(error).slice(0, 160)
     }
   }
-  if (live && out.batch && (ev.op === 'append' || out.nextAction === 'plan')) {
+  if (live && out.phase) {
+    try {
+      const current = load(home, ev.item)
+      const card = coord.manager_item(opt.orca, current, true)
+      out.cardUpdate = coord.update_phase(
+        opt.orca,
+        { version: card.version, doneMeans: card.doneMeans },
+        { item: ev.item, phase: out.phase },
+      )
+    } catch (error) {
+      if (error instanceof Exit) throw error
+      out.cardNotice = '本地已进入下一阶段，原生卡评论待核实，勿重复更新。' + str(error).slice(0, 160)
+    }
+  } else if (live && out.batch && (ev.op === 'append' || out.nextAction === 'plan')) {
     try {
       out.cardUpdate = coord.update_batch(opt.orca, live, { ...out, batch: out.batch }, ev)
     } catch (error) {

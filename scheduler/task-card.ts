@@ -50,6 +50,7 @@ export function fresh(
     priority?: string
     mode?: string
     scopeReason?: string
+    phaseQueue?: { criteria: string[]; label?: string }[]
   },
   ts: string,
 ): LedgerTask {
@@ -79,5 +80,8 @@ export function fresh(
     created: ts,
     updated: ts,
     synced: 0,
+    ...(x.phaseQueue?.length
+      ? { phaseQueue: x.phaseQueue.map((phase) => ({ ...phase, criteria: [...phase.criteria] })) }
+      : {}),
   }
 }

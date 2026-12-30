@@ -44,6 +44,7 @@ export function intake_options(x: IntakeInput): Planning {
     'independentRequired',
     'mode',
     'scopeReason',
+    'phaseQueue',
   ] as const
   return {
     ...Object.fromEntries(fields.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]])),
@@ -291,6 +292,7 @@ export function init(exe: Executable, me: Chat, x: IntakeInput) {
     ...planningFields,
     ...(projectId ? { projectId } : {}),
     ...(record.smallBatch || x.smallBatch === true ? { smallBatch: true } : {}),
+    ...(x.phaseQueue?.length ? { phaseQueue: x.phaseQueue } : {}),
     ...(requestRef ? { parentChat, requestRef } : {}),
   }
   const created = withLedger((db) => {

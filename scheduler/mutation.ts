@@ -121,6 +121,20 @@ export function mutate(
       )
       t.smallBatch = true
     }
+    if (x.phaseQueue !== undefined) {
+      ensure(
+        Array.isArray(x.phaseQueue) &&
+          x.phaseQueue.every(
+            (phase) =>
+              phase &&
+              Array.isArray(phase.criteria) &&
+              phase.criteria.length > 0 &&
+              phase.criteria.every((criterion) => typeof criterion === 'string' && criterion.trim()),
+          ),
+        '阶段队列必须是非空验收项列表',
+      )
+      t.phaseQueue = x.phaseQueue.map((phase) => ({ ...phase, criteria: [...phase.criteria] }))
+    }
   } else if (!t || at(t, 'rev') !== x.rev || at(t, 'version') !== x.version) {
     throw new ValueError('事项不存在或已变更，先重读 show，再判断回执归属')
   }
@@ -400,6 +414,9 @@ export function mutate(
     if (op === 'verdict' && t.stage === 'plan') {
       result.nextAction = 'plan'
     }
+  }
+  if (op === 'verdict' && x.result === 'PASS' && t.stage === 'plan' && t.phaseQueue) {
+    result.phase = { criteria: [...t.criteria], next: t.next }
   }
   if (op === 'ops-take') {
     result.permit = {
