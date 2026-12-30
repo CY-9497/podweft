@@ -463,3 +463,36 @@ it('keeps an approved operation locked on replay and consumes one local permit o
   act('ops-result', 4, { request, outcome: 'not-started', note: 'simulation only' })
   expect(read().task.opsRunning).toBeUndefined()
 })
+
+it.each([
+  { status: 'done' },
+  { status: 'waiting' },
+  { status: 'needs_you' },
+  { version: 5 },
+  { chat: { id: randomUUID() } },
+  { owner: { botId: 'other' } },
+  { title: 'renamed' },
+])('skips the progress comment if the native item changes after the local PASS (%j)', (change) => {
+  const { apply, card, read } = liveTask({
+    stage: 'test',
+    tester: '测试工程师',
+    candidate: 'v1',
+    testRef: 'msg_proof',
+    currentPhase: 'A',
+    phaseQueue: [{ label: 'B', criteria: ['second'] }],
+  })
+  vi.mocked(coord.manager_item).mockReturnValue({ ...card, ...change })
+  const write = vi.spyOn(coord, 'update_phase').mockReturnValue('sent')
+  const verdict = {
+    op: 'verdict',
+    candidate: 'v1',
+    result: 'PASS',
+    passed: ['open'],
+    independent: true,
+    evidence: 'verified',
+  }
+  expect(apply(verdict)).toMatchObject({ version: 2, cardNotice: expect.stringContaining('原生卡') })
+  expect(apply(verdict)).toMatchObject({ duplicate: true })
+  expect(write).not.toHaveBeenCalled()
+  expect(read().task.currentPhase).toBe('B')
+})

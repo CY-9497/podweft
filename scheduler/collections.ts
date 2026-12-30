@@ -33,17 +33,15 @@ export class CliError extends ValueError {
 export function ensure(ok: unknown, why: string, reason?: FailureCode) {
   if (!nonempty(ok)) throw new ValueError(why, reason)
 }
+const sensitiveText =
+  /(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i
+export function textProblem(v: unknown, limit: number) {
+  if (typeof v !== 'string' || !v.trim()) return 'empty'
+  if ([...v].length > limit) return 'too_long'
+  if (sensitiveText.test(v)) return 'redact'
+}
 export function safeText(v: unknown, n = 300) {
-  ensure(
-    typeof v === 'string' &&
-      !!v.trim() &&
-      [...v].length <= n &&
-      !/(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i.test(
-        v,
-      ),
-    '请用脱敏短文本或本地材料位置',
-    'invalid_text',
-  )
+  ensure(!textProblem(v, n), '请用脱敏短文本或本地材料位置', 'invalid_text')
   return String(v).trim()
 }
 export const isKind = (v: unknown, k: string) =>

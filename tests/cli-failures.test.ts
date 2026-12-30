@@ -229,3 +229,15 @@ it('precheck returns exit status 1 for an empty queue without producing an error
     process.exitCode = previous
   }
 })
+
+it.each(['handoff', 'test-results'])(
+  'explains %s --help without a receipt, host call or write',
+  (command) => {
+    const result = run('rd', command, '--help')
+    expect(result.status).toBe(0)
+    expect(result.out.usage).toContain(command + ' <ref> --file')
+    expect(result.out).toHaveProperty('fields')
+    expect(transport).not.toHaveBeenCalled()
+    expect(run('rd', command, '--help', '--apply').status).toBe(2)
+  },
+)

@@ -487,3 +487,45 @@ it('isolates a missing wake receipt from another request in the same reconciliat
   run('reconcile', {})
   expect(sends.sort()).toEqual([owner.id, second.id].sort())
 })
+
+it('uses a comment for progress alone and an optimistic set only when the acceptance criteria change', async () => {
+  const { coord } = await scenario()
+  orca.mockReturnValue({ item: card })
+  const next = { item: 10, batch: { criteria: ['B'], nextBatch: [], passed: 1 } }
+  coord.update_phase('fake', { item: 10, phase: { passed: ['A'], criteria: ['B'], next: 'build' } })
+  coord.update_batch('fake', card, next, { op: 'verdict' })
+  coord.update_batch(
+    'fake',
+    { ...card, doneMeans: 'A' },
+    { ...next, placement: 'current' },
+    { op: 'append', criteria: ['B'], note: 'scope' },
+  )
+  expect(orca.mock.calls.map(([, args]) => args)).toEqual([
+    ['bot', 'item', 'comment', '10', '--text', expect.stringMatching(/A.*验收通过.*B/)],
+    ['bot', 'item', 'comment', '10', '--text', expect.stringMatching(/第 2 批[\s\S]*B/)],
+    [
+      'bot',
+      'item',
+      'set',
+      '10',
+      '--expected-version',
+      '3',
+      '--done-means',
+      'A\n新增验收项 · B',
+      '--comment',
+      expect.stringContaining('并入本批'),
+    ],
+  ])
+})
+
+it.each([{}, { ok: false }, { item: { number: 11 } }])(
+  'never retries an unconfirmed progress comment (%j)',
+  async (receipt) => {
+    const { coord } = await scenario()
+    orca.mockReturnValue(receipt)
+    expect(() => coord.update_phase('fake', { item: 10, phase: { criteria: ['B'], next: 'build' } })).toThrow(
+      /回执待核实/,
+    )
+    expect(orca).toHaveBeenCalledOnce()
+  },
+)

@@ -361,7 +361,7 @@ export function status(t: Ticket | ActionTask) {
           buildHint:
             t.workspace?.mode === 'write'
               ? '按验收风险选择自测或独立验收。可用 steps 合并 build/dispatch。'
-              : '无写工作区不传 integration 或 verification=self。按实际渠道冻结用例，多渠道传 required 数组。可合并 build → dispatch。',
+              : '无写工作区不传 integration 或 verification=self。按验收条件冻结用例。单渠道填 via，须分别验页面、接口、数据时按需填 required=["ui","api","data"]，各自留证。可合并 build → dispatch。',
         }
       : {}),
     jobs,

@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
+import { submissionHelp } from './command-examples'
 import { submission } from './command-source'
 import { executePush, publicationActor } from '../engine/publication'
 import { matchesBinding } from '../engine/role-binding'
@@ -201,6 +202,8 @@ export function main(name = basename(process.argv[1], '.cjs'), argv = process.ar
   const index = argv.indexOf('--lang')
   const lang: ErrorLanguage = (index >= 0 ? argv[index + 1] : process.env.PODWEFT_LANG) === 'en' ? 'en' : 'zh'
   try {
+    const help = name === 'rd' ? submissionHelp(argv, lang) : undefined
+    if (help) return console.log(rd.dump(help))
     const opt = options(argv)
     opt.lang = lang
     if (opt.phase) ensure(name === 'rd' && opt.action === 'summary', '--phase 仅用于 summary')

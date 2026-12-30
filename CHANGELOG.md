@@ -34,6 +34,9 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Fixed · 修复
 
+- Post phase and batch progress as native comments after rechecking the active item. Report invalid handoff fields together and keep SQLite warnings out of Windows PowerShell command results.
+  阶段和批次推进时复核在途事项，再追加原生评论。交接一次列明异常字段，调度示例避免 SQLite 警告干扰 Windows PowerShell 退出码。
+
 - Leave unconfirmed messages pending verification. An obsolete wake cannot delay a new version of the same job. Process the next native item change even when an earlier read failed.
   消息回执缺失时保留待核实状态。过期通知不会延后新版本的同名任务。上次读取失败后仍会处理期间新到的原生事项变化。
 - Validate panel requests before applying changes and retain existing stale-action responses during upgrades.

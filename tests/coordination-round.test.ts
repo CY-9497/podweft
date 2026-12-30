@@ -8,6 +8,8 @@ import { fresh, apply, dispatch_context, mutate } from '../scheduler/rd'
 import { transaction, Path } from '../scheduler/runtime'
 import { withDb } from '../engine/store'
 import { transfer } from '../scheduler/transfer'
+import { failure } from '../scheduler/failures'
+import { checkDispatch } from '../scheduler/actions-dispatch'
 import { define, gaps, record } from '../scheduler/handoff'
 import { chatChoice, contextAdvice, inferScope, contextLoad, thresholds } from '../scheduler/session-policy'
 import { status } from '../scheduler/actions-status'
@@ -15,7 +17,7 @@ import { overview } from '../scheduler/overview'
 import { main } from '../scheduler/cli'
 import * as coord from '../scheduler/coord'
 import { build, review } from '../scheduler/actions-validation'
-import { load } from '../scheduler/actions-ledger'
+import { load, readLedger } from '../scheduler/actions-ledger'
 import type { TransitionTask } from '../scheduler/transition-types'
 
 const script = join(process.cwd(), 'skills', 'rd-orchestrator', 'scripts', 'rd.cjs')
@@ -336,6 +338,10 @@ it('withholds prior answers from blind QA and restricts cache reuse to identical
     db.run("UPDATE tickets SET data=json_set(data,'$.blind',0)")
     const open = dispatch_context(db, 'msg_page')
     expect(open).toHaveProperty('cacheHint.cache', 'PRIOR_CACHE')
+    expect(open.goal).toMatch(/同版.*产物/)
+    expect(open.resultCommand).toContain('ui+api')
+    expect(open.resultCommand).toContain('node --disable-warning=ExperimentalWarning $rd test-results')
+    expect(ctx.goal).not.toContain('产物')
     expect(JSON.stringify(open)).not.toContain('HIDDEN_EVIDENCE')
     db.run("UPDATE tickets SET data=json_set(data,'$.sessionScope','changed')")
     expect(dispatch_context(db, 'msg_page')).not.toHaveProperty('cacheHint')
@@ -350,7 +356,9 @@ it('tells non-project developers and QA precisely what to register', () => {
   try {
     expect(dispatch_context(db, 'msg_dev')).toMatchObject({
       isolated: true,
-      transferCommand: expect.stringContaining('--file'),
+      transferCommand: expect.stringMatching(
+        /--disable-warning=ExperimentalWarning.*--file.*一次.*500.*查询串/,
+      ),
       local: expect.stringContaining('不执行'),
     })
   } finally {
@@ -403,3 +411,101 @@ it('keeps a compact read-only overview and a numeric summary separate from recei
   expect(JSON.parse(report.stdout)).toMatchObject({ item: 1, totals: { tokens: null } })
   expect(cli(p.base, 'summary', '1', '--phase', 'nonexistent').status).toBe(2)
 })
+
+it('reports all invalid transfer fields together without returning their submitted values', () => {
+  const values = {
+    setup: ' '.repeat(2),
+    changed: 'x'.repeat(501),
+    entry: '/service?filter=PRIVATE_VALUE',
+    limits: 'token=PRIVATE_VALUE',
+  }
+  const error = vi.fn(() => transfer(values))
+  expect(error).toThrow(/setup.*changed.*500.*entry.*查询串.*limits/)
+  for (const lang of ['en', 'zh'] as const) {
+    const detail = failure(error.mock.results[0].value, lang)
+    expect(detail).toMatchObject({
+      code: 'invalid_text',
+      issues: [
+        { field: 'setup', code: 'empty' },
+        { field: 'changed', code: 'too_long' },
+        { field: 'entry', code: 'redact' },
+        { field: 'limits', code: 'redact' },
+      ],
+    })
+    expect(detail.error).toMatch(lang === 'en' ? /entry.*query/i : /entry.*查询串/)
+    expect(JSON.stringify(detail)).not.toContain('PRIVATE_VALUE')
+  }
+  expect(transfer({ changed: '🔧'.repeat(500), entry: '/service' }).entry).toBe('/service')
+})
+it('points to a rejected dispatch note before reserving work and never echoes the query', () => {
+  const p = sandbox()
+  insert(p, task({ stage: 'build' }))
+  const send = vi.fn(() =>
+    checkDispatch(Path(p.base), load(Path(p.base), 1), { role: dev, note: 'see /api?name=PRIVATE_VALUE' }),
+  )
+  expect(send).toThrow(/note.*查询串/)
+  expect(failure(send.mock.results[0].value, 'en')).toMatchObject({
+    code: 'invalid_text',
+    field: 'note',
+    error: expect.stringMatching(/note.*query/i),
+  })
+  expect(JSON.stringify(failure(send.mock.results[0].value))).not.toContain('PRIVATE_VALUE')
+  expect(load(Path(p.base), 1).jobs).toEqual({})
+})
+it('supplies a scoped planning note for high-level build without inferring any acceptance evidence', () => {
+  const p = sandbox()
+  insert(p, task({ currentPhase: 'Round-2' }))
+  const t = load(Path(p.base), 1)
+  const fields: import('../scheduler/actions-types').Fields = { cases: { check: { ...page, via: 'ui+api' } } }
+  build(Path(p.base), t, fields)
+  expect(fields).toMatchObject({
+    note: expect.stringContaining('Round-2'),
+    cases: { 'check.ui': { via: 'ui' }, 'check.api': { via: 'api' } },
+  })
+  const custom = { note: 'explicit' }
+  build(Path(p.base), t, custom)
+  expect(custom.note).toBe('explicit')
+  const fallback = {}
+  build(Path(p.base), { ...t, currentPhase: 'token=PRIVATE_VALUE' }, fallback)
+  expect(fallback).toMatchObject({ note: expect.any(String) })
+  expect(JSON.stringify(fallback)).not.toContain('PRIVATE_VALUE')
+  expect(status(t).buildHint).toContain('required')
+  expect(status(t).buildHint).toContain('ui')
+})
+
+it.skipIf(process.platform !== 'win32')(
+  'runs the suggested Node command in Windows PowerShell without masking a real CLI error',
+  () => {
+    const p = sandbox()
+    insert(p, task({ stage: 'build', jobs: { dev: { chat, role: dev, ref: 'msg_dev', resources: [] } } }))
+    const hint = readLedger(Path(p.base), (db) => String(dispatch_context(db, 'msg_dev').transferCommand))
+    const prefix = hint.split(' $rd handoff')[0]
+    expect(prefix).toBe('node --disable-warning=ExperimentalWarning')
+    const run = (arg: string) =>
+      spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '[Console]::OutputEncoding=[Text.Encoding]::UTF8; ' +
+            prefix +
+            ' $env:RD_SCRIPT ' +
+            arg +
+            ' --sandbox $env:RD_SANDBOX 2>&1',
+        ],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          env: { ...process.env, RD_SCRIPT: script, RD_SANDBOX: p.base },
+        },
+      )
+    const ok = run('show 1')
+    expect(ok.status, ok.stdout + ok.stderr).toBe(0)
+    expect(JSON.parse(ok.stdout.replace(/^\uFEFF/, ''))).toMatchObject({ item: 1 })
+    const error = run('show 999')
+    expect(error.status).not.toBe(0)
+    expect(JSON.parse(error.stdout.replace(/^\uFEFF/, ''))).toHaveProperty('code')
+  },
+  15000,
+)

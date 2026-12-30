@@ -188,6 +188,19 @@ export function mail(
   }
 }
 
+// Orca requires a field/status change for item set. A progress-only comment
+// has no --expected-version flag, so the caller rechecks the card first.
+function comment(exe: Executable, item: number, message: string) {
+  const receipt = cli(exe, 'bot', 'item', 'comment', item, '--text', message)
+  if (
+    !receipt ||
+    !Object.keys(receipt).length ||
+    receipt.ok === false ||
+    (receipt.item?.number !== undefined && receipt.item.number !== item)
+  )
+    throw new CliError({ message: '进度评论回执待核实。' }, 'orca_unconfirmed')
+}
+
 interface BatchUpdate {
   item: number
   placement?: string
@@ -213,21 +226,21 @@ export function update_batch(
   }
   msg += '\n本批 · ' + batch.criteria.join('、')
   if (batch.nextBatch.length) msg += '\n下一批 · ' + batch.nextBatch.join('、')
-  cli(exe, 'bot', 'item', 'set', out.item, '--expected-version', card.version, ...opts, '--comment', msg)
+  if (ev.op === 'append')
+    cli(exe, 'bot', 'item', 'set', out.item, '--expected-version', card.version, ...opts, '--comment', msg)
+  else comment(exe, out.item, msg)
   return '已更新原卡'
 }
 
 export function update_phase(
   exe: Executable,
-  card: Pick<Card, 'version' | 'doneMeans'>,
   out: { item: number; phase: { criteria: string[]; next: string; passed?: string[] } },
 ) {
-  ensure(Object.hasOwn(card, 'doneMeans'), '原生验收条件未读全，请核对原卡')
   const compact = (list: string[]) => list.join('、').slice(0, 100)
   const msg =
     (out.phase.passed?.length ? compact(out.phase.passed) : '上一阶段') +
     ' 验收通过。当前阶段 · ' +
     compact(out.phase.criteria)
-  cli(exe, 'bot', 'item', 'set', out.item, '--expected-version', card.version, '--comment', msg)
+  comment(exe, out.item, msg)
   return '已更新阶段进度'
 }

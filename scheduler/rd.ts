@@ -101,6 +101,31 @@ function wake(home: FilePath, opt: Command, targets?: Destination[]) {
     }
   }
 }
+function checkProgressTarget(
+  home: FilePath,
+  opt: Command,
+  actor: string | null,
+  live: NonNullable<Sender['live']>,
+  out: Mutation,
+) {
+  const current = load(home, out.item)
+  ensure(
+    current.rev === out.rev && current.version === out.version && current.coordinatorChat === actor,
+    '本单协调会话或阶段已变更',
+  )
+  const card = coord.manager_item(opt.orca, current, true)
+  ensure(
+    card.number === out.item &&
+      card.version === live.version &&
+      card.title === current.title &&
+      live.title === current.title &&
+      card.chat?.id === actor &&
+      card.owner?.botId &&
+      card.owner.botId === live.owner?.botId &&
+      ['in_progress', 'in-progress'].includes(card.status),
+    '原生卡已变更或暂停，未写入进度评论',
+  )
+}
 function afterApply(
   db: Connection,
   opt: Command,
@@ -158,19 +183,15 @@ function afterApply(
   }
   if (live && out.phase) {
     try {
-      const current = load(home, ev.item)
-      const card = coord.manager_item(opt.orca, current, true)
-      out.cardUpdate = coord.update_phase(
-        opt.orca,
-        { version: card.version, doneMeans: card.doneMeans },
-        { item: ev.item, phase: out.phase },
-      )
+      checkProgressTarget(home, opt, actor, live, out)
+      out.cardUpdate = coord.update_phase(opt.orca, { item: ev.item, phase: out.phase })
     } catch (error) {
       if (error instanceof Exit) throw error
       out.cardNotice = '本地已进入下一阶段，原生卡评论待核实，勿重复更新。' + str(error).slice(0, 160)
     }
   } else if (live && out.batch && (ev.op === 'append' || out.nextAction === 'plan')) {
     try {
+      if (ev.op !== 'append') checkProgressTarget(home, opt, actor, live, out)
       out.cardUpdate = coord.update_batch(opt.orca, live, { ...out, batch: out.batch }, ev)
     } catch (error) {
       if (error instanceof Exit) throw error

@@ -36,9 +36,230 @@ module.exports = __toCommonJS(cli_exports);
 var import_node_path14 = require("node:path");
 var import_node_fs12 = require("node:fs");
 
+// scheduler/roles.ts
+var PHASES = {
+  integrate: "待集成",
+  queued: "排队",
+  plan: "方案",
+  build: "开发",
+  test: "验收",
+  fix: "返工",
+  diagnose: "定位",
+  escalate: "负责人裁决",
+  blocked: "阻塞",
+  paused: "暂停",
+  decision: "待决策",
+  done: "完成",
+  canceled: "取消"
+};
+var ENGINEERS = /* @__PURE__ */ new Set(["前端工程师", "后端工程师"]);
+var REVIEWER = "代码审查工程师";
+var QA = "测试工程师";
+var OPS = "实施运维工程师";
+var SPECIALISTS = /* @__PURE__ */ new Set([
+  ...ENGINEERS,
+  QA,
+  REVIEWER,
+  OPS,
+  "需求分析师",
+  "架构师",
+  "文档工程师"
+]);
+
 // engine/domain-error.ts
 var DomainError = class extends Error {
 };
+
+// scheduler/collections.ts
+var import_node_util = require("node:util");
+var ValueError = class extends DomainError {
+  constructor(s, reason = "operation_blocked", field3, completed) {
+    super(s);
+    this.reason = reason;
+    this.field = field3;
+    this.completed = completed;
+    this.name = "ValueError";
+  }
+  reason;
+  field;
+  completed;
+};
+var Exit = class extends Error {
+  constructor(status4) {
+    super("exit");
+    this.status = status4;
+  }
+  status;
+};
+var CliError = class extends ValueError {
+  code;
+  constructor(err, reason = "orca_rejected") {
+    super(
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
+      reason
+    );
+    this.code = err?.code;
+  }
+};
+function ensure(ok, why, reason) {
+  if (!nonempty(ok)) throw new ValueError(why, reason);
+}
+var sensitiveText = /(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i;
+function textProblem(v, limit) {
+  if (typeof v !== "string" || !v.trim()) return "empty";
+  if ([...v].length > limit) return "too_long";
+  if (sensitiveText.test(v)) return "redact";
+}
+function safeText(v, n = 300) {
+  ensure(!textProblem(v, n), "请用脱敏短文本或本地材料位置", "invalid_text");
+  return String(v).trim();
+}
+var isKind = (v, k) => k === "dict" ? !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Set) && !Buffer.isBuffer(v) : k === "int" ? Number.isSafeInteger(v) || typeof v === "bigint" : k === "bool" ? typeof v === "boolean" : k === "list" ? Array.isArray(v) : k === "str" ? typeof v === "string" : k === "ValueError" ? v instanceof ValueError : typeof v === k;
+function nonempty(v) {
+  if (!v) return false;
+  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
+  if (v instanceof Map || v instanceof Set) return v.size > 0;
+  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
+}
+var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
+var int = (n) => {
+  if (typeof n === "string" && !/^[+-]?\d+$/.test(n.trim()) || n == null || !Number.isFinite(Number(n)))
+    throw new ValueError("需要整数");
+  return Math.trunc(Number(n));
+};
+var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
+function at(v, k) {
+  if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
+  throw new ValueError(
+    "缺少字段 " + String(k).slice(0, 80),
+    "missing_field",
+    String(k).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80)
+  );
+}
+
+// scheduler/transfer.ts
+var transferFields = [
+  "root",
+  "baseline",
+  "candidate",
+  "setup",
+  "command",
+  "entry",
+  "changed",
+  "limits",
+  "evidence",
+  "cache"
+];
+function explain(issues, limit, lang) {
+  const descriptions = lang === "en" ? {
+    empty: "provide a non-empty string",
+    too_long: "limit " + limit + " characters",
+    redact: "omit credentials and query strings or use a local reference",
+    encoding: "check encoding and submit UTF-8 with --file"
+  } : {
+    empty: "请填写非空字符串",
+    too_long: "最多 " + limit + " 字",
+    redact: "去掉凭据和查询串，或改填本地材料位置",
+    encoding: "疑似编码损坏，请核对原文，保存为 UTF-8 后使用 --file 重新登记"
+  };
+  return issues.map(({ field: field3, code }) => field3 + " " + descriptions[code]).join(lang === "en" ? ". " : "。");
+}
+var TextInputError = class extends ValueError {
+  constructor(issues, limit) {
+    super(explain(issues, limit, "zh"), "invalid_text", issues.length === 1 ? issues[0].field : void 0);
+    this.issues = issues;
+    this.limit = limit;
+  }
+  issues;
+  limit;
+  english() {
+    return explain(this.issues, this.limit, "en");
+  }
+};
+function damaged(value) {
+  return typeof value === "string" && (/\uFFFD|\?{5,}/u.test(value) || (value.match(/\?{3,}/g)?.length ?? 0) >= 2);
+}
+function checkDispatchNote(note) {
+  const code = damaged(note) ? "encoding" : textProblem(note, 1e3);
+  if (code) throw new TextInputError([{ field: "note", code }], 1e3);
+}
+function transfer(value) {
+  if (!isKind(value, "dict") || !value || typeof value !== "object" || !Object.keys(value).length)
+    throw new ValueError("请填写交接字段");
+  const result3 = {};
+  const issues = [];
+  for (const [k, v] of Object.entries(value)) {
+    ensure(
+      transferFields.some((f) => f === k),
+      "交接只接受 " + transferFields.join(", ")
+    );
+    const field3 = k;
+    const code = damaged(v) ? "encoding" : textProblem(v, 500);
+    if (code) issues.push({ field: field3, code });
+    else result3[field3] = String(v).trim();
+  }
+  if (issues.length) throw new TextInputError(issues, 500);
+  return result3;
+}
+function checkEncoding(field3, value) {
+  if (damaged(value))
+    throw new ValueError(field3 + " 疑似编码损坏，请核对原文，保存为 UTF-8 后使用 --file 重新登记");
+}
+function acceptTransfer(t, j, value) {
+  if (!j.transfer && value === void 0) {
+    if (ENGINEERS.has(j.role) && !j.parentRef && !j.jointCheck && ["build", "fix"].includes(t.stage))
+      delete t.transfer?.[j.role];
+    return;
+  }
+  ensure(
+    ENGINEERS.has(j.role) && ["build", "fix"].includes(t.stage) && j.ref && !j.parentRef && !j.jointCheck,
+    "仅接收本轮开发岗交接"
+  );
+  const details = j.transfer ?? transfer(value);
+  if (j.transfer && value !== void 0)
+    ensure(
+      Object.entries(transfer(value)).every(([k, v]) => details[k] === v),
+      "不得改写原开发交接"
+    );
+  (t.transfer ??= {})[j.role] = { version: t.version, scope: j.scope ?? t.criteria, ref: j.ref, details };
+  if (t.sessionScope && details.cache && /@(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(t.sessionScope))
+    t.setupHint = { key: t.sessionScope, version: t.version, cache: details.cache };
+}
+function saveTransfer(t, job, ref, actor, value) {
+  const j = t.jobs[job];
+  ensure(
+    j && j.ref === ref && j.chat && j.chat === actor && t.chats?.[j.role] === actor && ENGINEERS.has(j.role) && !j.jointCheck && !j.parentRef && ["build", "fix"].includes(t.stage),
+    "仅本轮在途开发岗可登记交接"
+  );
+  j.transfer = transfer(value);
+}
+
+// scheduler/command-examples.ts
+var nodeCommand = "node --disable-warning=ExperimentalWarning";
+var rdCommand = nodeCommand + " $rd";
+function submissionHelp(argv, lang) {
+  const [name, flag2, locale, language] = argv;
+  if (name !== "handoff" && name !== "test-results" || flag2 !== "--help" || !(argv.length === 2 || argv.length === 4 && locale === "--lang" && language === lang))
+    return;
+  const usage2 = rdCommand + " " + name + " <ref> --file <UTF-8 JSON>";
+  const hint = lang === "en" ? "Use the original assignment ID. Omit credentials and query strings." : "使用本次原消息 ID，去掉凭据和查询串。";
+  if (name === "handoff") return { usage: usage2, hint, fields: transferFields, limit: 500 };
+  return {
+    usage: usage2,
+    hint,
+    fields: {
+      results: {
+        "<context.cases ID>": {
+          via: "<channel>",
+          status: "PASS | FAIL | BLOCKED | UNTESTED",
+          actual: "<text>",
+          evidence: "<text>"
+        }
+      }
+    },
+    limit: 500
+  };
+}
 
 // engine/labels.ts
 var STAGES = {
@@ -65,7 +286,7 @@ var NATIVE = {
   waiting: "blocked",
   paused: "paused"
 };
-var OPS = {
+var OPS2 = {
   new: "受理需求",
   "restore-case-definitions": "恢复用例定义",
   plan: "确定方案",
@@ -162,73 +383,6 @@ function botName(t, role2) {
 function matchesBinding(bots, name, id) {
   const matches2 = bots.filter((b) => b.name === name);
   return matches2.length === 1 && !matches2[0].paused && (!id || matches2[0].id === id);
-}
-
-// scheduler/collections.ts
-var import_node_util = require("node:util");
-var ValueError = class extends DomainError {
-  constructor(s, reason = "operation_blocked", field3, completed) {
-    super(s);
-    this.reason = reason;
-    this.field = field3;
-    this.completed = completed;
-    this.name = "ValueError";
-  }
-  reason;
-  field;
-  completed;
-};
-var Exit = class extends Error {
-  constructor(status4) {
-    super("exit");
-    this.status = status4;
-  }
-  status;
-};
-var CliError = class extends ValueError {
-  code;
-  constructor(err, reason = "orca_rejected") {
-    super(
-      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
-      reason
-    );
-    this.code = err?.code;
-  }
-};
-function ensure(ok, why, reason) {
-  if (!nonempty(ok)) throw new ValueError(why, reason);
-}
-function safeText(v, n = 300) {
-  ensure(
-    typeof v === "string" && !!v.trim() && [...v].length <= n && !/(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i.test(
-      v
-    ),
-    "请用脱敏短文本或本地材料位置",
-    "invalid_text"
-  );
-  return String(v).trim();
-}
-var isKind = (v, k) => k === "dict" ? !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Set) && !Buffer.isBuffer(v) : k === "int" ? Number.isSafeInteger(v) || typeof v === "bigint" : k === "bool" ? typeof v === "boolean" : k === "list" ? Array.isArray(v) : k === "str" ? typeof v === "string" : k === "ValueError" ? v instanceof ValueError : typeof v === k;
-function nonempty(v) {
-  if (!v) return false;
-  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
-  if (v instanceof Map || v instanceof Set) return v.size > 0;
-  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
-}
-var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
-var int = (n) => {
-  if (typeof n === "string" && !/^[+-]?\d+$/.test(n.trim()) || n == null || !Number.isFinite(Number(n)))
-    throw new ValueError("需要整数");
-  return Math.trunc(Number(n));
-};
-var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
-function at(v, k) {
-  if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
-  throw new ValueError(
-    "缺少字段 " + String(k).slice(0, 80),
-    "missing_field",
-    String(k).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80)
-  );
 }
 
 // host/cli.ts
@@ -1139,36 +1293,6 @@ function processStamp(pid) {
   return processStamps([pid]).get(pid) ?? null;
 }
 
-// scheduler/roles.ts
-var PHASES = {
-  integrate: "待集成",
-  queued: "排队",
-  plan: "方案",
-  build: "开发",
-  test: "验收",
-  fix: "返工",
-  diagnose: "定位",
-  escalate: "负责人裁决",
-  blocked: "阻塞",
-  paused: "暂停",
-  decision: "待决策",
-  done: "完成",
-  canceled: "取消"
-};
-var ENGINEERS = /* @__PURE__ */ new Set(["前端工程师", "后端工程师"]);
-var REVIEWER = "代码审查工程师";
-var QA = "测试工程师";
-var OPS2 = "实施运维工程师";
-var SPECIALISTS = /* @__PURE__ */ new Set([
-  ...ENGINEERS,
-  QA,
-  REVIEWER,
-  OPS2,
-  "需求分析师",
-  "架构师",
-  "文档工程师"
-]);
-
 // engine/queue-policy.ts
 var import_node_path4 = require("node:path");
 
@@ -1939,6 +2063,11 @@ function mail(exe, chat, title2, body, kind2 = "handoff") {
     folder.finish();
   }
 }
+function comment(exe, item, message3) {
+  const receipt2 = cli(exe, "bot", "item", "comment", item, "--text", message3);
+  if (!receipt2 || !Object.keys(receipt2).length || receipt2.ok === false || receipt2.item?.number !== void 0 && receipt2.item.number !== item)
+    throw new CliError({ message: "进度评论回执待核实。" }, "orca_unconfirmed");
+}
 function update_batch(exe, card2, out, ev) {
   const { batch } = out, opts = [];
   let msg;
@@ -1953,14 +2082,15 @@ function update_batch(exe, card2, out, ev) {
   }
   msg += "\n本批 · " + batch.criteria.join("、");
   if (batch.nextBatch.length) msg += "\n下一批 · " + batch.nextBatch.join("、");
-  cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, ...opts, "--comment", msg);
+  if (ev.op === "append")
+    cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, ...opts, "--comment", msg);
+  else comment(exe, out.item, msg);
   return "已更新原卡";
 }
-function update_phase(exe, card2, out) {
-  ensure(Object.hasOwn(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
+function update_phase(exe, out) {
   const compact3 = (list) => list.join("、").slice(0, 100);
   const msg = (out.phase.passed?.length ? compact3(out.phase.passed) : "上一阶段") + " 验收通过。当前阶段 · " + compact3(out.phase.criteria);
-  cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, "--comment", msg);
+  comment(exe, out.item, msg);
   return "已更新阶段进度";
 }
 
@@ -2977,8 +3107,8 @@ function isWorkType(work) {
   return ["delivery", "diagnose", "measure", "verify", "research", "amend", "maintenance"].includes(work);
 }
 function options3(x) {
-  const fields3 = x.workType === "maintenance" ? [...FIELDS2, "operation", "branch", "newBranch"] : FIELDS2;
-  return Object.fromEntries(Object.entries(x).filter(([key8]) => fields3.includes(key8)));
+  const fields2 = x.workType === "maintenance" ? [...FIELDS2, "operation", "branch", "newBranch"] : FIELDS2;
+  return Object.fromEntries(Object.entries(x).filter(([key8]) => fields2.includes(key8)));
 }
 function route(x) {
   const { materials: docs = {}, workType = "delivery", exposure = "normal" } = x;
@@ -3138,7 +3268,7 @@ function versions(db, item) {
 function brief(db, item) {
   const latest = versions(db, item).at(-1);
   if (!latest) return {};
-  const fields3 = [
+  const fields2 = [
     "item",
     "version",
     "result",
@@ -3153,7 +3283,7 @@ function brief(db, item) {
     "files",
     "nextSteps"
   ];
-  return Object.fromEntries(fields3.filter((k) => nonempty(latest[k])).map((k) => [k, latest[k]]));
+  return Object.fromEntries(fields2.filter((k) => nonempty(latest[k])).map((k) => [k, latest[k]]));
 }
 function terms(value) {
   const text5 = fold(value), words = new Set(text5.match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
@@ -4393,7 +4523,7 @@ function routes(db, entry = null) {
   const data = readTasks(db);
   const visible = (r) => entry === null || [r.coordinatorChat, r.parentChat, r.entryChat].includes(entry);
   const bound2 = new Set(data.map((t) => t.intakeId));
-  const fields3 = [
+  const fields2 = [
     "project",
     "projectId",
     "entryChat",
@@ -4411,7 +4541,7 @@ function routes(db, entry = null) {
   return {
     routes: data.filter((t) => t.coordinatorChat && visible(t)).map((t) => {
       const route2 = { item: t.item, title: t.title, stage: t.stage };
-      for (const field3 of fields3) if (Object.hasOwn(t, field3)) Object.assign(route2, { [field3]: t[field3] });
+      for (const field3 of fields2) if (Object.hasOwn(t, field3)) Object.assign(route2, { [field3]: t[field3] });
       return {
         ...route2,
         ...t.teamScope ? { team: t.teamScope.team } : {},
@@ -4467,7 +4597,7 @@ function prepare(db, me, x) {
   update(db, record7);
   return record7;
 }
-function transfer(db, me, live, x, card2) {
+function transfer2(db, me, live, x, card2) {
   const item = int(x.item), chat = me.id, data = readTasks(db);
   const ticket2 = data.find((t) => t.item === item);
   const old = ticket2?.coordinatorChat;
@@ -4497,66 +4627,6 @@ function transfer(db, me, live, x, card2) {
   );
   import_native(db, { botId: card2.owner?.botId, items: [card2] });
   return { item, rev: ticket2.rev, review: "核对原 Run、在途和检查点后继续" };
-}
-
-// scheduler/transfer.ts
-var fields = [
-  "root",
-  "baseline",
-  "candidate",
-  "setup",
-  "command",
-  "entry",
-  "changed",
-  "limits",
-  "evidence",
-  "cache"
-];
-function transfer2(value) {
-  if (!isKind(value, "dict") || !value || typeof value !== "object" || !Object.keys(value).length)
-    throw new ValueError("请填写交接字段");
-  const result3 = {};
-  for (const [k, v] of Object.entries(value)) {
-    ensure(
-      fields.some((f) => f === k),
-      "交接只接受 " + fields.join(", ")
-    );
-    checkEncoding(k, v);
-    result3[k] = safeText(v, 500);
-  }
-  return result3;
-}
-function checkEncoding(field3, value) {
-  if (typeof value === "string" && (/\uFFFD|\?{5,}/u.test(value) || (value.match(/\?{3,}/g)?.length ?? 0) >= 2))
-    throw new ValueError(field3 + " 疑似编码损坏，请核对原文，保存为 UTF-8 后使用 --file 重新登记");
-}
-function acceptTransfer(t, j, value) {
-  if (!j.transfer && value === void 0) {
-    if (ENGINEERS.has(j.role) && !j.parentRef && !j.jointCheck && ["build", "fix"].includes(t.stage))
-      delete t.transfer?.[j.role];
-    return;
-  }
-  ensure(
-    ENGINEERS.has(j.role) && ["build", "fix"].includes(t.stage) && j.ref && !j.parentRef && !j.jointCheck,
-    "仅接收本轮开发岗交接"
-  );
-  const details = j.transfer ?? transfer2(value);
-  if (j.transfer && value !== void 0)
-    ensure(
-      Object.entries(transfer2(value)).every(([k, v]) => details[k] === v),
-      "不得改写原开发交接"
-    );
-  (t.transfer ??= {})[j.role] = { version: t.version, scope: j.scope ?? t.criteria, ref: j.ref, details };
-  if (t.sessionScope && details.cache && /@(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(t.sessionScope))
-    t.setupHint = { key: t.sessionScope, version: t.version, cache: details.cache };
-}
-function saveTransfer(t, job, ref, actor, value) {
-  const j = t.jobs[job];
-  ensure(
-    j && j.ref === ref && j.chat && j.chat === actor && t.chats?.[j.role] === actor && ENGINEERS.has(j.role) && !j.jointCheck && !j.parentRef && ["build", "fix"].includes(t.stage),
-    "仅本轮在途开发岗可登记交接"
-  );
-  j.transfer = transfer2(value);
 }
 
 // node_modules/zod/v4/core/util.js
@@ -7144,10 +7214,10 @@ function jointResult(t, j, x, services2) {
 function recordRegression(t, role2, rows) {
   if (!Array.isArray(rows) || rows.length < 2)
     throw new ValueError("公共逻辑需列本次行为和至少一种相邻调用或原有行为");
-  const fields3 = /* @__PURE__ */ new Set(["scenario", "expect", "actual", "status"]);
+  const fields2 = /* @__PURE__ */ new Set(["scenario", "expect", "actual", "status"]);
   for (const row of rows) {
     ensure(
-      isKind(row, "dict") && equal(new Set(Object.keys(row)), fields3) && ["PASS", "FAIL", "BLOCKED"].includes(row.status),
+      isKind(row, "dict") && equal(new Set(Object.keys(row)), fields2) && ["PASS", "FAIL", "BLOCKED"].includes(row.status),
       "逐项填 scenario、expect、actual、status"
     );
     for (const text5 of [row.scenario, row.expect, row.actual]) safeText(text5, 400);
@@ -7254,7 +7324,7 @@ function expandCases(input) {
   const result3 = /* @__PURE__ */ Object.create(null);
   for (const [id, value] of Object.entries(input)) {
     if (!dictionary(value)) throw new ValueError(id + " 需要 ac、via、action、expect");
-    const { required: required3, via, ...fields3 } = value;
+    const { required: required3, via, ...fields2 } = value;
     const mixed = required3 !== void 0 || typeof via === "string" && via.includes("+");
     const channels = required3 !== void 0 ? required3 : typeof via === "string" ? via.split("+") : [via];
     if (required3 !== void 0 && via !== void 0 || !Array.isArray(channels) || !channels.length || channels.length !== new Set(channels).size || channels.some((v) => !CHANNELS.has(v)))
@@ -7262,7 +7332,7 @@ function expandCases(input) {
     for (const channel of channels) {
       const key8 = mixed ? id + "." + channel : id;
       ensure(!Object.hasOwn(result3, key8), "用例编号冲突 " + key8);
-      result3[key8] = { ...fields3, via: channel };
+      result3[key8] = { ...fields2, via: channel };
     }
   }
   return result3;
@@ -7446,13 +7516,13 @@ function record5(t, job, x) {
   record4(t, j, x);
   if (updates == null) {
     ensure(
-      !(j.role === OPS2 && j.environmentMode === "exclusive" && x.completed),
+      !(j.role === OPS && j.environmentMode === "exclusive" && x.completed),
       "实施岗更新或复用后请附 services 回执。若阻塞请按实际停止状态登记"
     );
     return null;
   }
   ensure(
-    (ENGINEERS.has(j.role) || j.role === OPS2) && (["build", "fix"].includes(t.stage) || t.stage === "test" && j.restartFor) && (j.environmentMode === "read" || j.environmentMode === "exclusive") && j.ref && x.completed && t.projectId,
+    (ENGINEERS.has(j.role) || j.role === OPS) && (["build", "fix"].includes(t.stage) || t.stage === "test" && j.restartFor) && (j.environmentMode === "read" || j.environmentMode === "exclusive") && j.ref && x.completed && t.projectId,
     "仅本项目已绑定环境的开发或实施岗可登记已核实的本机运行版本"
   );
   const records = Object.fromEntries(Object.entries(updates).map(([k, r]) => [k, serviceRecord(t, j, k, r)]));
@@ -7687,7 +7757,7 @@ function dispatch_guard(x) {
   );
   return null;
 }
-var onlyFields = (x, fields3) => Object.keys(x).every((k) => BASE.has(k) || fields3.includes(k));
+var onlyFields = (x, fields2) => Object.keys(x).every((k) => BASE.has(k) || fields2.includes(k));
 function target(db, t, x) {
   ensure(onlyFields(x, x.op === "ops-take" ? [...FIELDS3, "request"] : FIELDS3), "变更申请仅允许登记指定字段");
   const system = safeText(x.system, 128);
@@ -8035,12 +8105,12 @@ function brief3(t, j) {
     result3.commit = "有提交授权时由本岗在 release 前用 rd.cjs commit <ref> 按功能分批本地提交，限定本岗文件。单岗自测先完成前后观测。";
     result3.local = "本机项目更新无需另问。按派工独占环境后按需启停，回传版本、主路径实测和未验项。联调复用本单原岗。";
   }
-  if (role2 === OPS2) {
+  if (role2 === OPS) {
     result3.goal = j.restartFor ? "仅执行本机重启验证，按 localRestart 核实后重启同一产物，保留原始参数并反馈 services。" : "本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。";
     result3.materials = {};
   }
   if (nonempty(t.services)) result3.services = services(t);
-  if (nonempty(t.cases) && role2 !== OPS2)
+  if (nonempty(t.cases) && role2 !== OPS)
     result3.cases = Object.fromEntries(Object.entries(t.cases ?? {}).filter(([, v]) => ids.includes(v.ac)));
   if (j.accountPool)
     result3.loginRule = "仅在内存使用本次已分配身份，禁止输出账号池、登录参数和表单值。无法安全填充则报告阻塞。";
@@ -8955,9 +9025,9 @@ function planSpec(t, input) {
     spec.feature = at(source2, "feature");
     spec.steps = Object.assign({}, at(source2, "steps"), spec.steps);
   }
-  const fields3 = ["module", "feature", "scope", "changed", "preconditions", "steps", "limits", "extra"];
+  const fields2 = ["module", "feature", "scope", "changed", "preconditions", "steps", "limits", "extra"];
   ensure(
-    Object.keys(spec).every((key8) => fields3.includes(key8)),
+    Object.keys(spec).every((key8) => fields2.includes(key8)),
     message3
   );
   if (Object.hasOwn(spec, "extra")) {
@@ -9487,7 +9557,7 @@ function resource_keys(db, t, x, resources) {
   if (env) resources = withEnvironment(resources, p, env);
   if (dataMode === "write") resources.push("data:" + at(t, "dataScope"));
   if (buildTool === "maven") resources.push("builder:local/maven");
-  if (env === "exclusive" && (joint3 || t.stage === "test" || x.role === OPS2) && !runtime) {
+  if (env === "exclusive" && (joint3 || t.stage === "test" || x.role === OPS) && !runtime) {
     resources.push(key2("file:" + path2));
   }
   const aliases = policy2(db).localHosts ?? [];
@@ -9737,8 +9807,8 @@ function recover(t, x, job, stop) {
     return null;
   }
   const resources = stop.resources.filter((a) => a !== stop.account && !stop.accounts?.includes(a));
-  const fields3 = ["checkpoint", "accountPool", "taskId", "parentRef", ...PLACEMENT_FIELDS];
-  const carry2 = Object.fromEntries(fields3.filter((k) => Object.hasOwn(stop, k)).map((k) => [k, stop[k]]));
+  const fields2 = ["checkpoint", "accountPool", "taskId", "parentRef", ...PLACEMENT_FIELDS];
+  const carry2 = Object.fromEntries(fields2.filter((k) => Object.hasOwn(stop, k)).map((k) => [k, stop[k]]));
   const handoff = {
     ...carry2,
     job,
@@ -10002,7 +10072,7 @@ function routeRequest({ t, role: role2, queued: queued2 }, request2) {
     );
     assign3(t, { ...request2, restartFor });
   }
-  if (role2 === OPS2) {
+  if (role2 === OPS) {
     ensure(
       t.projectId && (["build", "fix", "diagnose"].includes(t.stage) || request2.restartFor) && !nonempty(t.verification) && (request2.environmentMode === "read" || request2.environmentMode === "exclusive") && !request2.accountPool && !request2.dataMode && !nonempty(request2.resources) && !request2.system && (!request2.buildTool || request2.environmentMode === "exclusive"),
       "实施岗仅本机环境，使用 environmentMode=exclusive 或 read，不分配代码、账户、远程或数据写入"
@@ -10129,8 +10199,8 @@ function register({ t, rows, db, job, role: role2 }, request2, resources, alloca
     entry.development = true;
   }
   if (plan5.graph?.ready.includes(job)) entry.graphReady = true;
-  const fields3 = PLACEMENT_FIELDS;
-  for (const field3 of fields3) {
+  const fields2 = PLACEMENT_FIELDS;
+  for (const field3 of fields2) {
     if (Object.hasOwn(request2, field3)) Object.assign(entry, { [field3]: request2[field3] });
   }
   entry.checkpoint = {
@@ -11968,7 +12038,7 @@ function resolveNew(db, chat, x) {
 }
 function intake_options(x) {
   if (Object.hasOwn(x, "topic")) safeText(x.topic, 96);
-  const fields3 = [
+  const fields2 = [
     "environment",
     "topic",
     "team",
@@ -11979,7 +12049,7 @@ function intake_options(x) {
     "phaseQueue"
   ];
   return {
-    ...Object.fromEntries(fields3.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]])),
+    ...Object.fromEntries(fields2.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]])),
     ...x.decisionGrant ? { decisionGrant: validateGrant(x.decisionGrant) } : {}
   };
 }
@@ -12018,7 +12088,7 @@ function start2(exe, me, x, live = null) {
   if (!follow) return start_new(exe, me, x);
   if ("link" in follow) return start_new(exe, me, { ...x, relatedItem: follow.link });
   if (!("continueItem" in follow) || follow.action === "here") return follow;
-  const fields3 = [
+  const fields2 = [
     "materials",
     "environment",
     "workType",
@@ -12027,7 +12097,7 @@ function start2(exe, me, x, live = null) {
     "independentRequired",
     "phaseQueue"
   ];
-  const delta2 = Object.fromEntries(fields3.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]));
+  const delta2 = Object.fromEntries(fields2.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]));
   const note = brief4 + (Object.keys(delta2).length ? "\n本轮参数 " + dump(delta2) : "") + (x.decisionGrant ? "\n本轮用户已明确单项授权，核实原始引用后在原需求 act authority，勿把转派消息当作授权。" + dump(validateGrant(x.decisionGrant)) : "");
   const body = "[RD-CONTINUE] 原事项 #" + follow.continueItem + " v" + follow.version + "。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执，只回结论、边界、待决定项与事项入口，明细留在本单。\n" + note;
   const receipt2 = mail(exe, follow.coordinatorChat, title2, body);
@@ -12610,7 +12680,7 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
 var text4 = string2().check(_minLength(1));
 var bool = optional(boolean2());
 var count = optional(literal([1, 2]));
-var fields2 = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count };
+var fields = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count };
 var outcome = literal(["PASS", "FAIL", "BLOCKED"]);
 var choice = {
   category: literal(scopes),
@@ -12640,7 +12710,7 @@ var actions = {
     note: text4
   }),
   "resume-notice": looseObject({ action: literal("resume-notice"), job: text4, ref: text4 }),
-  dispatch: looseObject({ action: literal("dispatch"), role: text4, ...fields2 }),
+  dispatch: looseObject({ action: literal("dispatch"), role: text4, ...fields }),
   review: looseObject({
     action: literal("review"),
     job: text4,
@@ -12662,7 +12732,7 @@ var event = looseObject({ ...common, op: text4 });
 var events = {
   "resolve-decision": looseObject({ ...common, op: literal("resolve-decision"), ...choice }),
   "decision-result": looseObject({ ...common, op: literal("decision-result"), ...verification }),
-  reserve: looseObject({ ...common, op: literal("reserve"), role: text4, job: text4, ...fields2 }),
+  reserve: looseObject({ ...common, op: literal("reserve"), role: text4, job: text4, ...fields }),
   verdict: looseObject({ ...common, op: literal("verdict"), candidate: text4, result: outcome }),
   release: looseObject({
     ...common,
@@ -12809,15 +12879,16 @@ function classify(e) {
 function failure2(e, lang = "zh") {
   const code = classify(e);
   const [english, action2] = reasons3[code];
-  const issues = e instanceof InputError ? e.issues : void 0;
+  const issues = e instanceof InputError || e instanceof TextInputError ? e.issues : void 0;
   const field3 = e instanceof CliShapeError ? e.issue : e instanceof ValueError && e.field && /^[a-zA-Z0-9_.-]{1,80}$/.test(e.field) ? e.field : void 0;
   const hostCode = e instanceof CliError && e.code && /^[a-z][a-z0-9_]{0,63}$/.test(e.code) ? e.code : void 0;
   const englishText = e instanceof Invalid ? configMessage(e.code, "en", e.item) : english;
   const detail = issues?.map((issue2) => issue2.field).join(", ") ?? field3;
+  const en = e instanceof TextInputError ? e.english() : englishText + (detail ? " " + detail : "");
   const zh = code === "invalid_json" ? "输入不是有效 JSON" : code === "ledger_busy" ? "本机调度台账正忙，请稍后核对原操作。" : code === "ledger_unavailable" ? "本机调度台账无法访问。" : e instanceof DomainError || e instanceof Invalid ? e.message : "操作未完成";
   return {
     code,
-    error: (lang === "en" ? englishText + (detail ? " " + detail : "") : zh).slice(0, 420),
+    error: (lang === "en" ? en : zh).slice(0, 420),
     next: guidance[action2][lang === "en" ? 1 : 0],
     ...issues ? { issues } : {},
     ...e instanceof Invalid ? { configCode: e.code } : {},
@@ -12950,7 +13021,7 @@ function main({
       return withLedger2((db) => resolve4(db, me.id, input));
     case "recover": {
       const { item } = cli(orca2, "bot", "item", "show", int(input.item));
-      return withLedger2((db) => transfer(db, me, live, input, item));
+      return withLedger2((db) => transfer2(db, me, live, input, item));
     }
     default:
       throw new ValueError("请核对协调命令");
@@ -12973,7 +13044,7 @@ function preflightSubmission(db, opt, op) {
   const input = parse2(opt.inputText ?? stdin.read());
   const keys = Object.keys(input ?? {});
   const matches2 = (a, b) => keys.length === 2 && keys.includes(a) && keys.includes(b);
-  let fields3 = input;
+  let fields2 = input;
   const recording = op === "resolve-decision" || op === "decision-result";
   if (recording)
     ensure(
@@ -12984,10 +13055,10 @@ function preflightSubmission(db, opt, op) {
     );
   else if (op === "handoff") {
     ensure(!opt.sandbox, "开发交接仅限在途原岗");
-    fields3 = { transfer: input };
+    fields2 = { transfer: input };
   } else if (op === "code-review") {
     ensure(!opt.sandbox, "代码审查仅由在途审查岗提交");
-    fields3 = { report: input };
+    fields2 = { report: input };
   } else if (op === "commit")
     ensure(!opt.sandbox && matches2("files", "message"), "开发岗提交仅传 files 和 message");
   else if (op === "observe") ensure(matches2("runtime", "point"), "只接受本轮 runtime 和 point");
@@ -12996,10 +13067,10 @@ function preflightSubmission(db, opt, op) {
       !opt.sandbox && input && typeof input === "object" && !Array.isArray(input),
       "测试用例须提交 JSON 对象"
     );
-    fields3 = op === "test-plan" ? { plan: input } : { receipt: testInput(input) };
+    fields2 = op === "test-plan" ? { plan: input } : { receipt: testInput(input) };
   }
   const [ticket2, job] = reference(db, ref, "请核实本次派工已绑定且仍在执行");
-  const result3 = { ref, job, ticket: ticket2, op, fields: fields3, actor: null };
+  const result3 = { ref, job, ticket: ticket2, op, fields: fields2, actor: null };
   if (opt.sandbox) return result3;
   if (op !== "observe") {
     const j = ticket2.jobs[job];
@@ -13123,9 +13194,9 @@ function preflightEvent(db, opt, home2) {
   return { sender, ev };
 }
 function isRegistered(t, posted) {
-  const { job, ref, actor, ticket: ticket2, fields: fields3 } = posted;
+  const { job, ref, actor, ticket: ticket2, fields: fields2 } = posted;
   const previous = t.jobs?.[job];
-  return previous?.ref === ref && previous.chat === actor && previous.role === QA && t.stage === "test" && t.chats?.[QA] === actor && t.coordinatorChat === ticket2.coordinatorChat && previous.notice?.kind === "results" && previous.notice.ref === ref && previous.notice.version === t.version && previous.notice.candidate === t.candidate && previous.notice.run === t.run && equal(previous.receipt, fields3.receipt);
+  return previous?.ref === ref && previous.chat === actor && previous.role === QA && t.stage === "test" && t.chats?.[QA] === actor && t.coordinatorChat === ticket2.coordinatorChat && previous.notice?.kind === "results" && previous.notice.ref === ref && previous.notice.version === t.version && previous.notice.candidate === t.candidate && previous.notice.run === t.run && equal(previous.receipt, fields2.receipt);
 }
 
 // engine/publication.ts
@@ -13449,7 +13520,7 @@ function dispatch_context(db, ref) {
   if (t.setupHint && t.setupHint.version < t.version && t.setupHint.key === t.sessionScope && (ENGINEERS.has(j.role) && t.stage === "build" || j.role === QA && !t.blind && !Object.values(t.transfer ?? {}).some((v) => v.details.cache))) {
     out.cacheHint = {
       cache: t.setupHint.cache,
-      check: "同事项同范围的工具缓存线索。先核对锁文件、工具版本和可用性。写目录、账号、数据与浏览器配置独立。"
+      check: "同事项同范围的工具缓存线索。先核对锁文件、工具版本和可用性，优先复用兼容的只读缓存。写目录、账号、数据与浏览器配置独立。"
     };
   }
   if (!t.projectId && !t.workspace && t.mode === "report" && t.build?.validation !== "runtime") {
@@ -13457,7 +13528,7 @@ function dispatch_context(db, ref) {
     out.local = "本轮仅限指定隔离目录，不执行 rd.cjs observe、commit 或 workspace。按本次授权在本地保留差异、验证命令与证据。";
   }
   if (ENGINEERS.has(j.role) && ["build", "fix"].includes(t.stage) && !j.jointCheck && !j.parentRef)
-    out.transferCommand = "node $rd handoff <本次原消息ID> --file <UTF-8 JSON 文件>。按需填 root、baseline、candidate、setup、command、entry、changed、limits、cache、evidence。每项短字符串，不传凭据。登记后仍须回复原消息。";
+    out.transferCommand = rdCommand + " handoff <本次原消息ID> --file <UTF-8 JSON 文件>。按需填 root、baseline、candidate、setup、command、entry、changed、limits、cache、evidence。一次提交完整交接，每项最多 500 字，去掉凭据和查询串。登记后仍须回复原消息。";
   if (t.transfer && ["test", "fix", "diagnose"].includes(t.stage) && [QA, "前端工程师", "后端工程师", "架构师"].includes(j.role)) {
     const current4 = Object.entries(t.transfer).filter(
       ([, v]) => v.version === t.version && v.scope.some((k) => (j.scope ?? t.criteria).includes(k))
@@ -13482,8 +13553,8 @@ function dispatch_context(db, ref) {
       );
   }
   if (j.role === QA && isolatedReport(t)) {
-    out.goal = (t.blind ? "按需求独立准备输入，不读取开发结论。" : "核对同版候选和兼容环境，复用已有入口与工具。") + "独立验证主路径和边界。UI 须真实交互。";
-    out.resultCommand = "按 context.cases 的每个编号独立记录 results，运行 node $rd test-results <本次原消息ID> --file <UTF-8 JSON 文件>。自动关联通知，成功或投递未知均不另发消息。";
+    out.goal = (t.blind ? "按需求独立准备输入，不读取开发结论。" : "核对同版候选和兼容环境，优先复用已核实的产物与入口。要求重建或产物不符时由原岗处理。") + "独立验证主路径和边界。UI 须真实交互。";
+    out.resultCommand = "按 context.cases 逐编号留证。独立渠道保留各自编号，同一用例额外实测渠道可如实填 via=ui+api 并分别写明证据。运行 " + rdCommand + " test-results <本次原消息ID> --file <UTF-8 JSON 文件>。自动关联通知，成功或投递未知均不另发消息。";
     out.cleanup = "有临时副本才传 temporary。仅回收本岗本轮创建、已确认可丢弃的临时副本，记录 removed。须留证或仍被使用填 retained。归属不明或清理受阻填 pending 并说明原因。不得删除原目录、已有副本或共享缓存。";
   }
   if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
@@ -13524,7 +13595,7 @@ function dispatch_context(db, ref) {
     if (j.restartCase) out.restartCase = j.restartCase;
     out.casePlan = nonempty(t.casePlan) ? t.casePlan : {
       required: true,
-      command: "node $rd test-plan <原消息ID>，先于 observe before。" + stepHelp
+      command: rdCommand + " test-plan <原消息ID>，先于 observe before。" + stepHelp
     };
   }
   if (nonempty(j.jointCheck) || t.stage === "test" && (t.build?.validation === "runtime" || !!t.projectId && t.build?.validation !== "source") && j.role === QA) {
@@ -13551,12 +13622,12 @@ function startWrite(db, sender) {
   }
 }
 function submit2(db, opt, home2, p) {
-  const { ticket: ticket2, fields: fields3, op, ref, job, actor } = p;
+  const { ticket: ticket2, fields: fields2, op, ref, job, actor } = p;
   const t = tickets(db)[ticket2.item];
   ensure(t?.coordinatorChat && t.version === ticket2.version, "重新核实派工");
   if (op === "commit") ensure(t.coordinatorChat === ticket2.coordinatorChat, "负责人已变更，请重新核实");
   const origin2 = { item: t.item, event: uid(), job, ref, version: t.version, rev: t.rev };
-  const e = op === "resolve-decision" || op === "decision-result" ? { ...origin2, ...specialistDecision(op, fields3) } : { ...fields3, op, ...origin2 };
+  const e = op === "resolve-decision" || op === "decision-result" ? { ...origin2, ...specialistDecision(op, fields2) } : { ...fields2, op, ...origin2 };
   const result3 = op === "test-results" && isRegistered(t, p) ? t : mutate(db, e, actor, op === "observe" ? ref : null);
   if (!("rev" in result3)) throw new ValueError("先核对原回执版本");
   const rev = result3.rev, item = t.item;
@@ -13580,7 +13651,7 @@ function submit2(db, opt, home2, p) {
     return out;
   }
   db.commit();
-  if (op === "observe") return { item, job, point: fields3.point, rev, recorded: true };
+  if (op === "observe") return { item, job, point: fields2.point, rev, recorded: true };
   const continuation = actor ? deliverNotice(
     String(joinPath(home2, "state.sqlite")),
     item,
@@ -13604,6 +13675,18 @@ function wake(home2, opt, targets) {
       });
     }
   }
+}
+function checkProgressTarget(home2, opt, actor, live, out) {
+  const current4 = load2(home2, out.item);
+  ensure(
+    current4.rev === out.rev && current4.version === out.version && current4.coordinatorChat === actor,
+    "本单协调会话或阶段已变更"
+  );
+  const card2 = manager_item(opt.orca, current4, true);
+  ensure(
+    card2.number === out.item && card2.version === live.version && card2.title === current4.title && live.title === current4.title && card2.chat?.id === actor && card2.owner?.botId && card2.owner.botId === live.owner?.botId && ["in_progress", "in-progress"].includes(card2.status),
+    "原生卡已变更或暂停，未写入进度评论"
+  );
 }
 function afterApply(db, opt, home2, sender, ev, out) {
   const { actor, live, tab } = sender;
@@ -13652,19 +13735,15 @@ function afterApply(db, opt, home2, sender, ev, out) {
   }
   if (live && out.phase) {
     try {
-      const current4 = load2(home2, ev.item);
-      const card2 = manager_item(opt.orca, current4, true);
-      out.cardUpdate = update_phase(
-        opt.orca,
-        { version: card2.version, doneMeans: card2.doneMeans },
-        { item: ev.item, phase: out.phase }
-      );
+      checkProgressTarget(home2, opt, actor, live, out);
+      out.cardUpdate = update_phase(opt.orca, { item: ev.item, phase: out.phase });
     } catch (error) {
       if (error instanceof Exit) throw error;
       out.cardNotice = "本地已进入下一阶段，原生卡评论待核实，勿重复更新。" + str(error).slice(0, 160);
     }
   } else if (live && out.batch && (ev.op === "append" || out.nextAction === "plan")) {
     try {
+      if (ev.op !== "append") checkProgressTarget(home2, opt, actor, live, out);
       out.cardUpdate = update_batch(opt.orca, live, { ...out, batch: out.batch }, ev);
     } catch (error) {
       if (error instanceof Exit) throw error;
@@ -13706,15 +13785,15 @@ function applyRequest(db, opt, home2) {
 function checkpoint(db, opt) {
   const ref = val({ ref: opt.arg }, "ref");
   const [t, job] = reference(db, ref, "仅允许当前在途派工更新自己的检查点");
-  const fields3 = parse2(opt.inputText ?? stdin.read());
+  const fields2 = parse2(opt.inputText ?? stdin.read());
   ensure(
-    fields3 && typeof fields3 === "object" && !Array.isArray(fields3) && Object.keys(fields3).every(
+    fields2 && typeof fields2 === "object" && !Array.isArray(fields2) && Object.keys(fields2).every(
       (k) => ["done", "next", "sideEffects", "evidence", "restartReady"].includes(k)
     ),
     "检查点字段不符"
   );
   const result3 = mutate(db, {
-    ...fields3,
+    ...fields2,
     op: "checkpoint",
     item: t.item,
     ref,
@@ -13850,8 +13929,7 @@ function checkDispatch(home2, t, x) {
     "派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界",
     "note_too_long"
   );
-  safeText(note, 1e3);
-  checkEncoding("note", note);
+  checkDispatchNote(note);
   const prior = t.chats?.[role2];
   let contextAdvice2;
   if (prior && !x.restartFor && !t.handoffs?.[role2] && !Object.values(waits(t)).some((w) => w.role === role2) && (x.chat === void 0 || x.chat === prior || x.chat === "new" && !x.replacementReason)) {
@@ -13887,9 +13965,9 @@ function checkDispatch(home2, t, x) {
   );
   if (!Object.hasOwn(x, "environmentMode")) {
     if (x.restartFor) x.environmentMode = "exclusive";
-    else if (role2 === OPS2) x.environmentMode = "read";
+    else if (role2 === OPS) x.environmentMode = "read";
   }
-  if (role2 === OPS2) {
+  if (role2 === OPS) {
     ensure(
       ["build", "fix", "diagnose"].includes(t.stage) || x.restartFor,
       "实施岗须先 build。已有运行信息只需复核，不必重派"
@@ -13910,18 +13988,18 @@ function qa_note(t) {
   let msg = "无需查调度脚本、数据库或全量历史。按 context.testFocus 验证，工具报错按提示修正一次仍阻塞就反馈。";
   if (required2(t)) {
     if (t.mode === "report" && t.strategy?.workType === "verify") {
-      msg += "实测后先 observe after，注销并回收浏览器，再用 node $rd test-results $ref --file <UTF-8 JSON 文件> 登记一次。传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。";
+      msg += "实测后先 observe after，注销并回收浏览器，再用 " + rdCommand + " test-results $ref --file <UTF-8 JSON 文件> 登记一次。传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。";
     }
-    msg += valid2(t) ? "同一候选补验复用 context.casePlan。" : "仅按本轮目标和 usage 设计用例。若有 context.caseSource，已选步骤可直接沿用，只补新增编号，见 quality-gate 的用例登记示例。传 module、feature、scope（默认 impact，明确全验 full，补验 retest）、preconditions、limits、steps 后执行 node $rd test-plan <原消息ID>，成功再 observe before。原用例不可删减，独立分支使用 extra 分编号，逐项回传。" + stepHelp;
+    msg += valid2(t) ? "同一候选补验复用 context.casePlan。" : "仅按本轮目标和 usage 设计用例。若有 context.caseSource，已选步骤可直接沿用，只补新增编号，见 quality-gate 的用例登记示例。传 module、feature、scope（默认 impact，明确全验 full，补验 retest）、preconditions、limits、steps 后执行 " + rdCommand + " test-plan <原消息ID>，成功再 observe before。原用例不可删减，独立分支使用 extra 分编号，逐项回传。" + stepHelp;
   }
   if (t.build?.validation === "runtime") {
     const digest3 = t.build?.runtimeDigest ? ";runtimeDigest=$actualDigest" : "";
-    msg += "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (digest3 ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" + digest3 + "}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\nnode $rd observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n";
+    msg += "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (digest3 ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" + digest3 + "}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\n" + rdCommand + " observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n";
   }
   return msg + '仅按本次原消息关联回复，无需读脚本或登记裁决。按 cases 编号和实际渠道逐项回传 results，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，actual 和 evidence 各限500字，脱敏且不带查询串。如 {"C1":{"via":"ui","status":"PASS","actual":"实际结果","evidence":"可复核证据"}}，按实测填写。';
 }
 function question(t, x, role2, out, subject) {
-  let body = subject + "\n" + (x.note && x.note.length > 150 ? x.note.slice(0, 120) + "…（摘要）" : x.note) + '\n先用本条原消息 ID 执行 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。';
+  let body = subject + "\n" + (x.note && x.note.length > 150 ? x.note.slice(0, 120) + "…（摘要）" : x.note) + "\n先用本条原消息 ID 执行 " + nodeCommand + ' "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。';
   if (role2 === REVIEWER)
     return body + "按 code-review 技能只读核对 context.codeReview 的差异。用 rd.cjs code-review <原消息ID> 提交本轮证据及问题。禁止改代码、提交、操作环境、代验或裁决。";
   body += !t.projectId && !t.workspace && t.mode === "report" && t.build?.validation !== "runtime" ? "隔离任务不执行 rd.cjs observe、commit 或 workspace。" : "服务有变更或复用时附 services，验收按 cases 回传 results。";
@@ -13959,13 +14037,13 @@ function question(t, x, role2, out, subject) {
       body += "\n重启用例 " + x.restartCase + " 最后执行。before/after 均填同一 artifact、同一版本说明和各自真实 PID。准备好旧执行后先用原 ref 提交 checkpoint，含 restartReady=true，再向原负责人发阶段回执申请重启。暂停环境操作，负责人选岗，收到续验消息后在原派工继续。不得等外部会话。";
     if (t.stage === "test") {
       if (gaps2)
-        body += "\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。";
+        body += "\n完成后先 observe after、注销清理，再用 " + rdCommand + " test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。";
       body += t.blind ? "\n独立盲验，只依据需求、验收口径与候选版本准备输入，不读取开发结论。" : "\n核对 context.handoff、usage 和 caseSource，仅复用兼容的环境和入口，独立验证结论。两次失败或五分钟无进展时报告具体障碍。";
     }
   }
   if (x.restartFor) {
     body += "\n使用 context.localRestart 复核被测本机进程和产物。仅重启该组件，保持启动参数，查业务就绪；不能重新构建、修改配置、操作账号或更新远端。回复原负责人并提交 services、action=restarted 及实际 pid、head、health、state。异常回报，不重复重启。";
-  } else if (role2 === OPS2) {
+  } else if (role2 === OPS) {
     body += '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。';
   }
   if (t.authority)
@@ -14111,8 +14189,8 @@ function closeReport(t, x, run2) {
     Object.entries(counts).map(([key8, count2]) => key8 + " " + count2).join(", "),
     note
   ].join(" · ");
-  function step2(action2, fields3) {
-    const out = run2({ action: action2, ...fields3, rev: t.rev });
+  function step2(action2, fields2) {
+    const out = run2({ action: action2, ...fields2, rev: t.rev });
     t = load2(homePath(), t.item);
     ensure(out.rev === t.rev, "进度变化，先核对 next");
   }
@@ -14164,7 +14242,7 @@ function summary2(t, value) {
 function jobStatus(t) {
   return Object.fromEntries(
     Object.entries(t.jobs).map(([key8, j]) => {
-      const fields3 = [
+      const fields2 = [
         "role",
         "ref",
         "checkpoint",
@@ -14174,7 +14252,7 @@ function jobStatus(t) {
         "reviewReport"
       ];
       const state = {};
-      for (const field3 of fields3) if (Object.hasOwn(j, field3)) Object.assign(state, { [field3]: j[field3] });
+      for (const field3 of fields2) if (Object.hasOwn(j, field3)) Object.assign(state, { [field3]: j[field3] });
       if (nonempty(j.receipt)) state.receipt = j.receipt;
       if (j.transfer) Object.assign(state, { transferReady: Object.keys(j.transfer) });
       const progress2 = progress_hint(j);
@@ -14355,7 +14433,7 @@ function status3(t) {
       continueWith: "用户已放行续办时先确认原生卡为进行中，再 act reopen，传 note、criteria，有后续才加 phaseQueue。"
     } : {},
     ...t.stage === "plan" && (!t.projectId || t.workspace?.mode === "write") ? {
-      buildHint: t.workspace?.mode === "write" ? "按验收风险选择自测或独立验收。可用 steps 合并 build/dispatch。" : "无写工作区不传 integration 或 verification=self。按实际渠道冻结用例，多渠道传 required 数组。可合并 build → dispatch。"
+      buildHint: t.workspace?.mode === "write" ? "按验收风险选择自测或独立验收。可用 steps 合并 build/dispatch。" : '无写工作区不传 integration 或 verification=self。按验收条件冻结用例。单渠道填 via，须分别验页面、接口、数据时按需填 required=["ui","api","data"]，各自留证。可合并 build → dispatch。'
     } : {},
     jobs,
     candidate: t.candidate ?? null,
@@ -14403,6 +14481,10 @@ function next(home2, exe, t) {
 // scheduler/actions-validation.ts
 var import_node_util14 = require("node:util");
 function build2(home2, t, x) {
+  if (!Object.hasOwn(x, "note")) {
+    const label2 = t.currentPhase || t.criteria.join("、");
+    x.note = "按本轮验收范围实施 · " + (textProblem(label2, 100) ? t.criteria.length + " 项" : label2);
+  }
   if (Object.hasOwn(x, "cases")) x.cases = expandCases(x.cases);
   ensure(t.stage !== "build", "已进入 build，直接派工，不重复 build。");
   if (!t.projectId && (x.integration || x.verification === "self"))
@@ -14640,8 +14722,8 @@ function perform(opt, t, action2, x, execute2) {
       break;
   }
   const token = () => (0, import_node_crypto8.randomUUID)().replaceAll("-", "");
-  function apply3(op, fields3, rev, event3 = token()) {
-    const payload = { ...fields3, item: t.item, event: event3, op, version: t.version, rev };
+  function apply3(op, fields2, rev, event3 = token()) {
+    const payload = { ...fields2, item: t.item, event: event3, op, version: t.version, rev };
     const result4 = execute2({ action: "apply", arg: dump(payload), sandbox: null, orca: exe, precheck: false });
     if (!isApplied(result4)) throw new ValueError("请核对已登记的操作及版本，勿重复执行");
     return result4;
@@ -14711,11 +14793,11 @@ function perform(opt, t, action2, x, execute2) {
 function step(opt, execute2) {
   return (request2) => {
     const t = load2(homePath(), int(opt.arg));
-    const { action: action2, rev, ...fields3 } = request2;
+    const { action: action2, rev, ...fields2 } = request2;
     if (!isAction(action2)) throw new ValueError("请核对本次操作");
     ensure(t.rev === rev, "事项已变化，读 next 核对当前进度", "stale_request");
     ensure(t.coordinatorChat && t.run, "先用 coord.cjs init 绑定原卡及 Run", "binding_required");
-    return perform(opt, t, action2, fields3, execute2);
+    return perform(opt, t, action2, fields2, execute2);
   };
 }
 function retest(opt, t, x, execute2) {
@@ -15736,7 +15818,7 @@ function trace(t, records, now2, brief4 = false) {
   }
   for (const [ts, x] of records) {
     const { op, job, ref } = x;
-    let name = OPS[op], role2 = "", note = "", info = "";
+    let name = OPS2[op], role2 = "", note = "", info = "";
     const a = slots.get(job);
     if (op === "unqueue" && !a?.ref) slots.delete(job);
     if (op === "reserve") {
@@ -16653,11 +16735,11 @@ function summaryReport(sandbox, item, phase) {
 
 // scheduler/cli.ts
 function options4(args) {
-  const fields3 = {}, pos = [];
+  const fields2 = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
     const key8 = args[i];
     if (!key8.startsWith("--")) pos.push(key8);
-    else if (key8 === "--precheck" || key8 === "--apply") fields3[key8.slice(2)] = true;
+    else if (key8 === "--precheck" || key8 === "--apply") fields2[key8.slice(2)] = true;
     else {
       ensure(
         [
@@ -16678,22 +16760,22 @@ function options4(args) {
       );
       if (key8 === "--lang")
         ensure(
-          !fields3.lang && ["zh", "en"].includes(args[i + 1]),
+          !fields2.lang && ["zh", "en"].includes(args[i + 1]),
           "--lang 仅支持 zh 或 en",
           "invalid_arguments"
         );
-      if (key8 === "--file") ensure(!fields3.file, "只允许一个 --file");
-      fields3[key8.slice(2)] = args[++i];
+      if (key8 === "--file") ensure(!fields2.file, "只允许一个 --file");
+      fields2[key8.slice(2)] = args[++i];
     }
   }
   ensure(pos.length > 0 && pos.length <= 2, "请指定调度命令与事项或原消息编号", "invalid_arguments");
   return {
-    ...fields3,
+    ...fields2,
     action: pos[0],
     arg: pos[1] ?? null,
-    orca: fields3.orca ? String(fields3.orca) : null,
-    precheck: !!fields3.precheck,
-    sandbox: fields3.sandbox ? Path(fields3.sandbox).resolve() : null
+    orca: fields2.orca ? String(fields2.orca) : null,
+    precheck: !!fields2.precheck,
+    sandbox: fields2.sandbox ? Path(fields2.sandbox).resolve() : null
   };
 }
 function loadInput(name, opt) {
@@ -16807,6 +16889,8 @@ function main2(name = (0, import_node_path15.basename)(process.argv[1], ".cjs"),
   const index = argv.indexOf("--lang");
   const lang = (index >= 0 ? argv[index + 1] : process.env.PODWEFT_LANG) === "en" ? "en" : "zh";
   try {
+    const help = name === "rd" ? submissionHelp(argv, lang) : void 0;
+    if (help) return console.log(dump(help));
     const opt = options4(argv);
     opt.lang = lang;
     if (opt.phase) ensure(name === "rd" && opt.action === "summary", "--phase 仅用于 summary");

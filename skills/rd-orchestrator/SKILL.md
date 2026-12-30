@@ -33,11 +33,11 @@ build 优先传 repository 和完整 baseline，或明确 sessionScope。非项�
 
 **独立验收** build 的 testMode 可选 business（默认用户操作与结果）、reproduction（独立输入复现同版差异）或 technical（专项指标和边界）。盲测加 blind=true，派工只给需求和验收约束。开发岗按 context.transferCommand 交接版本、入口、环境和命令，再回复原消息。原交接缺失时，负责人只能按原回执补 review.transfer。测试岗先看 context，缺入口问原岗，不重复安装或照搬开发结论。
 
-含中文的操作优先将脱敏 JSON 写入本人本轮临时文件，使用 `node $rd act <事项号> --file <路径>`。handoff、test-plan、test-results 按原消息 ID 使用同一选项。PowerShell 可用 `$data | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $file -Encoding utf8`。确认写入后回收本人临时文件。编码异常从原文重新生成，不猜缺字。
+含中文的操作优先将脱敏 JSON 写入本人本轮临时文件，使用 `node --disable-warning=ExperimentalWarning $rd act <事项号> --file <路径>`。Windows PowerShell 5 执行调度脚本时保留此选项，避免 SQLite 提示干扰退出码。handoff、test-plan、test-results 按原消息 ID 使用同一选项。PowerShell 可用 `$data | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $file -Encoding utf8`。确认写入后回收本人临时文件。编码异常从原文重新生成，不猜缺字。
 
 隔离测试在 context.resultCommand 提示时，由原测试岗提交 `{"results":{"C1.ui":{"via":"ui","status":"PASS","actual":"重开后可见","evidence":"实测证据位置"}}}`，按本次全部编号填写，缺证填 UNTESTED 或 BLOCKED。有临时副本才按 cleanup 附 temporary，未清理说明原因。命令自动通知原协调会话，结果未知先核对。负责人读 next，确认已停操后用 steps 合并 review 和 decide，不转录 results。completed 表示已交付回执，产品是否通过由独立裁决确定。已登记项目仍按项目版本、观测和用例门禁执行。
 
-**阶段交接** 用 `node $rd summary <事项号>` 查看阶段列表，按需加 `--phase <阶段名>`。用可归属的客观统计，不手算等待、用量或费用。诊断建议核实后再用，不据此中断或自动重派。阶段评论已自动写入时不再重复写，出现 cardNotice 才核实。向入口只回业务结论、未验边界、待决定项与事项链接。
+**阶段交接** 用 `node $rd summary <事项号>` 查看阶段列表，按需加 `--phase <阶段名>`，名称取 stages 的分组名。用可归属的客观统计，不手算等待、用量或费用。诊断建议核实后再用，不据此中断或自动重派。阶段评论已自动写入时不再重复写，出现 cardNotice 才核实。向入口只回业务结论、未验边界、待决定项与事项链接。
 
 独立验收的真实代码交付，前后端分批提交、自测、归还资源。核对开发齐备和同版服务后，按 next 的 devCheck 用 act joint 接续原岗。页面由前端牵头，纯接口由后端牵头，成功再 verify 并独立验收。单岗自测、独立复验、纯设计和无运行路径的源码核查不额外联调。具体字段见 [日常操作](references/actions.md)。
 

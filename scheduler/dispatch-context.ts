@@ -1,3 +1,4 @@
+import { rdCommand } from './command-examples'
 import type { Connection } from './runtime'
 import { uid } from '../engine/store'
 import { effective } from '../engine/authority'
@@ -130,7 +131,7 @@ export function dispatch_context(db: Connection, ref: string) {
     out.cacheHint = {
       cache: t.setupHint.cache,
       check:
-        '同事项同范围的工具缓存线索。先核对锁文件、工具版本和可用性。写目录、账号、数据与浏览器配置独立。',
+        '同事项同范围的工具缓存线索。先核对锁文件、工具版本和可用性，优先复用兼容的只读缓存。写目录、账号、数据与浏览器配置独立。',
     }
   }
   if (!t.projectId && !t.workspace && t.mode === 'report' && t.build?.validation !== 'runtime') {
@@ -140,7 +141,8 @@ export function dispatch_context(db: Connection, ref: string) {
   }
   if (ENGINEERS.has(j.role) && ['build', 'fix'].includes(t.stage) && !j.jointCheck && !j.parentRef)
     out.transferCommand =
-      'node $rd handoff <本次原消息ID> --file <UTF-8 JSON 文件>。按需填 root、baseline、candidate、setup、command、entry、changed、limits、cache、evidence。每项短字符串，不传凭据。登记后仍须回复原消息。'
+      rdCommand +
+      ' handoff <本次原消息ID> --file <UTF-8 JSON 文件>。按需填 root、baseline、candidate、setup、command、entry、changed、limits、cache、evidence。一次提交完整交接，每项最多 500 字，去掉凭据和查询串。登记后仍须回复原消息。'
   if (
     t.transfer &&
     ['test', 'fix', 'diagnose'].includes(t.stage) &&
@@ -172,10 +174,14 @@ export function dispatch_context(db: Connection, ref: string) {
   }
   if (j.role === QA && isolatedReport(t)) {
     out.goal =
-      (t.blind ? '按需求独立准备输入，不读取开发结论。' : '核对同版候选和兼容环境，复用已有入口与工具。') +
+      (t.blind
+        ? '按需求独立准备输入，不读取开发结论。'
+        : '核对同版候选和兼容环境，优先复用已核实的产物与入口。要求重建或产物不符时由原岗处理。') +
       '独立验证主路径和边界。UI 须真实交互。'
     out.resultCommand =
-      '按 context.cases 的每个编号独立记录 results，运行 node $rd test-results <本次原消息ID> --file <UTF-8 JSON 文件>。自动关联通知，成功或投递未知均不另发消息。'
+      '按 context.cases 逐编号留证。独立渠道保留各自编号，同一用例额外实测渠道可如实填 via=ui+api 并分别写明证据。运行 ' +
+      rdCommand +
+      ' test-results <本次原消息ID> --file <UTF-8 JSON 文件>。自动关联通知，成功或投递未知均不另发消息。'
     out.cleanup =
       '有临时副本才传 temporary。仅回收本岗本轮创建、已确认可丢弃的临时副本，记录 removed。须留证或仍被使用填 retained。归属不明或清理受阻填 pending 并说明原因。不得删除原目录、已有副本或共享缓存。'
   }
@@ -221,7 +227,7 @@ export function dispatch_context(db: Connection, ref: string) {
       ? t.casePlan
       : {
           required: true,
-          command: 'node $rd test-plan <原消息ID>，先于 observe before。' + casebook.stepHelp,
+          command: rdCommand + ' test-plan <原消息ID>，先于 observe before。' + casebook.stepHelp,
         }
   }
   if (

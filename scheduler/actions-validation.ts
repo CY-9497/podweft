@@ -5,7 +5,7 @@ import { summary } from './actions-status'
 import type { ActionTask, Fields } from './actions-types'
 import { waits } from './assignment'
 import { selected } from './casebook'
-import { ensure, nonempty, ValueError } from './collections'
+import { ensure, nonempty, textProblem, ValueError } from './collections'
 import * as coord from './coord'
 import type { Card, Executable } from './coord-host'
 import * as maintenance from './git_maintenance'
@@ -15,6 +15,12 @@ import type { FilePath } from './runtime'
 import { dump } from './task-helpers'
 
 export function build(home: FilePath, t: ActionTask, x: Fields) {
+  // This is a planning label only. Evidence and the low-level event still
+  // require explicit input from their respective owners.
+  if (!Object.hasOwn(x, 'note')) {
+    const label = t.currentPhase || t.criteria.join('、')
+    x.note = '按本轮验收范围实施 · ' + (textProblem(label, 100) ? t.criteria.length + ' 项' : label)
+  }
   if (Object.hasOwn(x, 'cases')) x.cases = expandCases(x.cases)
   ensure(t.stage !== 'build', '已进入 build，直接派工，不重复 build。')
   if (!t.projectId && (x.integration || x.verification === 'self'))

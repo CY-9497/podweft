@@ -1,3 +1,4 @@
+import { nodeCommand, rdCommand } from './command-examples'
 import { hasReference } from '../host/cli-contract'
 import { botName } from '../engine/role-binding'
 import { writeFileSync } from 'node:fs'
@@ -8,13 +9,12 @@ import type { Chat, Executable } from './coord-host'
 import { ensure, Exit, nonempty, ValueError } from './collections'
 import { followup } from './followup'
 import * as maintenance from './git_maintenance'
-import { safe } from './routing_policy'
 import { ENGINEERS, QA, OPS, SPECIALISTS, REVIEWER } from './roles'
 import { temporaryDirectory, type FilePath } from './runtime'
 import { readLedger } from './actions-ledger'
 import { chatChoice, contextLoad, inferScope, thresholds } from './session-policy'
 import { isolatedReport } from './handoff'
-import { checkEncoding } from './transfer'
+import { checkDispatchNote } from './transfer'
 import { waits } from './assignment'
 import type { ActionTask, Applied, Apply, Fields } from './actions-types'
 
@@ -31,8 +31,7 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
     '派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界',
     'note_too_long',
   )
-  safe(note, 1000)
-  checkEncoding('note', note)
+  checkDispatchNote(note)
   const prior = t.chats?.[role]
   let contextAdvice: string | undefined
   if (
@@ -101,11 +100,15 @@ export function qa_note(t: ActionTask) {
   if (casebook.required(t)) {
     if (t.mode === 'report' && t.strategy?.workType === 'verify') {
       msg +=
-        '实测后先 observe after，注销并回收浏览器，再用 node $rd test-results $ref --file <UTF-8 JSON 文件> 登记一次。传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。'
+        '实测后先 observe after，注销并回收浏览器，再用 ' +
+        rdCommand +
+        ' test-results $ref --file <UTF-8 JSON 文件> 登记一次。传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。'
     }
     msg += casebook.valid(t)
       ? '同一候选补验复用 context.casePlan。'
-      : '仅按本轮目标和 usage 设计用例。若有 context.caseSource，已选步骤可直接沿用，只补新增编号，见 quality-gate 的用例登记示例。传 module、feature、scope（默认 impact，明确全验 full，补验 retest）、preconditions、limits、steps 后执行 node $rd test-plan <原消息ID>，成功再 observe before。原用例不可删减，独立分支使用 extra 分编号，逐项回传。' +
+      : '仅按本轮目标和 usage 设计用例。若有 context.caseSource，已选步骤可直接沿用，只补新增编号，见 quality-gate 的用例登记示例。传 module、feature、scope（默认 impact，明确全验 full，补验 retest）、preconditions、limits、steps 后执行 ' +
+        rdCommand +
+        ' test-plan <原消息ID>，成功再 observe before。原用例不可删减，独立分支使用 extra 分编号，逐项回传。' +
         casebook.stepHelp
   }
   if (t.build?.validation === 'runtime') {
@@ -115,7 +118,9 @@ export function qa_note(t: ActionTask) {
       (digest ? '每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。' : '') +
       "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" +
       digest +
-      '}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\nnode $rd observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n'
+      '}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\n' +
+      rdCommand +
+      ' observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n'
   }
   return (
     msg +
@@ -128,7 +133,9 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
     subject +
     '\n' +
     (x.note && x.note.length > 150 ? x.note.slice(0, 120) + '…（摘要）' : x.note) +
-    '\n先用本条原消息 ID 执行 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。'
+    '\n先用本条原消息 ID 执行 ' +
+    nodeCommand +
+    ' "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。'
   if (role === REVIEWER)
     return (
       body +
@@ -187,7 +194,9 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
     if (t.stage === 'test') {
       if (gaps)
         body +=
-          '\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。'
+          '\n完成后先 observe after、注销清理，再用 ' +
+          rdCommand +
+          ' test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。'
       body += t.blind
         ? '\n独立盲验，只依据需求、验收口径与候选版本准备输入，不读取开发结论。'
         : '\n核对 context.handoff、usage 和 caseSource，仅复用兼容的环境和入口，独立验证结论。两次失败或五分钟无进展时报告具体障碍。'

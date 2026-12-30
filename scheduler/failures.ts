@@ -1,6 +1,7 @@
 import { DomainError } from '../engine/domain-error'
 import { CliError, ValueError } from './collections'
 import { InputError } from './inputs'
+import { TextInputError } from './transfer'
 import { CliShapeError } from '../host/cli-contract'
 import { Invalid } from '../engine/config'
 import { configMessage } from '../engine/config-errors'
@@ -99,7 +100,7 @@ function classify(e: unknown): FailureCode {
 export function failure(e: unknown, lang: ErrorLanguage = 'zh') {
   const code = classify(e)
   const [english, action] = reasons[code]
-  const issues = e instanceof InputError ? e.issues : undefined
+  const issues = e instanceof InputError || e instanceof TextInputError ? e.issues : undefined
   const field =
     e instanceof CliShapeError
       ? e.issue
@@ -110,6 +111,7 @@ export function failure(e: unknown, lang: ErrorLanguage = 'zh') {
     e instanceof CliError && e.code && /^[a-z][a-z0-9_]{0,63}$/.test(e.code) ? e.code : undefined
   const englishText = e instanceof Invalid ? configMessage(e.code, 'en', e.item) : english
   const detail = issues?.map((issue) => issue.field).join(', ') ?? field
+  const en = e instanceof TextInputError ? e.english() : englishText + (detail ? ' ' + detail : '')
   const zh =
     code === 'invalid_json'
       ? '输入不是有效 JSON'
@@ -122,7 +124,7 @@ export function failure(e: unknown, lang: ErrorLanguage = 'zh') {
             : '操作未完成'
   return {
     code,
-    error: (lang === 'en' ? englishText + (detail ? ' ' + detail : '') : zh).slice(0, 420),
+    error: (lang === 'en' ? en : zh).slice(0, 420),
     next: guidance[action][lang === 'en' ? 1 : 0],
     ...(issues ? { issues } : {}),
     ...(e instanceof Invalid ? { configCode: e.code } : {}),
