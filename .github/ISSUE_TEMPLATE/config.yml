@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security reporting · 安全问题私密反馈
+    url: https://github.com/CY-9497/podweft/security/policy
+    about: Read the private reporting instructions before sharing details. 请先查看安全策略，勿公开敏感细节。

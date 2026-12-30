@@ -2,9 +2,11 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**Coordinate engineering Bots in Orca, from the first assignment to the final QA check.**
+**Trace engineering work in Orca and pick up where you left off.**
 
-**Windows only** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT license](LICENSE)
+Whether one Bot fixes an API or several Bots build a feature in parallel, Podweft links the original request, work chats, deliverables and verification results to one Orca item. You can see what changed, how it was tested and what remains open. If work stops, the lead can review the evidence and resume from the first unfinished step.
+
+**Preview** · **Windows only** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT license](LICENSE)
 
 [Example](#follow-a-request) · [Install](#install-podweft) · [First task](#run-your-first-task) · [Task board](#task-board) · [Teams and workflows](#teams-and-workflows) · [Recovery](#recover-a-handoff) · [Development](#development)
 
@@ -17,6 +19,27 @@ Send a request to the **Engineering lead** in Orca. Open Podweft in the native r
 - **Keep requests separate.** The lead’s Home chat handles intake and summaries. Each independent request has its own coordinating chat, Orca item and run. Specialists reply directly to that chat.
 - **Check the result.** The lead reviews the evidence, routes a failed check back for a fix and asks QA to repeat it. Explicit human approvals stay in Orca’s native items.
 - **Use your existing team.** Link Bots to roles, define workflows and choose which decisions to delegate. The scheduler coordinates workspaces, accounts and environments across concurrent requests.
+
+> [!IMPORTANT]
+> **Before your first task**
+>
+> Start with a non-production project. Real-world validation is ongoing. The Worker runs with your Windows account’s permissions. Review [what it can change](SECURITY.md) before enabling it. Bot scheduling requires Node.js ≥ 22.16. Browsing the panel uses Orca’s runtime.
+
+<details>
+<summary><strong>Known limitations and version support</strong></summary>
+
+| Area | What to expect |
+| --- | --- |
+| Host | Verified on Orca 1.4.324. The minimum declared version is 1.4.291. Changes to the CLI or local SQLite layout can affect synchronization and usage reporting. Check the installation wizard after an upgrade. |
+| Teams | Each team can activate one workflow. Teams share the local ledger, account pools and environments. Changing a shared Bot or Skill affects all teams using it. |
+| Recovery | When delivery is uncertain, check the original chat before resending. Deleted chats may be unavailable. A closed item alone does not prove acceptance. |
+| Metrics | In the development version, phase totals exclude tokens from chats shared across phases. Check **All phases** for the full recorded total. A reply to a direct assignment is not an acceptance decision. |
+| Updates | Updating Podweft leaves installed Skills in place. Review changes in **Skills** before syncing. Existing chats may need to reload their instructions. |
+| Releases | The 0.3.x line focuses on fixes and compatibility. This README follows the development branch. Features under **Unreleased** may be missing from the latest tag. |
+
+</details>
+
+[Compatibility](#compatibility-and-permissions) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ## Follow a request
 
@@ -77,6 +100,8 @@ orca plugin install . --json
 
 <details>
 <summary>Load a trusted checkout for development</summary>
+
+Run these commands from a clean checkout before installing dependencies. If Orca reports `plugin exceeds the 2000-entry limit`, use a [clean export of the committed files](CONTRIBUTING.md#inspect-a-clean-export). A checkout containing `node_modules` can exceed the limit.
 
 ```powershell
 orca plugin inspect . --json

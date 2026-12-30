@@ -1,0 +1,61 @@
+name: "Orca compatibility · 宿主兼容性"
+description: "Report installation, upgrade or host integration problems. 反馈安装、升级或宿主集成问题。"
+title: "[Compatibility] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security concerns, follow the [security policy](https://github.com/CY-9497/podweft/security/policy) privately.
+        安全问题请按安全策略私下反馈。请勿上传完整日志、会话、数据库或配置。
+  - type: input
+    id: podweft
+    attributes:
+      label: Podweft version or commit · 插件版本或提交号
+    validations:
+      required: true
+  - type: input
+    id: orca
+    attributes:
+      label: Orca version · Orca 版本
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version · Windows 版本
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation method · 安装方式
+      options:
+        - GitHub tag · 标签安装
+        - Local directory · 本地目录
+        - Development load · 开发版加载
+        - Other or unknown · 其他或未知
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version if scheduling is affected · 调度异常时请填写 Node.js 版本
+  - type: textarea
+    id: symptom
+    attributes:
+      label: Operation and failure · 操作与故障
+      description: What did you try, what did you expect and what happened? Include the last working version if known. 请描述操作、预期、实际表现和上次正常的版本。
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostic summary · 脱敏诊断摘要
+      description: List only failed check names and error codes. 仅填失败项名称和错误码，请勿粘贴完整命令输出。
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check · 隐私检查
+      options:
+        - label: I removed credentials, account names, internal addresses, paths and private data. 已移除凭据、账号名、内部地址、个人路径和私有数据。
+          required: true

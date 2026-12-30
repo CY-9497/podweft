@@ -1,0 +1,40 @@
+# Changelog · 更新日志
+
+This log covers user-visible changes. Entries under **Unreleased** are not part of the latest tagged build.
+
+本页记录用户可见的变化。「未发布」中的功能尚未包含在最新标签中。
+
+## [Unreleased] · 未发布
+
+### Added · 新增
+
+- Compare bundled scheduler files with installed copies, reset individual files and queue an update until active handoffs finish.
+  在能力中心逐行对比调度器文件，单独恢复文件，或等在途交接结束后再同步。
+- Continue an existing request through a queue of approved stages. Developers can pass reproduction steps to QA, and related work can reuse the same specialist chat.
+  在原事项中按已授权的阶段串行续办。开发岗可交接复现步骤，相关任务可复用岗位会话。
+- Filter efficiency metrics by phase and expand paginated tool-call details. Shared chat tokens remain in the overall total when attribution is uncertain.
+  效能分析支持按阶段筛选，工具调用明细可折叠和分页。无法准确拆分的共享会话用量保留在总计中。
+
+### Changed · 调整
+
+- The English README is now the default. Both guides describe support limits and link to contribution and security reporting instructions.
+  英文 README 作为默认首页。中英文指南均补充了支持边界、贡献方式和安全反馈入口。
+
+### Fixed · 修复
+
+- Include identifiable native assignments and late reporting activity in efficiency metrics. Show coordination time separately from assignment duration.
+  补计可核实的原生直派及结单后的汇报活动，区分协调用时和派工耗时。
+- Align arrowheads with curved paths in dense collaboration graphs.
+  协作图中密集分布的箭头沿原曲线方向显示。
+
+## [0.3.0] · 2026-12-29
+
+### Added · 首次发布
+
+- Track requests in the Orca sidebar with a board, collaboration graph, timeline, delivery history and recovery actions.
+  在 Orca 侧栏通过任务看板、协作图、时间线、交付记录和异常续办入口跟踪需求。
+- Configure teams, role bindings, workflows, decision authority, local resources and shared Skills. Optionally require independent code review and authorize a single push.
+  支持配置团队、岗位绑定、流程、决策权限、本机资源和共享 Skill，可选独立代码审查和单次推送授权。
+
+[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.0...main
+[0.3.0]: https://github.com/CY-9497/podweft/releases/tag/v0.3.0

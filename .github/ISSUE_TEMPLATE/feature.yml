@@ -1,0 +1,35 @@
+name: "Feature request · 功能建议"
+description: "Describe a workflow that Podweft could improve. 描述希望改善的研发流程。"
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For security concerns, follow the [security policy](https://github.com/CY-9497/podweft/security/policy) privately.
+        安全问题请按安全策略私下反馈。请勿上传完整日志、会话、数据库或配置。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? · 希望完成什么任务？
+      description: Which step is difficult and who is affected? 请说明受影响的角色和具体步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome · 预期效果
+      description: Give a small example and explain how you would verify it. 请用一个小例子说明如何判断改进有效。
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Workarounds and boundaries · 现有做法与边界
+      description: Mention steps that should still require confirmation. 可补充当前替代办法及仍需人工确认的操作。
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check · 隐私检查
+      options:
+        - label: I removed credentials, account names, internal addresses, paths and private data. 已移除凭据、账号名、内部地址、个人路径和私有数据。
+          required: true
