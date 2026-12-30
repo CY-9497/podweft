@@ -167,13 +167,41 @@ export interface RunRole {
   openable?: boolean
   attempts: number
   seconds: number
+  direct?: boolean
+  coordinator?: boolean
+  coordination?: ReturnType<typeof activeSpan>
+  runningSeconds?: number | null
+  measured?: number
+  current?: boolean
+  sharedUsage?: boolean
   gap?: string
   usage?:
     | (Partial<Record<UsageCount, number>> & { snapshot?: string; partial?: boolean; sources?: string[] })
     | null
-  activity?: (Record<ActivityCount, number> & { peak?: number }) | null
+  activity?:
+    | (Partial<Record<'failed' | 'repeat', number>> & { tools: number; turns: number | null; peak?: number })
+    | null
 }
 export interface RunCard extends BoardItem, RunStatus {
+  phaseGroups?: Array<
+    Pick<
+      RunCard,
+      | 'roles'
+      | 'known'
+      | 'unlinked'
+      | 'attempts'
+      | 'fails'
+      | 'partial'
+      | 'tokens'
+      | 'timing'
+      | 'replies'
+      | 'nativeReplies'
+      | 'directCount'
+    > & { label: string; indexes: number[] }
+  >
+  replies?: number
+  nativeReplies?: number
+  directCount?: number
   phaseActivity?: import('../../engine/phase-activity').PhaseActivity[]
   phasePartial?: boolean
   directChats?: number

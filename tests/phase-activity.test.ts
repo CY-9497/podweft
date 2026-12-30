@@ -1,10 +1,52 @@
 import { randomUUID } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { sandbox, sample, insert } from './fixture'
 import { withDb } from '../engine/store'
 import { readCards } from '../engine/ledger'
 import { unmet } from '../engine/queue-policy'
+
+it('keeps coordination, active assignments and unassigned chats distinct', () => {
+  const p = sandbox(),
+    lead = randomUUID(),
+    dev = randomUUID(),
+    idle = randomUUID()
+  insert(
+    p,
+    sample(1, {
+      coordinatorChat: lead,
+      chats: { 前端工程师: dev, 测试工程师: idle },
+      jobs: {
+        dev: {
+          role: '前端工程师',
+          chat: dev,
+          since: new Date(Date.now() - 10000).toISOString(),
+          ref: 'msg_live',
+        },
+      },
+    }),
+  )
+  expect(readCards(p, 'detail', 1)).toMatchObject({
+    attempts: 1,
+    replies: 0,
+    roles: expect.arrayContaining([
+      expect.objectContaining({
+        chat: lead,
+        coordinator: true,
+        coordination: { seconds: null, partial: true },
+      }),
+      expect.objectContaining({
+        chat: dev,
+        current: true,
+        attempts: 1,
+        measured: 0,
+        runningSeconds: expect.any(Number),
+      }),
+      expect.objectContaining({ chat: idle, attempts: 0, current: false, measured: 0 }),
+    ]),
+  })
+})
 
 it.each(['BLOCKED', 'FAIL'])('does not turn a report with a past %s into an all-pass batch', (result) => {
   const p = sandbox()
@@ -32,15 +74,32 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
     dev = randomUUID(),
     other = randomUUID(),
     mixed = randomUUID()
-  const t = sample(1, { run: 'run_a', coordinatorChat: lead, version: 2, stage: 'done' })
+  const t = sample(1, {
+    run: 'run_a',
+    coordinatorChat: lead,
+    version: 2,
+    stage: 'done',
+    created: new Date(1000).toISOString(),
+    updated: new Date(9000).toISOString(),
+  })
   insert(p, t)
   withDb(
     p.db,
     (db) => {
       for (const [ts, e] of [
-        [1000, { op: 'new', criteria: ['first'] }],
+        [1000, { op: 'new', criteria: ['first'], title: '[Demo][A1] Work' }],
         [3000, { op: 'verdict', version: 1, result: 'PASS' }],
-        [6000, { op: 'reopen', version: 1, criteria: ['second'] }],
+        [
+          6000,
+          {
+            op: 'reopen',
+            version: 1,
+            criteria: ['second'],
+            note: 'B 阶段开始',
+            phaseQueue: [{ criteria: ['third'] }],
+          },
+        ],
+        [7000, { op: 'verdict', version: 2, result: 'PASS' }],
       ] as const)
         db.run(
           'INSERT INTO events VALUES(?,?,?,?)',
@@ -79,13 +138,14 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
                     {
                       from: 'orca_session_id:' + lead,
                       runId,
-                      messageId: 'msg_ref',
+                      messageId: 'msg_' + id,
                       content: { subject: [header.length, header.length + subject.length] },
                     },
                   ],
                 },
               },
             },
+            observedAt: 1800,
           }),
         )
       }
@@ -93,6 +153,32 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
       question(other, 'run_b')
       question(mixed, t.run)
       question(mixed, 'run_b')
+      for (const [at, runId] of [
+        [1950, t.run],
+        [3800, t.run],
+        [4900, 'wrong'],
+      ] as const) {
+        const payload = JSON.stringify({ requestId: 'msg_' + dev, botAnswer: { from: '前端工程师' } })
+        db.run(
+          "INSERT INTO journal_items VALUES(?,'message',?,'user',NULL)",
+          lead,
+          JSON.stringify({
+            observedAt: at,
+            body: {
+              blocks: [{ text: payload }],
+              from: {
+                orchestration: {
+                  message: 'mail-notice',
+                  mailbox: 'run:' + runId,
+                  messages: [
+                    { runId, from: 'orca_session_id:' + dev, content: { payload: [0, payload.length] } },
+                  ],
+                },
+              },
+            },
+          }),
+        )
+      }
       for (const id of [dev, other, mixed]) call(id, 2100)
       db.run(
         "INSERT INTO journal_items VALUES(?,'turn',?,NULL,NULL)",
@@ -102,15 +188,37 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
       call(lead, 1500)
       call(lead, 5300)
       call(lead, 7700)
+      db.run("UPDATE journal_items SET codex_thread_id='shared' WHERE session_id=?", lead)
+      db.run("UPDATE journal_items SET codex_thread_id='dedicated' WHERE session_id=?", dev)
     },
     'create',
   )
+  writeFileSync(
+    join(p.cache, 'orca-codex-usage.json'),
+    JSON.stringify({
+      sessions: [
+        { sessionId: 'shared', totalTokens: 500 },
+        { sessionId: 'dedicated', totalTokens: 200 },
+      ],
+    }),
+  )
   const detail = readCards(p, 'detail', 1)
+  expect(JSON.parse(JSON.stringify(detail))).toStrictEqual(detail)
   expect(detail).toMatchObject({
     directChats: 1,
     phaseActivity: [
       { version: 1, label: 'first', calls: { 研发总负责人: 1, 前端工程师: 1 } },
-      { version: 2, label: 'second', calls: { 研发总负责人: 2 } },
+      { version: 2, label: 'second', calls: { 研发总负责人: 1 } },
+      { version: 3, label: 'third', calls: { 研发总负责人: 1 } },
+    ],
+    attempts: 1,
+    tokens: 700,
+    roles: expect.arrayContaining([
+      expect.objectContaining({ role: '前端工程师', attempts: 1, direct: true, seconds: 2 }),
+    ]),
+    phaseGroups: [
+      { label: 'A1', attempts: 1, nativeReplies: 1, replies: 0, tokens: 200, partial: true },
+      { label: 'B', attempts: 0, timing: { seconds: 3 }, tokens: null, partial: true },
     ],
   })
   expect(JSON.stringify(detail)).not.toContain(other)

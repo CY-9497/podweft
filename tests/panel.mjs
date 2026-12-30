@@ -513,8 +513,47 @@ try {
   await go(7)
   await el('.metricsRow').first().waitFor()
   await page.getByText('各阶段工具调用', { exact: true }).waitFor()
+  assert.equal(await el('.phaseBreakdown[open]').count(), 0)
+  assert.match(await el('.phaseTotals').innerText(), /v1\s+1\s+·\s+v2\s+2/)
+  assert.match(
+    await el('.metricsRow').filter({ hasText: '需求协调' }).innerText(),
+    /发出 12 次派工 · 已确认回执 12/,
+  )
+  assert.doesNotMatch(await el('body').innerText(), /已结束派工 —|0 派工次数/)
+  await el('.phaseBreakdown summary').click()
   assert.match(await page.getByText('v2 · second', { exact: true }).locator('..').innerText(), /测试工程师 2/)
+  await el('.phaseTabs button').last().click()
+  assert.equal(await el('.phaseLine').count(), 1)
+  assert.equal(await el('.phaseTabs [aria-pressed=true]').innerText(), 'v2')
+  assert.match(await el('.stats').innerText(), /工具调用\s*2/)
+  await el('.phaseTabs button').first().click()
+  assert.equal(await el('.phaseLine').count(), 2)
+  assert.match(await el('.stats').innerText(), /工具调用\s*3/)
   assert.match(await el('.stat').first().innerText(), /无可归属的执行时段/)
+  const longHistory = new DatabaseSync(paths.db)
+  try {
+    const extra = longHistory.prepare('INSERT INTO events VALUES(?,1,?,?)')
+    for (let i = 2; i <= 12; i++)
+      extra.run(
+        randomUUID(),
+        new Date(Date.now() - 60000 + i * 1000).toISOString(),
+        JSON.stringify({ op: 'reopen', version: i, criteria: ['case-' + i] }),
+      )
+  } finally {
+    longHistory.close()
+  }
+  await click('refresh')
+  await el('.phaseTabs select').waitFor()
+  if (!(await el('.phaseBreakdown[open]').count())) await el('.phaseBreakdown summary').click()
+  assert.equal(await el('.phaseLine').count(), 5)
+  await el('.phaseBreakdown .pager button').last().click()
+  assert.equal(await el('.phaseLine').count(), 3)
+  await page.getByText('v13 · case-12', { exact: true }).waitFor()
+  await el('.phaseTabs select').selectOption('13')
+  assert.equal(await el('.phaseLine').count(), 1)
+  await el('.phaseTabs select').selectOption('0')
+  await el('.phaseBreakdown summary').click()
+  assert.equal(await el('.phaseLine').first().isVisible(), false)
   await click('language')
   await page.waitForFunction(() => document.documentElement.lang === 'en')
   assert.equal(await el('.intro h1').textContent(), '测试任务 1')

@@ -2873,11 +2873,12 @@ function auditSummary(t, grant) {
 
 // engine/phase-activity.ts
 import { join as join11 } from "node:path";
-function directChats(db, t, links) {
+function directChats(db, t, links, assignments) {
   const extra = /* @__PURE__ */ new Map();
   if (!t.run || !valid(t.coordinatorChat) || !db.columns("journal_items").has("message_role")) return extra;
   const from = "orca_session_id:" + t.coordinatorChat;
   const sql = `SELECT session_id chat,
+    json_extract(payload_json,'$.observedAt') sent,
     json_extract(payload_json,'$.body.from.orchestration') envelope,
     json_extract(payload_json,'$.body.blocks[0].text') firstLine
     FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
@@ -2907,6 +2908,14 @@ function directChats(db, t, links) {
       continue;
     }
     extra.set(chat, role2[0]);
+    const previous2 = assignments.get(m.messageId);
+    if (!previous2) assignments.set(m.messageId, { chat, start: row.sent });
+    else if (previous2.chat !== chat) {
+      for (const id of [previous2.chat, chat]) {
+        refused.add(id);
+        extra.delete(id);
+      }
+    } else if (Number.isSafeInteger(row.sent)) previous2.start = Math.min(previous2.start ?? row.sent, row.sent);
   }
   for (const chat of extra.keys()) {
     const mixed = db.one(
@@ -2919,7 +2928,41 @@ function directChats(db, t, links) {
     );
     if (mixed) extra.delete(chat);
   }
+  for (const [ref, a] of assignments) if (!extra.has(a.chat)) assignments.delete(ref);
+  if (assignments.size)
+    for (const row of db.all(
+      `SELECT json_extract(payload_json,'$.observedAt') atMs,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') content
+    FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
+      t.coordinatorChat
+    )) {
+      const env2 = JSON.parse(row.envelope);
+      if (env2.mailbox !== "run:" + t.run || !Array.isArray(env2.messages) || typeof row.content !== "string")
+        continue;
+      for (const m of env2.messages) {
+        const range = m?.content?.payload;
+        if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
+          continue;
+        try {
+          const payload = JSON.parse(row.content.slice(...range));
+          const a = assignments.get(payload.requestId);
+          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
+            continue;
+          a.end = Math.max(a.end ?? 0, row.atMs);
+        } catch {
+          continue;
+        }
+      }
+    }
   return extra;
+}
+function batchName(e) {
+  const heading = /^\s*([A-Z]\d*)\s*(?:阶段|·|Phase\b)/i.exec(e.note ?? "")?.[1];
+  const scope = /(?:^|\s)([A-Z]\d*)\s*(?:评测阶段|阶段|phase\b)/i.exec(e.scopeReason ?? "")?.[1];
+  const title2 = /^(?:\[[^\]]+\])*\[([A-Z]\d+)\]/.exec(e.title ?? "")?.[1];
+  return heading || scope || title2;
 }
 function boundaries(db, t, events) {
   const list = [];
@@ -2943,19 +2986,26 @@ function boundaries(db, t, events) {
       priorVerdict = time;
       if (e.result !== "PASS" || !queue.length) continue;
       const phase = queue.shift();
-      list.push({ time, version: e.version + 1, label: text(phase.label || phase.criteria.join("、"), 60) });
+      list.push({
+        time,
+        version: e.version + 1,
+        label: text(phase.label || phase.criteria.join("、"), 60),
+        group: list.at(-1)?.group ?? "v" + (e.version + 1)
+      });
     }
     if (e.op !== "new" && e.op !== "reopen") continue;
     if (e.op === "reopen") {
       const turn = turns.find((r) => r.start <= time + 999 && r.finish >= time && r.start > priorVerdict);
       if (turn) time = turn.start;
     }
-    if (e.op === "reopen" && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria))
-      queue.shift();
+    const resume = e.op === "reopen" && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria);
+    if (resume) queue.shift();
     if (e.phaseQueue) queue.push(...e.phaseQueue);
+    const version = e.op === "new" ? 1 : e.version + 1;
     list.push({
       time,
-      version: e.op === "new" ? 1 : e.version + 1,
+      version,
+      group: resume && list.at(-1)?.group || batchName(e) || "v" + version,
       label: text(e.criteria?.join("、") ?? "", 60)
     });
   }
@@ -2964,8 +3014,13 @@ function boundaries(db, t, events) {
 function phaseActivity(p, t, events, roles, links) {
   try {
     return withDb(join11(p.cache, "agent-session-domain.db"), (db) => {
-      const extra = directChats(db, t, links);
+      const assignments = /* @__PURE__ */ new Map();
+      const extra = directChats(db, t, links, assignments);
+      for (const [, event] of events) if (event.op === "attach") assignments.delete(event.ref);
+      const retained = new Set([...assignments.values()].map((a) => a.chat));
+      for (const chat of extra.keys()) if (!retained.has(chat)) extra.delete(chat);
       const timeline = boundaries(db, t, events);
+      const buckets = timeline.map(() => /* @__PURE__ */ new Map());
       const phases = timeline.map(({ label: label2, version }) => ({ label: label2, version, calls: {} }));
       let partial = false;
       if (phases.length > 1)
@@ -2989,14 +3044,125 @@ function phaseActivity(p, t, events, roles, links) {
               timeline.findLastIndex((r) => r.time <= atMs)
             );
             const counts = phases[idx].calls;
+            buckets[idx].set(chat, (buckets[idx].get(chat) ?? 0) + 1);
             counts[role2] = (counts[role2] ?? 0) + 1;
           }
         }
-      return { extra, phases: phases.length > 1 ? phases : [], partial };
+      return {
+        extra,
+        phases: phases.length > 1 ? phases : [],
+        partial,
+        timeline,
+        buckets,
+        assignments: [...assignments.values()]
+      };
     });
   } catch {
     return void 0;
   }
+}
+
+// engine/efficiency-scope.ts
+function efficiencyScope(card, stats, detail, now, span) {
+  const phases = detail?.phases ?? [];
+  const timeline = detail?.timeline ?? [];
+  const groups = [];
+  if (phases.length)
+    timeline.forEach((point, i) => {
+      if (groups.at(-1)?.label !== point.group)
+        groups.push({ label: point.group, start: point.time, indexes: [] });
+      groups.at(-1).indexes.push(i);
+    });
+  const sent = /* @__PURE__ */ new Map();
+  const failures = [];
+  card.flow.forEach((e, i) => {
+    if (e.kind === "send") sent.set(i, { chat: e.chat, role: e.role, start: Date.parse(e.ts) });
+    if (e.kind === "verdict" && e.result === "FAIL") failures.push(Date.parse(e.ts));
+    const a = sent.get(e.send);
+    if (a && ["reply", "stopped"].includes(e.kind)) {
+      a.end = Date.parse(e.ts);
+      a.reply = e.kind === "reply";
+    }
+  });
+  const all = [
+    ...sent.values(),
+    ...(detail?.assignments ?? []).map((a) => ({ ...a, start: a.start ?? NaN, direct: true }))
+  ];
+  const end = card.closed ? card.updated : now;
+  const live = !card.closed && !["paused", "decision", "blocked"].includes(card.stage);
+  const windows2 = (chat) => stats.get(chat)?.execution?.windows ?? [];
+  function summarize2(group, index = 0) {
+    const start2 = group && index ? group.start : -Infinity;
+    const ceiling = group ? groups[index + 1]?.start ?? Infinity : Infinity;
+    const includes = (time) => !group || time >= start2 && time < ceiling;
+    const since = Number.isFinite(start2) ? new Date(start2).toISOString() : card.created;
+    const until = Number.isFinite(ceiling) ? new Date(ceiling).toISOString() : end;
+    const active = live && ceiling === Infinity;
+    const assignments = all.filter((a) => includes(a.start));
+    const calls = /* @__PURE__ */ new Map();
+    if (group && detail)
+      for (const i of group.indexes)
+        for (const [id, n] of detail.buckets[i]) calls.set(id, (calls.get(id) ?? 0) + n);
+    const people = [];
+    const byChat = /* @__PURE__ */ new Map();
+    const key6 = (chat, role2) => chat ?? "role:" + role2;
+    for (const a of assignments) {
+      const k = key6(a.chat, a.role);
+      const list = byChat.get(k) ?? [];
+      list.push(a);
+      byChat.set(k, list);
+    }
+    for (const r of card.roles) {
+      const id = r.chat;
+      const own = byChat.get(key6(id, r.role)) ?? [];
+      const turns = windows2(id);
+      const count = turns.filter(([a]) => includes(a)).length;
+      const coordinator = r.role === LEAD;
+      if (group && !own.length && !calls.has(id) && !count && !(coordinator && id === card.coordinator))
+        continue;
+      const dedicated = !group || !!id && (count > 0 || own.length > 0) && count === turns.length && !all.some((a) => a.chat === id && !includes(a.start)) && (calls.get(id) ?? 0) === (r.activity?.tools ?? 0);
+      const measured = own.filter((a) => a.end != null && Number.isFinite(a.start) && a.end >= a.start);
+      const pending2 = own.findLast((a) => a.end == null && !a.direct && r.current);
+      const direct = own.some((a) => a.direct);
+      const coordination = coordinator && id ? span([id], stats, since, until, active) : void 0;
+      const runningSeconds = pending2 && active && Number.isFinite(pending2.start) ? secs(new Date(pending2.start).toISOString(), now) : null;
+      people.push({
+        ...r,
+        coordinator,
+        ...coordination ? { coordination } : {},
+        direct,
+        attempts: own.length,
+        current: !!pending2,
+        runningSeconds,
+        measured: measured.length,
+        seconds: measured.reduce((n, a) => n + Math.round((a.end - a.start) / 1e3), 0),
+        ...!dedicated ? {
+          sharedUsage: true,
+          usage: null,
+          activity: calls.has(id) || count ? { tools: calls.get(id) ?? 0, turns: count || null } : null
+        } : {}
+      });
+    }
+    const chats = people.flatMap((r) => r.chat ? [r.chat] : []);
+    const used = people.filter((r) => r.usage);
+    return {
+      roles: people,
+      attempts: assignments.length,
+      replies: assignments.filter((a) => a.reply).length,
+      nativeReplies: assignments.filter((a) => a.direct && a.end != null).length,
+      directCount: assignments.filter((a) => a.direct).length,
+      known: chats.length,
+      unlinked: assignments.filter((a) => !a.chat).length,
+      tokens: used.length ? used.reduce((n, r) => n + r.usage.total, 0) : null,
+      partial: used.length < chats.length || used.some((r) => r.usage.partial),
+      timing: span(chats, stats, since, until, active),
+      fails: failures.filter(includes).length
+    };
+  }
+  return {
+    ...summarize2(),
+    phaseGroups: groups.map((g, i) => ({ label: g.label, indexes: g.indexes, ...summarize2(g, i) }))
+  };
 }
 
 // engine/decision-log.ts
@@ -3953,16 +4119,9 @@ function readCards(p, op, item, capture) {
       }
     });
   if (single) return card;
-  const timing = activeSpan(
-    traces.get(card.item).roles.keys(),
-    stats,
-    card.created,
-    card.closed ? card.updated : now,
-    !card.closed && !["paused", "decision", "blocked"].includes(card.stage)
-  );
   return {
     ...card,
-    timing,
+    ...efficiencyScope(card, stats, details, now, activeSpan),
     usageAt: at,
     evolution: progression(tickets, events, summaries, item),
     ...details ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size } : {}

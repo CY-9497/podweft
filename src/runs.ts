@@ -21,7 +21,7 @@ import {
 } from './shared'
 import { render as refreshPanel } from './app'
 import { Model } from './model'
-import type { RunRole, ActivityCount, UsageCount } from './ui/contracts'
+import type { RunCard, RunRole, ActivityCount, UsageCount } from './ui/contracts'
 import { decisionAnalysis, recordPageKey } from './ui/decision-log'
 const fmt = (s?: number | null) =>
   s != null && Number.isFinite(s) ? s.toLocaleString('zh-CN') : msg('未采集')
@@ -198,7 +198,7 @@ function details(n: number) {
   }
   d.scrollTop = 0
 }
-function roleDetail(role: RunRole, longest: number) {
+function roleDetail(role: RunRole, longest: number, card: RunCard) {
   const { usage, activity } = role
   const tokenSummary = usage
     ? fmt(usage.total) + ' Token' + (usage.partial ? msg('（部分）') : '')
@@ -214,13 +214,66 @@ function roleDetail(role: RunRole, longest: number) {
       ]
         .filter(Boolean)
         .join(' · ')
-    : tr(role.gap || '未关联原会话')
+    : role.sharedUsage
+      ? ui(
+          '跨阶段会话，Token 无法准确拆分，仅计入全部阶段。',
+          'Shared chat. Tokens are counted only in All phases.',
+        )
+      : tr(role.gap || '未关联原会话')
+  const lead = role.coordinator
+  const label = lead
+    ? ui('需求协调', 'Coordination')
+    : role.direct
+      ? ui('原生直派', 'Native dispatch')
+      : role.attempts
+        ? ui('收到 ' + role.attempts + ' 次派工', role.attempts + ' assigned')
+        : ui('仅关联会话', 'Linked only')
+  const elapsed = lead
+    ? ui('协调用时 ', 'Coordination time ') +
+      (role.coordination?.seconds != null ? duration(role.coordination.seconds) : msg('未采集'))
+    : role.direct
+      ? ui('收到 ' + role.attempts + ' 次派工', role.attempts + ' assigned')
+      : role.current
+        ? ui('执行中', 'In progress') +
+          (role.runningSeconds != null ? ' · ' + duration(role.runningSeconds) : '')
+        : role.measured || role.seconds
+          ? ui('累计派工耗时 ', 'Assignment time ') + duration(role.seconds)
+          : role.attempts
+            ? ui('耗时未采集', 'Duration unavailable')
+            : ui('未收到派工', 'No assignments')
   return h('div', { class: 'metricsRow' }, [
-    h('div', { class: 'bar' }, [
-      h('b', tr(role.role) + '　·　' + role.attempts + ' ' + msg('派工次数')),
-      h('span', msg('已结束派工') + ' ' + (role.seconds ? duration(role.seconds) : '—')),
-    ]),
-    progress(longest ? (100 * role.seconds) / longest : 0),
+    h('div', { class: 'bar' }, [h('b', tr(role.role) + ' · ' + label), h('span', elapsed)]),
+    lead
+      ? h(
+          'small',
+          ui(
+            '本范围发出 ' +
+              card.attempts +
+              ' 次派工 · 已确认回执 ' +
+              fmt(card.replies) +
+              (card.directCount ? ' · 直派有回复 ' + fmt(card.nativeReplies) : ''),
+            card.attempts +
+              ' sent · ' +
+              fmt(card.replies) +
+              ' confirmed replies' +
+              (card.directCount ? ' · ' + fmt(card.nativeReplies) + ' native requests answered' : ''),
+          ),
+        )
+      : null,
+    role.direct
+      ? h(
+          'small',
+          role.measured
+            ? ui('派工至最近回复 ', 'Time to latest reply ') +
+                duration(role.seconds) +
+                ui(' · 终态未登记', ' · Completion unrecorded')
+            : ui('缺少可关联的回复时间', 'Reply time unavailable'),
+        )
+      : null,
+    role.current && role.measured
+      ? h('small', ui('此前累计派工耗时 ', 'Prior assignment time ') + duration(role.seconds))
+      : null,
+    !lead && !role.direct && role.seconds && longest ? progress((100 * role.seconds) / longest) : null,
     h('div', { class: 'bar' }, [
       h(
         'span',
@@ -237,7 +290,12 @@ function roleDetail(role: RunRole, longest: number) {
 }
 function metrics(): VNodeChild {
   if (!state.selected) return empty(msg('请先选择需求'))
-  const s = state.selected,
+  const original = state.selected
+  const stages = original.phaseGroups ?? []
+  const selectionKey = 'scope' + original.item
+  const selected = Math.min(stages.length, positions.get(selectionKey) ?? 0)
+  const group = stages[selected - 1]
+  const s: RunCard = group ? { ...original, ...group, attention: false, wait: 0 } : original,
     roles = s.roles || [],
     indexed = roles.filter(
       (r): r is RunRole & { activity: NonNullable<RunRole['activity']> } => !!r.activity,
@@ -246,7 +304,9 @@ function metrics(): VNodeChild {
   const sum = (arr: RunRole[], k: ActivityCount) => arr.reduce((n, r) => n + (r.activity?.[k] || 0), 0)
   const tools = sum(indexed, 'tools'),
     turns = sum(indexed, 'turns')
-  const longest = roles.filter((r) => r.seconds > 0).sort((a, b) => b.seconds - a.seconds)[0]
+  const longest = roles
+    .filter((r) => !r.direct && !r.coordinator && r.seconds > 0)
+    .sort((a, b) => b.seconds - a.seconds)[0]
   const retry = roles.filter((r) => r.attempts > 1).sort((a, b) => b.attempts - a.attempts)[0]
   const count = s.known || 0,
     partial = s.partial || used.length < count || s.unlinked
@@ -317,7 +377,7 @@ function metrics(): VNodeChild {
         '已结束派工中累计耗时最长 · ' + longest.role,
         duration(longest.seconds) +
           '，共 ' +
-          longest.attempts +
+          (longest.measured ?? longest.attempts) +
           ' 次派工。可在协作图核对等待交接和实际执行的分布。',
       ])
     if (retry)
@@ -374,7 +434,49 @@ function metrics(): VNodeChild {
       ])
     if (!tips.length) tips.push(['Insufficient history', 'Select a request with recorded replies.'])
   }
-  const list = part(roles, 'metrics' + s.item, 10)
+  const suffix = group ? s.item + '_' + selected : String(s.item)
+  const list = part(roles, 'metrics' + suffix, 10)
+  const phases = original.phaseActivity ?? []
+  const rows = group ? group.indexes.map((i) => phases[i]) : phases
+  const phaseList = part(rows, 'calls' + suffix, 5)
+  const totalCalls = (row: (typeof phases)[number]) => Object.values(row.calls).reduce((sum, n) => sum + n, 0)
+  const maximum = rows.reduce((max, row) => Math.max(max, totalCalls(row)), 1)
+  const phaseTotal = (g: (typeof stages)[number]) =>
+    g.indexes.some((i) => Object.keys(phases[i].calls).length)
+      ? fmt(g.indexes.reduce((n, i) => n + totalCalls(phases[i]), 0))
+      : msg('未采集')
+  const names = [ui('全部阶段', 'All phases'), ...stages.map((g) => g.label)]
+  const aggregate = (group ? [group] : stages.slice(-5)).map((g) => g.label + '  ' + phaseTotal(g))
+  const choose = (i: number) => {
+    positions.set(selectionKey, i)
+    refreshPanel()
+  }
+  const filter =
+    stages.length > 1
+      ? h(
+          'nav',
+          { class: 'phaseTabs', 'aria-label': ui('按阶段筛选', 'Filter by phase') },
+          names.length <= 6
+            ? names.map((name, i) =>
+                h(
+                  'button',
+                  { type: 'button', 'aria-pressed': i === selected, onClick: () => choose(i) },
+                  name,
+                ),
+              )
+            : [
+                h(
+                  'select',
+                  {
+                    value: selected,
+                    'aria-label': ui('按阶段筛选', 'Filter by phase'),
+                    onChange: (e: Event) => choose(Number((e.target as HTMLSelectElement).value)),
+                  },
+                  names.map((name, i) => h('option', { value: i }, name)),
+                ),
+              ],
+        )
+      : null
   const summary = stats([
     [
       '需求跨度',
@@ -457,36 +559,63 @@ function metrics(): VNodeChild {
     ),
   ])
   return h('div', { class: 'stack' }, [
+    filter,
     summary,
-    s.phaseActivity?.length || s.directChats
+    rows.length || s.directCount
       ? h('section', { class: 'box pad stack' }, [
-          h('h2', ui('各阶段工具调用', 'Tool calls by phase')),
-          s.directChats
+          rows.length
+            ? h('details', { class: 'phaseBreakdown', key: s.item }, [
+                h('summary', [
+                  h('b', ui('各阶段工具调用', 'Tool calls by phase')),
+                  h('small', ui(rows.length + ' 条明细', rows.length + ' entries')),
+                  h(
+                    'span',
+                    { class: 'phaseTotals' },
+                    !group && stages.length > 5
+                      ? [ui('最近 3 个阶段', 'Latest 3 phases'), ...aggregate.slice(-3)].join('   ·   ')
+                      : aggregate.join('   ·   '),
+                  ),
+                ]),
+                ...phaseList.rows.map((row) =>
+                  h('div', { class: 'phaseLine', key: row.version }, [
+                    h('b', 'v' + row.version + ' · ' + row.label),
+                    h('strong', Object.keys(row.calls).length ? fmt(totalCalls(row)) : msg('未采集')),
+                    progress((totalCalls(row) * 100) / maximum),
+                    h(
+                      'small',
+                      Object.entries(row.calls)
+                        .map(([role, n]) => tr(role) + ' ' + fmt(n))
+                        .join(' · '),
+                    ),
+                  ]),
+                ),
+                phaseList.pager,
+              ])
+            : null,
+          s.directCount
             ? h(
                 'small',
                 ui(
-                  '已按同一负责人和 Run 补计 ' + s.directChats + ' 个直派会话，仅计用量。',
-                  s.directChats + ' verified direct chats included for usage only.',
+                  '含 ' + s.directCount + ' 次原生直派。按请求去重，最近回复不代表验收通过。',
+                  s.directCount + ' native assignments included. A reply does not imply acceptance.',
                 ),
               )
             : null,
           s.phasePartial
             ? h('small', ui('部分会话缺少可归属的时间记录。', 'Some chats lack timestamped records.'))
             : null,
-          ...(s.phaseActivity ?? []).map((row) =>
-            h('div', { class: 'bar', style: { flexWrap: 'wrap', gap: '4px' } }, [
-              h('b', 'v' + row.version + ' · ' + row.label),
-              h(
+          roles.some((r) => r.sharedUsage)
+            ? h(
                 'small',
-                Object.entries(row.calls)
-                  .map(([role, n]) => tr(role) + ' ' + fmt(n))
-                  .join(' · ') || '—',
-              ),
-            ]),
-          ),
+                ui(
+                  '仅统计能归属到本阶段的 Token。跨阶段会话的用量请查看全部阶段。',
+                  'Only attributable tokens are shown. See All phases for shared chats.',
+                ),
+              )
+            : null,
         ])
       : null,
-    decisionAnalysis(s.decisionStats, duration),
+    group ? null : decisionAnalysis(s.decisionStats, duration),
     usage,
     h('section', { class: 'box pad stack' }, [
       h('div', { class: 'bar' }, [
@@ -508,7 +637,7 @@ function metrics(): VNodeChild {
         ),
       ),
       list.rows.length
-        ? list.rows.map((role) => roleDetail(role, longest?.seconds || 0))
+        ? list.rows.map((role) => roleDetail(role, longest?.seconds || 0, s))
         : empty(msg('未发现岗位记录')),
       list.pager,
     ]),

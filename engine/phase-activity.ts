@@ -12,15 +12,22 @@ interface Boundary {
   time: number
   label: string
   version: number
+  group: string
+}
+export interface NativeAssignment {
+  chat: string
+  start?: number
+  end?: number
 }
 
 // Only count native questions sent by this coordinator on this Run to a
 // dedicated chat. Never infer ownership from a similar chat title alone.
-export function directChats(db: Store, t: Ticket, links: Links) {
+function directChats(db: Store, t: Ticket, links: Links, assignments: Map<string, NativeAssignment>) {
   const extra = new Map<string, string>()
   if (!t.run || !valid(t.coordinatorChat) || !db.columns('journal_items').has('message_role')) return extra
   const from = 'orca_session_id:' + t.coordinatorChat
   const sql = `SELECT session_id chat,
+    json_extract(payload_json,'$.observedAt') sent,
     json_extract(payload_json,'$.body.from.orchestration') envelope,
     json_extract(payload_json,'$.body.blocks[0].text') firstLine
     FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
@@ -63,6 +70,14 @@ export function directChats(db: Store, t: Ticket, links: Links) {
       continue
     }
     extra.set(chat, role[0])
+    const previous = assignments.get(m.messageId)
+    if (!previous) assignments.set(m.messageId, { chat, start: row.sent })
+    else if (previous.chat !== chat) {
+      for (const id of [previous.chat, chat]) {
+        refused.add(id)
+        extra.delete(id)
+      }
+    } else if (Number.isSafeInteger(row.sent)) previous.start = Math.min(previous.start ?? row.sent, row.sent)
   }
   for (const chat of extra.keys()) {
     const mixed = db.one(
@@ -75,7 +90,59 @@ export function directChats(db: Store, t: Ticket, links: Links) {
     )
     if (mixed) extra.delete(chat)
   }
+  for (const [ref, a] of assignments) if (!extra.has(a.chat)) assignments.delete(ref)
+  if (assignments.size)
+    for (const row of db.all(
+      `SELECT json_extract(payload_json,'$.observedAt') atMs,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') content
+    FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
+      t.coordinatorChat,
+    )) {
+      const env = JSON.parse(row.envelope)
+      if (env.mailbox !== 'run:' + t.run || !Array.isArray(env.messages) || typeof row.content !== 'string')
+        continue
+      for (const m of env.messages) {
+        const range = m?.content?.payload
+        if (
+          m?.runId !== t.run ||
+          !Array.isArray(range) ||
+          !range.every(Number.isSafeInteger) ||
+          range.length !== 2 ||
+          range[0] < 0 ||
+          range[1] > row.content.length
+        )
+          continue
+        try {
+          const payload = JSON.parse(row.content.slice(...range))
+          const a = assignments.get(payload.requestId)
+          if (
+            !a ||
+            m.from !== 'orca_session_id:' + a.chat ||
+            !payload.botAnswer ||
+            !Number.isSafeInteger(row.atMs) ||
+            row.atMs < (a.start ?? 0)
+          )
+            continue
+          // Progress and final answers share a request ID. Count a reply once,
+          // never infer acceptance or completion from the message text.
+          a.end = Math.max(a.end ?? 0, row.atMs)
+        } catch {
+          continue
+        }
+      }
+    }
   return extra
+}
+
+// Older ledgers have no batch field. Only group adjacent stages when the
+// recorded title, scope or phase heading supplies a common identifier.
+function batchName(e: EventRow[1]) {
+  const heading = /^\s*([A-Z]\d*)\s*(?:阶段|·|Phase\b)/i.exec(e.note ?? '')?.[1]
+  const scope = /(?:^|\s)([A-Z]\d*)\s*(?:评测阶段|阶段|phase\b)/i.exec(e.scopeReason ?? '')?.[1]
+  const title = /^(?:\[[^\]]+\])*\[([A-Z]\d+)\]/.exec(e.title ?? '')?.[1]
+  return heading || scope || title
 }
 
 function boundaries(db: Store, t: Ticket, events: EventRow[]) {
@@ -102,7 +169,12 @@ function boundaries(db: Store, t: Ticket, events: EventRow[]) {
       priorVerdict = time
       if (e.result !== 'PASS' || !queue.length) continue
       const phase = queue.shift()!
-      list.push({ time, version: e.version + 1, label: text(phase.label || phase.criteria.join('、'), 60) })
+      list.push({
+        time,
+        version: e.version + 1,
+        label: text(phase.label || phase.criteria.join('、'), 60),
+        group: list.at(-1)?.group ?? 'v' + (e.version + 1),
+      })
     }
     if (e.op !== 'new' && e.op !== 'reopen') continue
     // On resumption include the lead's preflight in the new phase. A single
@@ -111,12 +183,15 @@ function boundaries(db: Store, t: Ticket, events: EventRow[]) {
       const turn = turns.find((r) => r.start <= time + 999 && r.finish >= time && r.start > priorVerdict)
       if (turn) time = turn.start
     }
-    if (e.op === 'reopen' && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria))
-      queue.shift()
+    const resume =
+      e.op === 'reopen' && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria)
+    if (resume) queue.shift()
     if (e.phaseQueue) queue.push(...e.phaseQueue)
+    const version = e.op === 'new' ? 1 : e.version + 1
     list.push({
       time,
-      version: e.op === 'new' ? 1 : e.version + 1,
+      version,
+      group: (resume && list.at(-1)?.group) || batchName(e) || 'v' + version,
       label: text(e.criteria?.join('、') ?? '', 60),
     })
   }
@@ -132,8 +207,14 @@ export function phaseActivity(
 ) {
   try {
     return withDb(join(p.cache, 'agent-session-domain.db'), (db) => {
-      const extra = directChats(db, t, links)
+      const assignments = new Map<string, NativeAssignment>()
+      const extra = directChats(db, t, links, assignments)
+      // A legacy attach can lack a chat UUID. Never count its request twice.
+      for (const [, event] of events) if (event.op === 'attach') assignments.delete(event.ref)
+      const retained = new Set([...assignments.values()].map((a) => a.chat))
+      for (const chat of extra.keys()) if (!retained.has(chat)) extra.delete(chat)
       const timeline = boundaries(db, t, events)
+      const buckets = timeline.map(() => new Map<string, number>())
       const phases: PhaseActivity[] = timeline.map(({ label, version }) => ({ label, version, calls: {} }))
       let partial = false
       if (phases.length > 1)
@@ -157,10 +238,18 @@ export function phaseActivity(
               timeline.findLastIndex((r) => r.time <= atMs),
             )
             const counts = phases[idx].calls
+            buckets[idx].set(chat, (buckets[idx].get(chat) ?? 0) + 1)
             counts[role] = (counts[role] ?? 0) + 1
           }
         }
-      return { extra, phases: phases.length > 1 ? phases : [], partial }
+      return {
+        extra,
+        phases: phases.length > 1 ? phases : [],
+        partial,
+        timeline,
+        buckets,
+        assignments: [...assignments.values()],
+      }
     })
   } catch {
     return undefined

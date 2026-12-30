@@ -1,5 +1,6 @@
 import { auditSummary } from './audit-summary'
 import { phaseActivity } from './phase-activity'
+import { efficiencyScope } from './efficiency-scope'
 import { botName } from './role-binding'
 import { authorityView } from './authority'
 import { decisionReport } from './decision-log'
@@ -377,16 +378,9 @@ export function readCards(
       },
     })
   if (single) return card
-  const timing = activeSpan(
-    traces.get(card.item)!.roles.keys(),
-    stats,
-    card.created,
-    card.closed ? card.updated : now,
-    !card.closed && !['paused', 'decision', 'blocked'].includes(card.stage),
-  )
   return {
     ...card,
-    timing,
+    ...efficiencyScope(card, stats, details, now, activeSpan),
     usageAt: at,
     evolution: progression(tickets, events, summaries, item!),
     ...(details

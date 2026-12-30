@@ -1140,6 +1140,55 @@ body #status .toast {
   border-radius: 10px;
   overflow-wrap: anywhere;
 }
+.phaseTabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 4px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 12px;
+}
+.phaseTabs button {
+  flex: 1 0 auto;
+  border: none;
+  color: var(--muted);
+  background: transparent;
+  padding: 6px 10px;
+}
+.phaseTabs button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--wash);
+  font-weight: 600;
+}
+.phaseTabs select {width: 100%;}
+.phaseBreakdown summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.phaseBreakdown summary b {color:var(--fg);}
+.phaseBreakdown small {color:var(--muted);}
+.phaseBreakdown summary small {margin-left:12px;}
+.phaseTotals {
+  display: block;
+  margin-top: 6px;
+  white-space: pre-wrap;
+  overflow-wrap:anywhere;
+  font-size: 13px;
+  font-variant-numeric:tabular-nums;
+  font-weight:600;
+}
+.phaseLine {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  margin-top:12px;
+  gap:5px 10px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap:anywhere;
+}
+.phaseLine small, .phaseLine .progress {grid-column:1/-1;}
+.phaseLine .progress {height:4px;}
+.phaseLine strong {color:var(--accent);}
 .metricsRow {
   padding: 16px 0;
   border-top: 1px solid var(--line);
