@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { catalog, check } from '../library'
-import { skillGuide } from '../src/ui/guides'
+import { skillGuide, schedulerFileLabels } from '../src/ui/guides'
 import { msg, setLanguage } from '../src/ui/i18n'
 import { Page, pages } from '../src/ui/state'
 import { actInput, eventInput, testInput } from '../scheduler/inputs'
@@ -73,6 +73,28 @@ it('ships one valid Skill per catalog entry and documents its plugin entry and b
     expect(readme).toContain(m)
 })
 
+it('names each file shown in scheduler details in both languages', () => {
+  const files = [
+    'SKILL.md',
+    ...['references', 'scripts'].flatMap((dir) =>
+      readdirSync(join('skills', 'rd-orchestrator', dir))
+        .filter((f) => /\.(?:md|cjs|js|mjs|ps1)$/.test(f))
+        .map((f) => dir + '/' + f),
+    ),
+  ]
+  expect(Object.keys(schedulerFileLabels).sort()).toEqual(files.sort())
+  try {
+    for (const key of Object.values(schedulerFileLabels)) {
+      setLanguage('zh')
+      expect(msg(key)).toMatch(/\p{Script=Han}/u)
+      setLanguage('en')
+      expect(msg(key)).toMatch(/[a-z]/i)
+      expect(msg(key)).not.toMatch(/\p{Script=Han}/u)
+    }
+  } finally {
+    setLanguage('zh')
+  }
+})
 it('routes routine dispatch to real reference sections while retaining consent and uncertain-delivery rules', () => {
   const base = join('skills', 'rd-orchestrator')
   const skill = readFileSync(join(base, 'SKILL.md'), 'utf8')

@@ -1474,7 +1474,7 @@ body #status .toast {
   gap: 12px;
   overflow-wrap: anywhere;
 }
-.syncReview .bar, .syncReview .controls, .syncFile {
+.syncReview .bar, .syncReview .controls, .syncFile, .syncOwner {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1484,7 +1484,26 @@ body #status .toast {
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
 }
-.syncFile b { flex: 1 1 190px; font-size: 13px; }
+.syncOwner {
+  background: var(--base);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+.syncOwner > div, .syncFileName {
+  min-width: 0;
+  flex: 1 1 190px;
+}
+.syncOwner b { margin-inline-start: 8px; }
+.syncPath, .syncFileName small {
+  display: block;
+  color: var(--muted);
+  font: 12px/1.6 Consolas, monospace;
+}
+.syncFileName b { font-size: 13px; }
+@media (max-width: 520px) {
+  .syncFile .syncFileName { flex-basis: 100%; }
+  .syncFile button { margin-inline-start: auto; }
+}
 .syncDiff { min-width: 0; }
 .syncDiff [aria-pressed=true] {
   background: var(--wash);

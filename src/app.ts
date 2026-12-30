@@ -757,6 +757,7 @@ async function click(e: MouseEvent) {
       render()
       return refresh(false)
     case 'skill':
+      if (b.closest('.syncOwner')) modal.close()
       if (state.capTab !== 2) loadMountNames()
       return loadSkill(n)
     case 'reviewMount':

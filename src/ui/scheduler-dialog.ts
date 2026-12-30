@@ -3,11 +3,17 @@ import type { SyncPlan, SchedulerContent } from '../../host/scheduler-sync'
 import { msg } from './i18n'
 import { versionTag } from './scheduler-status'
 import { SchedulerDiff } from './scheduler-diff'
+import { schedulerFileLabels } from './guides'
 import { ask, B, chip } from '../shared'
 
+function fileName(name: string) {
+  const label = schedulerFileLabels[name]
+  return h('div', { class: 'syncFileName' }, label ? [h('b', msg(label)), h('small', name)] : [h('b', name)])
+}
 export const SchedulerDialog = defineComponent({
   props: {
     plan: { type: Object as PropType<SyncPlan>, required: true },
+    owner: Object as PropType<{ label: string; index: number }>,
     pending: Boolean,
     reset: { type: Function as PropType<(name: string) => void>, required: true },
   },
@@ -29,7 +35,7 @@ export const SchedulerDialog = defineComponent({
     function fileView(name: string, content: SchedulerContent) {
       if (confirm.value)
         return [
-          h('b', name),
+          fileName(name),
           h(
             'p',
             msg('恢复会用插件内置版本覆盖这一个本机共享文件。所有挂载它的团队都会受影响，其他文件保持不变。'),
@@ -43,7 +49,7 @@ export const SchedulerDialog = defineComponent({
         name.startsWith('scripts/') &&
         plan.files.some((f) => f.name !== name && f.name.startsWith('scripts/'))
       return [
-        h('div', { class: 'bar' }, [h('b', name), button(msg('返回'), () => (selection.value = null))]),
+        h('div', { class: 'bar' }, [fileName(name), button(msg('返回'), () => (selection.value = null))]),
         h(SchedulerDiff, { content }),
         content.local === null
           ? null
@@ -74,8 +80,12 @@ export const SchedulerDialog = defineComponent({
                   ? '仅本机定制内容不同，无需更新。'
                   : '已是最新'
       return [
-        h('small', '~/.agents/skills/rd-orchestrator'),
-        h('p', msg(note)),
+        h('p', [
+          plan.files.length && plan.files.every((f) => f.name.startsWith('references/'))
+            ? msg('以下文档都是这个 Skill 的参考资料。') + ' '
+            : null,
+          msg(note),
+        ]),
         ...plan.files.map((f) => {
           const tag = versionTag(
             plan.conflicts.includes(f.name)
@@ -89,7 +99,7 @@ export const SchedulerDialog = defineComponent({
                     : 'update',
           )
           return h('div', { class: 'syncFile' }, [
-            h('b', f.name),
+            fileName(f.name),
             chip(tag.text, tag.tone),
             f.action === 'check' ? null : button(msg('对比版本'), () => open(f.name)),
           ])
@@ -116,14 +126,20 @@ export const SchedulerDialog = defineComponent({
       ]
     }
     return () =>
-      h(
-        'section',
-        { class: 'syncReview' },
+      h('section', { class: 'syncReview' }, [
+        h('div', { class: 'syncOwner' }, [
+          h('div', [
+            h('small', msg('所属 Skill')),
+            h('b', props.owner?.label ?? 'rd-orchestrator'),
+            h('small', { class: 'syncPath', title: '~/.agents/skills/rd-orchestrator' }, 'rd-orchestrator'),
+          ]),
+          props.owner && !confirm.value ? B(msg('查看 Skill'), 'skill:' + props.owner.index, 'tiny') : null,
+        ]),
         failed.value
           ? [h('p', msg('内容已在其他窗口改变，请保留修改并刷新后再试。'))]
           : selection.value
             ? fileView(selection.value.name, selection.value.content)
             : overview(),
-      )
+      ])
   },
 })

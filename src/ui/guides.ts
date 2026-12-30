@@ -1,4 +1,21 @@
-import { language } from './i18n'
+import { language, type MessageKey } from './i18n'
+export const schedulerFileLabels: Readonly<Record<string, MessageKey>> = {
+  'SKILL.md': '研发调度操作指南',
+  'references/actions.md': '负责人派工与回执处理',
+  'references/blackbox.md': '独立黑盒验收与测试交接',
+  'references/delivery.md': '代码交付、环境与验收版本',
+  'references/events.md': '本机调度命令与事件',
+  'references/flow.md': '需求分流与验收规则',
+  'references/operations.md': 'Jenkins 与 K8s 更新授权',
+  'references/projects.md': '项目识别与事项定位',
+  'references/routing.md': '负责人会话分配与需求续办',
+  'references/windows.md': 'Windows 命令与操作约定',
+  'scripts/coord.cjs': '需求受理与协调入口',
+  'scripts/engine.cjs': '调度引擎实现',
+  'scripts/rd.cjs': '事项操作命令入口',
+  'scripts/recover_all.cjs': '中断任务恢复入口',
+  'scripts/refresh.ps1': '同步 Orca 原生事项',
+}
 export const skillLabel = (s: { id: string; name: string }) =>
   language === 'en' ? skillGuide[s.id]?.[0] || s.id : s.name
 // Reader-facing summaries only. The editor always contains the unmodified executable Skill.

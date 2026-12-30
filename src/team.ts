@@ -418,10 +418,12 @@ const syncWarnings = {
 async function previewScheduler() {
   const plan = await ask('schedulerPreview')
   if (state.page !== Page.Skills || dirtySkill() || modal.open) return
+  const index = state.allSkills.findIndex((skill) => skill.id === 'rd-orchestrator')
   dialog(
     msg('调度器版本'),
     h(SchedulerDialog, {
       plan,
+      owner: index < 0 ? undefined : { label: skillLabel(state.allSkills[index]), index },
       pending: !!state.diagnostics?.pending,
       reset: (name: string) => {
         modal.close()
