@@ -1,15 +1,14 @@
-import { type Connection, urlsplit } from './runtime'
+import { type Connection } from './runtime'
 import { config, match, project, select } from './registry'
-import { at, ensure } from './collections'
+import { at, ensure, ValueError } from './collections'
 export { select }
 export const POLICY = 'read-only / explicit-confirmation'
 export function origin(value: string) {
-  const u = urlsplit(value)
-  ensure(
-    ['https', 'http'].includes(u.scheme) && u.hostname && u.username === null && u.password === null,
-    '请输入明确的 HTTP(S) 站点',
-  )
-  return u.scheme + '://' + u.netloc.toLowerCase()
+  // Pool IDs include explicit ports, even the default HTTPS port.
+  const authority = /^(https?):\/\/([^/?#]+)/i.exec(value)
+  if (!authority || authority[2].includes('@') || !URL.canParse(value) || !new URL(value).hostname)
+    throw new ValueError('请输入明确的 HTTP(S) 站点')
+  return authority[1].toLowerCase() + '://' + authority[2].toLowerCase()
 }
 interface Input {
   projectId: string

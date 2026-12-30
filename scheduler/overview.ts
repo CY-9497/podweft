@@ -1,6 +1,5 @@
 import { CLOSED } from '../engine/queue-policy'
 import { text } from '../engine/labels'
-import { Store } from '../engine/store'
 import { Connection, joinPath, type FilePath } from './runtime'
 import { readTasks } from './read-tasks'
 import { waits } from './assignment'
@@ -13,18 +12,18 @@ import { config } from './registry'
 // receipts, account names, resource keys or full handoff documents into Home.
 export function overview(home: FilePath, me?: Chat) {
   const path = joinPath(home, 'state.sqlite')
-  if (!path.is_file()) return { open: [], recent: [], missing: true }
+  if (!path.isFile()) return { open: [], recent: [], missing: true }
   const db = new Connection(path, { readOnly: true })
   try {
-    db.execute('BEGIN')
-    const store = new Store(db.db)
+    db.run('BEGIN')
+
     const tasks = readTasks(db)
     const data = tasks.filter(
       (t) => !me || me.home || t.coordinatorChat === me.id || t.entryChat === me.id || t.parentChat === me.id,
     )
     const native = new Map<number, { status: string; chat?: string }>()
-    if (store.has('native'))
-      for (const row of store.all('SELECT id,data FROM native')) native.set(row.id, JSON.parse(row.data))
+    if (db.has('native'))
+      for (const row of db.all('SELECT id,data FROM native')) native.set(row.id, JSON.parse(row.data))
     const policy = thresholds(db)
     const context = me
       ? contextAdvice(me.home ? 'home' : 'coordinator', contextLoad(me.id), policy)
@@ -94,8 +93,8 @@ export function overview(home: FilePath, me?: Chat) {
     const pendingCleanup = views.flatMap((v) =>
       v.pendingCleanupVersions?.length ? [{ item: v.item, versions: v.pendingCleanupVersions }] : [],
     )
-    const starting = store.has('config')
-      ? store
+    const starting = db.has('config')
+      ? db
           .all(
             "SELECT json_extract(data,'$.title') title, json_extract(data,'$.parentChat') parent,json_extract(data,'$.intakeId') id, json_extract(data,'$.delivery') delivery FROM config WHERE name LIKE 'intake:%' AND json_valid(data)",
           )

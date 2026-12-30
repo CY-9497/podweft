@@ -295,7 +295,7 @@ export function blocked_report(t: CaseTask): null {
     proof?.ref !== ref ||
     proof.candidate !== t.candidate ||
     !equal(new Set(Object.keys(report.results ?? {})), new Set(Object.keys(at(t, 'cases')))) ||
-    !Path(report.file ?? '').is_file()
+    !Path(report.file ?? '').isFile()
   ) {
     throw new ValueError('仅核对有完整逐项结果、实测版本和报告的阻塞交付')
   }

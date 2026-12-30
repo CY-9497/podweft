@@ -49,7 +49,7 @@ export function requireConnection(db: Connection | null) {
 }
 export function home(db: Connection | null) {
   db = requireConnection(db)
-  return Path(db.execute('PRAGMA database_list').fetchone()[2]).parent
+  return Path(db.filename).resolve().parent
 }
 export function config(db: Connection | null, file?: 'projects'): Projects
 export function config(db: Connection | null, file: 'environments'): Environments
@@ -59,7 +59,7 @@ export function config(
   file = 'projects',
 ): Projects | Environments | Parameters<typeof engine>[2] {
   const path = joinPath(home(db), file + '.json')
-  return path.is_file() ? parse(path.read_text()) : {}
+  return path.isFile() ? parse(path.readText()) : {}
 }
 export function match(db: Connection | null, name: unknown) {
   if (typeof name !== 'string') throw new ValueError('请明确项目或使用登记的完整目录')

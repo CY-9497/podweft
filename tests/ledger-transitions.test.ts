@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { it, expect, afterEach, vi } from 'vitest'
 import { execute, fresh } from '../scheduler/rd'
-import { Path, sys } from '../scheduler/runtime'
+import { Path, stdin } from '../scheduler/runtime'
 import { insert, sandbox, stamp } from './fixture'
 import * as coord from '../scheduler/coord'
 import { withDb } from '../engine/store'
@@ -10,7 +10,7 @@ afterEach(() => vi.restoreAllMocks())
 
 function scenario() {
   const p = sandbox()
-  const input = vi.spyOn(sys.stdin, 'read')
+  const input = vi.spyOn(stdin, 'read')
   const request = (action: string, arg: string | null = null) =>
     execute({ action, arg, orca: null, sandbox: Path(p.base) })
   const change = (op: string, rev: number, fields: object = {}) =>

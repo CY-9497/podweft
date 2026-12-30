@@ -1,3 +1,4 @@
+import { digest as sha256 } from '../engine/store'
 import { workspaceOwners } from '../engine/queue-policy'
 import { workspaceAliases } from '../engine/queue'
 import { expandShortPath } from '../engine/windows-path'
@@ -9,7 +10,6 @@ import {
   ensure,
   equal,
   git,
-  hashlib,
   joinPath,
   nonempty,
   Path,
@@ -39,7 +39,7 @@ export function clean(path: FilePath | string) {
 export function primary(p: Project): [FilePath, FilePath, string] {
   const root = Path(p.root).resolve({ strict: true })
   const common = joinPath(root, '.git').resolve({ strict: true })
-  ensure(common.is_dir(), '主工作区必须是本项目原始仓库')
+  ensure(common.isDirectory(), '主工作区必须是本项目原始仓库')
   return [root, common, verify_root(root, p.personalBranch, common)]
 }
 
@@ -74,10 +74,10 @@ export function file_states(path: FilePath, files: string[] | Set<string> | File
   for (const name of names.sort()) {
     const file = joinPath(root, name)
     ensure(
-      !file.is_symlink() && file.resolve().is_relative_to(root) && !file.is_dir(),
+      !file.isSymlink() && file.resolve().isWithin(root) && !file.isDirectory(),
       '自测仅对工作区内的普通文件生效',
     )
-    states[name] = file.exists() ? hashlib.sha256(file.read_bytes()).hexdigest() : null
+    states[name] = file.exists() ? sha256(file.readBytes()) : null
   }
   return states
 }
@@ -165,7 +165,7 @@ function runtimeRoot(p: Project): [FilePath, FilePath, string, string] {
   const root = Path(p.root).resolve({ strict: true })
   const branch = git(root, 'branch', '--show-current')
   const common = joinPath(root, '.git').resolve({ strict: true })
-  ensure(branch && common.is_dir(), '核对本机项目入口和当前分支')
+  ensure(branch && common.isDirectory(), '核对本机项目入口和当前分支')
   return [root, common, verify_root(root, branch, common), branch]
 }
 
@@ -231,8 +231,8 @@ export function assign(db: Connection, t: Task, x: WorkspaceInput, data: readonl
     path = private_path(db, t, at(t, 'version'))
     branch = temporaryBranch(p, t.item, t.version)
     git(root, 'check-ref-format', '--branch', branch)
-    ensure(!path.exists() && !path.is_symlink(), '目标工作树已存在，先核实原操作')
-    path.parent.mkdir({ parents: true, exist_ok: true })
+    ensure(!path.exists() && !path.isSymlink(), '目标工作树已存在，先核实原操作')
+    path.parent.mkdir()
     git(root, 'worktree', 'add', '-b', branch, path, head)
     verify_root(path, branch, common)
   }
@@ -300,14 +300,14 @@ export function commit(db: Connection, t: Task, x: CommitInput): null {
     const target = joinPath(path, file)
     const item = target.resolve()
     ensure(
-      !Path(file).is_absolute() &&
-        item.is_relative_to(path) &&
-        !item.is_dir() &&
-        !target.is_symlink() &&
+      !Path(file).isAbsolute() &&
+        item.isWithin(path) &&
+        !item.isDirectory() &&
+        !target.isSymlink() &&
         !Path(file).parts.includes('..'),
       '只能按工作区相对文件路径提交',
     )
-    const rel = item.relative_to(path).as_posix()
+    const rel = item.relativeTo(path).toPosix()
     ensure(
       !protectedNames.has(casefold(rel)) && !rel.startsWith('.git/') && !rel.startsWith('.env'),
       '受保护文件不允许自动提交',

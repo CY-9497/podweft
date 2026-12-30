@@ -1,9 +1,8 @@
 import { CLOSED, unmet } from '../engine/queue-policy'
-import { Store } from '../engine/store'
 import { decodeLedger } from '../engine/codec'
 import { waits } from './assignment'
 import type { Command, LedgerTask } from './commands'
-import { Connection, Path, joinPath, ensure, int, sys, at, json } from './runtime'
+import { Connection, Path, joinPath, ensure, int, stdin, at, parse } from './runtime'
 import { val } from './fields'
 import * as evolution from './evolution'
 import * as projects from './projects'
@@ -39,10 +38,10 @@ export function lookup(
   home: ReturnType<typeof Path>,
   context: (db: Connection, ref: string) => unknown,
 ) {
-  const db = new Connection(joinPath(home, 'state.sqlite').as_uri() + '?mode=ro', { uri: true })
+  const db = new Connection(joinPath(home, 'state.sqlite'), { readOnly: true })
   try {
     if (opt.action === 'context') {
-      db.execute('BEGIN')
+      db.run('BEGIN')
       return context(db, val({ ref: opt.arg }, 'ref'))
     }
     if (opt.action === 'efficiency') {
@@ -52,8 +51,8 @@ export function lookup(
       return efficiency.report(db, t)
     }
     if (opt.action === 'deliveries') return evolution.versions(db, int(opt.arg))
-    const input = json.loads<{ projectId: string } & Parameters<typeof evolution.candidates>[2]>(
-      opt.inputText ?? sys.stdin.read(),
+    const input = parse<{ projectId: string } & Parameters<typeof evolution.candidates>[2]>(
+      opt.inputText ?? stdin.read(),
     )
     if (opt.action === 'related')
       return evolution.candidates(db, projects.match(db, at(input, 'projectId')), input)
@@ -63,7 +62,7 @@ export function lookup(
   }
 }
 export function reference(db: Connection, ref: string, missing: string): [LedgerTask, string] {
-  const hits = new Store(db.db).all(
+  const hits = db.all(
     "SELECT t.data as ticket,j.key as job FROM tickets AS t,json_each(t.data,'$.jobs') AS j WHERE json_extract(j.value,'$.ref')=? LIMIT 2",
     ref,
   )

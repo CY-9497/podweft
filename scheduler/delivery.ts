@@ -68,7 +68,7 @@ function merge(root: FilePath, head: string, target: string, item: number) {
     for (const rel of additions.split('\0')) {
       if (!rel) continue
       const file = joinPath(root, rel)
-      if (file.exists() || file.is_symlink()) {
+      if (file.exists() || file.isSymlink()) {
         ensure(git(root, 'ls-files', '--', ':(literal)' + rel), '目标与本地未跟踪或忽略的文件冲突')
       }
     }

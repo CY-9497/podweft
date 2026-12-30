@@ -122,12 +122,12 @@ it('advances parallel stages only with matching completed handoffs, and waits fo
   expect(status(t).workflow!.reviewStep).toBe('workflow')
   const db = new Connection(p.db)
   try {
-    db.execute('UPDATE tickets SET data=? WHERE id=1', [JSON.stringify(t)])
+    db.run('UPDATE tickets SET data=? WHERE id=1', JSON.stringify(t))
     const update = (
       event: string,
       x: Omit<TransitionEvent<'review'>, 'note'> | Omit<TransitionEvent<'answer'>, 'note'>,
     ) => {
-      const { version, rev } = JSON.parse(db.execute('SELECT data FROM tickets WHERE id=1').fetchone()[0])
+      const { version, rev } = JSON.parse(db.one('SELECT data FROM tickets WHERE id=1')!.data)
       return mutate(db, { event, item: 1, version, rev, note: '测试确认', ...x })
     }
     const ask = { op: 'review', step: 'workflow', artifact: '交付物' } as const
@@ -138,7 +138,7 @@ it('advances parallel stages only with matching completed handoffs, and waits fo
     const r2 = update('ask2', ask).approval!.id
     expect(() => update('late', { ...answer, request: r1, replyRef: 'human2' })).toThrow()
     update('accept', { ...answer, request: r2, replyRef: 'human3', choice: 'approve' })
-    const done = JSON.parse(db.execute('SELECT data FROM tickets WHERE id=1').fetchone()[0])
+    const done = JSON.parse(db.one('SELECT data FROM tickets WHERE id=1')!.data)
     expect(status(done).workflow!.tasks[0].label).toBe('独立验收')
     expect(done.stage).toBe('plan')
     expect(done.verdict).toBeUndefined()
@@ -207,7 +207,7 @@ it('keeps QA failures in the current stage and checks manual approvals before th
   expect(status(t)).toMatchObject({ nextAction: 'prepare-review', reviewStep: 'workflow' })
   const db = new Connection(p.db)
   try {
-    db.execute('UPDATE tickets SET data=? WHERE id=1', [JSON.stringify(t)])
+    db.run('UPDATE tickets SET data=? WHERE id=1', JSON.stringify(t))
     expect(() =>
       mutate(db, {
         op: 'verdict',

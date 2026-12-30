@@ -1,5 +1,4 @@
 import { decodeLedger } from '../engine/codec'
-import { Store } from '../engine/store'
 import type { ActionTask } from './actions-types'
 import { Connection, Path, joinPath, type FilePath } from './runtime'
 import { ValueError } from './collections'
@@ -16,7 +15,7 @@ export function readLedger<T>(home: FilePath, read: (db: Connection) => T): T {
 
 export function load(home: FilePath, item: number): ActionTask {
   return readLedger(home, (db) => {
-    const row = new Store(db.db).one('SELECT data FROM tickets WHERE id=?', item)
+    const row = db.one('SELECT data FROM tickets WHERE id=?', item)
     if (!row) throw new ValueError('未登记事项，请先核对本单卡号')
     return decodeLedger<ActionTask>(row.data)
   })

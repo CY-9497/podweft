@@ -1,6 +1,5 @@
 import { win32 } from 'node:path'
 import { decodeLedger } from '../engine/codec'
-import { Store } from '../engine/store'
 import { CLOSED, HOLD } from '../engine/queue-policy'
 import { ensure, int, nonempty, safeText, ValueError } from './collections'
 import { names } from './fields'
@@ -190,7 +189,7 @@ function tickets(db: Connection): Record<number, Prior> {
 // Backfill exact observed outcomes, never synthesize PASS from a closed card.
 export function index_prior(db: Connection) {
   const data = tickets(db)
-  const events = new Store(db.db).all(
+  const events = db.all(
     "SELECT item,ts,data FROM events WHERE json_extract(data,'$.op') IN ('verdict','cancel','release') ORDER BY rowid",
   )
   for (const row of events) {
@@ -204,7 +203,7 @@ export function index_prior(db: Connection) {
   return null
 }
 export function versions(db: Connection, item: number) {
-  return new Store(db.db)
+  return db
     .all('SELECT data FROM config WHERE name LIKE ?', 'delivery:' + int(item) + ':%')
     .map((r) => decodeLedger<Delivery>(r.data))
     .sort((a, b) => a.version - b.version)
@@ -297,10 +296,7 @@ export function carry(db: Connection, t: Task): Partial<Delivery> {
   if (!t.projectId) return {}
   for (const item of [t.item, ...references(t).reverse()]) {
     if (item !== t.item) {
-      const row = new Store(db.db).one(
-        "SELECT json_extract(data,'$.projectId') AS project FROM tickets WHERE id=?",
-        item,
-      )
+      const row = db.one("SELECT json_extract(data,'$.projectId') AS project FROM tickets WHERE id=?", item)
       if (row?.project !== t.projectId) continue
     }
     const delivery = brief(db, item)

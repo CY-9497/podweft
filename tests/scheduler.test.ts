@@ -7,9 +7,45 @@ import { delta, answer } from '../scheduler/approval'
 import { inspectCoverage, requireCoverage, recoverCases } from '../scheduler/case_changes'
 import { submit, disposition, valid, validateSteps } from '../scheduler/casebook'
 import { current, fresh } from '../scheduler/devcheck'
-import { Connection, json, git, readUnique } from '../scheduler/runtime'
+import { encodeLedger, decodeLedger } from '../engine/codec'
+import { decodeConfig } from '../engine/config'
+import { Connection, git } from '../scheduler/runtime'
+import { canonicalJson, digest, iso, withDb } from '../engine/store'
+import { transaction, ledger } from '../scheduler/ledger-connection'
+import { dump } from '../scheduler/task-helpers'
 import { fingerprint, registry } from '../scheduler/projects'
 import { summarize, mismatch } from '../scheduler/efficiency'
+
+it('preserves legacy fingerprint bytes, FILETIME precision and UTC timestamp units', () => {
+  const data = { z: '预算🚀', a: [true, null, { stamp: 133456789012345678n }] }
+  const bytes = '{"a": [true, null, {"stamp": 133456789012345678}], "z": "\\u9884\\u7b97\\ud83d\\ude80"}'
+  expect(canonicalJson(data)).toBe(bytes)
+  expect(fingerprint(data)).toBe(digest(bytes))
+  expect(dump(data)).toBe('{"a": [true, null, {"stamp": 133456789012345678}], "z": "预算🚀"}')
+  expect(iso(0)).toBe('1970-01-01T00:00:00+00:00')
+  expect(iso(123)).toBe('1970-01-01T00:00:00.123000+00:00')
+})
+it('shares named SQLite rows across worker and scheduler, committing only managed successes', () => {
+  const p = sandbox()
+  for (const ok of [false, true]) {
+    const db = transaction(p.base)
+    try {
+      db.run('INSERT INTO config VALUES(?,?)', '例', '{}')
+    } finally {
+      db.finish(ok)
+    }
+    expect(withDb(p.db, (s) => s.one('SELECT data FROM config WHERE name=?', '例')?.data)).toBe(
+      ok ? '{}' : undefined,
+    )
+  }
+  const db = ledger(p.base)
+  try {
+    expect(db.one('SELECT data FROM config WHERE name=?', '例')).toMatchObject({ data: '{}' })
+    expect(() => db.run('DELETE FROM config')).toThrow()
+  } finally {
+    db.finish(false)
+  }
+})
 
 const ui = { ac: 'list', via: 'ui', action: '打开列表', expect: '可见记录' }
 const api = { ac: 'detail', via: 'api', action: '请求详情', expect: '返回对应记录' }
@@ -105,24 +141,25 @@ it('按原始事件恢复一次，保留开发联调原件，运行基线变化�
       lastSmoke: { ref: 'dev', status: 'PASS' },
     }
     t.smoke = { ref: 'dev', via: 'ui', observed: { components: [] }, baseline: current(t) }
-    db.execute('INSERT INTO tickets VALUES(?,?)', [9, json.dumps(t)])
+    db.run('INSERT INTO tickets VALUES(?,?)', 9, encodeLedger(t))
     for (const [rev, op, defs] of [
       [2, 'build', oldCases],
       [4, 'change', cases],
     ] as const) {
-      db.execute('INSERT INTO events VALUES(?,?,?,?)', [
+      db.run(
+        'INSERT INTO events VALUES(?,?,?,?)',
         op,
         9,
         '2026-01-01',
-        json.dumps({ ...request, event: op, op, rev, version: 2, item: 9, cases: defs }),
-      ])
+        encodeLedger({ ...request, event: op, op, rev, version: 2, item: 9, cases: defs }),
+      )
     }
     expect(() => recoverCases(db, 9, 5, true)).toThrow(/变化/)
     expect(recoverCases(db, 9, 6)).toMatchObject({ restored: ['D'], keepSmoke: true })
     expect(recoverCases(db, 9, 6, true)).toMatchObject({ rev: 7 })
     expect(recoverCases(db, 9, 6, true)).toMatchObject({ unchanged: true })
-    expect(db.execute('select count(*) from events').fetchone()[0]).toBe(3)
-    const restored = json.loads(db.execute('select data from tickets').fetchone()[0])
+    expect(db.one('SELECT count(*) n FROM events')!.n).toBe(3)
+    const restored = decodeLedger<typeof t>(db.one('select data from tickets')!.data)
     expect(restored.smoke).toEqual(t.smoke)
     expect(restored.caseReport).toBeUndefined()
     expect(fresh(restored)).toBe(true)
@@ -201,8 +238,8 @@ it('真实临时 Git 项目中只允许测试会话登记黑盒计划', () => {
 }, 30000)
 it('精确保存进程时间戳，拒绝重复的配置键，合并连续命令失败', () => {
   const raw = '{"stamp": 133456789012345678}'
-  expect(json.dumps(json.loads(raw))).toBe(raw)
-  expect(() => readUnique('{"a":1,"a":2}')).toThrow(/重复/)
+  expect(encodeLedger(decodeLedger(raw))).toBe(raw)
+  expect(() => decodeConfig(Buffer.from('{"a":1,"a":2}'))).toThrow(/重复/)
   expect(mismatch('cmd.exe /c Get-Content a', 1)).toBe(true)
   expect(summarize([1000, 1001, 5000, 9000])).toMatchObject({ level: 'lead', batches: 3 })
 })

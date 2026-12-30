@@ -82,28 +82,9 @@ export const has = (v: object | string, k: PropertyKey) =>
         ? v.has(k) || (typeof k === 'object' && [...v].some((x) => equal(x, k)))
         : Object.hasOwn(v, k)
 // Legacy ledger keys are looked up by name. Missing fields are distinct from false and null.
-export function at<T, K extends keyof T>(v: T, k: K): Required<T>[K]
-export function at(v: unknown, k: PropertyKey): any
+export function at<T, K extends keyof T>(v: T | null | undefined, k: K): Required<T>[K]
+export function at(v: unknown, k: PropertyKey): unknown
 export function at(v: unknown, k: PropertyKey) {
   if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k)
   throw new ValueError('缺少字段 ' + String(k).slice(0, 80))
-}
-export const get = (v: unknown, k: PropertyKey, d: unknown = null): any =>
-  v != null && Object.hasOwn(Object(v), k) ? Reflect.get(Object(v), k) : d
-export function TopologicalSorter(graph: Record<string, string[]>) {
-  return {
-    static_order: () => {
-      const pending = new Map<string, string[]>(Object.entries(graph)),
-        result: string[] = []
-      while (pending.size) {
-        const ready = [...pending].filter(([, deps]) => deps.every((d: string) => !pending.has(d)))
-        if (!ready.length) throw new ValueError('任务之间存在循环依赖')
-        for (const [key] of ready) {
-          pending.delete(key)
-          result.push(key)
-        }
-      }
-      return result
-    },
-  }
 }

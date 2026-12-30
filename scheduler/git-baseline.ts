@@ -76,7 +76,9 @@ export function setup(t: Task, p: Project, x: WorkspaceInput): null {
   )
   const name = branch(p, x.branch)
   ensure(name === at(t.strategy, 'branch'), '维护分支与入口授权不一致')
-  const operation: Operation = at(t.strategy, 'operation')
+  const operation = at(t.strategy, 'operation')
+  if (operation !== 'inspect' && operation !== 'createBranch' && operation !== 'history')
+    throw new ValueError('维护操作类型无效')
   ensure(operation === 'inspect' || p.autoCommit, '项目不允许自动修改 Git 历史或分支')
   if (nonempty(t.workspace)) return null
 

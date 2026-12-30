@@ -1,5 +1,4 @@
 import type { QueueTicket, Destination } from '../engine/model'
-import { Store } from '../engine/store'
 import { pending as pendingRecords, notifications as recordNotifications, mirror } from '../engine/queue'
 import { permits, unmet } from '../engine/queue-policy'
 import { signal } from './coord-signal'
@@ -12,12 +11,12 @@ import { dump } from './task-helpers'
 import { readTasks } from './read-tasks'
 import { waits } from './assignment'
 import { equal, ensure, at, nonempty, ValueError } from './collections'
-import { time, type FilePath, type Connection } from './runtime'
+import { type FilePath, type Connection } from './runtime'
 import { withLedger } from './ledger'
 import type { WaitingJob, TransitionTask, TransitionEvent } from './transition-types'
 export { fences } from '../engine/queue-policy'
 export { available, plan }
-export const native = (db: Connection, n: number) => mirror(new Store(db.db), n) ?? {}
+export const native = (db: Connection, n: number) => mirror(db, n) ?? {}
 export const allowed = (db: Connection, t: QueueTicket) => permits(t, native(db, t.item))
 export const prerequisites = (t: QueueTicket, data: readonly QueueTicket[]) =>
   unmet(t, new Map(data.map((d) => [d.item, d])))
@@ -66,7 +65,7 @@ export function request(
     role,
     resources: [...resources],
     note: val(x, 'note'),
-    since: old?.since ?? time.time(),
+    since: old?.since ?? Date.now() / 1000,
   }
   for (const k of [
     'jointCheck',
@@ -108,14 +107,14 @@ export function request(
   if (nonempty(old)) t.waitingGrant = true
   return [true, choice[1]]
 }
-export const pending = (db: Connection) => pendingRecords(new Store(db.db))
+export const pending = (db: Connection) => pendingRecords(db)
 export function notifications(
   db: Connection,
   before: readonly Destination[],
   after: readonly Destination[],
   local: number | null = null,
 ) {
-  return recordNotifications(new Store(db.db), before, after, local)
+  return recordNotifications(db, before, after, local)
 }
 
 // Claim before leaving SQLite. An ambiguous host response must never trigger a second send.
@@ -140,14 +139,14 @@ export function reconcile(db: Connection) {
     before = available(db, data)
   const ttl = policy(db).offerSeconds
   for (const record of pending(db)) {
-    if (record.status !== 'sent' || time.time() - record.since < ttl) continue
+    if (record.status !== 'sent' || Date.now() / 1000 - record.since < ttl) continue
     const target = record.target,
       t = data.find((t) => t.item === target.item)
     if (!t) continue
     const w = waits(t)[target.job]
     if (w && !w.deferred) {
-      Object.assign(w, { since: time.time(), deferred: true })
-      db.execute('UPDATE tickets SET data=? WHERE id=?', [dump(t), t.item])
+      Object.assign(w, { since: Date.now() / 1000, deferred: true })
+      db.run('UPDATE tickets SET data=? WHERE id=?', dump(t), t.item)
       put(db, 'wake:' + record.id, { ...record, status: 'verify' })
     }
   }

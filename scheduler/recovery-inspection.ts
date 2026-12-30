@@ -2,7 +2,6 @@ import { isDeepStrictEqual } from 'node:util'
 import { decision, health } from '../engine/health'
 import { decodeLedger } from '../engine/codec'
 import { CLOSED, HOLD } from '../engine/queue-policy'
-import { Store } from '../engine/store'
 import { waits } from './assignment'
 import { ensure, nonempty, ValueError } from './collections'
 import type { LedgerTask } from './commands'
@@ -92,14 +91,14 @@ export function inventory(exe: Executable): [string, Cards] {
 }
 
 export function check_owner(db: Connection, owner: string) {
-  const row = new Store(db.db).one("SELECT data FROM config WHERE name='bot'")
+  const row = db.one("SELECT data FROM config WHERE name='bot'")
   ensure(!row || row.data === owner, '台账属于其他负责人，请核对本机团队')
 }
 export function signature(t: LedgerTask) {
   return [t.coordinatorChat ?? null, t.run, t.version, t.rev] as const
 }
 export function noticeFor(db: Connection, item: number) {
-  const row = new Store(db.db).one('SELECT data FROM config WHERE name=?', PREFIX + item)
+  const row = db.one('SELECT data FROM config WHERE name=?', PREFIX + item)
   return row && decodeLedger<Notice>(row.data)
 }
 
@@ -190,12 +189,12 @@ interface Intake {
 export function discover(owner: string, cards: Cards, live: ReadonlySet<string>) {
   return withLedger(HOME, false, (db) => {
     check_owner(db, owner)
-    const store = new Store(db.db)
+
     const data = rows(db)
     const known = new Set(data.map((t) => t.item))
     const bound = new Set(data.map((t) => t.intakeId))
     const starting: Intake[] = []
-    for (const row of store.all("SELECT data FROM config WHERE name LIKE 'intake:%'")) {
+    for (const row of db.all("SELECT data FROM config WHERE name LIKE 'intake:%'")) {
       const intake = decodeLedger<Intake>(row.data)
       if (bound.has(intake.intakeId)) continue
       const entry: Intake = { intakeId: intake.intakeId }
@@ -226,7 +225,7 @@ export function discover(owner: string, cards: Cards, live: ReadonlySet<string>)
       if (!known.has(card.number) && !CLOSED.has(card.status))
         items.push({ item: card.number, status: 'review', reason: '仅原生事项，核实原聊天，不重复建单' })
     }
-    const pendingReports = store
+    const pendingReports = db
       .all('SELECT data FROM config WHERE name LIKE ?', PREFIX + '%')
       .map((r) => decodeLedger<Notice>(r.data))
       .filter((r) => r.status === 'reported' && !r.confirmed)

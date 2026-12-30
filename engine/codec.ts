@@ -14,8 +14,8 @@ export function decodeLedger<T = unknown>(raw: string): T {
 }
 
 export interface Encoding {
-  sort_keys?: boolean
-  ensure_ascii?: boolean
+  sortKeys?: boolean
+  escapeUnicode?: boolean
 }
 // Existing project and receipt fingerprints include separators, key ordering and
 // escaped UTF-16 code units. Preserve these when reading old records.
@@ -28,14 +28,14 @@ export function encodeLedger(value: unknown, options: Encoding = {}): string {
       if ('toJSON' in v && typeof v.toJSON === 'function') return encode(v.toJSON())
       const record = v as Record<string, unknown>
       const keys = Object.keys(record)
-      if (options.sort_keys) keys.sort()
+      if (options.sortKeys) keys.sort()
       return '{' + keys.map((k) => encode(k) + ': ' + encode(record[k])).join(', ') + '}'
     }
     const encoded = JSON.stringify(v)
-    return options.ensure_ascii === false
+    return options.escapeUnicode === false
       ? encoded
       : encoded.replace(/[^\x20-\x7e]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
   }
   return encode(value)
 }
-export const canonicalJson = (value: unknown) => encodeLedger(value, { sort_keys: true })
+export const canonicalJson = (value: unknown) => encodeLedger(value, { sortKeys: true })

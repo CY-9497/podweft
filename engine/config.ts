@@ -112,7 +112,7 @@ export function bytes(p: Paths): Files {
   ) as Files
 }
 // Detect repeated JSON object keys before JSON.parse could silently discard a pool.
-function decode(raw: Buffer | null): Row {
+export function decodeConfig(raw: Buffer | null): Row {
   if (!raw) return {}
   try {
     const s = raw.toString('utf8').replace(/^\uFEFF/, '')
@@ -136,7 +136,8 @@ function decode(raw: Buffer | null): Row {
     throw new Invalid('请核对本机配置文件格式')
   }
 }
-export const config = (raw: Files) => Object.fromEntries(names.map((k) => [k, decode(raw[k])])) as Config
+export const config = (raw: Files) =>
+  Object.fromEntries(names.map((k) => [k, decodeConfig(raw[k])])) as Config
 export function resources(db?: Store): State {
   if (!db) return { tickets: [], held: {}, meta: {} }
   const held = Object.fromEntries(

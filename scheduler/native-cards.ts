@@ -1,13 +1,13 @@
 import { at, ensure, int, ValueError, isKind } from './collections'
 import { joinPath, Path, entryFile, type Connection, type FilePath } from './runtime'
-import { Store, iso, writeFileAtomic } from '../engine/store'
+import { iso, writeFileAtomic } from '../engine/store'
 import { decodeLedger } from '../engine/codec'
 import { val } from './fields'
 import { dump } from './task-helpers'
 import { card } from './task-card'
 import type { LedgerTask } from './commands'
 
-export const ROOT = Path(entryFile).resolve().parents[1]
+export const ROOT = Path(entryFile).resolve().parent.parent
 const stages: Record<string, string> = {
   planned: 'queued',
   'in-progress': 'build',
@@ -24,7 +24,7 @@ interface Mirror {
 }
 export function native_view(db: Connection, data: readonly LedgerTask[]) {
   const mirrored = new Map(
-    new Store(db.db)
+    db
       .all('SELECT id,data FROM native ORDER BY id')
       .map((row) => [Number(row.id), decodeLedger<Mirror>(row.data)]),
   )
@@ -53,9 +53,9 @@ export function import_native(db: Connection, x: unknown) {
   if (!x || typeof x !== 'object' || !('items' in x) || !Array.isArray(x.items))
     throw new ValueError('请传原生事项列表')
   const owner = val(x, 'botId')
-  const old = new Store(db.db).one("SELECT data FROM config WHERE name='bot'")
+  const old = db.one("SELECT data FROM config WHERE name='bot'")
   ensure(!old || old.data === owner, '负责人不匹配，请核实本机团队')
-  db.execute("INSERT OR IGNORE INTO config VALUES('bot',?)", [owner])
+  db.run("INSERT OR IGNORE INTO config VALUES('bot',?)", owner)
   for (const row of x.items) {
     const n = at(row, 'number')
     ensure(isKind(n, 'int') && n > 0 && at(at(row, 'owner'), 'botId') === owner, '事项归属不匹配')
@@ -66,9 +66,11 @@ export function import_native(db: Connection, x: unknown) {
       chat: row.chat?.id ?? null,
       updated: iso(Number(at(row, 'updatedAt'))),
     }
-    db.execute(
+    db.run(
       'INSERT INTO native VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version',
-      [n, dump(value), int(at(row, 'version'))],
+      n,
+      dump(value),
+      int(at(row, 'version')),
     )
   }
   return { read: x.items.length }
@@ -78,7 +80,7 @@ export function render(
   path: FilePath,
   other: ReturnType<typeof native_view> = [],
 ) {
-  const template = joinPath(ROOT, 'assets/board.html').read_text()
+  const template = joinPath(ROOT, 'assets/board.html').readText()
   const visible = data.map((t) => ({
     ...card(t),
     stage: t.stage,
@@ -93,7 +95,7 @@ export function render(
     .replaceAll('<', '\\u003c')
     .replaceAll('>', '\\u003e')
     .replaceAll('&', '\\u0026')
-  path.parent.mkdir({ parents: true, exist_ok: true })
+  path.parent.mkdir()
   writeFileAtomic(String(path), Buffer.from(template.replaceAll('__SNAPSHOT__', () => payload)))
   return null
 }

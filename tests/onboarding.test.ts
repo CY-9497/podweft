@@ -214,10 +214,10 @@ it('takes the panel request through real coord init, one assignment, verified re
   let subject = '',
     mail: Row[] = [reply]
   vi.resetModules()
-  const { Path, sys } = await import('../scheduler/runtime')
+  const { Path, stdin } = await import('../scheduler/runtime')
   const host = await import('../host/cli')
   const home = vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
-  const input = vi.spyOn(sys.stdin, 'read').mockReturnValue(JSON.stringify(spec))
+  const input = vi.spyOn(stdin, 'read').mockReturnValue(JSON.stringify(spec))
   const mock = vi.spyOn(host, 'runOrcaSync').mockImplementation((_exe, args): Row => {
     const value = (key: string) => args[args.indexOf(key) + 1]
     const sub = args.slice(0, 2).join(' ')

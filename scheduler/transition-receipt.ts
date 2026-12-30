@@ -6,7 +6,7 @@ import { now, save_proof } from './task-helpers'
 import { QA, REVIEWER } from './roles'
 import { finishReview } from './code-review'
 import { waits } from './assignment'
-import { at, ensure, equal, get, nonempty, type Connection } from './runtime'
+import { at, ensure, equal, nonempty, type Connection } from './runtime'
 import * as accounts from './account_pool'
 import * as casebook from './casebook'
 import * as delivery from './delivery-evidence'
@@ -162,7 +162,9 @@ function recordCompleted(t: TransitionTask, event: Release, job: DispatchJob) {
   }
   if (job.receipt) {
     ensure(
-      Object.entries(job.receipt).every(([key, value]) => equal(get(event, key), value)),
+      Object.entries(job.receipt).every(([key, value]) =>
+        equal(Object.hasOwn(event, key) ? Reflect.get(event, key) : null, value),
+      ),
       '必须沿用原测试岗已登记的逐项回执',
     )
   }

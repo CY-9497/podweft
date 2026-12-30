@@ -15,7 +15,7 @@ import {
   submitReview,
   type ReviewReport,
 } from '../scheduler/code-review'
-import { git, Connection, Path, sys } from '../scheduler/runtime'
+import { git, Connection, Path, stdin } from '../scheduler/runtime'
 import { fingerprint, guides, registry, tickets } from '../scheduler/projects'
 import { status } from '../scheduler/actions-status'
 import * as coord from '../scheduler/coord'
@@ -255,7 +255,7 @@ it('persists parallel QA and review against a real candidate, through the origin
       environment: 'lab',
       dataScope: 'demo/item-1',
     })
-    db.execute('INSERT INTO tickets VALUES(?,?)', [1, JSON.stringify(t)])
+    db.run('INSERT INTO tickets VALUES(?,?)', 1, JSON.stringify(t))
     const read = () => tickets(db)[1]
     const run = (x: object, actor: string = lead) =>
       mutate(db, { ...x, item: 1, rev: read().rev, version: 1, event: randomUUID() } as LedgerEvent, actor)
@@ -283,7 +283,7 @@ it('persists parallel QA and review against a real candidate, through the origin
     expect(() =>
       run({ ...posted, report: { ...data, findings: [{ ...finding, file: 'unrelated.ts' }] } }, reviewer),
     ).toThrow('差异')
-    const input = vi.spyOn(sys.stdin, 'read').mockReturnValue(JSON.stringify(data))
+    const input = vi.spyOn(stdin, 'read').mockReturnValue(JSON.stringify(data))
     const cli = vi.spyOn(coord, 'cli').mockReturnValue({
       bot: '独立审查',
       bots: [{ id: 'bot-r', name: '独立审查' }],

@@ -1,5 +1,6 @@
 import { overlap } from '../engine/resource-policy'
-import { at, ensure, equal, joinPath, nonempty, Path, uuid4, type Connection } from './runtime'
+import { uid } from '../engine/store'
+import { at, ensure, equal, joinPath, nonempty, Path, type Connection } from './runtime'
 import { key } from './fields'
 import { ENGINEERS, OPS, QA } from './roles'
 import { policy } from './schedule'
@@ -16,7 +17,7 @@ export function isolate_test_data(t: Task, x: Placement, resources: string[]): n
   )
   let data = x.testData
   if (!data || !nonempty(data)) {
-    const prefix = 'QA' + at(t, 'item') + '-V' + at(t, 'version') + '-' + uuid4().hex.slice(0, 12)
+    const prefix = 'QA' + at(t, 'item') + '-V' + at(t, 'version') + '-' + uid().slice(0, 12)
     data = {
       prefix,
       resource: key('data:' + at(t, 'environment') + '/' + at(t, 'projectId') + '/qa/' + prefix),
@@ -90,7 +91,7 @@ export function resource_keys(
       ensure(file === key('file:' + path), '联调仅锁定本单工作区')
       continue
     }
-    ensure(Path(file.slice(5)).resolve().is_relative_to(path), '不属于本单工作区')
+    ensure(Path(file.slice(5)).resolve().isWithin(path), '不属于本单工作区')
     ensure(
       !Object.keys(w.preserved ?? {}).some((name) => overlap(file, key('file:' + joinPath(path, name)))),
       '保留已有改动，请缩小写范围或在规划时隔离重叠修改',

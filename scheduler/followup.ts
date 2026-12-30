@@ -1,5 +1,6 @@
-import { equal, ensure, json, type Connection, processStamp } from './runtime'
-import { createHash } from 'node:crypto'
+import { equal, ensure, type Connection, processStamp } from './runtime'
+import { canonicalJson, digest } from '../engine/store'
+import { decodeLedger } from '../engine/codec'
 
 interface Versioned {
   version: number
@@ -68,23 +69,18 @@ interface PastEvent {
 }
 const qa = '测试工程师'
 export const signature = (t: Ticket) =>
-  createHash('sha256')
-    .update(
-      json.dumps(
-        {
-          cases: t.cases,
-          steps: t.casePlan?.steps,
-          criteria: t.criteria,
-          checks: t.checks,
-          build: t.build,
-          environment: t.environment,
-          version: t.version,
-          candidate: t.candidate,
-        },
-        { sort_keys: true },
-      ),
-    )
-    .digest('hex')
+  digest(
+    canonicalJson({
+      cases: t.cases,
+      steps: t.casePlan?.steps,
+      criteria: t.criteria,
+      checks: t.checks,
+      build: t.build,
+      environment: t.environment,
+      version: t.version,
+      candidate: t.candidate,
+    }),
+  )
 
 // A blocked verdict closes a test receipt, without destroying evidence already
 // accepted for the candidate. Never use this reference to authorize a verdict.
@@ -249,11 +245,12 @@ export function reconcileRounds(t: Ticket, db: Connection) {
   )
     return
   const events: PastEvent[] = db
-    .execute("SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid", [
+    .all(
+      "SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid",
       t.item,
       t.version,
-    ])
-    .map(([raw]: [string]) => json.loads(raw))
+    )
+    .map((row) => decodeLedger<PastEvent>(row.data))
   const tests = events.filter((e) => e.op === 'verdict' && e.result === 'FAIL')
   if (tests.length !== t.rounds) return
   const excluded: string[] = []

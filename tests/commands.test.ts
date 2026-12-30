@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest'
 import { sandbox, sample, insert } from './fixture'
 import { execute, dispatch_context, close_tree, fresh } from '../scheduler/rd'
-import { Connection, Path, sys } from '../scheduler/runtime'
+import { Connection, Path, stdin } from '../scheduler/runtime'
 import { withDb } from '../engine/store'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -77,7 +77,7 @@ it('projected QA context contains only the requested scope and no private ledger
     })
     expect(JSON.stringify(result)).not.toMatch(/internal|private/)
     expect(() => dispatch_context(db, 'msg_old')).toThrow(/未找到/)
-    db.execute("UPDATE tickets SET data=json_set(data,'$.stage','paused')")
+    db.run("UPDATE tickets SET data=json_set(data,'$.stage','paused')")
     expect(() => dispatch_context(db, ref)).toThrow(/暂停/)
     expect(() =>
       close_tree(db, fresh({ item: 1, title: 'demo', criteria: ['a'], project: 'a' }, t.updated)),
@@ -124,7 +124,7 @@ it('keeps an original native owner and rejects a different child before applying
 })
 it('imports mirror metadata and keeps unknown operations away from committed rows', () => {
   const p = sandbox(),
-    input = vi.spyOn(sys.stdin, 'read')
+    input = vi.spyOn(stdin, 'read')
   const run = (action: string, arg: string | null = null) =>
     execute({ action, arg, sandbox: Path(p.base), orca: null })
   try {

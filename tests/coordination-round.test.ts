@@ -327,11 +327,11 @@ it('withholds prior answers from blind QA and restricts cache reuse to identical
       resultCommand: expect.stringContaining('--file'),
     })
     expect(JSON.stringify(ctx)).not.toMatch(/HIDDEN|PRIOR_CACHE/)
-    db.execute("UPDATE tickets SET data=json_set(data,'$.blind',0)")
+    db.run("UPDATE tickets SET data=json_set(data,'$.blind',0)")
     const open = dispatch_context(db, 'msg_page')
     expect(open).toHaveProperty('cacheHint.cache', 'PRIOR_CACHE')
     expect(JSON.stringify(open)).not.toContain('HIDDEN_EVIDENCE')
-    db.execute("UPDATE tickets SET data=json_set(data,'$.sessionScope','changed')")
+    db.run("UPDATE tickets SET data=json_set(data,'$.sessionScope','changed')")
     expect(dispatch_context(db, 'msg_page')).not.toHaveProperty('cacheHint')
   } finally {
     db.finish(false)

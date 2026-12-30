@@ -133,6 +133,14 @@ export function withDb<T>(
     con.close()
   }
 }
+export function createLedgerTables({ db }: Store) {
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY,data TEXT NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS events (token TEXT PRIMARY KEY,item INTEGER,ts TEXT,data TEXT);' +
+      'CREATE TABLE IF NOT EXISTS native (id INTEGER PRIMARY KEY,data TEXT,version INTEGER);' +
+      'CREATE TABLE IF NOT EXISTS config (name TEXT PRIMARY KEY,data TEXT);',
+  )
+}
 export function initialize(p: Paths) {
   mkdirSync(p.base, { recursive: true })
   try {
@@ -141,13 +149,6 @@ export function initialize(p: Paths) {
     if ((e as NodeJS.ErrnoException).code === 'EEXIST') return { created: false }
     throw e
   }
-  withDb(
-    p.db,
-    ({ db }) =>
-      db.exec(
-        'CREATE TABLE tickets (id INTEGER PRIMARY KEY,data TEXT NOT NULL);CREATE TABLE events (token TEXT PRIMARY KEY,item INTEGER,ts TEXT,data TEXT);CREATE TABLE native (id INTEGER PRIMARY KEY,data TEXT,version INTEGER);CREATE TABLE config (name TEXT PRIMARY KEY,data TEXT);',
-      ),
-    'create',
-  )
+  withDb(p.db, createLedgerTables, 'create')
   return { created: true }
 }

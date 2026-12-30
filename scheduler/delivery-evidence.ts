@@ -2,11 +2,9 @@ import {
   at,
   ensure,
   equal,
-  hashlib,
   int,
   isKind,
   joinPath,
-  json,
   nonempty,
   Path,
   processStamp,
@@ -14,6 +12,7 @@ import {
   type FilePath,
   ValueError,
 } from './runtime'
+import { canonicalJson, digest as sha256 } from '../engine/store'
 import { freezeReview } from './code-review'
 import { ENGINEERS, QA } from './roles'
 import { val } from './fields'
@@ -62,7 +61,7 @@ export function plan_check(t: Task, x: PlanInput): null {
           document.startsWith('docs/') &&
           document.endsWith('.md') &&
           !['..', ':', '\\'].some((part) => document.includes(part)) &&
-          Path(document).as_posix() === document,
+          Path(document).toPosix() === document,
         '只写项目 docs 内明确的一份 Markdown 设计文档',
       )
       ensure(!Object.hasOwn(w.preserved ?? {}, document), '已有未提交修改，请先核实')
@@ -100,8 +99,8 @@ export function plan_check(t: Task, x: PlanInput): null {
 export function document_state(t: Task, doc: string, require_output = true) {
   const path = Path(at(at(t, 'workspace'), 'path')).resolve()
   const file = joinPath(path, doc)
-  ensure(file.resolve().is_relative_to(path) && !file.is_symlink(), '文档路径无效')
-  if (require_output) ensure(file.is_file() && file.stat().st_size > 0, '缺少设计文档')
+  ensure(file.resolve().isWithin(path) && !file.isSymlink(), '文档路径无效')
+  if (require_output) ensure(file.isFile() && file.stat().size > 0, '缺少设计文档')
   return { file: doc, digest: file_states(path, [doc])[doc] }
 }
 
@@ -200,7 +199,7 @@ export function candidate(db: Connection, t: Task, x: CandidateInput): null {
     candidate: at(x, 'candidate'),
     skills: at(at(t, 'skillVersion'), 'team'),
     ...(nonempty(w.preserved) && {
-      localBaseline: hashlib.sha256(Buffer.from(json.dumps(w.preserved, { sort_keys: true }))).hexdigest(),
+      localBaseline: sha256(canonicalJson(w.preserved)),
     }),
     ...(w.mode === 'runtime' && { runtimeDigest: x.runtimeDigest }),
   }
@@ -235,13 +234,13 @@ function componentProof(obj: Component): Observation {
   }
   if (Object.hasOwn(obj, 'artifact')) {
     const file = Path(obj.artifact)
-    ensure(file.is_absolute() && file.is_file(), '构建产物不存在')
+    ensure(file.isAbsolute() && file.isFile(), '构建产物不存在')
     const resolved = file.resolve()
     record.artifact = String(resolved)
     record.digest = projects.digest([resolved])
     if (record.stamp) {
       ensure(
-        file.stat().st_mtime <= Number(record.stamp) / 10000000 - 11644473600 + 2,
+        file.stat().mtimeMs / 1000 <= Number(record.stamp) / 10000000 - 11644473600 + 2,
         '产物晚于进程，版本待核实',
       )
     }

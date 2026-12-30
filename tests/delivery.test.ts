@@ -308,10 +308,7 @@ describe('integration and reclamation', () => {
       delivery.assign(db, owner, { mode: 'write' }, [owner])
       delivery.assign(db, t, parallel, [owner, t])
       const tree = String(delivery.verify(db, t))
-      db.execute('INSERT INTO tickets VALUES (?,?)', [
-        3,
-        JSON.stringify({ item: 3, temporary: { path: tree } }),
-      ])
+      db.run('INSERT INTO tickets VALUES (?,?)', 3, JSON.stringify({ item: 3, temporary: { path: tree } }))
       t.stage = 'done'
       expect(() => delivery.cleanup(db, t, { confirmed: true })).toThrow(/另一事项/)
       writeFileSync(join(tree, 'ignored.txt'), 'output')

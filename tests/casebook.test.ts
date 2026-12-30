@@ -110,17 +110,17 @@ describe('reusable case library', () => {
     const p = { ...plan, changed: [] as string[] }
     writeFileSync(String(file), '用户前言\n')
     cases.catalog(file, t, p)
-    const prior = file.read_text()
+    const prior = file.readText()
     expect(prior).toContain('查看 &lt;列表&gt;')
     expect(prior).toContain('条件一<br>条件二')
     expect(prior).toContain('显示 A&#124;B')
     t.cases!.A.expect = '更新的预期'
     expect(() => cases.catalog(file, t, p)).toThrow(/changed/)
-    expect(file.read_text()).toBe(prior)
+    expect(file.readText()).toBe(prior)
     p.changed.push('A')
     cases.catalog(file, t, p)
-    expect(file.read_text()).toContain('用户前言')
-    expect(file.read_text()).toContain('更新的预期')
+    expect(file.readText()).toContain('用户前言')
+    expect(file.readText()).toContain('更新的预期')
     writeFileSync(String(file), prior + prior)
     expect(() => cases.catalog(file, t, p)).toThrow(/标记/)
     expect(() => cases.save(file, Buffer.from(prior), Buffer.from('并发更新'))).toThrow(/其他操作更新/)
@@ -135,7 +135,7 @@ describe('reusable case library', () => {
         ...t,
         usage: { ui: { ac: ['search'], text: '选列表' }, api: { ac: ['empty'], text: '选空值' } },
       }
-      db.execute('INSERT INTO tickets VALUES (?,?)', [t.item, JSON.stringify(original)])
+      db.run('INSERT INTO tickets VALUES (?,?)', t.item, JSON.stringify(original))
       const current = { ...t, item: 99, criteria: ['new'] }
       const request = { fromItem: t.item, select: { A: 'new' } }
       const picked = cases.selected(db, current, request)
@@ -286,12 +286,13 @@ describe('independent receipts', () => {
         ['attach', '00'],
         ['test-plan', '12'],
       ]) {
-        db.execute('INSERT INTO events VALUES (?,?,?,?)', [
+        db.run(
+          'INSERT INTO events VALUES (?,?,?,?)',
           op,
           t.item,
           '2026-01-01T00:00:' + ts + 'Z',
           JSON.stringify({ op, ref }),
-        ])
+        )
       }
       report.file = cases.publish(db, t, true)
       const text = readFileSync(report.file, 'utf8')
@@ -312,11 +313,12 @@ describe('independent receipts', () => {
       t.strategy = { workType: 'verify' }
       const request = { reviewed: true, reportOnly: true, candidate: t.candidate, note: '交付验收报告' }
       expect(() => cases.reconcile(db, t, request, stamp)).toThrow(/原生卡/)
-      db.execute('INSERT INTO native VALUES (?,?,?)', [
+      db.run(
+        'INSERT INTO native VALUES (?,?,?)',
         t.item,
         JSON.stringify({ status: 'done', title: t.title, chat: t.coordinatorChat }),
         3,
-      ])
+      )
       cases.reconcile(db, t, request, stamp)
       expect(t).toMatchObject({
         stage: 'done',

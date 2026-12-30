@@ -89,10 +89,11 @@ it('keeps maintenance isolated from business changes and verifies the new local 
 it('rejects staged drift and duplicate maintenance receipts', () => {
   project('inspect', (db, t, root, _, head) => {
     assign(db, t, request, [t])
-    db.execute('INSERT INTO tickets VALUES (?,?)', [
+    db.run(
+      'INSERT INTO tickets VALUES (?,?)',
       1,
       JSON.stringify({ item: 1, maintenance: { receipt: receipt.receipt } }),
-    ])
+    )
     expect(() => maintenance.complete(db, t, { ...receipt, head }, stamp)).toThrow(/另一维护/)
     writeFileSync(join(root, 'query.ts'), 'changed')
     git(root, 'add', 'query.ts')
@@ -127,16 +128,18 @@ it('reconciles a closed maintenance card against the previous accepted version a
     const event = { ...receipt, head, base, before, branch: 'dev', misappliedReply: 'msg_misapplied' }
     const reconcile = () => maintenance.reconcile(db, t, event, [t], stamp)
     expect(reconcile).toThrow(/原生已关闭/)
-    db.execute('INSERT INTO native VALUES (?,?,?)', [
+    db.run(
+      'INSERT INTO native VALUES (?,?,?)',
       t.item,
       JSON.stringify({ status: 'done', chat: t.coordinatorChat, title: t.title }),
       8,
-    ])
+    )
     expect(reconcile).toThrow(/原验收/)
-    db.execute('INSERT INTO config VALUES (?,?)', [
+    db.run(
+      'INSERT INTO config VALUES (?,?)',
       'delivery:5:1',
       JSON.stringify({ result: 'PASS', version: 1, head: before }),
-    ])
+    )
     t.review = { steps: [], accepted: { plan: { request: 'review', version: 2, artifact: 'plan.md' } } }
     expect(reconcile).toThrow(/历史决策/)
     const decision = { version: 2, step: 'plan', replyRef: event.misappliedReply, id: 'review' }

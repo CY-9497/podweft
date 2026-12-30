@@ -33,7 +33,6 @@ import { apply } from './transition'
 import { available } from './schedule'
 import { fresh, card } from './task-card'
 import { ensure, isKind, equal, nonempty, at, ValueError } from './collections'
-import { Store } from '../engine/store'
 import { bindWorkflow, recordStep, pinStep, completePinned, workflowNext } from '../engine/workflow'
 import { prepareNotice } from './notices'
 import type { LedgerEvent, Mutation, MutationResult } from './commands'
@@ -63,9 +62,9 @@ export function mutate(
     { op, item } = x
   ensure(val(x, 'op') === op, '操作名称包含首尾空白')
   ensure(Number.isSafeInteger(item) && item > 0, 'item 必须是本机正整数事项编号')
-  const old = db.execute('SELECT data FROM events WHERE token=?', [token]).fetchone()
+  const old = db.one('SELECT data FROM events WHERE token=?', token)
   if (old) {
-    const previous = parse<LedgerEvent>(old[0])
+    const previous = parse<LedgerEvent>(old.data)
     if (op === 'escalation' && previous.op === op) previous.rev = x.rev
     if (op === 'request-decision' && previous.op === op) {
       Reflect.deleteProperty(previous, 'artifact')
@@ -94,10 +93,10 @@ export function mutate(
     ensure(!nonempty(t), '已登记，禁止重复建单')
     t = fresh(x, ts)
     policy.begin(t, x)
-    const scope = resolveTeam(new Store(db.db), x.team)
+    const scope = resolveTeam(db, x.team)
     if (scope) t.teamScope = scope
-    bindWorkflow(new Store(db.db), t)
-    t.authority = snapshotAuthority(new Store(db.db), scope?.team)
+    bindWorkflow(db, t)
+    t.authority = snapshotAuthority(db, scope?.team)
     if (['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data)
     }
@@ -152,8 +151,8 @@ export function mutate(
   }
   let entry: LedgerEvent = x
   if (op === 'request-decision') entry = requestChoice(t, x, actor)
-  else if (op === 'authority') entry = grantRequest(new Store(db.db), t, x, actor)
-  else if (recording) entry = recordDecision(new Store(db.db), t, x, actor)
+  else if (op === 'authority') entry = grantRequest(db, t, x, actor)
+  else if (recording) entry = recordDecision(db, t, x, actor)
   else if (op === 'handoff') {
     saveTransfer(t, val(x, 'job'), val(x, 'ref'), actor, x.transfer)
   } else if (op === 'code-review') {
@@ -302,8 +301,8 @@ export function mutate(
     t.rev++
     t.updated = ts
   }
-  db.execute('INSERT OR REPLACE INTO tickets VALUES(?,?)', [item, dump(t)])
-  db.execute('INSERT INTO events VALUES(?,?,?,?)', [token, item, ts, dump(entry)])
+  db.run('INSERT OR REPLACE INTO tickets VALUES(?,?)', item, dump(t))
+  db.run('INSERT INTO events VALUES(?,?,?,?)', token, item, ts, dump(entry))
   const result: Mutation = {
     item,
     version: t.version,
@@ -435,11 +434,9 @@ export function mutate(
     result.deferred = true
   }
   if (['change', 'answer'].includes(op) && !equal(t.version, x.version)) {
-    result.scopeUpdate = {
-      criteria: t.criteria,
-      affected: at(at(t, 'changes').at(-1), 'affected'),
-      impact: at(at(t, 'changes').at(-1), 'impact'),
-    }
+    const change = t.changes?.at(-1)
+    if (!change || !('affected' in change)) throw new ValueError('缺少字段 affected')
+    result.scopeUpdate = { criteria: t.criteria, affected: change.affected, impact: change.impact }
   }
   if (nonempty(t.dependsOn)) {
     result.waitingFor = schedule.prerequisites(t, data)

@@ -38,8 +38,8 @@ export function key(k: string) {
   }
   if (kind === 'file') {
     const path = Path(part)
-    ensure(path.is_absolute(), 'file 资源请用实际绝对路径，不能用相对名称或临时别名')
-    return 'file:' + casefold(path.resolve().as_posix().replace(/\/+$/, ''))
+    ensure(path.isAbsolute(), 'file 资源请用实际绝对路径，不能用相对名称或临时别名')
+    return 'file:' + casefold(path.resolve().toPosix().replace(/\/+$/, ''))
   }
   return s
 }

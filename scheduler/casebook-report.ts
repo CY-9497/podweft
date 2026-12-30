@@ -1,19 +1,22 @@
 import { createHash } from 'node:crypto'
-import { at, dt, equal, joinPath, nonempty, Path, type Connection, ValueError } from './runtime'
+import { at, equal, joinPath, nonempty, Path, type Connection, ValueError } from './runtime'
 import { now } from './task-helpers'
 import { gaps as reportGaps } from './handoff'
 import { catalog, cell, location, save, slug, table } from './casebook-catalog'
 import type { CaseTask, Cases, Plan, Report } from './casebook-model'
 
 export function timings(db: Connection, t: CaseTask) {
-  const events: [string, string, string][] = db.execute(
-    "SELECT ts,json_extract(data,'$.op'),json_extract(data,'$.point') FROM events " +
+  const events = db.all(
+    "SELECT ts,json_extract(data,'$.op') op,json_extract(data,'$.point') point FROM events " +
       "WHERE item=? AND json_extract(data,'$.ref')=? ORDER BY rowid",
-    [at(t, 'item'), at(at(t, 'caseReport'), 'ref')],
+    at(t, 'item'),
+    at(at(t, 'caseReport'), 'ref'),
   )
   const times = new Map<string, number>()
-  for (const [timestamp, op, point] of events) {
-    times.set(op === 'observe' ? point : op, dt.datetime.fromisoformat(timestamp).valueOf())
+  for (const { ts, op, point } of events) {
+    const time = Date.parse(ts)
+    if (!Number.isFinite(time)) throw new ValueError('日期格式不正确')
+    times.set(op === 'observe' ? point : op, time)
   }
   times.set('report', Date.now())
   const parts: string[] = []

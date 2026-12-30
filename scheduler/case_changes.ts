@@ -2,7 +2,8 @@ import { ensure, equal, nonempty } from './collections'
 import { define } from './handoff'
 import { current, kind } from './check-baseline'
 export { matchesSmoke } from './check-baseline'
-import { json, type Connection } from './runtime'
+import type { Connection } from './runtime'
+import { encodeLedger, decodeLedger } from '../engine/codec'
 import { randomUUID } from 'node:crypto'
 
 export type Case = { ac: string; action: string; via: string; expect: string }
@@ -190,18 +191,19 @@ export function repairDefinition(t: ArchivedPlan, history: EvidenceRow[]) {
   return { updated, restored, origin: last.event }
 }
 export function recoverCases(db: Connection, item: number, rev: number, apply = false) {
-  const row = db.execute('SELECT data FROM tickets WHERE id=?', [item]).fetchone()
-  ensure(row, '原事项不存在')
-  const t = json.loads<ArchivedPlan>(row[0])
+  const row = db.one('SELECT data FROM tickets WHERE id=?', item)
+  if (!row) throw new Error('原事项不存在')
+  const t = decodeLedger<ArchivedPlan>(row.data)
   if (t.caseRestoration?.version === t.version && !inspectCoverage(t))
     return { item, unchanged: true, rev: t.rev, cases: Object.keys(t.cases ?? {}).length }
   ensure(t.rev === rev, '事项版本变化，请重新读取')
   const events = db
-    .execute("SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid", [
+    .all(
+      "SELECT data FROM events WHERE item=? AND json_extract(data,'$.version')=? ORDER BY rowid",
       item,
       t.version - 1,
-    ])
-    .map((r: [string]) => json.loads<EvidenceRow>(r[0]))
+    )
+    .map((r) => decodeLedger<EvidenceRow>(r.data))
   const { updated, restored, origin } = repairDefinition(t, events)
   ensure(restored.length, '没有需要修复的定义')
   const saved = t.smoke
@@ -239,13 +241,14 @@ export function recoverCases(db: Connection, item: number, rev: number, apply = 
   updated.updated = at
   updated.next = '已按核实过的原始变更恢复用例，独立验收尚未执行。先核实原卡状态和运行基线。'
   ensure(
-    db.execute('UPDATE tickets SET data=? WHERE id=? AND data=?', [
-      json.dumps(updated, { ensure_ascii: false, sort_keys: true }),
+    db.run(
+      'UPDATE tickets SET data=? WHERE id=? AND data=?',
+      encodeLedger(updated, { escapeUnicode: false, sortKeys: true }),
       item,
-      row[0],
-    ]).rowcount === 1,
+      row.data,
+    ).changes === 1,
     '事项已变化',
   )
-  db.execute('INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)', [token, item, at, json.dumps(audit)])
+  db.run('INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)', token, item, at, encodeLedger(audit))
   return { ...result, rev: updated.rev }
 }

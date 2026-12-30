@@ -1,7 +1,7 @@
 import { afterEach, it, expect, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { withDb } from '../engine/store'
-import { Connection, Path, dt, CliError } from '../scheduler/runtime'
+import { Connection, Path, CliError } from '../scheduler/runtime'
 import * as host from '../scheduler/coord-host'
 import { fresh } from '../scheduler/task-card'
 import { attach, due, progress, record_stop, recover, resume_fields } from '../scheduler/recovery'
@@ -90,7 +90,7 @@ it('halts automatic recovery at the retry limit and preserves an explicit decisi
 it('debounces unchanged patrols, limits attempts and resets when progress changes', () => {
   const { db, t, job } = scenario()
   const check = (seconds: number, claim = true) =>
-    due(db, [t], dt.datetime.fromtimestamp(Date.parse(stamp) / 1000 + seconds), claim)
+    due(db, [t], new Date(Date.parse(stamp) + seconds * 1000), claim)
   expect(check(299)).toEqual([])
   expect(check(300, false)).toEqual([
     { item: 3, rev: 4, reason: 'check-running', staleJobs: ['read'], attempt: 1 },

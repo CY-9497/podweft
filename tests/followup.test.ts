@@ -1,6 +1,6 @@
 import { it, expect, vi } from 'vitest'
 import { execute, dump } from '../scheduler/rd'
-import { Path, sys } from '../scheduler/runtime'
+import { Path, stdin } from '../scheduler/runtime'
 import * as coord from '../scheduler/coord'
 import { withDb } from '../engine/store'
 import { writeFileSync } from 'node:fs'
@@ -99,7 +99,7 @@ it('registers case evidence before replying via the CLI and does not send twice 
     updatedAt: Date.now(),
   }
   vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
-  vi.spyOn(sys.stdin, 'read').mockReturnValue(dump(event.receipt))
+  vi.spyOn(stdin, 'read').mockReturnValue(dump(event.receipt))
   vi.spyOn(coord, 'manager_item').mockReturnValue(card)
   vi.spyOn(coord, 'cli').mockImplementation((_exe, ...args) => {
     if (args[0] === 'bot') return { bot: qa, chats: [{ id: 'agent', self: true }] }

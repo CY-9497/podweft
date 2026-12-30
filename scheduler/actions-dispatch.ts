@@ -1,7 +1,6 @@
 import { botName } from '../engine/role-binding'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Store } from '../engine/store'
 import * as casebook from './casebook'
 import * as coord from './coord'
 import type { Chat, Executable } from './coord-host'
@@ -10,7 +9,7 @@ import { followup } from './followup'
 import * as maintenance from './git_maintenance'
 import { safe } from './routing_policy'
 import { ENGINEERS, QA, OPS, SPECIALISTS, REVIEWER } from './roles'
-import { tempfile, type FilePath } from './runtime'
+import { temporaryDirectory, type FilePath } from './runtime'
 import { readLedger } from './actions-ledger'
 import { chatChoice, contextLoad, inferScope, thresholds } from './session-policy'
 import { isolatedReport } from './handoff'
@@ -59,7 +58,7 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
     '岗位在途，核对 next 和原消息，不重发',
   )
   const sent = readLedger(home, (db) =>
-    new Store(db.db).one(
+    db.one(
       "SELECT 1 FROM events WHERE item=? AND json_extract(data,'$.op')='attach' AND json_extract(data,'$.job')=? LIMIT 1",
       t.item,
       job ?? null,
@@ -228,7 +227,7 @@ export function dispatch(
     ' · ',
   )
   const body = question(t, x, role, out, subject)
-  const folder = tempfile.TemporaryDirectory({ prefix: 'rd-question-' })
+  const folder = temporaryDirectory('rd-question-')
   let ref: string | undefined
   try {
     const file = join(folder.value, 'body.txt')

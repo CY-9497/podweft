@@ -30,13 +30,13 @@ async function scenario() {
   const p = sandbox()
   // HOME is captured at import time. Fail before using the router if it isn't the fixture.
   vi.resetModules()
-  const { Path, sys } = await import('../scheduler/runtime')
+  const { Path, stdin } = await import('../scheduler/runtime')
   vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
   const coord = await import('../scheduler/coord')
   expect(String(coord.HOME)).toBe(p.base)
-  const stdin = vi.spyOn(sys.stdin, 'read')
+  const readInput = vi.spyOn(stdin, 'read')
   const run = (action: string, input: object) => {
-    stdin.mockReturnValue(JSON.stringify(input))
+    readInput.mockReturnValue(JSON.stringify(input))
     return coord.main({ action, orca: 'fake' })
   }
   const config = (name: string) =>

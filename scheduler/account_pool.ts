@@ -1,5 +1,4 @@
 import { type QueueTicket, type Wait } from '../engine/model'
-import { Store } from '../engine/store'
 import { ValueError, at, nonempty } from './collections'
 import { requireConnection } from './registry'
 import { plan } from './queue-snapshot'
@@ -11,7 +10,7 @@ export { canonical, load, inventory, holds, assigned_login } from './account-sou
 export function clear(db: Connection, account: string, event: string) {
   if (!account.startsWith('account:')) throw new ValueError('需给出原账号资源键')
   if (!event || holds(db)[account]?.event !== event) throw new ValueError('待核实记录已变更，请重新核实')
-  db.execute('DELETE FROM config WHERE name=?', ['hold:' + account])
+  db.run('DELETE FROM config WHERE name=?', 'hold:' + account)
   return null
 }
 export function busy(data: readonly QueueTicket[]) {
@@ -64,7 +63,7 @@ export function release(
     throw new ValueError('需说明本次账号退出情况')
   if (status === 'online' && (x.completed || !job.ref)) throw new ValueError('登录冲突不能当成交付')
   if (status === 'unknown' || status === 'online') {
-    const store = new Store(requireConnection(db).db)
+    const store = requireConnection(db)
     for (const a of keys)
       store.run(
         'INSERT OR REPLACE INTO config VALUES(?,?)',

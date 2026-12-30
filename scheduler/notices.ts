@@ -51,7 +51,7 @@ export function inspectNotification(file: string, item: number, job: string, mai
       n.messageId = answers[0].id
       db.run(
         'UPDATE tickets SET data=? WHERE id=?',
-        encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
+        encodeLedger(t, { escapeUnicode: false, sortKeys: true }),
         item,
       )
       return true
@@ -125,7 +125,7 @@ export function deliverNotice(
         if (ack) n.messageId = ack
         db.run(
           'UPDATE tickets SET data=? WHERE id=?',
-          encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
+          encodeLedger(t, { escapeUnicode: false, sortKeys: true }),
           item,
         )
         return { state: n.state, t }

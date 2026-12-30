@@ -128,7 +128,7 @@ function sync(p: Paths): Releases {
             card.version,
           )
         },
-        encode: (data) => encodeLedger(data, { ensure_ascii: false }),
+        encode: (data) => encodeLedger(data, { escapeUnicode: false }),
         now: iso,
       })
       if (result.released.length) result.wake = notifications(db, before, available(db, cfg, resources(db)))

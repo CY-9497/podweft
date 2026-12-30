@@ -1,16 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, linkSync, openSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, rmSync, linkSync, openSync, renameSync, writeFileSync } from 'node:fs'
 import {
   at,
-  decode,
   ensure,
   equal,
   git,
   gitWithStatus,
-  html,
+  escapeHtml,
   isKind,
   joinPath,
-  json,
+  parse,
   nonempty,
   Path,
   str,
@@ -34,7 +33,7 @@ import * as projects from './projects'
 import { safeText as safe } from './collections'
 
 export function cell(text: unknown) {
-  return html.escape(str(text)).replaceAll('|', '&#124;').replaceAll('\r', '').replaceAll('\n', '<br>')
+  return escapeHtml(str(text)).replaceAll('|', '&#124;').replaceAll('\r', '').replaceAll('\n', '<br>')
 }
 export function table(row: readonly unknown[]) {
   return '| ' + row.map(cell).join(' | ') + ' |'
@@ -50,7 +49,7 @@ export function slug(value: unknown) {
 }
 
 export function directoryName(name: unknown) {
-  if (typeof name !== 'string' || !/^[\p{L}\p{N}_-]{1,64}$/u.test(name) || Path(name).is_reserved()) {
+  if (typeof name !== 'string' || !/^[\p{L}\p{N}_-]{1,64}$/u.test(name) || Path(name).isReserved()) {
     throw new ValueError('module 和 feature 用业务模块和功能名，如 catalog、filters')
   }
   return name
@@ -66,8 +65,8 @@ export function location(db: Connection | null, t: CaseTask, module: string, fea
   // Reports stay outside the repository unless both catalog and runs are
   // ignored and nothing in this directory is tracked.
   const ignored = (part: string) =>
-    gitWithStatus(root, ['check-ignore', '--', joinPath(rel, part).as_posix()], [0, 1])
-  if (git(root, 'ls-files', '--', rel.as_posix()) || !ignored('cases.md') || !ignored('runs/example.md')) {
+    gitWithStatus(root, ['check-ignore', '--', joinPath(rel, part).toPosix()], [0, 1])
+  if (git(root, 'ls-files', '--', rel.toPosix()) || !ignored('cases.md') || !ignored('runs/example.md')) {
     const base = joinPath(joinPath(projects.home(db).resolve(), 'projects'), at(t, 'projectId'))
     folder = joinPath(base, rel)
   }
@@ -78,7 +77,7 @@ export function location(db: Connection | null, t: CaseTask, module: string, fea
 // Publish a new report without clobbering an existing reference. Updating a
 // catalog additionally checks that the bytes read before editing still match.
 export function save(path: FilePath, old: Buffer | null, data: Buffer): null {
-  ensure(equal(path.resolve(), path) && !path.is_symlink(), '不写入重定向文档')
+  ensure(equal(path.resolve(), path) && !path.isSymlink(), '不写入重定向文档')
   if (old?.equals(data)) return null
   path.parent.mkdir()
   const tmp = joinPath(path.parent, '.rd-' + randomUUID() + '.tmp')
@@ -92,11 +91,11 @@ export function save(path: FilePath, old: Buffer | null, data: Buffer): null {
     if (old === null) {
       linkSync(String(tmp), String(path))
     } else {
-      ensure(path.read_bytes().equals(old), '文档已被其他操作更新，重新核对')
+      ensure(path.readBytes().equals(old), '文档已被其他操作更新，重新核对')
       renameSync(String(tmp), String(path))
     }
   } finally {
-    tmp.unlink({ missing_ok: true })
+    rmSync(String(tmp), { force: true })
   }
   return null
 }
@@ -121,11 +120,11 @@ export function block(id: string, c: Case, row: Step) {
 
 export function catalog(path: FilePath, t: CaseTask, p: Pick<Plan, 'feature' | 'steps' | 'changed'>): null {
   ensure(equal(path.resolve(), path), '用例文件路径异常')
-  const old = path.exists() ? path.read_bytes() : null
+  const old = path.exists() ? path.readBytes() : null
   let text =
     old === null
       ? '# ' + at(p, 'feature') + ' · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n'
-      : decode(old)
+      : old.toString('utf8').replace(/^\uFEFF/, '')
   const cases: Cases = at(t, 'cases')
   for (const [id, c] of Object.entries(cases)) {
     const [start, end] = markers(id)
@@ -210,19 +209,18 @@ export function selected(db: Connection | null, t: CaseTask, request: Selection)
   ) {
     throw new ValueError('按 fromItem 和 select 指定用例编号到本次验收项的映射')
   }
-  const row: [string] | null = db
-    ?.execute("SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.projectId')=?", [
-      fromItem,
-      at(t, 'projectId'),
-    ])
-    .fetchone()
+  const row = db?.one(
+    "SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.projectId')=?",
+    fromItem,
+    at(t, 'projectId'),
+  )
   if (!row) throw new ValueError('用例来源须为本项目已有事项')
-  const original = json.loads<SourceTask & { casePlan: Plan }>(row[0])
+  const original = parse<SourceTask & { casePlan: Plan }>(row.data)
   ensure(valid(original), '原事项没有已登记的用例，请按功能目录核实')
   const p: Plan = at(original, 'casePlan')
   const path = joinPath(location(db, t, at(p, 'module'), at(p, 'feature')), 'cases.md')
-  ensure(equal(path.resolve(), path) && path.is_file(), '原功能用例文档不存在')
-  const text = path.read_text()
+  ensure(equal(path.resolve(), path) && path.isFile(), '原功能用例文档不存在')
+  const text = path.readText()
   const cases: Cases = {}
   const steps: Steps = {}
   for (const [id, ac] of Object.entries(select)) {

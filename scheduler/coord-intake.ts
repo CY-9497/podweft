@@ -23,7 +23,6 @@ import { checkEncoding } from './transfer'
 import { requireReviewBinding } from './code-review'
 import { checkFirstInput } from './first-task'
 import { resolveTeam } from '../engine/team-scope'
-import { Store } from '../engine/store'
 import { validateGrant, ensureGrantRef } from './delegation'
 import { mutate } from './mutation'
 import * as projects from './projects'
@@ -91,7 +90,7 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
   ensure(!(x.nonProject && x.projectId), '非项目单不能同时指定 projectId')
   if (x.decisionGrant) validateGrant(x.decisionGrant)
   if (x.workType === 'maintenance') ensure(!x.nonProject, 'Git 维护须指定已登记项目')
-  const selected = withLedger((db) => resolveTeam(new Store(db.db), x.team))
+  const selected = withLedger((db) => resolveTeam(db, x.team))
   if (selected) x = { ...x, team: selected.team }
   const follow =
     x.nonProject && x.relation !== 'continue' ? null : withLedger((db) => decision(db, id, x, me.id, live))
@@ -154,11 +153,7 @@ function reserve(db: Connection, me: Chat, x: IntakeInput, id: string, title: st
     if (checkBatch.length) return { checkBatch }
   }
   if (projectId)
-    requireReviewBinding(
-      resolveTeam(new Store(db.db), x.team),
-      projects.config(db).projects?.[projectId]?.codeReview,
-      x,
-    )
+    requireReviewBinding(resolveTeam(db, x.team), projects.config(db).projects?.[projectId]?.codeReview, x)
   if (!claim(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) }
   const record: Intake = {
     ...intake(db, id),
@@ -234,10 +229,10 @@ function plan(db: Connection, me: Chat, x: IntakeInput, criteria: string[]) {
   if (configured.decisionGrant)
     ensure(configured.decisionGrant.replyRef !== x.requestRef, '派工消息不能用作用户授权')
   const extra: Planning & Pick<IntakeInput, 'checks' | 'touches'> = { ...configured, ...options }
-  const scope = resolveTeam(new Store(db.db), extra.team)
+  const scope = resolveTeam(db, extra.team)
   checkFirstInput(db, x, scope)
   if (scope) extra.team = scope.team
-  if (extra.decisionGrant) ensureGrantRef(new Store(db.db), extra.decisionGrant.replyRef)
+  if (extra.decisionGrant) ensureGrantRef(db, extra.decisionGrant.replyRef)
   if (extra.mode === 'report') val(extra, 'scopeReason')
   if ('projectId' in record && record.projectId) {
     requireReviewBinding(scope, projects.config(db).projects?.[record.projectId]?.codeReview, extra)

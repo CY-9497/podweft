@@ -1,4 +1,3 @@
-import { Store } from '../engine/store'
 import type { NativeCard } from '../engine/model'
 import { CLOSED, permits } from '../engine/queue-policy'
 import { ensure, equal, nonempty } from './collections'
@@ -89,16 +88,16 @@ function checkAnswer(db: Connection, t: LedgerTask, x: Extract<LedgerEvent, { op
     ref !== t.requestRef && !Object.values(t.jobs).some((j) => j.ref === ref),
     '派工或受理消息不能用作审批回复',
   )
-  const store = new Store(db.db)
+
   ensure(
-    !store.one(
+    !db.one(
       "SELECT 1 FROM config WHERE name LIKE 'follow:%' AND json_extract(data,'$.sentRef')=? LIMIT 1",
       ref,
     ),
     '续办派工仅说明任务范围，不能代替本人审批',
   )
   ensure(
-    !store.one(
+    !db.one(
       "SELECT 1 FROM events WHERE json_extract(data,'$.op') IN ('answer','authority') AND json_extract(data,'$.replyRef')=? LIMIT 1",
       ref,
     ),
@@ -208,7 +207,7 @@ export function checkMutation(
   if (op === 'sync') syncCard(db, t, x.nativeVersion)
   if (op === 'attach')
     ensure(
-      !new Store(db.db).one(
+      !db.one(
         "SELECT 1 FROM events WHERE json_extract(data,'$.op')='attach' AND json_extract(data,'$.ref')=? LIMIT 1",
         val(x, 'ref'),
       ),

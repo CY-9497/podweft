@@ -213,15 +213,15 @@ function encodeLedger(value, options2 = {}) {
       if ("toJSON" in v && typeof v.toJSON === "function") return encode(v.toJSON());
       const record = v;
       const keys = Object.keys(record);
-      if (options2.sort_keys) keys.sort();
+      if (options2.sortKeys) keys.sort();
       return "{" + keys.map((k) => encode(k) + ": " + encode(record[k])).join(", ") + "}";
     }
     const encoded = JSON.stringify(v);
-    return options2.ensure_ascii === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+    return options2.escapeUnicode === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   };
   return encode(value);
 }
-var canonicalJson = (value) => encodeLedger(value, { sort_keys: true });
+var canonicalJson = (value) => encodeLedger(value, { sortKeys: true });
 
 // engine/store.ts
 import { DatabaseSync } from "node:sqlite";
@@ -319,6 +319,11 @@ function withDb(path2, work, mode = "read", readTimeoutMs = 450) {
     con.close();
   }
 }
+function createLedgerTables({ db }) {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY,data TEXT NOT NULL);CREATE TABLE IF NOT EXISTS events (token TEXT PRIMARY KEY,item INTEGER,ts TEXT,data TEXT);CREATE TABLE IF NOT EXISTS native (id INTEGER PRIMARY KEY,data TEXT,version INTEGER);CREATE TABLE IF NOT EXISTS config (name TEXT PRIMARY KEY,data TEXT);"
+  );
+}
 function initialize(p) {
   mkdirSync(p.base, { recursive: true });
   try {
@@ -327,13 +332,7 @@ function initialize(p) {
     if (e.code === "EEXIST") return { created: false };
     throw e;
   }
-  withDb(
-    p.db,
-    ({ db }) => db.exec(
-      "CREATE TABLE tickets (id INTEGER PRIMARY KEY,data TEXT NOT NULL);CREATE TABLE events (token TEXT PRIMARY KEY,item INTEGER,ts TEXT,data TEXT);CREATE TABLE native (id INTEGER PRIMARY KEY,data TEXT,version INTEGER);CREATE TABLE config (name TEXT PRIMARY KEY,data TEXT);"
-    ),
-    "create"
-  );
+  withDb(p.db, createLedgerTables, "create");
   return { created: true };
 }
 
@@ -343,13 +342,13 @@ function check(ok, message) {
   if (!ok) throw Error(message);
 }
 function git(root2, ...args) {
-  const env2 = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  for (const k of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]) delete env2[k];
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  for (const k of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]) delete env[k];
   const proc = spawnSync("git", ["-C", root2, ...args], {
     timeout: 3e4,
     windowsHide: true,
     encoding: "utf8",
-    env: env2
+    env
   });
   check(proc.status === 0, "Git 未确认完成。请先核实本地和远端状态，勿重复推送");
   return proc.stdout.trim();
@@ -1581,11 +1580,11 @@ function directChats(db, t, links, assignments) {
     const { chat } = row;
     if (!valid(chat) || links.has(chat) || refused.has(chat) || typeof row.firstLine !== "string") continue;
     if (typeof row.envelope !== "string" || !row.envelope.startsWith("{")) continue;
-    const env2 = JSON.parse(row.envelope);
-    const m = env2?.messages?.[0];
-    if (!m || typeof m.messageId !== "string" || !Array.isArray(env2.messages) || !Number.isSafeInteger(row.sent))
+    const env = JSON.parse(row.envelope);
+    const m = env?.messages?.[0];
+    if (!m || typeof m.messageId !== "string" || !Array.isArray(env.messages) || !Number.isSafeInteger(row.sent))
       continue;
-    if (env2.message !== "mail-notice" || env2.mailbox !== "orca_session_id:" + chat || env2.messages.length !== 1 || m.from !== from || !m.messageId)
+    if (env.message !== "mail-notice" || env.mailbox !== "orca_session_id:" + chat || env.messages.length !== 1 || m.from !== from || !m.messageId)
       continue;
     if (!Array.isArray(m.content?.subject)) continue;
     const [a, b] = m.content.subject;
@@ -1634,10 +1633,10 @@ function directChats(db, t, links, assignments) {
     AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
       t.coordinatorChat
     )) {
-      const env2 = JSON.parse(row.envelope);
-      if (env2.mailbox !== "run:" + t.run || !Array.isArray(env2.messages) || typeof row.content !== "string")
+      const env = JSON.parse(row.envelope);
+      if (env.mailbox !== "run:" + t.run || !Array.isArray(env.messages) || typeof row.content !== "string")
         continue;
-      for (const m of env2.messages) {
+      for (const m of env.messages) {
         const range = m?.content?.payload;
         if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
           continue;
@@ -1746,7 +1745,7 @@ function bytes(p) {
     })
   );
 }
-function decode(raw) {
+function decodeConfig(raw) {
   if (!raw) return {};
   try {
     const s = raw.toString("utf8").replace(/^\uFEFF/, "");
@@ -1769,7 +1768,7 @@ function decode(raw) {
     throw new Invalid("请核对本机配置文件格式");
   }
 }
-var config = (raw) => Object.fromEntries(names2.map((k) => [k, decode(raw[k])]));
+var config = (raw) => Object.fromEntries(names2.map((k) => [k, decodeConfig(raw[k])]));
 function resources(db) {
   if (!db) return { tickets: [], held: {}, meta: {} };
   const held = Object.fromEntries(
@@ -1857,8 +1856,8 @@ function probeSchema(db, kind) {
   const userVersion = Number(db.one("PRAGMA user_version").user_version);
   const required = [];
   const limited = [];
-  const ledger = kind === "state";
-  for (const { name, columns, optional, optionalColumns } of ledger ? state : items) {
+  const ledger2 = kind === "state";
+  for (const { name, columns, optional, optionalColumns } of ledger2 ? state : items) {
     const info = db.one("SELECT type,wr FROM pragma_table_list(?) WHERE schema='main'", name);
     if (!info || info.type !== "table") {
       if (optional && !info) limited.push(name);
@@ -1876,7 +1875,7 @@ function probeSchema(db, kind) {
       issues.push(name + "." + field2);
     }
     if (name === "events" && info.wr) required.push("events.rowid");
-    if (!ledger || missing.length) continue;
+    if (!ledger2 || missing.length) continue;
     if (columns.length !== names3.length || columns.some((field2, i) => field2 !== names3[i]))
       limited.push(name + ".layout");
     const keys = actual.filter((c) => c.pk);
@@ -2819,7 +2818,7 @@ async function onboarding(paths, storage, run, skillRoot) {
     details.first = progress(db);
   });
   const { owner, first } = details;
-  const ledger = state2.status === "ready" || state2.status === "missing" ? state2.status : "unknown";
+  const ledger2 = state2.status === "ready" || state2.status === "missing" ? state2.status : "unknown";
   const items2 = checkDatabase(cardPath(paths.cache), "items");
   const sessions = checkSessions(paths.cache);
   let projects = null;
@@ -2827,7 +2826,7 @@ async function onboarding(paths, storage, run, skillRoot) {
     projects = Object.keys(config(bytes(paths)).projects.projects ?? {}).length;
   } catch {
   }
-  const scope = name && ledger === "ready" ? teamSettings(paths.db, name) : void 0;
+  const scope = name && ledger2 === "ready" ? teamSettings(paths.db, name) : void 0;
   const bound = rows.filter(
     (r) => r.state === "ready" && team?.roles.some((s) => s.on && s.id === r.id && roleKey(s) === r.name && s.bot === r.bot)
   );
@@ -2853,7 +2852,7 @@ async function onboarding(paths, storage, run, skillRoot) {
       nodeReady,
       cli: cli.status === "ready",
       compatibility: { cli, state: state2, items: items2, sessions },
-      ledger,
+      ledger: ledger2,
       projects,
       parity,
       leadLinked,
@@ -3021,7 +3020,7 @@ async function syncDuty(home, bot, request) {
 }
 
 // worker.ts
-import { fileURLToPath as fileURLToPath3 } from "node:url";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // host/cli.ts
 import { execFile as execFile2, spawnSync as spawnSync2 } from "node:child_process";
@@ -3032,19 +3031,19 @@ var windows = process.platform === "win32";
 var key5 = (file) => windows ? normalize3(file).toLowerCase() : normalize3(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
 var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
-function orcaProfile(env2 = process.env) {
-  return env2.ORCA_USER_DATA_PATH ? resolve3(env2.ORCA_USER_DATA_PATH) : join10(env2.APPDATA || join10(homedir(), "AppData", "Roaming"), "Orca");
+function orcaProfile(env = process.env) {
+  return env.ORCA_USER_DATA_PATH ? resolve3(env.ORCA_USER_DATA_PATH) : join10(env.APPDATA || join10(homedir(), "AppData", "Roaming"), "Orca");
 }
-function executable(option, env2) {
-  const pinned = env2.ORCA_CLI_COMMAND;
+function executable(option, env) {
+  const pinned = env.ORCA_CLI_COMMAND;
   if (option && pinned && key5(option) !== key5(pinned))
     throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
   let file = option || pinned;
   if (!file) {
-    const resources2 = env2.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
+    const resources2 = env.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
     if (resources2) file = join10(resources2, "bin", windows ? "orca.exe" : "orca");
-    else if (windows && !env2.ORCA_DEV_REPO_ROOT) {
-      const local = env2.LOCALAPPDATA || join10(homedir(), "AppData", "Local");
+    else if (windows && !env.ORCA_DEV_REPO_ROOT) {
+      const local = env.LOCALAPPDATA || join10(homedir(), "AppData", "Local");
       file = join10(local, "Programs", "orca", "resources", "bin", "orca.exe");
     }
   }
@@ -3084,12 +3083,12 @@ function result(status2, stdout, parse2, args) {
 }
 var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
 function createOrcaCli() {
-  const env2 = { ...process.env };
+  const env = { ...process.env };
   return async (...args) => {
-    const file = executable(null, env2);
+    const file = executable(null, env);
     const argv = argsFor(args);
     const response = await new Promise((resolve6) => {
-      execFile2(file, argv, { ...options, env: env2, timeout: 18e3 }, (error, stdout) => {
+      execFile2(file, argv, { ...options, env, timeout: 18e3 }, (error, stdout) => {
         const status2 = !error ? 0 : !error.killed && typeof error.code === "number" ? error.code : null;
         resolve6({ status: status2, stdout });
       });
@@ -4471,13 +4470,10 @@ function notifications(db, before, after, local) {
   return wake;
 }
 
-// scheduler/runtime.ts
-import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+// scheduler/paths.ts
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as env from "node:os";
-import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
-var entryFile = typeof __filename === "string" ? __filename : process.argv[1];
+import { homedir as homedir3, tmpdir } from "node:os";
 function canonicalPath(p, strict = false) {
   const absolute = path.resolve(p);
   if (strict || fs.existsSync(absolute)) return fs.realpathSync.native(absolute);
@@ -4511,77 +4507,66 @@ var FilePath = class {
   get parts() {
     return [this.anchor, ...this.value.slice(this.anchor.length).split(path.sep)].filter(Boolean);
   }
-  get parents() {
-    return [this.parent, this.parent.parent];
-  }
-  is_reserved() {
+  isReserved() {
     return /^(?:CON|NUL|PRN|AUX|COM\d|LPT\d)(?:[.:]|$)/i.test(this.name);
   }
   resolve(opt = {}) {
     return Path(canonicalPath(this.value, !!opt.strict));
   }
-  as_uri() {
-    return pathToFileURL(this.value).href;
-  }
-  as_posix() {
+  toPosix() {
     return this.value.replaceAll("\\", "/");
   }
-  is_absolute() {
+  isAbsolute() {
     return path.isAbsolute(this.value);
   }
   exists() {
     return fs.existsSync(this.value);
   }
-  is_file() {
+  isFile() {
     return fs.statSync(this.value, { throwIfNoEntry: false })?.isFile() || false;
   }
-  is_dir() {
+  isDirectory() {
     return fs.statSync(this.value, { throwIfNoEntry: false })?.isDirectory() || false;
   }
-  is_symlink() {
+  isSymlink() {
     return fs.lstatSync(this.value, { throwIfNoEntry: false })?.isSymbolicLink() || false;
   }
-  is_relative_to(base) {
+  isWithin(base) {
     const rel = path.relative(String(base), this.value);
     return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
   }
-  relative_to(base) {
-    ensure(this.is_relative_to(base), "路径不属于当前目录");
+  relativeTo(base) {
+    ensure(this.isWithin(base), "路径不属于当前目录");
     return Path(path.relative(String(base), this.value));
   }
   stat() {
-    const s = fs.statSync(this.value);
-    return { st_mtime: s.mtimeMs / 1e3, st_size: s.size };
+    return fs.statSync(this.value);
   }
-  mkdir(_opt) {
+  mkdir() {
     fs.mkdirSync(this.value, { recursive: true });
   }
-  unlink(opt) {
-    if (opt?.missing_ok && !this.exists()) return;
-    fs.unlinkSync(this.value);
-  }
-  read_text(_opt) {
+  readText() {
     return fs.readFileSync(this.value, "utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
   }
-  read_bytes() {
+  readBytes() {
     return fs.readFileSync(this.value);
   }
-  write_text(s, _opt) {
-    fs.writeFileSync(this.value, s, { mode: 384 });
-  }
   glob(pattern) {
-    return this.is_dir() ? fs.globSync(pattern, { cwd: this.value }).map((s) => joinPath(this, s)) : [];
-  }
-  rglob(pattern) {
-    return this.glob("**/" + pattern);
+    return this.isDirectory() ? fs.globSync(pattern, { cwd: this.value }).map((s) => joinPath(this, s)) : [];
   }
 };
 var Path = Object.assign((p) => new FilePath(p), {
-  home: () => new FilePath(env.homedir())
+  home: () => new FilePath(homedir3())
 });
 function joinPath(a, b) {
   return Path(path.isAbsolute(String(b)) ? String(b) : path.join(String(a), String(b)));
 }
+
+// scheduler/ledger-connection.ts
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+
+// scheduler/runtime.ts
+var entryFile = typeof __filename === "string" ? __filename : process.argv[1];
 
 // scheduler/notices.ts
 function inspectNotification(file, item, job, mail) {
@@ -4603,7 +4588,7 @@ function inspectNotification(file, item, job, mail) {
       n.messageId = answers[0].id;
       db.run(
         "UPDATE tickets SET data=? WHERE id=?",
-        encodeLedger(t, { ensure_ascii: false, sort_keys: true }),
+        encodeLedger(t, { escapeUnicode: false, sortKeys: true }),
         item
       );
       return true;
@@ -4642,7 +4627,7 @@ async function recoverHandoff(p, { item, key: key6, action }, run) {
 }
 
 // engine/resources.ts
-import { existsSync as existsSync10, readFileSync as readFileSync7, unlinkSync as unlinkSync4 } from "node:fs";
+import { existsSync as existsSync10, readFileSync as readFileSync7, unlinkSync as unlinkSync3 } from "node:fs";
 import { join as join14, isAbsolute as isAbsolute6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function resourceView(p) {
@@ -4702,7 +4687,7 @@ function resourceView(p) {
     rev: revision(raw, state2),
     envs: entries(e.environments).map(([k, v]) => envView(k, v, systems)),
     projects: entries(projects.projects).map(([key6, r]) => {
-      const env2 = r.environment, site = (e.environments?.[env2]?.entry || "").replace(/\/+$/, "");
+      const env = r.environment, site = (e.environments?.[env]?.entry || "").replace(/\/+$/, "");
       return {
         key: key6,
         name: r.name,
@@ -4712,7 +4697,7 @@ function resourceView(p) {
         codeReview: r.codeReview ?? "risk",
         remote: r.remote || "origin",
         aliases: (r.aliases || []).join(", "),
-        env: env2,
+        env,
         pool: meta.bindings?.[key6] ?? (Object.hasOwn(sites, site) ? site : "")
       };
     }),
@@ -4751,8 +4736,8 @@ function keyOf(d, rows, create) {
   return key6;
 }
 function editProject(cfg, { meta }, d, create) {
-  const rows = cfg.projects.projects ??= {}, key6 = keyOf(d, rows, create), env2 = prop(d, "env", true);
-  const target = cfg.environments.environments?.[env2];
+  const rows = cfg.projects.projects ??= {}, key6 = keyOf(d, rows, create), env = prop(d, "env", true);
+  const target = cfg.environments.environments?.[env];
   requireValid(
     target && (!target.projects?.length || target.projects.includes(key6)),
     "目标环境未允许此项目，请先检查环境关联"
@@ -4789,7 +4774,7 @@ function editProject(cfg, { meta }, d, create) {
     ...review !== "risk" || rows[key6]?.codeReview ? { codeReview: review } : {},
     personalBranch: mine,
     integrationBranch: branch,
-    environment: env2,
+    environment: env,
     remote,
     aliases
   };
@@ -5050,7 +5035,7 @@ function saveResources(p, request, write = writeFileAtomic) {
           write(file, content);
           rollback.push(() => {
             if (readFileSync7(file).equals(content)) {
-              if (prior === null) unlinkSync4(file);
+              if (prior === null) unlinkSync3(file);
               else writeFileAtomic(file, prior);
             }
           });
@@ -5248,13 +5233,13 @@ function markSent(db, id, requestId) {
 // engine/native.ts
 function baseline(cfg, t) {
   if (!t.projectId || !t.workspace?.path || !t.workspace.head) return false;
-  const project2 = cfg.projects.projects?.[t.projectId], env2 = t.environment || project2?.environment;
-  const runtime = env2 && cfg.environments.environments?.[env2], defaults = cfg.environments.environments?.[project2?.environment];
+  const project2 = cfg.projects.projects?.[t.projectId], env = t.environment || project2?.environment;
+  const runtime = env && cfg.environments.environments?.[env], defaults = cfg.environments.environments?.[project2?.environment];
   if (!project2 || defaults?.mode !== "single" || runtime?.mode !== "single" || project2.personalBranch === project2.integrationBranch)
     return false;
-  if (t.environment && (!runtime.services?.length || (env2 !== project2.environment || runtime.projects?.length) && !runtime.projects?.includes(t.projectId)))
+  if (t.environment && (!runtime.services?.length || (env !== project2.environment || runtime.projects?.length) && !runtime.projects?.includes(t.projectId)))
     return false;
-  if (t.policyHash !== digest(canonicalJson({ ...project2, id: t.projectId, environment: env2, runtime })))
+  if (t.policyHash !== digest(canonicalJson({ ...project2, id: t.projectId, environment: env, runtime })))
     return false;
   const w = t.workspace, root2 = realpathSync5.native(project2.root);
   if (root2 !== realpathSync5.native(t.workspace.path) || !w.branch || !/^[a-f0-9]{40,64}$/.test(t.workspace.head))
@@ -5320,7 +5305,7 @@ function sync(p) {
             card.version
           );
         },
-        encode: (data) => encodeLedger(data, { ensure_ascii: false }),
+        encode: (data) => encodeLedger(data, { escapeUnicode: false }),
         now: iso
       });
       if (result2.released.length) result2.wake = notifications(db, before, available(db, cfg, resources(db)));
@@ -5425,7 +5410,7 @@ function start(orca, paths, run) {
     });
     return result2;
   }
-  const skillRoot = fileURLToPath3(new URL("./skills/rd-orchestrator/", import.meta.url));
+  const skillRoot = fileURLToPath2(new URL("./skills/rd-orchestrator/", import.meta.url));
   const scheduler = schedulerSync(paths, skillRoot, orca.storage, void 0, () => stopped);
   const syncChanged = () => notify3("pw.schedulerChanged", {});
   async function resumeSync() {

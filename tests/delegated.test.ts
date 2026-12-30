@@ -156,9 +156,7 @@ it('provides one bounded repair extension without weakening acceptance or resett
     const extend = { ...decision, step: 'repair', category: 'repair', artifact: 'plan.md' }
     send(extend)
     expect(read()).toMatchObject({ stage: 'escalate', rounds: 3, extraRepair: true })
-    db.execute(
-      "UPDATE tickets SET data=json_set(data,'$.stage','decision','$.previous','escalate','$.rounds',4)",
-    )
+    db.run("UPDATE tickets SET data=json_set(data,'$.stage','decision','$.previous','escalate','$.rounds',4)")
     db.commit()
     expect(() => send(extend)).toThrow()
   } finally {
@@ -170,7 +168,7 @@ import { vi, afterEach } from 'vitest'
 import { run } from '../scheduler/actions'
 import * as coord from '../scheduler/coord'
 import { execute } from '../scheduler/rd'
-import { Path, sys } from '../scheduler/runtime'
+import { Path, stdin } from '../scheduler/runtime'
 import { dispatch_context } from '../scheduler/dispatch-context'
 afterEach(() => vi.restoreAllMocks())
 it('directs a real act approve through the delegated path without writing a human prompt', () => {
@@ -214,7 +212,7 @@ it('validates a specialist through its own Orca chat and rejects missing or unre
       authority: { level: 1, scopes: ['testing', 'recovery'] },
     })
     vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
-    vi.spyOn(sys.stdin, 'read').mockReturnValue(JSON.stringify(issue))
+    vi.spyOn(stdin, 'read').mockReturnValue(JSON.stringify(issue))
     const chat = { self: true, id: 'other', home: false }
     vi.spyOn(coord, 'cli').mockReturnValue({ bot: role, chats: [chat] })
     vi.spyOn(coord, 'manager_item').mockReturnValue({
@@ -285,7 +283,7 @@ it('previews the narrowest permitted route without performing any update or writ
     expect(route('local', 'low', false)).toMatchObject({ route: 'user' })
     expect(route('operations')).toMatchObject({ route: 'user' })
     expect(route('unknown')).toMatchObject({ route: 'user' })
-    expect(db.execute('select count(*) from events').fetchone()[0]).toBe(0)
+    expect(db.one('SELECT count(*) n FROM events')!.n).toBe(0)
   } finally {
     db.finish(false)
   }
@@ -323,11 +321,12 @@ it('refuses authority changes on stale native tasks even when the local ticket w
   const { p, task, send, db } = fixture()
   try {
     insert(p, task)
-    db.execute('INSERT INTO native VALUES(?,?,?)', [
+    db.run(
+      'INSERT INTO native VALUES(?,?,?)',
       1,
       JSON.stringify({ chat: lead, status: 'done', title: task.title }),
       9,
-    ])
+    )
     db.commit()
     expect(() =>
       send({ op: 'authority', verified: true, replyRef: 'reply', note: '授权', level: 2 }),
@@ -423,7 +422,7 @@ it('keeps one-off authority local to this request when it is later reopened', ()
   try {
     insert(p, task)
     send({ op: 'authority', level: 2, verified: true, note: '本次授权', replyRef: 'auth' })
-    db.execute("UPDATE tickets SET data=json_set(data,'$.stage','done')")
+    db.run("UPDATE tickets SET data=json_set(data,'$.stage','done')")
     db.commit()
     send({ op: 'reopen', note: '调整列表', criteria: ['read'] })
     expect(status(read()).authority.level).toBe(0)

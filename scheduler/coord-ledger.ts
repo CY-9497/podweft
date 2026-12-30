@@ -1,6 +1,5 @@
 import { decodeLedger } from '../engine/codec'
 import { CLOSED } from '../engine/queue-policy'
-import { Store } from '../engine/store'
 import { ensure, int, ValueError } from './collections'
 import { HOME, type Card, type Chat } from './coord-host'
 import { val } from './fields'
@@ -63,7 +62,7 @@ export interface Intake {
 }
 export function claim(db: Connection, id: string, parentChat: string, title: string) {
   ensure(/^[\p{L}\p{N}_.-]{1,120}$/u.test(id), '受理号只含文字、数字、点、短横或下划线')
-  const result = new Store(db.db).run(
+  const result = db.run(
     'INSERT OR IGNORE INTO config VALUES(?,?)',
     'intake:' + id,
     dump({ intakeId: id, parentChat, title, created: now() }),
@@ -76,11 +75,11 @@ export function intake(db: Connection, id: string): Intake {
   return record
 }
 export function update(db: Connection, record: Intake) {
-  new Store(db.db).run('UPDATE config SET data=? WHERE name=?', dump(record), 'intake:' + record.intakeId)
+  db.run('UPDATE config SET data=? WHERE name=?', dump(record), 'intake:' + record.intakeId)
   return null
 }
 function intakes(db: Connection) {
-  return new Store(db.db)
+  return db
     .all("SELECT data FROM config WHERE name LIKE 'intake:%'")
     .map((row) => decodeLedger<Intake>(row.data))
 }
@@ -233,9 +232,9 @@ export function transfer(db: Connection, me: Chat, live: ReadonlySet<string>, x:
   ticket.coordinatorChat = chat
   ticket.rev++
   ticket.updated = now()
-  const store = new Store(db.db)
-  store.run('UPDATE tickets SET data=? WHERE id=?', dump(ticket), item)
-  store.run(
+
+  db.run('UPDATE tickets SET data=? WHERE id=?', dump(ticket), item)
+  db.run(
     'INSERT INTO events VALUES(?,?,?,?)',
     val(x, 'event'),
     item,

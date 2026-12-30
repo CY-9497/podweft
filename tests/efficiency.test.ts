@@ -130,12 +130,13 @@ it('limits diagnostics to the assignment window and strips session identifiers a
   try {
     for (const op of ['reserve', 'attach', 'release']) {
       const payload = { ...job, job: 'qa', op }
-      db.execute('INSERT INTO events VALUES(?,?,?,?)', [
+      db.run(
+        'INSERT INTO events VALUES(?,?,?,?)',
         op,
         1,
         op === 'release' ? until : since,
         JSON.stringify(payload),
-      ])
+      )
     }
     const output = report(db, { item: 1 })
     expect(output).toMatchObject({

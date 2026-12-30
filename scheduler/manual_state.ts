@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { canonicalJson, digest, Store } from '../engine/store'
+import { canonicalJson, digest } from '../engine/store'
 import {
   type ManualTask,
   type Releases,
@@ -30,7 +30,7 @@ export { eligible, matchesOwner as metadata_ok, readyText as ready_text } from '
 
 type Directory = string | FilePath
 export const source = () => Path(orcaProfile())
-export const get_card = (db: Connection, owner: string, t: ManualTask) => current(new Store(db.db), owner, t)
+export const get_card = (db: Connection, owner: string, t: ManualTask) => current(db, owner, t)
 export const idle = (root: Directory, t: ManualTask) => sessionsIdle(String(root), t)
 
 // Review can cover edits to previously protected files only. A changed HEAD,
@@ -66,16 +66,16 @@ export function sync(
 ): Releases {
   const cache = String(root ?? source())
   const empty: Releases = { released: [], held: [], wake: [] }
-  if (!Path(cardPath(cache)).is_file() || !joinPath(home, 'state.sqlite').is_file()) return empty
+  if (!Path(cardPath(cache)).isFile() || !joinPath(home, 'state.sqlite').isFile()) return empty
   const expected = withLedger(home, false, (db) => {
     const tasks = rows(db).filter((t) => (!only || only === t.item) && (!project || t.projectId === project))
-    return candidates(new Store(db.db), cache, tasks)
+    return candidates(db, cache, tasks)
   })
   if (!expected.length) return empty
   return withLedger(home, true, (db) => {
     const tasks = rows(db)
     const before = available(db, tasks)
-    const result = reconcile(new Store(db.db), cache, expected, tasks, {
+    const result = reconcile(db, cache, expected, tasks, {
       safe(t) {
         try {
           return safe(db, t, cache, only === t.item ? review : null)
@@ -116,13 +116,13 @@ export function notify(
   if (!chat || !activeChild(cli(exe, 'bot', 'chats', '--bot', MANAGER), chat)) return 'unavailable'
   const claim = withLedger(home, true, (db) => {
     const tasks = rows(db)
-    return claimWake(new Store(db.db), cache, dest, tasks, available(db, tasks))
+    return claimWake(db, cache, dest, tasks, available(db, tasks))
   })
   if (claim.error) return claim.error
   const out = cli(exe, 'agent', 'send', 'orca_session_id:' + chat, '--text', claim.text + extra)
   const request = accepted(out, chat)
   if (!request) return 'verify'
-  withLedger(home, true, (db) => markSent(new Store(db.db), claim.id, request))
+  withLedger(home, true, (db) => markSent(db, claim.id, request))
   return 'sent'
 }
 

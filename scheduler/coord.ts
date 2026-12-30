@@ -14,7 +14,7 @@ import { val } from './fields'
 import * as manual_state from './manual_state'
 import * as projects from './projects'
 import { rows } from './queries'
-import { type Connection, ledger, sys } from './runtime'
+import { type Connection, ledger, stdin } from './runtime'
 import * as schedule from './schedule'
 import * as turn_cleanup from './turn_cleanup'
 
@@ -155,7 +155,7 @@ export function main({ action, orca, inputText }: Pick<Command, 'action' | 'orca
   if (action === 'here') return { chat: me.id, home: me.home }
   if (action === 'mine') return withLedger((db) => mine(db, me))
   if (action === 'reconcile') return reconcile(orca, me)
-  const input = decodeLedger<Input | Input[]>(inputText ?? sys.stdin.read())
+  const input = decodeLedger<Input | Input[]>(inputText ?? stdin.read())
   if (action === 'open') return open(orca, me, live, Array.isArray(input) ? input : [input])
   if (Array.isArray(input)) throw new ValueError('请传单个操作对象')
   switch (action) {

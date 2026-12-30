@@ -8,7 +8,7 @@ import * as actions from './actions'
 import * as coord from './coord'
 import * as recovery from './recover_all'
 import { recoverCases } from './case_changes'
-import { Path, Exit, json, ensure, sys, ledger } from './runtime'
+import { Path, Exit, parse, ensure, stdin, ledger } from './runtime'
 import { basename } from 'node:path'
 import { actInput, InputError } from './inputs'
 import { overview } from './overview'
@@ -96,7 +96,7 @@ function loadInput(name: string, opt: Options) {
     throw new Error('无法读取 --file，请检查文件路径及 UTF-8 编码')
   }
   ensure(!opt.inputText.includes('\0'), '--file 需要 UTF-8 JSON 文件')
-  json.loads(opt.inputText)
+  parse(opt.inputText)
 }
 function team(opt: Options) {
   ensure(!opt.apply || opt.action === 'restore-cases', '--apply 仅用于恢复定义')
@@ -148,7 +148,7 @@ function team(opt: Options) {
     ensure(/^[1-9]\d*$/.test(opt.arg || ''), '需要原事项编号')
     return actions.run(
       opt,
-      opt.action === 'act' ? actInput(json.loads(opt.inputText ?? sys.stdin.read())) : {},
+      opt.action === 'act' ? actInput(parse(opt.inputText ?? stdin.read())) : {},
       rd.execute,
     )
   }

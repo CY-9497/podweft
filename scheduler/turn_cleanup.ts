@@ -1,6 +1,5 @@
 import { botName } from '../engine/role-binding'
 import { isDeepStrictEqual } from 'node:util'
-import { Store } from '../engine/store'
 import { CLOSED, HOLD } from '../engine/queue-policy'
 import { waits } from './assignment'
 import { CliError, Exit, nonempty, ValueError } from './collections'
@@ -190,9 +189,9 @@ export function retire(db: Connection, expected: LedgerTask, key: string, proof:
     t.next = '原生事项已结束。本轮缺少交付证据，未判通过。'
     event.externalClosure = card.status
   } else t.next = note + '原负责人核实检查点后按 checked 接续。'
-  const store = new Store(db.db)
-  store.run('UPDATE tickets SET data=? WHERE id=?', dump(t), t.item)
-  store.run('INSERT INTO events VALUES(?,?,?,?)', event.event, t.item, ts, dump(event))
+
+  db.run('UPDATE tickets SET data=? WHERE id=?', dump(t), t.item)
+  db.run('INSERT INTO events VALUES(?,?,?,?)', event.event, t.item, ts, dump(event))
   notifications(db, before, available(db, readTasks(db)))
   return true
 }

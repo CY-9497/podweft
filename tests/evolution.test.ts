@@ -77,7 +77,7 @@ it('does not infer successful delivery from a failed verdict or an external clos
     ignore: { op: 'release' },
     closed: { op: 'release', externalClosure: true },
   })) {
-    db.execute('INSERT INTO events VALUES(?,?,?,?)', [key, 4, stamp, JSON.stringify({ ...data, version: 1 })])
+    db.run('INSERT INTO events VALUES(?,?,?,?)', key, 4, stamp, JSON.stringify({ ...data, version: 1 }))
   }
   index_prior(db)
   expect(versions(db, 4)).toMatchObject([{ version: 1, result: 'UNVERIFIED', legacy: true }])

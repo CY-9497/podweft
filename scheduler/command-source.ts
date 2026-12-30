@@ -1,7 +1,6 @@
 import { botName, matchesBinding } from '../engine/role-binding'
-import { Store } from '../engine/store'
 import { at, ensure, equal, nonempty } from './collections'
-import { type Connection, type FilePath, sys, parse } from './runtime'
+import { type Connection, type FilePath, stdin, parse } from './runtime'
 import type { Command, LedgerTask } from './commands'
 import type { Card, Chat } from './coord-host'
 import { ENGINEERS, QA, REVIEWER } from './roles'
@@ -50,7 +49,7 @@ export interface Posted extends Sender {
 }
 export function preflightSubmission(db: Connection, opt: Command, op: Submission): Posted {
   const ref = val({ ref: opt.arg }, 'ref')
-  const input = parse<Record<string, unknown>>(opt.inputText ?? sys.stdin.read())
+  const input = parse<Record<string, unknown>>(opt.inputText ?? stdin.read())
   const keys = Object.keys(input ?? {})
   const matches = (a: string, b: string) => keys.length === 2 && keys.includes(a) && keys.includes(b)
   let fields = input
@@ -161,19 +160,19 @@ const requiresCard = new Set([
 ])
 // Never keep BEGIN IMMEDIATE open while asking the host for chat or item state.
 export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
-  const raw = opt.arg && opt.arg !== '-' ? opt.arg : (opt.inputText ?? sys.stdin.read())
+  const raw = opt.arg && opt.arg !== '-' ? opt.arg : (opt.inputText ?? stdin.read())
   const ev = eventInput(parse(raw.replace(/^\uFEFF/, '')))
   const { item, op } = ev
   ensure(
     !['commit', 'test-plan', 'test-results', 'code-review', 'handoff'].includes(op),
     '请由原岗位使用 rd.cjs commit、handoff、code-review 或 test-plan/test-results <ref>',
   )
-  const store = new Store(db.db)
+
   const sender: Sender = { actor: null }
   if (
     op === 'checkpoint' ||
     (!nonempty(ev.coordinatorChat) &&
-      !store.one(
+      !db.one(
         "SELECT 1 FROM tickets WHERE id=? AND json_extract(data,'$.coordinatorChat') IS NOT NULL",
         item,
       ))
@@ -184,7 +183,7 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
   sender.actor = me.id
   if (op === 'reserve' || op === 'attach') {
     ensure(!me.home, '主派工仅由本单协调子会话直达岗位子会话，Home 不派工')
-    if (!store.one('SELECT 1 FROM events WHERE token=?', ev.event)) {
+    if (!db.one('SELECT 1 FROM events WHERE token=?', ev.event)) {
       const current = projects.tickets(db)[item]
       ensure(current?.coordinatorChat === me.id, '非本单协调会话')
       sender.tab = coord.preflight(opt.orca, current, ev)
@@ -193,7 +192,7 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
   const first =
     op === 'release' &&
     ev.completed === true &&
-    store.one("SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.firstHandoff') IS NOT NULL", item)
+    db.one("SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.firstHandoff') IS NOT NULL", item)
   if (requiresCard.has(op) || first) {
     const native: Card = at(coord.cli(opt.orca, 'bot', 'item', 'show', item), 'item')
     ensure(native.chat?.id === me.id && native.number === item, '原生卡已切换归属')

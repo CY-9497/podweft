@@ -4,7 +4,7 @@ import { assignment } from './assignment'
 import { nonempty, at } from './collections'
 
 export const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00')
-export const dump = (x: unknown) => encodeLedger(x, { ensure_ascii: false, sort_keys: true })
+export const dump = (x: unknown) => encodeLedger(x, { escapeUnicode: false, sortKeys: true })
 
 // A helper or an independent check cannot replace the assigned role's evidence.
 export function save_proof(

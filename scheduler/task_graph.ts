@@ -1,10 +1,24 @@
 import { isDeepStrictEqual } from 'node:util'
 import { waits } from './assignment'
-import { ensure, isKind, nonempty, safeText, TopologicalSorter, ValueError } from './collections'
+import { ensure, isKind, nonempty, safeText, ValueError } from './collections'
 import { names } from './fields'
 import { SPECIALISTS } from './roles'
 import type { TransitionTask, TransitionEvent } from './transition-types'
 
+// Keep independent nodes in insertion order within each dependency layer.
+function dependencyOrder(graph: Record<string, string[]>) {
+  const pending = new Map<string, string[]>(Object.entries(graph)),
+    result: string[] = []
+  while (pending.size) {
+    const ready = [...pending].filter(([, deps]) => deps.every((d: string) => !pending.has(d)))
+    if (!ready.length) throw new ValueError('任务之间存在循环依赖')
+    for (const [key] of ready) {
+      pending.delete(key)
+      result.push(key)
+    }
+  }
+  return result
+}
 interface Node {
   role: string
   artifact: string
@@ -69,7 +83,7 @@ export function reset(t: Task, nodes: Nodes | null) {
     '找不到前置任务',
   )
   const edges = Object.fromEntries(Object.entries(graph).map(([key, node]) => [key, node.after]))
-  const order = TopologicalSorter(edges).static_order()
+  const order = dependencyOrder(edges)
 
   // A revised estimate affects priority only. Changing an artifact, its role or
   // its dependency chain invalidates proof for the entire downstream branch.

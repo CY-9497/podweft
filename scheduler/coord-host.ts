@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Path, joinPath, UUID, orca, tempfile } from './runtime'
+import { Path, joinPath, UUID, orca, temporaryDirectory } from './runtime'
 import { ensure, Exit, ValueError } from './collections'
 import { names, val } from './fields'
 import { botName, matchesBinding, type TeamScope } from '../engine/role-binding'
@@ -158,7 +158,7 @@ export function mail(
   body: string,
   kind = 'handoff',
 ): { messageId?: string } {
-  const folder = tempfile.TemporaryDirectory({ prefix: 'rd-message-' })
+  const folder = temporaryDirectory('rd-message-')
   try {
     const file = join(folder.value, 'body.txt')
     writeFileSync(file, body, { mode: 0o600 })

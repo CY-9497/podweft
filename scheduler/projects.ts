@@ -1,9 +1,23 @@
-import * as R from './runtime'
-import { Store } from '../engine/store'
+import {
+  ensure,
+  parse,
+  nonempty,
+  int,
+  Exit,
+  at,
+  fileDigest,
+  Path,
+  joinPath,
+  entryFile,
+  type Connection,
+  type FilePath,
+} from './runtime'
+import { canonicalJson, digest as sha256 } from '../engine/store'
+import { encodeLedger } from '../engine/codec'
 import { config, match, home, select, registry } from './registry'
 import type { LedgerTask } from './commands'
 export { config, match, home, registry }
-export const require = R.ensure
+export const require = ensure
 
 interface Identity {
   item?: number
@@ -11,35 +25,33 @@ interface Identity {
   projectId?: string
   intakeId?: string
 }
-export function get<T = Identity>(db: R.Connection, key: string): T | null
-export function get<T>(db: R.Connection, key: string, fallback: T): T
-export function get<T>(db: R.Connection, key: string, fallback: T | null = null) {
-  const row = new Store(db.db).one('SELECT data FROM config WHERE name=?', key)
-  return row ? R.parse<T>(row.data) : fallback
+export function get<T = Identity>(db: Connection, key: string): T | null
+export function get<T>(db: Connection, key: string, fallback: T): T
+export function get<T>(db: Connection, key: string, fallback: T | null = null) {
+  const row = db.one('SELECT data FROM config WHERE name=?', key)
+  return row ? parse<T>(row.data) : fallback
 }
-export function put(db: R.Connection, key: string, value: unknown) {
-  db.execute('INSERT OR REPLACE INTO config VALUES(?,?)', [key, R.json.dumps(value, { ensure_ascii: false })])
+export function put(db: Connection, key: string, value: unknown) {
+  db.run('INSERT OR REPLACE INTO config VALUES(?,?)', key, encodeLedger(value, { escapeUnicode: false }))
   return null
 }
-export function tickets<T = LedgerTask>(db: R.Connection): Record<number, T> {
-  return Object.fromEntries(
-    new Store(db.db).all('SELECT id,data FROM tickets').map(({ id, data }) => [id, R.parse<T>(data)]),
-  )
+export function tickets<T = LedgerTask>(db: Connection): Record<number, T> {
+  return Object.fromEntries(db.all('SELECT id,data FROM tickets').map(({ id, data }) => [id, parse<T>(data)]))
 }
-export function bind(db: R.Connection, chat: string, key: unknown) {
+export function bind(db: Connection, chat: string, key: unknown) {
   require(!Object.values(tickets(db)).some((t) => t.coordinatorChat === chat), '需求协调会话不能改为项目入口')
-  const records = new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'")
+  const records = db.all("SELECT data FROM config WHERE name LIKE 'intake:%'")
   require(!records.some(
-    (r) => R.parse<{ coordinatorChat?: string }>(r.data).coordinatorChat === chat,
+    (r) => parse<{ coordinatorChat?: string }>(r.data).coordinatorChat === chat,
   ), '此会话正在受理需求')
-  const projectId = R.nonempty(key) ? match(db, key) : null
+  const projectId = nonempty(key) ? match(db, key) : null
   put(db, 'entry:' + chat, projectId)
   put(db, 'focus:' + chat, null)
   return { projectId }
 }
-export function focus(db: R.Connection, chat: string, n: unknown, source: unknown) {
+export function focus(db: Connection, chat: string, n: unknown, source: unknown) {
   require(source === 'user', '只有用户明确指向的消息才改变焦点')
-  const t = tickets(db)[R.int(n)]
+  const t = tickets(db)[int(n)]
   require(t?.projectId, '未绑定项目的历史单须先核实')
   const fixed = get<string>(db, 'entry:' + chat)
   require(fixed === null || fixed === t.projectId, '不能改变项目专属入口的归属')
@@ -69,12 +81,12 @@ type Resolved =
     }
   | { pending: string; projectId?: string }
 export function resolve(
-  db: R.Connection,
+  db: Connection,
   chat: string,
   x: Request & { intent: 'new' },
 ): { projectId: string } | Clarify
-export function resolve(db: R.Connection, chat: string, x: Request): Resolved
-export function resolve(db: R.Connection, chat: string, x: Request): Resolved {
+export function resolve(db: Connection, chat: string, x: Request): Resolved
+export function resolve(db: Connection, chat: string, x: Request): Resolved {
   const byId = tickets(db),
     all = Object.values(byId),
     own = all.find((t) => t.coordinatorChat === chat)
@@ -95,7 +107,7 @@ export function resolve(db: R.Connection, chat: string, x: Request): Resolved {
   try {
     pid = x.projectId ? match(db, x.projectId) : null
   } catch (e) {
-    if (e instanceof R.Exit) throw e
+    if (e instanceof Exit) throw e
     return options
   }
   if (pid && fixed && pid !== fixed) return options
@@ -154,12 +166,12 @@ export function resolve(db: R.Connection, chat: string, x: Request): Resolved {
     projectId: t.projectId,
     stage: t.stage,
     version: t.version,
-    coordinatorChat: R.at(t, 'coordinatorChat'),
+    coordinatorChat: at(t, 'coordinatorChat'),
   }
 }
-export const digest = R.fileDigest
-export function guides(root: string | R.FilePath) {
-  const skill = R.Path(R.entryFile).resolve().parents[1]
+export const digest = fileDigest
+export function guides(root: string | FilePath) {
+  const skill = Path(entryFile).resolve().parent.parent
   const team = [
     'rd-orchestrator',
     'requirement-manager',
@@ -169,7 +181,7 @@ export function guides(root: string | R.FilePath) {
     'task-recovery',
     'context-manager',
     'resource-manager',
-  ].map((k) => R.joinPath(skill.parent, k + '/SKILL.md'))
+  ].map((k) => joinPath(skill.parent, k + '/SKILL.md'))
   for (const k of [
     'prototype-design',
     'architecture-design',
@@ -180,16 +192,16 @@ export function guides(root: string | R.FilePath) {
     'fault-diagnosis',
     'project-onboarding',
   ])
-    team.push(...R.joinPath(skill.parent, k).rglob('*.md'))
-  team.push(...R.joinPath(skill, 'references').glob('*.md'), ...R.joinPath(skill, 'scripts').glob('*.cjs'))
-  const files = [R.joinPath(root, 'AGENTS.md'), R.joinPath(root, 'wiki/index.md')]
-  for (const k of ['.agents/skills', '.zcode/skills']) files.push(...R.joinPath(root, k).glob('*/SKILL.md'))
-  const present = (list: R.FilePath[]) => list.filter((f) => f.is_file()).sort()
+    team.push(...joinPath(skill.parent, k).glob('**/*.md'))
+  team.push(...joinPath(skill, 'references').glob('*.md'), ...joinPath(skill, 'scripts').glob('*.cjs'))
+  const files = [joinPath(root, 'AGENTS.md'), joinPath(root, 'wiki/index.md')]
+  for (const k of ['.agents/skills', '.zcode/skills']) files.push(...joinPath(root, k).glob('*/SKILL.md'))
+  const present = (list: FilePath[]) => list.filter((f) => f.isFile()).sort()
   const sources = present(files)
   return { team: digest(present(team)), project: digest(sources), files: sources.map(String) }
 }
 export function assign(
-  db: R.Connection,
+  db: Connection,
   t: LedgerTask,
   x: { projectId?: string; project?: string; environment?: string },
   data: readonly LedgerTask[],
@@ -215,12 +227,12 @@ export function assign(
   return null
 }
 export function fingerprint(p: unknown) {
-  return R.hashlib.sha256(R.encode(R.json.dumps(p, { sort_keys: true }))).hexdigest()
+  return sha256(canonicalJson(p))
 }
-export function bound(db: R.Connection | null, t: { projectId?: string; environment?: string }) {
-  const id: string = R.at(t, 'projectId')
+export function bound(db: Connection | null, t: { projectId?: string; environment?: string }) {
+  const id: string = at(t, 'projectId')
   const p = registry(db, id)
   if (t.environment) Object.assign(p, { environment: t.environment, runtime: select(db, id, t.environment) })
-  require(R.at(t, 'policyHash') === fingerprint(p), '项目配置变化，先核实原工作区和分支策略')
+  require(at(t, 'policyHash') === fingerprint(p), '项目配置变化，先核实原工作区和分支策略')
   return p
 }

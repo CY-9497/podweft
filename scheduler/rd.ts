@@ -1,8 +1,8 @@
 import { specialistDecision } from './inputs'
-import { Store } from '../engine/store'
+import { iso, uid, createLedgerTables } from '../engine/store'
 import type { Destination } from '../engine/model'
 import { at, ensure, nonempty, ValueError, Exit, int, str } from './collections'
-import { Connection, Path, joinPath, parse, sys, print, dt, uuid4, type FilePath } from './runtime'
+import { Connection, Path, joinPath, parse, stdin, print, type FilePath } from './runtime'
 import {
   preflightEvent,
   preflightSubmission,
@@ -34,13 +34,13 @@ import type { Command, LedgerEvent, LedgerTask, Mutation } from './commands'
 import { dispatch_context, close_tree } from './dispatch-context'
 
 function startWrite(db: Connection, sender?: Sender) {
-  db.execute('BEGIN IMMEDIATE')
+  db.run('BEGIN IMMEDIATE')
   if (sender?.live) {
     const card = sender.live
     import_native(db, { botId: card.owner?.botId, items: [card] })
     // A later event failure must not undo a confirmed native status change.
     db.commit()
-    db.execute('BEGIN IMMEDIATE')
+    db.run('BEGIN IMMEDIATE')
   }
 }
 function submit(db: Connection, opt: Command, home: FilePath, p: Posted) {
@@ -48,14 +48,15 @@ function submit(db: Connection, opt: Command, home: FilePath, p: Posted) {
   const t = projects.tickets(db)[ticket.item]
   ensure(t?.coordinatorChat && t.version === ticket.version, '重新核实派工')
   if (op === 'commit') ensure(t.coordinatorChat === ticket.coordinatorChat, '负责人已变更，请重新核实')
-  const origin = { item: t.item, event: uuid4().hex, job, ref, version: t.version, rev: t.rev }
+  const origin = { item: t.item, event: uid(), job, ref, version: t.version, rev: t.rev }
   const e =
     op === 'resolve-decision' || op === 'decision-result'
       ? { ...origin, ...specialistDecision(op, fields) }
       : { ...fields, op, ...origin }
   const result =
     op === 'test-results' && isRegistered(t, p) ? t : mutate(db, e, actor, op === 'observe' ? ref : null)
-  const rev: number = at(result, 'rev'),
+  if (!('rev' in result)) throw new ValueError('先核对原回执版本')
+  const rev = result.rev,
     item = t.item
   if (op === 'resolve-decision' || op === 'decision-result') {
     db.commit()
@@ -114,7 +115,7 @@ function afterApply(
       String(joinPath(home, 'state.sqlite')),
       out.item,
       out.resumeJob,
-      at(ev, 'ref'),
+      val(ev, 'ref'),
       'restart',
       actor,
       (...a) => coord.cli(opt.orca, ...a),
@@ -124,7 +125,7 @@ function afterApply(
   }
   if (live && ev.op === 'sync' && out.nextAction === 'cleanup') {
     try {
-      db.execute('BEGIN IMMEDIATE')
+      db.run('BEGIN IMMEDIATE')
       const current = projects.tickets(db)[ev.item]
       ensure(current.coordinatorChat === actor && current.rev === out.rev, '待回收任务已变更')
       close_tree(db, current)
@@ -194,7 +195,7 @@ function applyRequest(db: Connection, opt: Command, home: FilePath) {
     if (error instanceof Exit) throw error
     db.rollback()
     if (counter) {
-      db.execute('BEGIN IMMEDIATE')
+      db.run('BEGIN IMMEDIATE')
       const signal = actionErrors.record(db, counter, current, error)
       db.commit()
       if (signal) throw new ValueError(signal + ' ' + str(error))
@@ -209,7 +210,7 @@ function applyRequest(db: Connection, opt: Command, home: FilePath) {
 function checkpoint(db: Connection, opt: Command) {
   const ref = val({ ref: opt.arg }, 'ref')
   const [t, job] = reference(db, ref, '仅允许当前在途派工更新自己的检查点')
-  const fields = parse<Record<string, unknown>>(opt.inputText ?? sys.stdin.read())
+  const fields = parse<Record<string, unknown>>(opt.inputText ?? stdin.read())
   ensure(
     fields &&
       typeof fields === 'object' &&
@@ -227,16 +228,15 @@ function checkpoint(db: Connection, opt: Command) {
     job,
     version: t.version,
     rev: t.rev,
-    event: uuid4().hex,
+    event: uid(),
   })
   const signal = 'executionSignal' in result ? result.executionSignal : undefined
   return { saved: true, item: t.item, job, ...(nonempty(signal) ? { executionSignal: signal } : {}) }
 }
 function inspectLedger(db: Connection, opt: Command, board: FilePath) {
-  const store = new Store(db.db)
   switch (opt.action) {
     case 'import-native':
-      return import_native(db, parse(opt.inputText ?? sys.stdin.read()))
+      return import_native(db, parse(opt.inputText ?? stdin.read()))
     case 'accounts':
       return accounts.status(db, rows(db))
     case 'stats':
@@ -244,27 +244,24 @@ function inspectLedger(db: Connection, opt: Command, board: FilePath) {
     case 'checkpoint':
       return checkpoint(db, opt)
     case 'patrol': {
-      const ts = dt.datetime.now(),
+      const ts = Date.now(),
         alerts = recovery.due(db, rows(db), ts, !!opt.precheck)
       if (!opt.precheck) return { due: alerts, lastWake: projects.get(db, 'patrol-latest') }
       if (alerts.length)
-        store.run(
-          "INSERT OR REPLACE INTO config VALUES('patrol-latest',?)",
-          dump({ at: ts.isoformat(), alerts }),
-        )
+        db.run("INSERT OR REPLACE INTO config VALUES('patrol-latest',?)", dump({ at: iso(ts), alerts }))
       db.commit()
-      if (!alerts.length) sys.exit(1)
+      if (!alerts.length) throw new Exit(1)
       return { count: alerts.length }
     }
     case 'routes':
       return coord.routes(db)
     case 'history':
-      return store
+      return db
         .all('SELECT ts,data FROM events WHERE item=? ORDER BY rowid', int(opt.arg))
         .map((row) => ({ time: row.ts, event: parse<unknown>(row.data) }))
     case 'show':
     case 'handover': {
-      const row = store.one('SELECT data FROM tickets WHERE id=?', int(opt.arg))
+      const row = db.one('SELECT data FROM tickets WHERE id=?', int(opt.arg))
       if (!row) throw new ValueError('事项未登记')
       const t = parse<LedgerTask>(row.data)
       const prior = evolution.carry(db, t)
@@ -301,29 +298,26 @@ export function execute(opt: Command): unknown
 export function execute(opt: Command) {
   if (opt.action === 'strategy' || opt.action === 'compare') {
     const req = parse<Parameters<typeof policy.preview>[0] & Parameters<typeof policy.compare>[0]>(
-      opt.inputText ?? sys.stdin.read(),
+      opt.inputText ?? stdin.read(),
     )
     print(dump(opt.action === 'strategy' ? policy.preview(req) : policy.compare(req)))
     return null
   }
   const home = opt.sandbox ?? joinPath(Path.home(), '.orca-rd')
-  home.mkdir({ parents: true, exist_ok: true })
+  home.mkdir()
   if (['context', 'deliveries', 'related', 'environment', 'efficiency'].includes(opt.action)) {
     print(dump(lookup(opt, home, dispatch_context)))
     return null
   }
   const boardFile = joinPath(home, 'board-path.txt')
   let board = joinPath(home, 'rd-board.html')
-  if (!opt.sandbox && boardFile.is_file()) {
-    board = Path(boardFile.read_text().trim())
-    ensure(board.is_absolute() && board.name === 'rd-board.html', '看板目标无效')
+  if (!opt.sandbox && boardFile.isFile()) {
+    board = Path(boardFile.readText().trim())
+    ensure(board.isAbsolute() && board.name === 'rd-board.html', '看板目标无效')
   }
   const db = new Connection(joinPath(home, 'state.sqlite'), { timeout: 10 })
   try {
-    db.execute('CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY,data TEXT NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS events (token TEXT PRIMARY KEY,item INTEGER,ts TEXT,data TEXT)')
-    db.execute('CREATE TABLE IF NOT EXISTS native (id INTEGER PRIMARY KEY,data TEXT,version INTEGER)')
-    db.execute('CREATE TABLE IF NOT EXISTS config (name TEXT PRIMARY KEY,data TEXT)')
+    createLedgerTables(db)
     if (opt.action === 'apply') return applyRequest(db, opt, home)
     if (submission(opt.action)) {
       const posted = preflightSubmission(db, opt, opt.action)
@@ -332,7 +326,7 @@ export function execute(opt: Command) {
     }
     startWrite(db)
     if (opt.action === 'account-clear') {
-      const req = parse<{ confirmedOffline?: boolean }>(opt.inputText ?? sys.stdin.read())
+      const req = parse<{ confirmedOffline?: boolean }>(opt.inputText ?? stdin.read())
       ensure(req?.confirmedOffline === true, '请先核实专用测试账号确已离线')
       const data = rows(db),
         before = schedule.available(db, data)

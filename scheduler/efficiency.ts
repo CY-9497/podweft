@@ -2,7 +2,7 @@ import { readSessions } from '../host/sessions'
 import { CallSignals, suggestions, type SignalCounts } from '../engine/call-signals'
 import { orcaProfile } from '../host/cli'
 import { decodeLedger } from '../engine/codec'
-import { iso, Store } from '../engine/store'
+import { iso } from '../engine/store'
 import { Connection, type FilePath } from './runtime'
 import { Exit, ValueError } from './collections'
 import { ENGINEERS, QA } from './roles'
@@ -282,7 +282,7 @@ interface Attempt {
 export function report(db: Connection, t: { item: number }) {
   const pending = new Map<string, Attempt>(),
     runs: Attempt[] = []
-  const events = new Store(db.db).all(
+  const events = db.all(
     "SELECT ts,data FROM events WHERE item=? AND json_extract(data,'$.op') in ('reserve','attach','release') ORDER BY rowid",
     t.item,
   )
