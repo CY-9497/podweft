@@ -1,298 +1,291 @@
 # Podweft
 
-**简体中文** · [English](README.en.md)
+**English** · [简体中文](README.zh-CN.md)
 
-**在 Orca 里调度多名研发 Bot，跟踪派工、修复与验收。**
+**Coordinate engineering Bots in Orca, from the first assignment to the final QA check.**
 
-**仅支持 Windows** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT 许可证](LICENSE)
+**Windows only** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT license](LICENSE)
 
-[调度示例](#一次需求如何交付) · [安装](#安装与打开) · [跑通首单](#一键组建研发团队) · [任务看板](#任务看板) · [团队与流程](#配置团队和流程) · [异常续办](#异常续办) · [开发验证](#开发验证)
+[Example](#follow-a-request) · [Install](#install-podweft) · [First task](#run-your-first-task) · [Task board](#task-board) · [Teams and workflows](#teams-and-workflows) · [Recovery](#recover-a-handoff) · [Development](#development)
 
-![研发总负责人先派架构师，再安排前后端并行开发。首次验收失败后，后端修复，测试工程师在原会话复验。右侧协作图显示 6 次派工和 5 次回执。](docs/images/dispatch.png)
+![The engineering lead coordinates four specialist chats. Five replies have arrived and QA is retesting the backend fix.](docs/images/dispatch-en.png)
 
-[查看调度原图](docs/images/dispatch.png)　左侧为 Orca 会话示意，右侧为当前插件截图。所有示例均使用模拟数据。
+[Open the full-size image](docs/images/dispatch-en.png). The left side illustrates a conversation in Orca. The right side shows the Podweft panel. All examples use fictional projects, accounts, chats and results.
 
-把需求发给 Orca 的**研发总负责人**，它会安排合适的岗位 Bot 协作。打开右侧的 Podweft 面板，就能看到谁接了任务、交付了什么、下一步等谁处理。
+Send a request to the **Engineering lead** in Orca. Open Podweft in the native right sidebar to see who picked it up, what each specialist delivered, and who needs to act next.
 
-- **按需求分流**　主聊天负责受理和汇总。每个独立需求都有自己的协调会话、原生事项和运行记录，各岗位直接回复对应会话。
-- **按结果推进**　负责人核对交付证据后安排下一步。验收失败可退回修复，再用原用例复验。用户指定的人工审批仍在 Orca 原生事项中进行。
-- **按团队配置**　绑定已有 Bot，定义岗位职责、流程和决策权限。多个需求并行时，调度器统一协调工作区、账号和环境占用。
+- **Keep requests separate.** The lead’s Home chat handles intake and summaries. Each independent request has its own coordinating chat, Orca item and run. Specialists reply directly to that chat.
+- **Check the result.** The lead reviews the evidence, routes a failed check back for a fix and asks QA to repeat it. Explicit human approvals stay in Orca’s native items.
+- **Use your existing team.** Link Bots to roles, define workflows and choose which decisions to delegate. The scheduler coordinates workspaces, accounts and environments across concurrent requests.
 
-## 一次需求如何交付
+## Follow a request
 
-> 给决策中心做个规则引擎，能先拿订单试算，再发布。发布错了能回滚。
+> Build an order rules engine. Let me preview a rule before publishing it and roll back if it goes wrong.
 
-### 负责人派工，前后端并行
+### Frontend and backend work in parallel
 
-架构师先确定规则冲突时的处理顺序。前端随后开发条件编排和试算预览，后端同时实现规则匹配、发布和回滚。打开「运行工作台 → 并行时序」，选择「全程」，可以直接比较每轮任务的起止时间。
+The architect defines which rule wins when several match an order. The frontend engineer then builds the rule editor and preview while the backend engineer implements matching, publishing and rollback. In **Runs → Parallel runs**, select **Full span** to compare start and end times on one axis.
 
-![六轮执行区间。前后端第一轮时间重叠，测试发现问题后，后端和测试分别进入第二轮。](docs/images/parallel.png)
+![Six assignments on a common timeline. The first frontend and backend rounds overlap. A second backend round precedes the QA retest.](docs/images/parallel-en.png)
 
-### 试算通过，正式执行却命中旧版
+### The preview and the live request disagree
 
-同一笔订单，试算命中 v2，正式请求仍命中 v1。负责人将首轮验收判为 **FAIL**，交回原后端会话。后端把版本号加入缓存键，负责人再把原订单交给测试工程师复验。
+QA tries the same order twice. The preview uses v2, but the live request still uses v1. The lead records **FAIL** and returns the issue to the original backend chat. The engineer adds the rule version to the cache key. The lead asks QA to repeat the check with the original order.
 
-这就是首图中 **4 个执行会话、6 次派工、5 次回执** 的由来。后端和测试都接到了第 2 轮任务，最后一条蓝色连线表示复验已派出，仍在等回执。绿色连线表示岗位已回复，是否通过还要看验收裁决。
+The opening image captures this moment with **four specialist chats, six assignments and five replies**. Backend and QA each received a second assignment. The blue line marks the pending retest. A green line means the specialist replied. The lead records the acceptance decision separately.
 
-### 用交付记录核对最终结果
+### Verify the fix in Deliveries
 
-测试工程师核实连续发布、回滚和默认分支。负责人确认试算与正式请求都命中 v2，回滚后都命中 v1，最终判为 **PASS**。交付记录按时间倒序保留两次裁决和六条回执，首轮失败仍可追溯。
+QA checks consecutive releases, rollback and the fallback rule. Preview and live execution now both use v2, then v1 after rollback. The lead records **PASS**. **Runs → Deliveries** keeps all six replies and both decisions in reverse chronological order, including the initial failure.
 
-![规则引擎的交付记录。14 点 43 分验收失败，15 点 16 分后端交付修复，15 点 34 分测试回执，15 点 35 分验收通过。](docs/images/deliveries.png)
+![The lead records a failure at 14:43. Backend reports the fix at 15:16, QA replies at 15:34 and the lead accepts at 15:35.](docs/images/deliveries-en.png)
 
-<details>
-<summary>查看完整运行工作台与回放操作</summary>
+<details open>
+<summary>Explore the full run and replay controls</summary>
 
-![规则引擎复验中的协作图、回放进度和运行动态](docs/images/runs.png)
+![The handoff graph, playback controls and recent activity during the retest](docs/images/runs-en.png)
 
-| 视图 | 适合查什么 |
+| View | What to look for |
 | --- | --- |
-| 协作图 | 拖动进度条回看派工和回执。点击岗位卡片查看各轮任务，原会话仍可用时可以打开。 |
-| 并行时序 | 「分段」压缩空档，「全程」保留等待时间。点击任一轮查看对应交付。 |
-| 交付记录 | 检查任务、备注、轮次和裁决。切换回放位置不会改变交付历史。 |
-| 决策记录 | 区分用户答复、负责人裁决、授权变更和 Bot 自主决策。 |
+| Handoffs | Drag the playback control to revisit assignments and replies. Select a role to see each round and open its original chat if available. |
+| Parallel runs | **Segments** compresses idle gaps. **Full span** keeps them. Select a round to inspect the work. |
+| Deliveries | Review tasks, notes, rounds and decisions. Moving the playback control leaves this history intact. |
+| Decisions | See user responses, lead decisions, authority changes and decisions made by Bots. |
 
 </details>
 
-## 安装与打开
+## Install Podweft
 
-- **支持平台**　当前版本仅支持 Windows。工作区占用检查和进程识别依赖 Windows PowerShell。
-- **桌面端**　需要 Orca 1.4.291 或更高版本，支持 Node SQLite 和本机 Orca CLI。已验证版本为 Orca 1.4.324。
-- **岗位调度**　Bot 的工作环境需要 Node.js 22.16 或更高版本。浏览工作台使用 Orca 自带的运行时，无需单独安装 Python。
-- **安装包**　附带编译好的 Worker、面板和调度器。安装前请核对[本机权限](#兼容性与本机权限)和内置 Skill。
+- **Windows only.** Workspace and process checks use Windows PowerShell.
+- **Orca desktop 1.4.291 or later.** The host needs built-in Node SQLite and the local Orca CLI. Tested with Orca 1.4.324.
+- **Node.js 22.16 or later in each Bot’s execution environment** for scheduler commands. The sidebar uses Orca’s bundled runtime. Python is unnecessary.
+- **Prebuilt files included.** The repository ships the Worker, panel and scheduler. Review [local permissions](#compatibility-and-permissions) and the bundled Skills before installing.
 
-以下安装方式任选一种，同一时间只启用一份 Podweft。仓库为私有时，请先确认本机 Git 可以读取该仓库。
+Choose one installation method and enable only one copy. For a private repository, Git on the Orca host must already have read access.
 
 ```powershell
 orca plugin install CY-9497/podweft --json
 ```
 
-未指定版本时，Orca 优先安装最新的 `vX.Y.Z` 标签。仓库还没有版本标签时，Orca 使用默认分支。两种方式都会固定到具体提交。
+Orca selects the latest `vX.Y.Z` tag when available and falls back to the default branch if no version tags exist. In either case, Orca pins the installation to a specific commit.
 
-已下载源码时，也可以在仓库根目录执行本地安装命令。
+To install a local checkout, run the following command from the repository root.
 
 ```powershell
 orca plugin install . --json
 ```
 
 <details>
-<summary>开发者可从受信任的源码目录加载热更新版本</summary>
+<summary>Load a trusted checkout for development</summary>
 
 ```powershell
 orca plugin inspect . --json
 orca plugin dev load . --json
 ```
 
-开发目录后续改动会热加载，请将源码保存在受信任的位置。
+Orca reloads changes from that directory. Keep the checkout in a location you trust.
 
 </details>
 
-如果 Orca 返回 `approval_required`，请核对权限和目录指纹，再按 CLI 提示批准。点击右下角 **Podweft**，或在命令面板选择「Podweft · 打开任务看板」。右侧原生面板会显示本周时间线。收起面板后，当前聊天保持原位。顶部 **EN / 中文** 控制界面语言。
+If the CLI returns `approval_required`, review the requested permissions and fingerprint before following the approval instructions. Click **Podweft** in the bottom-right corner or run **Podweft · 打开任务看板** from the command palette. Closing the sidebar leaves the chat in place. Click **EN** at the top to switch to English.
 
-## 一键组建研发团队
+## Run your first task
 
-在空看板点击「安装检查与首次协作」，或从顶部团队菜单打开「一键组建研发团队」。**体验首单只需负责人和一名专业岗位**，可以跳过项目及业务账号配置。
+On an empty board, click **Set up and send a first task**, or open **Set up team** from the team menu. You need **one lead and one specialist**. You can skip the project and business accounts for this read-only exercise.
 
-1. **检查环境。** 向导核对 Orca CLI、Node.js、台账和调度脚本。只想浏览时，可以先看组织架构、流程模板和内置 Skill。安装插件不会自动建 Bot 或派工。
-2. **绑定岗位。** 准备一个名称唯一、已启用的 Codex Bot「研发总负责人」，再选一个专业 Bot，例如架构师。专业 Bot 可以沿用自己的名称。实施运维岗需要真实项目，不参与只读首单。
-3. **保存团队。** 点击「一键建立团队」，首次保存会建立团队、五套默认流程，缺少台账时创建空台账。若要申请其他 Bot，请在 Orca 逐张确认创建卡，再回向导刷新并绑定。
-4. **挂载并发布。** 点击「安装并挂载缺失能力」，再点「发布岗位绑定」核对团队和默认受理范围。已有脚本会保留。如果提示版本差异，请先在能力中心核对自定义内容，确保本机使用同版调度指南和配套脚本。
-5. **确认发送首单。** 选择执行岗位，勾选确认后点击「发送首次任务」。负责人会请该岗位计算两天共收到多少张工单。检查向导和看板，确认能看到事项登记、派工及关联回执，结果应为 **17 + 25 = 42**。
+1. **Check the installation.** The wizard checks the local Orca CLI, Node.js, the task ledger and scheduler scripts. You can browse templates and Skills before sending anything.
+2. **Link the Bots.** Create or enable a single Codex Bot named exactly `研发总负责人` (Engineering lead). Keep this name even in English mode. Link one specialist, such as an architect. Specialists can keep their own names. The operations role requires a real project and is unavailable for this exercise.
+3. **Select Create team template.** This creates a separate team, five workflow templates and a local ledger if needed. To request missing Bots, accept their creation cards in Orca, then return and select **Refresh and link roles**.
+4. **Install and link missing Skills**, then **Publish role bindings**. Check which team will handle new requests. Existing scripts are preserved. If versions differ, compare local edits with the bundled guide and scripts in **Skills** before upgrading.
+5. **Send the first task.** Choose a specialist, confirm and click **Send first task**. The lead asks the specialist to total the tickets received over two days. Check the wizard or board for the registered item, assignment and linked reply. The expected answer is **17 + 25 = 42**.
 
-建队申请和首次任务会唤起真实 Bot，可能消耗模型额度。每本台账只允许发送一次首单。结果不明时先[核对原会话](#异常续办)。
+Bot creation requests and the first task can start real chats and consume model credits. The wizard sends this exercise once per ledger. If delivery is uncertain, [check the original chat](#recover-a-handoff) before taking further action.
 
-准备开发真实项目时，先在「资源中心 → 环境与构建」登记环境，再到「项目与分支」填写仓库、开发分支和集成分支。需要登录验证时再配置共享资源池和账号。
+For real development, add an environment under **Resources → Environments**, then configure the repository, personal branch and integration branch under **Projects**. Add a pool and accounts if testing requires a login.
 
-## 任务看板
+## Task board
 
-从时间线查看本周或双周的工作，按团队、项目、状态或关键词筛选。示例里有 7 个需求，其中 3 个正在进行，1 个等待决定，3 个已经结束。点击「业务规则引擎设计与实现」，即可打开首图右侧的协作图。
+Choose a week or two-week window. Filter by team, project, status or keyword. The example shows seven requests. Three are active, one needs a decision and three are closed. Select **Order rules engine** to open the handoff graph shown above.
 
-![任务看板按团队和项目展示七个需求，包含实施、验收、待决定和已完成状态，以及单项授权入口](docs/images/board.png)
+![The weekly task board shows seven requests with team, project, status and authority controls.](docs/images/board-en.png)
 
-时间线每页 12 条，圆点表示短任务，横线表示从受理到结束的跨度，包含等待时间。「需求列表」每页 15 条，可查找已取消事项。运行工作台也支持「切换需求」，无需返回看板逐条查找。
+The timeline shows 12 requests per page. Dots mark short tasks. Bars include waiting time from intake to completion. **Requests** shows 15 per page and includes cancelled items. In **Runs**, use **Switch request** to jump to another task.
 
-## 异常续办
+## Recover a handoff
 
-**测试报告已登记，负责人还没收到通知，应该重派吗？** 先打开「运行工作台 → 协作图 → 异常恢复中心」。下图模拟了通知状态不明的情况。3 项测试都已通过，只需核对消息是否送达，无需让测试工程师再跑一次。
+**QA recorded a result but the lead has no notification. Should you run the tests again?** Open **Runs → Handoffs → Handoff recovery**. In this example, three checks passed. The outstanding question is whether the message reached the lead.
 
-![异常恢复中心保留三项测试结果，并提供核对原收件记录和打开收件会话两个入口](docs/images/recovery.png)
+![Handoff recovery preserves three passed checks and offers to check the inbox or open the recipient chat.](docs/images/recovery-en.png)
 
-| 当前状态 | 如何继续 |
+| What you see | What to do |
 | --- | --- |
-| 投递结果未知 | 点「核对原收件记录」。找不到唯一匹配时，打开原收件会话核实，避免重复派工、重启或发送。 |
-| 已登记且确认未发出 | 回到原发送会话，只续发这条通知。 |
-| 已送达，等待处理 | 打开原需求会话，由负责人核实回执及实际执行状态。 |
-| 工作区被占用或执行中断 | 查看占用事项和责任岗位，核实原会话、文件和服务状态后再接管。手动关闭事项不代表验收通过。 |
+| Delivery unconfirmed | Select **Check original inbox**. If there is no unique match, use **Open recipient chat**. Avoid duplicate assignments, restarts and messages. |
+| Notification recorded but confirmed unsent | Resume just that notification from the original sender chat. |
+| Delivered and awaiting review | Open the original lead chat to check the reply and execution status. |
+| Workspace occupied or work interrupted | Check the owning request, previous chat, files and running services before taking over. Manually closing an item does not establish acceptance. |
 
-Orca 或 Codex 重启后，可在负责人主聊天说「把之前没完成的任务接着做」。负责人逐单核对已有进度和执行结果。发出恢复通知只表示已请求续办，实际进展以原需求会话的回复为准。
+After restarting Orca or Codex, ask the lead in Home to “resume the unfinished requests.” The lead checks each request and its prior effects. A recovery notice starts that check. Look for a reply from the original coordinating chat to confirm progress.
 
-## 配置团队和流程
+## Teams and workflows
 
-### 组织架构和岗位配置
+### Organization and roles
 
-默认团队包括研发总负责人、需求分析师、架构师、前端工程师、后端工程师、测试工程师、实施运维工程师和文档工程师。可选的代码审查岗单独添加。组织层级用于展示和管理，专业岗位直接与需求负责人协作。
+The default team has eight roles. An engineering lead coordinates a requirements analyst, architect, frontend engineer, backend engineer, QA engineer, operations engineer and technical writer. A code reviewer is optional. Groups organize the chart. Specialists communicate directly with the lead for their request.
 
-![组织架构显示三个专业分组、八个已绑定岗位及前端工程师的能力配置](docs/images/organization.png)
+![The organization chart shows three groups, eight linked roles and the frontend engineer’s Skills.](docs/images/organization-en.png)
 
-<details>
-<summary>编辑分组、同步岗位职责和复用已有 Bot</summary>
+<details open>
+<summary>Edit groups, reuse existing Bots and sync responsibilities</summary>
 
-宽面板可以拖动岗位或分组，按住 Ctrl 滚动缩放画布。窄面板默认使用层级列表。删除分组前需要指定直属岗位的去向，子分组会提升一级。恢复默认分组时，自定义岗位移到「待分组」。
+In a wide panel, drag roles or groups to move them. Use Ctrl and the mouse wheel to zoom. Narrow panels open in list view. Before deleting a group, choose where its roles should move. Child groups move up one level. Resetting the groups moves custom roles to **Unassigned**.
 
-在「岗位配置」可以新增、复制、停用和移除岗位。复制岗位时不继承原生 Bot 绑定。移除前先调整仍引用该岗位的流程。自定义岗位需要映射到受支持的调度职能，每个职能只绑定一名启用的 Bot，独立验收对应测试职能。
+Under **Roles**, you can add, duplicate, disable and remove roles. Duplicates start without a Bot binding. Update any workflow that references a role before removing it. Map each custom role to a supported scheduler role. Each scheduler role accepts one active Bot. Independent acceptance testing uses the QA role.
 
-下图把规则引擎的测试要求写入「协作规范」。测试工程师接到任务时能看到需要核对的版本、复验范围和协作岗位。
+In this example, the QA engineer’s **Collaboration** tab specifies which rule versions to compare, what to retest and who should help.
 
-![岗位配置为测试工程师指定试算、发布与回滚的交付标准及协作岗位](docs/images/roles.png)
+![The QA role lists delivery criteria and collaborators for the order rules engine.](docs/images/roles-en.png)
 
-| 操作 | 生效位置 |
+| Action | Effect |
 | --- | --- |
-| 使用通用模板 | 按当前语言载入职责、交付标准和协作岗位，保留 Bot 绑定及能力勾选。 |
-| 从 Bot 导入 | 先载入岗位编辑框，点击「保存修改」后保存在团队模板里。 |
-| 对比差异 → 应用到 Bot | 确认后更新本机 `SOUL.md` 标题下至首个章节前的正文，保留后续章节。使用同一 Bot 的团队都会受到影响。 |
+| Use role template | Loads responsibilities, delivery criteria and collaborators in the current language. Keeps Bot bindings and Skill selections. |
+| Import from Bot | Loads the Bot’s instructions into the editor. Choose **Save changes** to keep them in the team template. |
+| Compare → Apply to Bot | After confirmation, replaces the introduction in the local `SOUL.md` between the title and the first section. Later sections stay intact. Every team sharing that Bot sees the change. |
 
-切换中文和英文不会改写已保存的职责、Bot 名称或 Skill 正文。新建 Bot 的原生卡展示职责摘要，需要完整规范时再对比并应用模板。已有会话可能需要重载。
+Changing languages preserves saved responsibilities, Bot names and Skill instructions. Orca creation cards show a short summary. To use the full role template, load it, compare it with the Bot and confirm the update. Existing chats may need to reload.
 
 </details>
 
-### 自定义流程
+### Customize a workflow
 
-在「流程编排」中选用完整研发、小改合批、专项黑盒测试、原型设计或接口修复。点击「＋」可以从空白流程开始，也可以复制已有模板。每个节点可配置执行岗位、交付内容、人工确认和未通过时的处理方式。
+Choose **Full development**, **Batch changes**, **Black-box testing**, **Prototype** or **API fix**. Use **＋** to start from scratch or **Duplicate** to adapt a template. For each step, choose a role, deliverables, any required human approval and what happens if the step fails.
 
-![完整研发流程展示人工确认、前后端并行、主路径联调、独立验收和交付](docs/images/workflow.png)
+![The full development workflow includes human approval, parallel frontend and backend work, integration, independent QA and delivery.](docs/images/workflow-en.png)
 
-**保存流程只更新草稿。** 确认「启用当前流程」后，该团队后续受理的交付和增量需求才使用新模板。每个团队同时启用一套流程，修改后需要重新启用。已有事项保留受理时的版本，纯核查、报告和维护不受影响。
+**Saving updates the draft.** Choose **Activate this workflow** to use it for future delivery requests and incremental changes. A team can have one active workflow. Reactivate it after editing. Existing requests retain their original version. Read-only checks, reports and maintenance keep their own procedures.
 
-调度器检查阶段、完成记录、审批和验收结果。并行节点全部完成后才能继续。未通过时，按配置提示原岗修订、交负责人裁决，或在确认失败后暂停并保留进度。实际派工由负责人执行，保存或启用模板不会自动发消息。
+The scheduler checks whether each step is complete and verifies approvals and acceptance results. Parallel steps must all finish before the next stage. On failure, the policy can direct work back to the original role, ask the lead to decide, or pause after a confirmed failure. The lead dispatches the work. Saving or activating a template sends no messages.
 
-### 多团队与多需求
+### Multiple teams and requests
 
-| 操作 | 实际影响 |
+| Action | What changes |
 | --- | --- |
-| 切换顶部团队 | 切换正在编辑的岗位和模板。查看某个团队的历史，请在看板单独筛选。 |
-| 发布岗位绑定 | 新需求使用已发布的岗位和 Bot。首次发布确定默认受理团队，之后可更换。旧事项缺少归属时显示「未归属」。 |
-| 在负责人 Bot 新开普通聊天 | 这个聊天可以直接协调首个独立需求，无需再开一层负责人会话。 |
-| 追加相关小改 | 同项目、同环境且能一起交付时，负责人可在原事项追加验收条件，合并派工。 |
-| 并行开发独立需求 | 每单独立核对回执。同单岗位沿用同一工作区。无冲突时复用项目主工作树，普通写冲突排队，确需同时改代码并独立验证的大需求才分工作树。 |
+| Switch teams in the header | Changes which roles and templates you edit. Filter history separately on the board. |
+| Publish role bindings | New requests use the published roles and Bots. The first publication sets the default team. Older items without a team appear under **Unassigned**. |
+| Start a regular chat with the lead | That chat can coordinate the first independent request directly, without creating another lead chat. |
+| Add related work | The lead can append acceptance criteria to an existing item and group changes that share a project, environment and delivery schedule. |
+| Develop independent features concurrently | Each request tracks its own replies. Specialists on the same request use the same workspace. Work defaults to the primary Git worktree. Conflicting edits queue unless large requests require concurrent coding and independent verification. |
 
-不同团队共享本机台账、原生事项入口、账号及环境占用。已发布团队不会借用其他团队的同名专业岗。未发布绑定的旧配置沿用原来的同名匹配。
+Teams share the local ledger, native item entry point, accounts and environment reservations. Published teams use their own specialist bindings. Older configurations without published bindings continue to match Bots by name.
 
-### 决策授权
+### Decision authority
 
-在「岗位配置 → 决策授权」选择等级和类别，保存岗位后点击「发布团队授权」。新需求采用已发布设置。在途事项保持原授权，可从看板「授权 L…」或运行工作台「决策记录」调整本单负责人权限。
+Under **Roles → Authority**, choose a level and categories. Save the role, then select **Publish team authority**. The policy applies to new requests. To adjust the lead’s authority for work already in progress, use the request’s **Authority** button on the board or open **Runs → Decisions**.
 
-| 等级 | 可以决定什么 |
+| Level | What the Bot can decide |
 | --- | --- |
-| L0 人工决策 | 默认等级。按已定计划执行，需要额外取舍时上报。 |
-| L1 有限自主决策 | 在勾选类别内处理低风险、可撤销的选择。 |
-| L2 完全自主决策 | 在勾选类别内处理较大的可撤销取舍。仅负责人可受托确认默认设计节点，或在三轮失败后追加一次新方案。 |
+| L0 · Human decisions | The default. Continue approved work and escalate new choices. |
+| L1 · Limited autonomy | Make low-risk, reversible choices in the selected categories. |
+| L2 · Full autonomy | Make larger reversible choices within the delegated scope. Only the lead can receive authority to approve default design steps or try one additional approach after three failed rounds. |
 
-<details>
-<summary>查看有限自主决策的配置和授权边界</summary>
+<details open>
+<summary>See the L1 configuration and limits on delegation</summary>
 
-![研发总负责人选择 L1，勾选技术方案、测试和本机环境等可自主决策类别](docs/images/authority.png)
+![The lead’s limited authority includes technical choices, test strategy and local service updates.](docs/images/authority-en.png)
 
-单项授权不会给专业岗位额外提权。调低等级会进一步限制岗位权限。更改授权不会唤醒会话、取消手动暂停或代为同意待审请求。恢复受理时设置后，按该需求受理时的团队授权执行。
+A request override cannot give specialists additional authority. Lowering the level also constrains specialists. A change does not wake a chat, cancel a manual pause or approve a pending request. Restoring defaults returns the request to the policy captured at intake.
 
-用户明确要求的人工节点、打回修改的材料、核心需求变更、放宽验收和不可逆操作都不在自动委托范围。**Jenkins 与 K8s 更新需要用户逐次明确确认。** 团队授权不能代替宿主权限或外部系统的访问控制。
-
-</details>
-
-### 可选代码审查与个人分支交付
-
-开发工程师按功能分批提交。独立审查岗检查已冻结的提交差异。项目可关闭审查、按风险触发或要求全部审查。默认按风险，未变更代码时不派审查。业务测试与代码审查能否并行取决于当前流程。
-
-<details>
-<summary>添加审查岗、处理审查意见和授权单次推送</summary>
-
-1. 在「岗位配置」点击「加入审查岗」，绑定独立 Bot。需要创建新 Bot 时从岗位详情申请，在 Orca 原生卡确认。挂载 `context-manager` 和 `code-review` 后发布绑定。
-2. 在「资源中心 → 项目与分支」选择审查策略。按风险模式关注较大需求、跨岗开发、公共逻辑、契约和数据变更等。旧团队缺少审查岗时默认策略保持可用。全部审查需先完成绑定。
-3. P0、P1 必须修复，P2 交负责人裁决，P3 为建议。复审只核对增量差异和原问题。同一问题连续两轮修复仍未解决时升级裁决。
-4. 审查和验收完成后，在运行工作台核对仓库、个人分支、基线和提交清单。点「仅授权本次推送」后，由原审查会话执行 `node $rd publish <事项号>`。执行前可以撤销授权。
-
-推送仅限已登记、有远端基线的个人分支，要求本地 HEAD 与验收版本一致、只含本单提交且可快进。不会自动推送、强制覆盖、合并公共分支或触发部署。结果未知时先核实远端。
+Human approvals explicitly required by the user, revisions requested by a reviewer, changes to core requirements, weaker acceptance criteria and irreversible actions remain outside delegated authority. **Each Jenkins or Kubernetes update requires explicit user confirmation.** Team policy does not grant host or external system permissions.
 
 </details>
 
-## 管理共享 Skill
+### Optional code review and Git delivery
 
-能力中心提供 16 个内置 Skill。「团队矩阵」展示各岗位的目标配置，「本机挂载」展示 Bot 目录中的实际连接。图中八个核心岗位合计有 55 处共享挂载。可选的代码审查岗尚未加入，所以「代码审查」这一行没有挂载。
-
-![能力中心对照八岗的共享挂载，顶部核对调度指南及脚本版本](docs/images/skills.png)
+Developers commit changes in functional batches. An independent reviewer inspects the exact commits submitted for review. The default policy is **By risk**. Projects can also disable review or require it for every code change. Work without a code diff skips review. The active workflow determines whether review and QA can run in parallel.
 
 <details>
-<summary>核对挂载差异、编辑和单独恢复 Skill</summary>
+<summary>Add a reviewer, resolve findings and authorize a single push</summary>
 
-- **团队矩阵**的勾选表示目标配置。更改保存在插件私有存储。恢复默认只影响所选团队的岗位勾选，保留岗位绑定、自定义流程及所有 Skill 正文。
-- **本机挂载**优先展示本机目录，后台核对 Orca 状态。同一 Bot 绑定多个岗位时，按本团队启用岗位需要的能力并集核对。逐一比对 Orca 当前可见的 Bot 和该 Bot 的 skills 目录，区分共享目录、本地独立文件、未挂载和无法确认。核对差异后可以逐项挂载或解除共享目录链接。操作影响同一个 Bot 的所有团队，无法核对或独立目录不做删除。目录挂载成功不代表旧会话已经重新加载。
-- **Skill 管理**提供 16 个内置 Skill。编辑对象为选中目录的 `SKILL.md`，保留头部 name 和 description。保存为插件全局覆盖版本，不会自动覆盖本机。可对比内置、编辑和本机版本。恢复内置版本仅清除该条覆盖。若本机存在独立内容，先用「取本机内容」载入再编辑。
-- **应用到本机**在二次确认后更新用户目录 `.agents/skills/<名称>/SKILL.md`。已有目录只改正文，缺少该目录时会同时安装随附的参考资料和脚本。不会自动更新已安装的脚本。遇到在途任务、版本冲突、目录重定向或文件异常时先核实。岗位使用的团队指南发生变化后，协调会话按已有流程核对指南版本。已有会话可能需要重新加载。
-- 多个窗口同时修改团队配置时，过期版本不会覆盖新版本。保存前留意有无冲突提示。
+1. Under **Roles**, choose **Add reviewer** and link a separate Bot. To request a new Bot, use the role details and confirm its creation card in Orca. Link `context-manager` and `code-review`, then publish the bindings.
+2. Under **Resources → Projects**, choose the review policy. Risk-based review considers larger features, cross-role changes, shared logic, contracts and data changes. Older teams can keep the default policy without a reviewer. **Always** requires a reviewer binding.
+3. Fix P0 and P1 findings. The lead decides P2 findings. P3 findings are suggestions. A re-review covers the changes and original issues. Escalate an issue that remains after two repair rounds.
+4. Once review and acceptance pass, select **Check push plan** in **Runs**. Check the repository, personal branch, baseline and commit list. Select **Authorize this push**. Only the original reviewer chat may run `node $rd publish <item-number>`, where `$rd` points to the installed `rd-orchestrator/scripts/rd.cjs`. You can revoke authorization before execution.
+
+The personal branch must be registered, have an existing remote baseline and allow a fast-forward. Local HEAD must match the accepted revision and include only this request’s commits since that baseline. Authorization alone never pushes, force-updates, merges into a shared branch or deploys. If the outcome is unclear, check the remote first.
 
 </details>
 
-## 管理本机资源
+## Shared Skills
 
-「资源中心 → 资源占用」可以查到哪个岗位在用哪个账号。示例中，4 个在途任务占用了 5 个执行名额中的 4 个，只用到 3 个登录账号。后端排查库存回调时无需登录。两个测试会话分别使用规则验证池和客服联调池的账号，互不占用。
+Podweft includes 16 Skills. **Team matrix** shows the intended configuration. **Local mounts** shows the links in each Bot’s directory. The example has 55 shared links across eight roles. The code review row is empty because this team has not added a reviewer.
+
+![The Skills panel compares local and bundled scheduler versions and shows shared links for eight Bots.](docs/images/skills-en.png)
 
 <details>
-<summary>查看并发任务和账号池余量，配置项目、分支与环境</summary>
+<summary>Compare mounts, edit instructions and reset one Skill</summary>
 
-![四个在途任务、三个登录账号及四个模拟资源池的可用余量](docs/images/resources.png)
+- **Team matrix** saves your selections in plugin storage. Resetting the matrix only affects the current team. Bot bindings, custom workflows and Skill contents stay intact.
+- **Local mounts** reads local directories first and checks Orca status in the background. If a Bot holds several roles, Podweft combines their required Skills. Use **Compare mounts** to check missing links. A link change affects every team using that Bot. Podweft preserves independent local copies and skips unverified directories.
+- **Manage Skills** edits the selected `SKILL.md`. Keep its `name` and `description` metadata. Saving creates a plugin-wide override. Compare the bundled, edited and local versions. **Reset to bundled version** clears only that override. Use **Load local copy** first to keep any local edits.
+- **Apply locally** requires confirmation before writing to `~/.agents/skills/<name>/SKILL.md`. For a new directory it installs the supporting references and scripts too. Existing scripts are preserved. Check for active assignments and version conflicts first. Existing chats may need to reload the Skill.
 
-在资源中心保存表单后，插件会更新本机调度目录中的相应配置。资源由本机团队共享，多窗口编辑冲突时先刷新核对。
-
-- **共享资源池**按 HTTP(S) 登录站点建池。编辑统一认证域会影响全部站点，需勾选确认。全机并行执行者上限更新到 `projects.json` 的 policy。浏览器规划容量与空闲提示阈值是规划信息，不会强制回收。
-- **账号管理**按资源池展开，池内分页。支持新增、更换密码、修改备注、按站点及状态筛选、启停账号。账号沿用本机 `account-pools.json`，已有密码不回填。更换登录名或站点时需重新输入密码。停用通过调度器的账号保留记录生效，同域同名账号同时受影响。待核实通常表示上次派工没有确认退出。编辑资料默认保留标记，确认已退出后可点击「确认可用」。共享账号需勾选同域生效。占用中仍可改密码、备注及后续分配状态，不改动在途任务的身份和站点。旧式代号池可以维护备注和调度状态。
-- **环境与构建**编辑 `environments.json` 的应用入口、服务标识、Jenkins 任务、Kubernetes 工作负载和 Nacos 参数。可复制为新环境。修改平台地址会分开保存，保留其他环境的原引用。这里只保存本机配置，不发起任何远程操作。
-- **项目与分支**维护 `projects.json` 的项目目录、别名、远程、开发和集成分支、默认环境。在途事项所依赖的配置暂不可改。资源池名称、规划参数、备注和项目关联池保存在调度台账的 `podweft:resources` 项。项目关联池用于展示，实际账号仍按登录站点分配。
-- **资源占用**核对占用岗位、任务、时间和登录名。没有占用时仍可从资源池进入账号管理。
+If another window saved a newer configuration, reload it before editing again. Stale changes cannot overwrite it.
 
 </details>
 
-## 兼容性与本机权限
+## Local resources
 
-| 功能 | 运行条件与降级行为 |
-|---|---|
-| 面板设置 | `storage:own` 保存团队、岗位、流程草稿、语言与个人 Skill 覆盖。 |
-| 会话状态 | 默认不增加权限。可选的 `agent:read` 订阅 `agent.status.changed`，只合并刷新信号。没有该事件时沿用台账、原生事项文件变化通知和手动刷新。单次执行结束不能证明验收成功。 |
-| 本机 CLI | 优先使用当前实例指定的程序及资源目录，在 Windows 上仅使用明确的安装位置。指定路径不可用时不切换到另一个实例。离线时仍可读本机台账。 |
-| 安装检查 | 显示 CLI 运行时版本及两份 SQLite 文件的 `user_version`。以实际命令响应和所需表、列、主键与写入顺序判断兼容性。新版未报告版本号时仍检查字段。 |
-| 调度台账 | `state.sqlite` 缺失时可初始化。旧布局可读取时保留历史和首单状态，写入不兼容时禁用首单。读取失败会提示核对字段或权限，请保留原文件。插件不会自动迁移数据库。 |
-| 原生事项 | `bot-items.sqlite` 缺少事件或关联字段时只能同步可读状态。连基础状态字段都缺少时，请回原生事项核实。仍可设置团队。 |
-| 已安装 Skill | 能力中心只读比较本机与随包的调度指南和脚本，保留定制内容。新调度功能需要 Bot 使用同版本的脚本。 |
-| 任务交接 | 实测结果登记后，通过原问题回复给该需求的负责人。通知状态由原生回执与按需收件核对确定，超时后保留原结果，不自动重发。 |
+**Resources → Allocations** shows which Bot holds each account. In this example four of five execution slots are occupied, but only three accounts are in use. Investigating inventory callbacks requires no login. Two QA chats use separate pools for rule testing and support integration.
 
-## 数据和权限边界
+<details open>
+<summary>Inspect active work, account availability and project settings</summary>
 
-插件 Worker 在本机用户权限下运行，读取上述台账、Orca 会话映射与本机运行记录、Bot 和 Skill 目录。通过本机 CLI 打开右侧面板、查询岗位和定位原会话。插件本身不定时巡检或远程部署。确认建队、审查岗申请、首单以及已开启的工作区交接通知可能唤起 Orca 会话。编排器脚本作为内置资料随包提供，不在插件加载时执行。
+![Four active assignments use three logins. The pool overview shows the remaining capacity.](docs/images/resources-en.png)
 
-本机台账位于 `~/.orca-rd/state.sqlite`，与账号池、运行记录一起留在本机。资源详情在进入资源中心后按需加载，查询不会返回密码。账号名、内部地址、路径及需求内容仍属私有数据，公开截图前请脱敏。
+Saving a form updates the local scheduler configuration. Teams share resources on the same machine. If another window changes the configuration, refresh before saving.
 
-配套调度器会在申请工作区和负责人执行协调核对时检查人工结束记录。需要在 Orca 事项变化时即时核对的本机团队，可在用户调度目录创建空文件 `~/.orca-rd/manual-workspace-events.enabled`，删除该文件即可关闭这条事件入口。启用后，插件在运行期间核对原生事项和工作区，只对可确认安全交接的主工作区释放占用。新的可执行等待项会收到一次原负责人会话通知，可能触发模型运行。手动结束不代表验收通过。不会自动切分支、删除文件、启动远程构建或部署。
+- **Pools** group accounts by HTTP or HTTPS login site. Changing the shared authentication domain affects all sites and requires confirmation. The machine-wide concurrency limit lives in the policy in `projects.json`. Browser capacity and idle thresholds are planning hints.
+- **Accounts** lists logins by pool with search, filters and pagination. Credentials stay in the local `account-pools.json`. Existing passwords are never displayed. Enter the password again when changing a login name or site. A **Review needed** flag can mean sign-out was unconfirmed. After verifying sign-out, select **Mark available**. Accounts sharing a domain and login share availability. You can edit an occupied account’s password, notes or future availability without changing its current assignment.
+- **Environments** stores application URLs, service names, Jenkins jobs, Kubernetes workloads and Nacos settings in `environments.json`. You can duplicate an environment. Saving makes no remote changes.
+- **Projects** stores directories, aliases, remotes, personal and integration branches, and defaults in `projects.json`. Active requests protect the settings they depend on. Pool display names, planning notes and project associations live in the `podweft:resources` ledger entry. Login sites determine account allocation.
+- **Allocations** shows the role, task, start time and login for each reservation. Select a pool to manage its accounts.
 
-## 开发验证
+</details>
 
-0.3.x 进入稳定维护期。此系列只处理现有流程的缺陷、兼容性、可维护性和回归验证。新增岗位、调度模式和宿主权限留待后续版本单独评估。
+## Compatibility and permissions
 
-默认沿用原有插件授权。开发目录可用 `npm run status-events -- on` 显式启用会话状态事件。此命令会修改本地清单，Orca 会暂停插件并请求重新授权，直到你同意。运行 `npm run status-events -- off` 可恢复原清单。不启用时看板仍通过台账和原生事项变化刷新。
+| Component | Requirements and behavior |
+| --- | --- |
+| Panel settings | `storage:own` stores teams, roles, draft workflows, language and Skill overrides. |
+| Session events | Optional `agent:read` access allows refreshes on `agent.status.changed`. Without it, file changes and manual refresh still work. A completed turn alone cannot establish acceptance. |
+| Local CLI | Podweft uses the selected instance and its configured installation paths. If unavailable, it keeps that selection. You can still read the local ledger offline. |
+| Installation checks | The wizard displays the CLI runtime version and SQLite `user_version` values. It checks response fields, tables, columns, keys and write layouts even when version information is missing. |
+| Task ledger | You can initialize a missing `state.sqlite`. Older readable layouts retain history and first-task status. Incompatible layouts disable first-task submission. Keep the original file if a read fails. Podweft does not migrate the database automatically. |
+| Native items | If `bot-items.sqlite` lacks event or linking fields, only readable status data can be mirrored. If basic status fields are missing, check the item directly in Orca. Team setup remains available. |
+| Installed Skills | The panel compares local and bundled instructions and scripts without overwriting customizations. New scheduler features require matching scripts. |
+| Handoffs | Results go to the coordinating chat through the original assignment. A timeout preserves the result. Check delivery before any follow-up. |
 
-运行 `npm run preview` 可在系统临时目录生成只读演示页。它使用面板测试的模拟数据，引用本地构建的脚本和样式，不连接 Orca。需要验证编辑和保存时运行浏览器回归。
+## Local data and side effects
 
-源码构建使用 Node.js 22.16 及以上。为支持从 Git 标签直接安装，仓库保留 `worker.mjs`、`src/panel.js` 与 `skills/rd-orchestrator/scripts/engine.cjs`。GitHub 默认折叠这三个生成文件的差异，审查时可按需展开。
+Podweft runs a trusted Worker with your local user permissions. It reads the ledger, Orca chat mappings, local run records, Bot directories and Skills. It calls the local CLI to open the sidebar, list Bots and locate chats. The plugin does not run scheduled inspections or remote deployments. Team creation requests, reviewer requests, the first task and optional workspace notifications can start Bot turns and use model credits.
 
-请修改 TypeScript 源码，运行 `npm run build`，把有变化的产物和对应源码一起提交。产物发生合并冲突时，先合并源码，再重新构建，避免手工编辑产物。
+The ledger is stored at `~/.orca-rd/state.sqlite`. The account pool and run records also stay local. Resource details load on demand. Queries omit passwords. Redact login names, internal addresses, paths and request details before sharing screenshots.
 
-`npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 持续集成会检查类型、Prettier 格式、构建一致性、调度规则与面板交互。
+The scheduler checks manual completion when requesting a workspace or reconciling work. To check native item changes immediately while the plugin is running, create an empty `~/.orca-rd/manual-workspace-events.enabled` file. Remove it to disable this behavior. Podweft only releases a primary workspace after verifying that handoff is safe. An eligible waiting request can receive one notification in its original lead chat. The event handler does not switch branches, delete files, trigger builds or deploy services.
 
-运行 `npm run format` 统一源码格式，`npm run format:check` 仅检查。`npm run test:coverage` 统计 `scheduler/`、`engine/`、`host/`、`worker.ts` 和 `library.ts` 的行、分支和函数覆盖率，摘要写入 `coverage/coverage-summary.json`。独立进程执行的打包脚本和浏览器交互单独验证。
+## Development
 
-已启动本机 Orca 的开发者可另行运行 `npm run test:cli`。它使用 Worker 的本机 CLI 适配器，只读验证 `status`、`bot list` 和 `plugin list` 的返回结构。输出仅包含版本、命令结果及不兼容的字段名。请核对 CLI 与桌面端使用同一实例。此项不发消息、不派工，也不要求离线 CI 启动 Orca。
+The 0.3.x series focuses on fixes, compatibility, maintenance and regression testing. New roles, scheduling modes and host permissions are evaluated separately.
+
+Use Node.js 22.16 or later. The repository tracks `worker.mjs`, `src/panel.js` and `skills/rd-orchestrator/scripts/engine.cjs` so users can install directly from Git tags. GitHub collapses these generated diffs by default. Reviewers can expand them when needed.
+
+Edit the TypeScript sources, run `npm run build`, and commit any changed bundles with their sources. If bundles conflict during a merge, resolve the source changes first and rebuild instead of editing the bundles by hand.
+
+`npm run build:check` compares the bundles byte for byte with an in-memory build without changing files.
 
 ```powershell
 npm ci
 npm run check
-# 首次执行浏览器回归前安装 Chromium
+# Install Chromium before the first browser test
 npx playwright-core install chromium
 npm run test:panel
 orca plugin validate . --json
@@ -300,15 +293,25 @@ orca plugin test . --json
 orca plugin check . --json
 ```
 
-- `worker.ts` 注册 Orca 消息、缓存和文件事件。`host/` 和 `library.ts` 管理岗位模板、Bot 职责及 Skill 挂载。
-- `src/ui/` 和 `src/model.ts` 提供 Vue 3 面板、任务时间线和会话回放模型。用 Vue 渲染函数构建视图，动态内容作为文本传入。固定文案在 `src/ui/i18n.ts` 登记中英文，使用 `msg` 在渲染时按键取值。动态名称及旧版标签可用 `tr`，未识别内容保持原文。
-- `engine/` 通过 Node 内置 SQLite 读取现有台账、统计用量、保存资源配置并处理已启用的人工结束事件。无需升级数据库结构。
-- `skills/` 随包提供可选的 Bot 指令和配套工具。更新插件不会改写已经安装在个人目录中的 Skill 或 Bot 配置。
+| Command | Purpose |
+| --- | --- |
+| `npm run preview` | Generate a read-only HTML preview in the system temporary directory using synthetic data. It never connects to Orca. |
+| `npm run format` / `npm run format:check` | Format source files or check formatting only. |
+| `npm run test:coverage` | Measure lines, branches and functions in `scheduler/`, `engine/`, `host/`, `worker.ts` and `library.ts`. The summary is in `coverage/coverage-summary.json`. Browser interactions and bundled subprocesses are checked separately. |
+| `npm run test:cli` | With Orca running, verify local `status`, `bot list` and `plugin list` responses. It reports versions, command results and incompatible field names without sending messages or assigning work. |
+| `npm run status-events -- on` / `npm run status-events -- off` | Opt into or out of session events in a development checkout. This changes the manifest. Orca pauses the plugin until you approve the updated access. |
 
-测试使用临时台账、临时 Git 仓库、模拟 Bot 和隔离存储。请勿提交 `.orca/` 里的本机截图、真实账号或运行数据。
+The Windows CI workflow checks types, formatting, bundle consistency, coverage and browser interactions.
 
-## 许可证
+- `worker.ts` handles Orca messages, caching and file events. `host/` and `library.ts` manage role templates, Bot instructions and Skill links.
+- `src/ui/` and `src/model.ts` implement the Vue 3 panel, timeline and replay. Use Vue render functions and pass dynamic content as text. Register fixed labels in `src/ui/i18n.ts` and call `msg` at render time. Use `tr` for dynamic or legacy labels that may need to retain the original text.
+- `engine/` uses Node’s SQLite support to read the ledger, calculate usage, store resource settings and process optional manual completion events.
+- `skills/` contains Bot instructions and supporting tools. Updating the plugin preserves installed Skills and Bot configuration.
 
-随包提供的 Vue 运行时和 Zod Mini 使用 [MIT 许可证](THIRD-PARTY-NOTICES.md)。
+Tests use temporary ledgers and Git repositories, simulated Bots and isolated storage. Keep local `.orca/` screenshots, real accounts and run data out of commits.
 
-[MIT](LICENSE) · 版权所有 © 2026 [CY-9497](https://github.com/CY-9497)
+## License
+
+Podweft is distributed under the [MIT license](LICENSE). See [third-party notices](THIRD-PARTY-NOTICES.md) for the bundled Vue runtime and Zod Mini.
+
+Copyright © 2026 [CY-9497](https://github.com/CY-9497).
