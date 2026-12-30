@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
-import { readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { delimiter, isAbsolute, join, relative } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { schedulerFiles } from './scheduler-sync'
 import { promisify } from 'node:util'
 
 export function supportedNode(version: string) {
@@ -29,39 +30,24 @@ export async function nodeVersion(path = process.env.PATH || '') {
 }
 
 export type Parity = 'match' | 'different' | 'missing' | 'unknown'
-export type Diagnostics = { skill: Parity; scripts: Parity }
+export type Diagnostics = {
+  skill: Parity
+  scripts: Parity
+  references: Parity
+  pending?: import('./scheduler-sync').PendingSync
+}
 
-const text = async (file: string) =>
-  (await readFile(file, 'utf8')).replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
-
-// Compare only files shipped by the plugin. Do not enumerate user files, follow
-// redirected paths, apply overrides or send file names, hashes or text to the panel.
+// Routine checks report only category status. The explicit synchronization
+// preview lists bundled names, never personal files or their contents.
 export async function diagnostics(home: string, bundled: string): Promise<Diagnostics> {
-  const local = join(home, '.agents', 'skills', 'rd-orchestrator')
-  async function compare(name: string): Promise<Parity> {
-    const file = join(local, name)
-    try {
-      if (relative(file, await realpath(file)) || !(await stat(file)).isFile()) return 'unknown'
-    } catch (err) {
-      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown'
-    }
-    try {
-      return (await text(join(bundled, name))) === (await text(file)) ? 'match' : 'different'
-    } catch {
-      return 'unknown'
-    }
-  }
-  const skill = await compare('SKILL.md')
   try {
-    const files = await readdir(join(bundled, 'scripts'), { withFileTypes: true })
-    const results = new Set<Parity>()
-    for (const file of files)
-      if (file.isFile() && /\.(?:cjs|mjs|js|ps1)$/i.test(file.name))
-        results.add(await compare(join('scripts', file.name)))
-    for (const scripts of ['unknown', 'missing', 'different', 'match'] as const)
-      if (results.has(scripts)) return { skill, scripts }
+    const files = schedulerFiles(home, bundled)
+    function group(prefix: string): Parity {
+      const statuses = new Set(files.filter((f) => f.name.startsWith(prefix)).map((f) => f.status))
+      return (['unknown', 'missing', 'different', 'match'] as const).find((s) => statuses.has(s)) ?? 'unknown'
+    }
+    return { skill: group('SKILL.md'), scripts: group('scripts/'), references: group('references/') }
   } catch {
-    // A missing or unreadable bundle cannot certify the user's installation.
+    return { skill: 'unknown', scripts: 'unknown', references: 'unknown' }
   }
-  return { skill, scripts: 'unknown' }
 }

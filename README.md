@@ -227,6 +227,8 @@ Podweft includes 16 Skills. **Team matrix** shows the intended configuration. **
 - **Local mounts** reads local directories first and checks Orca status in the background. If a Bot holds several roles, Podweft combines their required Skills. Use **Compare mounts** to check missing links. A link change affects every team using that Bot. Podweft preserves independent local copies and skips unverified directories.
 - **Manage Skills** edits the selected `SKILL.md`. Keep its `name` and `description` metadata. Saving creates a plugin-wide override. Compare the bundled, edited and local versions. **Reset to bundled version** clears only that override. Use **Load local copy** first to keep any local edits.
 - **Apply locally** requires confirmation before writing to `~/.agents/skills/<name>/SKILL.md`. For a new directory it installs the supporting references and scripts too. Existing scripts are preserved. Check for active assignments and version conflicts first. Existing chats may need to reload the Skill.
+- **Review and sync** lists changes to the `rd-orchestrator` guide, scripts and references. Confirm to restore missing files and upgrade recognized versions. Custom guides and references stay local. Modified scripts or unverifiable files block the entire update. If a write fails, Podweft attempts to roll back the batch. Check all three indicators after syncing. Existing chats may need to reload the guide.
+- **Sync when idle** queues one confirmed update while assignments are active. You can close the panel or cancel in Skills. Podweft checks all teams on ledger changes, startup and Skills refresh. It waits through handoffs from development to QA. Ordinary planning and approval waits with no active assignments allow an update. Changes to local or bundled files pause the request for review. This does not interrupt work, wake Bots or schedule periodic checks.
 
 If another window saved a newer configuration, reload it before editing again. Stale changes cannot overwrite it.
 
@@ -261,7 +263,7 @@ Saving a form updates the local scheduler configuration. Teams share resources o
 | Installation checks | The wizard displays the CLI runtime version and SQLite `user_version` values. It checks response fields, tables, columns, keys and write layouts even when version information is missing. |
 | Task ledger | You can initialize a missing `state.sqlite`. Older readable layouts retain history and first-task status. Incompatible layouts disable first-task submission. Keep the original file if a read fails. Podweft does not migrate the database automatically. |
 | Native items | If `bot-items.sqlite` lacks event or linking fields, only readable status data can be mirrored. If basic status fields are missing, check the item directly in Orca. Team setup remains available. |
-| Installed Skills | The panel compares local and bundled instructions and scripts without overwriting customizations. New scheduler features require matching scripts. |
+| Installed Skills | Updating the plugin leaves shared files untouched. Review and confirm scheduler updates in Skills. New scheduler features require matching scripts. |
 | Handoffs | Results go to the coordinating chat through the original assignment. A timeout preserves the result. Check delivery before any follow-up. |
 
 ## Local data and side effects

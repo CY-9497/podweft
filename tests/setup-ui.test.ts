@@ -37,7 +37,7 @@ function preview(): SetupPreview {
       nodeReady: true,
       ledger: 'ready',
       projects: 0,
-      parity: { skill: 'match', scripts: 'match' },
+      parity: { skill: 'match', scripts: 'match', references: 'match' },
       leadLinked: true,
       ownerMatches: true,
       specialists: ['r1'],

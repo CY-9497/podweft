@@ -116,8 +116,8 @@ function botName(t, role2) {
   return scope.bots[role2].name;
 }
 function matchesBinding(bots, name, id) {
-  const matches2 = bots.filter((b) => b.name === name);
-  return matches2.length === 1 && !matches2[0].paused && (!id || matches2[0].id === id);
+  const matches3 = bots.filter((b) => b.name === name);
+  return matches3.length === 1 && !matches3[0].paused && (!id || matches3[0].id === id);
 }
 
 // src/ui/reviewer-template.ts
@@ -1315,15 +1315,15 @@ function inventory(bots, team) {
     const id = "r" + i;
     const linked2 = team?.roles.find((r) => r.id === id && roleKey(r) === name)?.bot;
     const target = linked2 && i > 0 ? bots.find((b) => b.id === linked2)?.name : name;
-    const matches2 = bots.filter((b) => b.name === target);
-    const bot = matches2.length === 1 ? matches2[0] : null;
+    const matches3 = bots.filter((b) => b.name === target);
+    const bot = matches3.length === 1 ? matches3[0] : null;
     return {
       id,
       name,
       en,
       purpose,
       bot: bot?.id || "",
-      state: linked2 && linked2 !== bot?.id ? "unavailable" : !matches2.length ? "missing" : !bot ? "ambiguous" : bot.paused ? "paused" : "ready"
+      state: linked2 && linked2 !== bot?.id ? "unavailable" : !matches3.length ? "missing" : !bot ? "ambiguous" : bot.paused ? "paused" : "ready"
     };
   });
 }
@@ -1410,8 +1410,8 @@ async function installSkills({
 }
 
 // host/onboarding.ts
-import { existsSync as existsSync5 } from "node:fs";
-import { join as join7 } from "node:path";
+import { existsSync as existsSync6 } from "node:fs";
+import { join as join8 } from "node:path";
 
 // engine/config.ts
 import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2 } from "node:fs";
@@ -1947,8 +1947,8 @@ var catalog = {
   "progress-report": "进度汇报",
   "opensource-integration": "开源集成"
 };
-var digest2 = (text4) => createHash3("sha256").update(text4).digest("hex");
-var normalize = (text4) => text4.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var digest2 = (text3) => createHash3("sha256").update(text3).digest("hex");
+var normalize = (text3) => text3.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
 var pathFor = (folder, id) => join5(folder, id, "SKILL.md");
 var valid3 = (id) => typeof id === "string" && Object.hasOwn(catalog, id);
 async function maybe(f) {
@@ -1961,11 +1961,11 @@ async function maybe(f) {
 }
 function check2(id, raw) {
   if (!valid3(id) || typeof raw !== "string" || raw.length > 58e3) throw Error("invalid skill");
-  const text4 = normalize(raw);
-  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text4);
+  const text3 = normalize(raw);
+  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text3);
   if (!parts || !parts[2].trim() || parts[1].match(/^name:[ \t]*(.+)$/m)?.[1].trim() !== id || !/^description:[ \t]+\S/m.test(parts[1]) || parts[1].match(/^name:/gm)?.length !== 1 || parts[1].match(/^description:/gm)?.length !== 1)
     throw Error("invalid metadata");
-  return text4;
+  return text3;
 }
 async function mounts(home) {
   const dir = join5(home, ".orca", "bots"), rows = [];
@@ -1989,7 +1989,7 @@ async function mounts(home) {
   }
   return rows;
 }
-function library(home, storage) {
+function library(home, storage, onSchedulerInstall) {
   const active = join5(home, ".agents", "skills");
   async function read(id) {
     if (!valid3(id)) throw Error("unknown");
@@ -2001,22 +2001,22 @@ function library(home, storage) {
       throw Error("external link");
     const local = await maybe(f);
     const override = await storage.get("skill." + id);
-    const text4 = override?.text ?? builtin;
+    const text3 = override?.text ?? builtin;
     return {
       id,
       builtin,
-      text: text4,
+      text: text3,
       local,
-      custom: text4 !== builtin,
-      rev: digest2(JSON.stringify([builtin, local, text4]))
+      custom: text3 !== builtin,
+      rev: digest2(JSON.stringify([builtin, local, text3]))
     };
   }
-  async function update({ id, rev, op, text: text4 }) {
+  async function update({ id, rev, op, text: text3 }) {
     const current2 = await read(id);
     if (!rev || rev !== current2.rev) return { conflict: true };
     if (op === "reset") await storage.delete("skill." + id);
     else if (op === "save") {
-      const clean = check2(id, text4);
+      const clean = check2(id, text3);
       if (clean === current2.builtin) await storage.delete("skill." + id);
       else await storage.set("skill." + id, { text: clean });
     } else throw Error("invalid operation");
@@ -2025,19 +2025,20 @@ function library(home, storage) {
   async function apply({ id, rev, confirmed, missingOnly }) {
     const value = await read(id);
     if (!confirmed || rev !== value.rev || missingOnly && value.local !== null) return { conflict: true };
-    const text4 = check2(id, value.text), target = pathFor(active, id);
+    const text3 = check2(id, value.text), target = pathFor(active, id);
     await mkdir(active, { recursive: true });
     if (await realpath(active) !== active) throw Error("redirected skill root");
     if (value.local === null) {
       if (await lstat(dirname4(target)).catch(() => null)) throw Error("existing skill directory");
       const stage = join5(active, ".podweft-" + randomUUID2());
       await cp(join5(root, id), stage, { recursive: true, force: false, errorOnExist: true });
-      await writeFile(join5(stage, "SKILL.md"), text4);
+      await writeFile(join5(stage, "SKILL.md"), text3);
       await rename(stage, dirname4(target));
-    } else if (text4 !== value.local) {
+      if (id === "rd-orchestrator") await onSchedulerInstall?.();
+    } else if (text3 !== value.local) {
       const tmp = target + "." + randomUUID2() + ".tmp";
       try {
-        await writeFile(tmp, text4, { flag: "wx" });
+        await writeFile(tmp, text3, { flag: "wx" });
         if ((await read(id)).rev !== rev) return { conflict: true };
         await rename(tmp, target);
       } finally {
@@ -2099,8 +2100,216 @@ var SPECIALISTS = /* @__PURE__ */ new Set([
 
 // host/diagnostics.ts
 import { execFile } from "node:child_process";
-import { readFile as readFile2, readdir as readdir2, realpath as realpath2, stat } from "node:fs/promises";
-import { delimiter, isAbsolute as isAbsolute2, join as join6, relative as relative3 } from "node:path";
+import { stat } from "node:fs/promises";
+import { delimiter, isAbsolute as isAbsolute2, join as join7 } from "node:path";
+
+// host/scheduler-sync.ts
+import { existsSync as existsSync5, lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, readdirSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { dirname as dirname5, join as join6, relative as relative3 } from "node:path";
+var receipt = "rd-orchestrator.installed";
+var previous = {
+  "SKILL.md": [
+    "bc01263e7727d6080ef0937355993ea0bd36aa7f3bd0ac6ece38221ab77b5468",
+    "3d913410aff23ed558d3ae875d451d7dac90cef5e6d35c1dededa026e3fe380a",
+    "99f342a910f5bebbb62ed7b9f80e0ccbb281bb44d0d8f1a9db027e8aca3961ac"
+  ],
+  "scripts/engine.cjs": [
+    "507316157f78be1918cb6f8fc2e1a8f14385ece9c95807d3d6713f1a1e562b3f",
+    "1460821ba9609ada4f29f2410da1db7ce10ec496cb41601b9e39d3df7cafd1ba"
+  ],
+  "references/actions.md": [
+    "6e15f63c9829deb853733a46423b78cacbc3d4216d0a01622286848cc2163ef1",
+    "3840d2c18c2c753487db2e8baf46823553762227ba9068fcd342fc393409bc77"
+  ],
+  "references/delivery.md": [
+    "99eeb93acc1cdc126f52977a25e4ae0c4be330ed500d7b34d9eb581ef8ff3df0",
+    "02c95133a1de022292664384ec66990281f80f14050cfa0e32b83c4f702b173d"
+  ]
+};
+var pendingKey = "rd-orchestrator.pending";
+var executing = /* @__PURE__ */ new Set(["build", "integrate", "test", "diagnose", "fix"]);
+function inUse(db) {
+  return db.tickets().some(
+    (t) => any(t.jobs) || any(t.checkStop) || !!t.integrationOwner || t.run && (executing.has(t.stage) || t.stage === "plan" && t.currentPhase)
+  );
+}
+var fingerprint = (b) => digest(
+  b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n")
+);
+function plainFile(base, file) {
+  let path2 = base;
+  for (const segment of relative3(base, file).split(/[\\/]/)) {
+    path2 = join6(path2, segment);
+    const info = lstatSync2(path2, { throwIfNoEntry: false });
+    if (!info) return null;
+    if (path2 === file ? !info.isFile() : !info.isDirectory()) throw Error("unexpected file type");
+  }
+  return readFileSync4(file);
+}
+function schedulerFiles(home, bundled) {
+  const local = join6(home, ".agents", "skills", "rd-orchestrator");
+  const names3 = ["SKILL.md"];
+  for (const [dir, pattern] of [
+    ["scripts", /\.(?:cjs|js|mjs|ps1)$/i],
+    ["references", /\.md$/i]
+  ]) {
+    const files = readdirSync(join6(bundled, dir)).filter((n) => pattern.test(n)).sort();
+    if (!files.length) throw Error("incomplete bundle");
+    names3.push(...files.map((f) => dir + "/" + f));
+  }
+  return names3.map((name) => {
+    const file = join6(local, name);
+    try {
+      const bytes2 = plainFile(bundled, join6(bundled, name));
+      if (!bytes2?.length) throw Error("incomplete bundle");
+      const original = plainFile(home, file);
+      const target = fingerprint(bytes2);
+      const current2 = original && fingerprint(original);
+      return {
+        name,
+        file,
+        bytes: bytes2,
+        original,
+        target,
+        current: current2,
+        status: current2 === null ? "missing" : current2 === target ? "match" : "different"
+      };
+    } catch {
+      return { name, file, status: "unknown" };
+    }
+  });
+}
+var matches = (rows) => Object.fromEntries(rows.filter((r) => r.status === "match").map((r) => [r.name, r.target]));
+function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped = () => false) {
+  const scan = () => schedulerFiles(paths.home, bundled);
+  const occupied2 = () => existsSync5(paths.db) && withDb(paths.db, inUse);
+  async function recordInstall() {
+    await storage.set(receipt, matches(scan()));
+  }
+  async function baseline2() {
+    const [saved, override] = await Promise.all([storage.get(receipt), storage.get("skill.rd-orchestrator")]);
+    return { saved, custom: !!override?.text };
+  }
+  function prepare2(base, busy2) {
+    const rows = scan();
+    const files = [];
+    const changes = [];
+    for (const r of rows) {
+      if (r.status === "match") continue;
+      if (r.status === "unknown") {
+        files.push({ name: r.name, action: "check" });
+        continue;
+      }
+      const keep = r.name === "SKILL.md" && base.custom || r.current !== null && base.saved?.[r.name] !== r.current && !previous[r.name]?.includes(r.current);
+      files.push({ name: r.name, action: keep ? "keep" : r.current === null ? "add" : "update" });
+      if (!keep) changes.push(r);
+    }
+    const blocked = files.some((f) => f.action === "check" || f.action === "keep" && f.name.startsWith("scripts/")) || rows.every((r) => r.status === "missing");
+    const rev = digest(JSON.stringify([files, rows.map((r) => [r.name, r.target, r.current])]));
+    return { plan: { rev, busy: busy2, blocked, files }, changes };
+  }
+  async function preview() {
+    return prepare2(await baseline2(), occupied2()).plan;
+  }
+  function replace(changes) {
+    const written = [];
+    try {
+      for (const row of changes) {
+        const current2 = plainFile(paths.home, row.file);
+        if (current2 === null ? row.original !== null : !row.original?.equals(current2)) throw Error("changed");
+        mkdirSync2(dirname5(row.file), { recursive: true });
+        write(row.file, row.bytes);
+        written.push(row);
+      }
+      if (!changes.every((r) => plainFile(paths.home, r.file)?.equals(r.bytes))) throw Error("unverified");
+      return "updated";
+    } catch {
+      let restored = true;
+      for (const r of written.reverse()) {
+        try {
+          if (!plainFile(paths.home, r.file)?.equals(r.bytes)) {
+            restored = false;
+            continue;
+          }
+          if (r.original === null) unlinkSync2(r.file);
+          else writeFileAtomic(r.file, r.original);
+        } catch {
+          restored = false;
+        }
+      }
+      return restored ? "rolledBack" : "verify";
+    }
+  }
+  async function install(rev) {
+    const base = await baseline2();
+    const run = () => {
+      const { plan, changes } = prepare2(base, false);
+      if (stopped() || plan.rev !== rev) return "conflict";
+      if (plan.blocked || !changes.length) return "blocked";
+      return replace(changes);
+    };
+    const result2 = existsSync5(paths.db) ? withDb(paths.db, (db) => inUse(db) ? "busy" : run(), "write") : run();
+    if (result2 === "updated") {
+      try {
+        await recordInstall();
+      } catch {
+        return "unrecorded";
+      }
+    }
+    return result2;
+  }
+  let pending2;
+  function status2() {
+    return pending2 && { id: pending2.id, state: pending2.state };
+  }
+  async function save(next) {
+    if (next) await storage.set(pendingKey, next);
+    else await storage.delete(pendingKey);
+    pending2 = next;
+  }
+  async function restore() {
+    const saved = await storage.get(pendingKey);
+    if (saved && typeof saved.id === "string" && /^[a-f0-9]{64}$/.test(saved.rev) && (saved.state === "waiting" || saved.state === "review"))
+      pending2 = saved;
+  }
+  async function cancel(id) {
+    if (!pending2 || pending2.id !== id) return false;
+    await save();
+    return true;
+  }
+  async function apply(input) {
+    if (stopped() || pending2 || input?.confirmed !== true || !input.rev) return "conflict";
+    if (input.defer === true) {
+      const plan = await preview();
+      if (plan.rev !== input.rev) return "conflict";
+      if (plan.blocked || !plan.files.some((f) => f.action === "update" || f.action === "add"))
+        return "blocked";
+      if (plan.busy) {
+        await save({ id: uid(), rev: plan.rev, state: "waiting" });
+        return "queued";
+      }
+    }
+    return install(input.rev);
+  }
+  async function resume() {
+    if (stopped() || pending2?.state !== "waiting") return false;
+    const request = pending2;
+    const present = existsSync5(paths.db);
+    if (present && occupied2()) return false;
+    await save({ ...request, state: "review" });
+    if (!present || stopped()) return true;
+    const result2 = await install(request.rev);
+    if (result2 === "busy") {
+      await save(request);
+      return false;
+    }
+    if (result2 === "updated") await save();
+    return true;
+  }
+  return { preview, apply, recordInstall, status: status2, restore, cancel, resume, occupied: occupied2 };
+}
+
+// host/diagnostics.ts
 import { promisify } from "node:util";
 function supportedNode(version) {
   const match = /^v?(\d+)\.(\d+)\.\d+$/.exec(version);
@@ -2110,7 +2319,7 @@ async function nodeVersion(path2 = process.env.PATH || "") {
   const file = process.platform === "win32" ? "node.exe" : "node";
   for (const dir of path2.split(delimiter)) {
     if (!isAbsolute2(dir)) continue;
-    const exe = join6(dir, file);
+    const exe = join7(dir, file);
     if (!(await stat(exe).catch(() => null))?.isFile()) continue;
     const { stdout } = await promisify(execFile)(exe, ["--version"], {
       windowsHide: true,
@@ -2123,34 +2332,18 @@ async function nodeVersion(path2 = process.env.PATH || "") {
   }
   return "";
 }
-var text2 = async (file) => (await readFile2(file, "utf8")).replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
 async function diagnostics(home, bundled) {
-  const local = join6(home, ".agents", "skills", "rd-orchestrator");
-  async function compare2(name) {
-    const file = join6(local, name);
-    try {
-      if (relative3(file, await realpath2(file)) || !(await stat(file)).isFile()) return "unknown";
-    } catch (err) {
-      return err.code === "ENOENT" ? "missing" : "unknown";
-    }
-    try {
-      return await text2(join6(bundled, name)) === await text2(file) ? "match" : "different";
-    } catch {
-      return "unknown";
-    }
-  }
-  const skill = await compare2("SKILL.md");
   try {
-    const files = await readdir2(join6(bundled, "scripts"), { withFileTypes: true });
-    const results = /* @__PURE__ */ new Set();
-    for (const file of files)
-      if (file.isFile() && /\.(?:cjs|mjs|js|ps1)$/i.test(file.name))
-        results.add(await compare2(join6("scripts", file.name)));
-    for (const scripts of ["unknown", "missing", "different", "match"])
-      if (results.has(scripts)) return { skill, scripts };
+    let group2 = function(prefix) {
+      const statuses = new Set(files.filter((f) => f.name.startsWith(prefix)).map((f) => f.status));
+      return ["unknown", "missing", "different", "match"].find((s) => statuses.has(s)) ?? "unknown";
+    };
+    var group = group2;
+    const files = schedulerFiles(home, bundled);
+    return { skill: group2("SKILL.md"), scripts: group2("scripts/"), references: group2("references/") };
   } catch {
+    return { skill: "unknown", scripts: "unknown", references: "unknown" };
   }
-  return { skill, scripts: "unknown" };
 }
 
 // scheduler/collections.ts
@@ -2190,7 +2383,7 @@ var CliShapeError = class extends CliError {
   }
   issue;
 };
-var text3 = (value) => typeof value === "string" && !!value.trim();
+var text2 = (value) => typeof value === "string" && !!value.trim();
 var flag = (value) => value === void 0 || typeof value === "boolean";
 function cliIssue(args, result2) {
   const [command, sub, action] = args;
@@ -2202,18 +2395,18 @@ function cliIssue(args, result2) {
   if (command === "bot" && sub === "list") {
     if (!Array.isArray(result2?.bots)) return "bots";
     for (const bot of result2.bots) {
-      if (!text3(bot?.id)) return "bots[].id";
-      if (!text3(bot.name)) return "bots[].name";
+      if (!text2(bot?.id)) return "bots[].id";
+      if (!text2(bot.name)) return "bots[].name";
       if (!flag(bot.paused)) return "bots[].paused";
     }
   }
   if (command === "plugin" && sub === "list") {
     if (!Array.isArray(result2?.plugins)) return "plugins";
     for (const plugin of result2.plugins) {
-      if (!text3(plugin?.pluginKey)) return "plugins[].pluginKey";
+      if (!text2(plugin?.pluginKey)) return "plugins[].pluginKey";
       for (const key6 of ["commands", "panels"]) {
         const entries2 = plugin[key6];
-        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text3(e?.id))))
+        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text2(e?.id))))
           return "plugins[]." + key6;
       }
     }
@@ -2221,7 +2414,7 @@ function cliIssue(args, result2) {
   if (command === "bot" && sub === "chats" && action !== "open") {
     if (!Array.isArray(result2?.chats)) return "chats";
     for (const chat of result2.chats) {
-      if (!text3(chat?.id)) return "chats[].id";
+      if (!text2(chat?.id)) return "chats[].id";
       if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
     }
   }
@@ -2231,7 +2424,7 @@ function cliIssue(args, result2) {
     for (const card of cards) {
       if (!Number.isSafeInteger(card?.number)) return "item.number";
       if (!Number.isSafeInteger(card.version)) return "item.version";
-      if (!text3(card.status)) return "item.status";
+      if (!text2(card.status)) return "item.status";
     }
   }
   if (command === "orchestration" && sub === "inbox" && !Array.isArray(result2?.messages)) return "messages";
@@ -2274,7 +2467,7 @@ function progress(db) {
   };
 }
 function firstProgress(paths) {
-  if (!existsSync5(paths.db)) return;
+  if (!existsSync6(paths.db)) return;
   try {
     return withDb(paths.db, progress);
   } catch {
@@ -2299,7 +2492,7 @@ async function checkCli(run) {
   }
 }
 async function onboarding(paths, storage, run, skillRoot) {
-  const [{ cli, bots }, dirs, saved, previous, node, parity] = await Promise.all([
+  const [{ cli, bots }, dirs, saved, previous2, node, parity] = await Promise.all([
     checkCli(run),
     mounts(paths.home),
     storage.get("configuration"),
@@ -2313,7 +2506,7 @@ async function onboarding(paths, storage, run, skillRoot) {
   const name = settings2?.teams[index];
   const rows = inventory(bots, team);
   const hosts = bots.filter((b) => !b.paused).map(({ name: name2, id }) => ({ name: name2, id, unique: bots.filter((b) => b.name === name2).length === 1 }));
-  const pending2 = rows.some((r) => r.state === "missing" && previous?.key?.includes(r.id));
+  const pending2 = rows.some((r) => r.state === "missing" && previous2?.key?.includes(r.id));
   const details = {};
   const state2 = checkDatabase(paths.db, "state", (db) => {
     if (!db.has("config")) return;
@@ -2322,7 +2515,7 @@ async function onboarding(paths, storage, run, skillRoot) {
   });
   const { owner, first } = details;
   const ledger = state2.status === "ready" || state2.status === "missing" ? state2.status : "unknown";
-  const items2 = checkDatabase(join7(paths.cache, "bot-items.sqlite"), "items");
+  const items2 = checkDatabase(join8(paths.cache, "bot-items.sqlite"), "items");
   let projects = null;
   try {
     projects = Object.keys(config(bytes(paths)).projects.projects ?? {}).length;
@@ -2452,9 +2645,9 @@ async function firstTask(paths, storage, run, input, skillRoot) {
 
 // host/role-sync.ts
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
-import { readFile as readFile3, realpath as realpath3, readdir as readdir3, lstat as lstat2, writeFile as writeFile2, rename as rename2, unlink as unlink2 } from "node:fs/promises";
-import { join as join8 } from "node:path";
-var normalize2 = (text4) => text4.replace(/\r\n/g, "\n").trim();
+import { readFile as readFile2, realpath as realpath2, readdir as readdir2, lstat as lstat2, writeFile as writeFile2, rename as rename2, unlink as unlink2 } from "node:fs/promises";
+import { join as join9 } from "node:path";
+var normalize2 = (text3) => text3.replace(/\r\n/g, "\n").trim();
 var digest3 = (bytes2) => createHash4("sha256").update(bytes2).digest("hex");
 function section(raw) {
   const title2 = raw.match(/^\uFEFF?# [^\r\n]+\r?\n/);
@@ -2467,8 +2660,8 @@ function section(raw) {
   const duty = normalize2(body);
   return {
     duty,
-    replace(text4) {
-      const next = normalize2(text4);
+    replace(text3) {
+      const next = normalize2(text3);
       if (!next || /^ {0,3}#{1,6}(?:\s|$)/m.test(next) || next.includes("\0")) throw Error("invalid duty");
       const start2 = body.match(/^\s*/)[0];
       const end = body.match(/\s*$/)[0];
@@ -2477,29 +2670,29 @@ function section(raw) {
   };
 }
 async function locate(home, bot) {
-  const base = join8(home, ".orca", "bots");
-  const matches2 = [];
-  for (const item of await readdir3(base, { withFileTypes: true })) {
+  const base = join9(home, ".orca", "bots");
+  const matches3 = [];
+  for (const item of await readdir2(base, { withFileTypes: true })) {
     if (!item.isDirectory()) continue;
-    const dir = join8(base, item.name);
+    const dir = join9(base, item.name);
     let info;
     try {
-      info = JSON.parse(await readFile3(join8(dir, "bot.json"), "utf8"));
+      info = JSON.parse(await readFile2(join9(dir, "bot.json"), "utf8"));
     } catch {
       continue;
     }
-    if (info.id === bot.id && info.name === bot.name) matches2.push(dir);
+    if (info.id === bot.id && info.name === bot.name) matches3.push(dir);
   }
-  if (matches2.length !== 1) throw Error("unknown bot");
-  const file = join8(matches2[0], "SOUL.md");
+  if (matches3.length !== 1) throw Error("unknown bot");
+  const file = join9(matches3[0], "SOUL.md");
   const stat2 = await lstat2(file);
-  if (!stat2.isFile() || stat2.nlink !== 1 || stat2.size > 256 * 1024 || await realpath3(file) !== file)
+  if (!stat2.isFile() || stat2.nlink !== 1 || stat2.size > 256 * 1024 || await realpath2(file) !== file)
     throw Error("unexpected soul file");
   return file;
 }
 async function syncDuty(home, bot, request) {
   const file = await locate(home, bot);
-  const bytes2 = await readFile3(file);
+  const bytes2 = await readFile2(file);
   const raw = bytes2.toString("utf8");
   if (!Buffer.from(raw).equals(bytes2)) throw Error("invalid encoding");
   const part2 = section(raw);
@@ -2512,9 +2705,9 @@ async function syncDuty(home, bot, request) {
   const tmp = file + "." + randomUUID3() + ".tmp";
   try {
     await writeFile2(tmp, next, { flag: "wx", mode: 384 });
-    if (await locate(home, bot) !== file || digest3(await readFile3(file)) !== rev) return { conflict: true };
+    if (await locate(home, bot) !== file || digest3(await readFile2(file)) !== rev) return { conflict: true };
     await rename2(tmp, file);
-    return { saved: await readFile3(file, "utf8") === next };
+    return { saved: await readFile2(file, "utf8") === next };
   } finally {
     await unlink2(tmp).catch(() => {
     });
@@ -2528,13 +2721,13 @@ import { fileURLToPath as fileURLToPath3 } from "node:url";
 import { execFile as execFile2, spawnSync as spawnSync2 } from "node:child_process";
 import { statSync as statSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute as isAbsolute3, join as join9, normalize as normalize3, resolve as resolve3 } from "node:path";
+import { isAbsolute as isAbsolute3, join as join10, normalize as normalize3, resolve as resolve3 } from "node:path";
 var windows = process.platform === "win32";
 var key5 = (file) => windows ? normalize3(file).toLowerCase() : normalize3(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
 var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
 function orcaProfile(env2 = process.env) {
-  return env2.ORCA_USER_DATA_PATH ? resolve3(env2.ORCA_USER_DATA_PATH) : join9(env2.APPDATA || join9(homedir(), "AppData", "Roaming"), "Orca");
+  return env2.ORCA_USER_DATA_PATH ? resolve3(env2.ORCA_USER_DATA_PATH) : join10(env2.APPDATA || join10(homedir(), "AppData", "Roaming"), "Orca");
 }
 function executable(option, env2) {
   const pinned = env2.ORCA_CLI_COMMAND;
@@ -2543,10 +2736,10 @@ function executable(option, env2) {
   let file = option || pinned;
   if (!file) {
     const resources2 = env2.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
-    if (resources2) file = join9(resources2, "bin", windows ? "orca.exe" : "orca");
+    if (resources2) file = join10(resources2, "bin", windows ? "orca.exe" : "orca");
     else if (windows && !env2.ORCA_DEV_REPO_ROOT) {
-      const local = env2.LOCALAPPDATA || join9(homedir(), "AppData", "Local");
-      file = join9(local, "Programs", "orca", "resources", "bin", "orca.exe");
+      const local = env2.LOCALAPPDATA || join10(homedir(), "AppData", "Local");
+      file = join10(local, "Programs", "orca", "resources", "bin", "orca.exe");
     }
   }
   if (!file || !isAbsolute3(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
@@ -2602,9 +2795,9 @@ function createOrcaCli() {
 }
 
 // worker.ts
-import { watch, existsSync as existsSync10 } from "node:fs";
+import { watch, existsSync as existsSync11 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
-import { join as join16 } from "node:path";
+import { join as join17 } from "node:path";
 
 // engine/audit-summary.ts
 function auditSummary(t, grant) {
@@ -2646,7 +2839,7 @@ var field = (value) => typeof value === "string" ? value.trim() : "";
 function sameVersion(a, b) {
   return a == null || b == null || a === b;
 }
-function matches(req, snapshot3) {
+function matches2(req, snapshot3) {
   return req.step === snapshot3.step && (!req.id || req.id === snapshot3.id) && sameVersion(req.entry.version, snapshot3.version) && (!req.artifact || !snapshot3.artifact || req.artifact === snapshot3.artifact) && (!req.summary || !snapshot3.summary || req.summary === snapshot3.summary);
 }
 function decisionReport(t, events, now) {
@@ -2750,7 +2943,7 @@ function decisionReport(t, events, now) {
         artifact: field(x.artifact),
         summary: field(x.note)
       };
-      if (step === "change" && ![...snapshots.values(), t.approval].some((a) => a && matches(req, a)))
+      if (step === "change" && ![...snapshots.values(), t.approval].some((a) => a && matches2(req, a)))
         continue;
       decisionLog.push(entry);
       pending2 = req;
@@ -2765,7 +2958,7 @@ function decisionReport(t, events, now) {
       if (snapshot3 && (snapshot3.id !== x.request || snapshot3.choice && snapshot3.choice !== x.choice))
         continue;
       const req = pending2?.step ? pending2 : void 0;
-      if (req && (req.id && req.id !== x.request || !sameVersion(req.entry.version, version) || snapshot3 && !matches(req, snapshot3)))
+      if (req && (req.id && req.id !== x.request || !sameVersion(req.entry.version, version) || snapshot3 && !matches2(req, snapshot3)))
         continue;
       if (!req && (invalidated || x.verified !== true && !snapshot3)) continue;
       if (x.replyRef) replies.add(x.replyRef);
@@ -2804,7 +2997,7 @@ function decisionReport(t, events, now) {
       pending2 = void 0;
     }
   }
-  if (pending2 && t.stage === "decision" && sameVersion(pending2.entry.version, t.version) && (t.approval ? matches(pending2, t.approval) : !pending2.step)) {
+  if (pending2 && t.stage === "decision" && sameVersion(pending2.entry.version, t.version) && (t.approval ? matches2(pending2, t.approval) : !pending2.step)) {
     pending2.entry.outcome = "pending";
     wait(pending2, now);
   }
@@ -2985,26 +3178,26 @@ function recoveryTargets(t, card, mirror2) {
 }
 
 // engine/ledger.ts
-import { existsSync as existsSync6 } from "node:fs";
-import { join as join11 } from "node:path";
+import { existsSync as existsSync7 } from "node:fs";
+import { join as join12 } from "node:path";
 
 // engine/usage.ts
 import {
-  readFileSync as readFileSync4,
-  readdirSync,
-  mkdirSync as mkdirSync2,
+  readFileSync as readFileSync5,
+  readdirSync as readdirSync2,
+  mkdirSync as mkdirSync3,
   realpathSync as realpathSync3,
   statSync as statSync3,
   openSync as openSync2,
   readSync,
   closeSync as closeSync2
 } from "node:fs";
-import { join as join10, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname5 } from "node:path";
+import { join as join11, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname6 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 import { gunzipSync } from "node:zlib";
 function saveCache(path2, data) {
   try {
-    mkdirSync2(dirname5(path2), { recursive: true });
+    mkdirSync3(dirname6(path2), { recursive: true });
     writeFileAtomic(path2, JSON.stringify(data));
     return true;
   } catch {
@@ -3041,12 +3234,12 @@ function breakdown(root2, file, key6, folder) {
   try {
     const path2 = realpathSync3(file.replace(/^\\\\\?\\/, ""));
     if (!basename(path2).endsWith("-" + key6 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = relative4(join10(realpathSync3(root2), d), path2);
+      const name = relative4(join11(realpathSync3(root2), d), path2);
       return !!name && !isAbsolute4(name) && !name.startsWith("..");
     }))
       return {};
     const st = statSync3(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
-    const cache = join10(folder, "logs", digest(path2 + "\0" + key6) + ".json");
+    const cache = join11(folder, "logs", digest(path2 + "\0" + key6) + ".json");
     const old = jsonFile(cache);
     if (old.stamp === stamp && old.counts) return old.counts;
     for (const line of reverseLines(path2)) {
@@ -3077,10 +3270,10 @@ function provider(home, keys, folder) {
   if (!keys.length) return result2;
   const roots = /* @__PURE__ */ new Set();
   try {
-    for (const r of readdirSync(home)) if (r.startsWith(".codex")) roots.add(join10(home, r));
+    for (const r of readdirSync2(home)) if (r.startsWith(".codex")) roots.add(join11(home, r));
   } catch {
   }
-  const extras = jsonFile(join10(home, ".orca-rd", "podweft-usage.json")).roots;
+  const extras = jsonFile(join11(home, ".orca-rd", "podweft-usage.json")).roots;
   if (Array.isArray(extras)) {
     for (const p of extras) if (typeof p === "string" && isAbsolute4(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
   }
@@ -3088,13 +3281,13 @@ function provider(home, keys, folder) {
   for (const root2 of roots) {
     let names3;
     try {
-      names3 = readdirSync(root2).filter((n) => /^state_.*\.sqlite$/.test(n));
+      names3 = readdirSync2(root2).filter((n) => /^state_.*\.sqlite$/.test(n));
     } catch {
       continue;
     }
     for (const name of names3)
       try {
-        const rows = withDb(join10(root2, name), (db) => {
+        const rows = withDb(join11(root2, name), (db) => {
           const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
           const rows2 = [];
           for (let i = 0; i < keys.length; i += 500) {
@@ -3172,11 +3365,11 @@ function frozenKey(item, range, chat) {
 }
 function usage(p, links, closed, focus) {
   const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
-  const folder = join10(p.base, "podweft-usage");
+  const folder = join11(p.base, "podweft-usage");
   const filtered = [...links].filter(([, items2]) => focus === void 0 || items2.has(focus));
   if (!filtered.length) return { stats, at: null };
   try {
-    withDb(join10(p.cache, "agent-session-domain.db"), (db) => {
+    withDb(join11(p.cache, "agent-session-domain.db"), (db) => {
       const cols = db.columns("journal_items"), hasRecords = db.has("agent_session_records");
       for (const { chat, k } of db.all(
         "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
@@ -3219,7 +3412,7 @@ function usage(p, links, closed, focus) {
     const [item] = items2, keys = [...ids.get(chat) || []];
     const range = closed.get(item);
     if (range) {
-      const path2 = join10(folder, "closed", frozenKey(item, range, chat) + ".json");
+      const path2 = join11(folder, "closed", frozenKey(item, range, chat) + ".json");
       paths.set(chat, path2);
       const old = jsonFile(path2);
       if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
@@ -3237,7 +3430,7 @@ function usage(p, links, closed, focus) {
   const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
   if (unique.size)
     try {
-      const raw = readFileSync4(join10(p.cache, "orca-codex-usage.json"));
+      const raw = readFileSync5(join11(p.cache, "orca-codex-usage.json"));
       for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? gunzipSync(raw) : raw).toString()).sessions)
         if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
     } catch {
@@ -3410,7 +3603,7 @@ function activeSpan(chats, stats, created, until, live) {
 function reflect(p, cards, owner, versions) {
   if (!owner || !cards.length) return;
   try {
-    const states = withDb(join11(p.cache, "bot-items.sqlite"), (db) => {
+    const states = withDb(join12(p.cache, "bot-items.sqlite"), (db) => {
       const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
       return new Map(
         db.all(
@@ -3454,7 +3647,7 @@ var listFields = "item title project stage phase active closed attention created
   " "
 );
 function readCards(p, op, item, capture) {
-  if (!existsSync6(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  if (!existsSync7(p.db)) return op === "list" ? { cards: [], missing: true } : null;
   const now = iso(), single = op === "run", brief = op === "list", tickets = /* @__PURE__ */ new Map(), versions = /* @__PURE__ */ new Map(), native = /* @__PURE__ */ new Map(), events = /* @__PURE__ */ new Map();
   const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
   const { owner, summaries } = withDb(p.db, (db) => {
@@ -3581,8 +3774,8 @@ function readCards(p, op, item, capture) {
   return { ...card, timing, usageAt: at, evolution: progression(tickets, events, summaries, item) };
 }
 function snapshot2(p) {
-  if (!existsSync6(p.db)) return;
-  const stamp = join11(p.base, "podweft-usage", "closed-state.json");
+  if (!existsSync7(p.db)) return;
+  const stamp = join12(p.base, "podweft-usage", "closed-state.json");
   const closed = withDb(
     p.db,
     (db) => db.tickets().filter((t) => ["canceled", "done"].includes(t.stage)).map((t) => [String(t.item), t.updated]).sort()
@@ -3594,7 +3787,7 @@ function snapshot2(p) {
   if (out?.covered) saveCache(stamp, { key: key6 });
 }
 async function openChat(p, item, chat, run) {
-  if (!valid(chat) || !existsSync6(p.db)) return false;
+  if (!valid(chat) || !existsSync7(p.db)) return false;
   const role2 = withDb(p.db, (db) => {
     const row = db.one("SELECT data FROM tickets WHERE id=?", item);
     if (!row) return;
@@ -3854,12 +4047,12 @@ async function recoverHandoff(p, { item, key: key6, action }, run) {
 }
 
 // engine/resources.ts
-import { existsSync as existsSync8, readFileSync as readFileSync6, unlinkSync as unlinkSync3 } from "node:fs";
-import { join as join13, isAbsolute as isAbsolute6 } from "node:path";
+import { existsSync as existsSync9, readFileSync as readFileSync7, unlinkSync as unlinkSync4 } from "node:fs";
+import { join as join14, isAbsolute as isAbsolute6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function resourceView(p) {
   const load = (db) => ({ raw: bytes(p), state: resources(db) });
-  const { raw, state: state2 } = existsSync8(p.db) ? withDb(p.db, load) : load();
+  const { raw, state: state2 } = existsSync9(p.db) ? withDb(p.db, load) : load();
   const { tickets, held, meta } = state2, cfg = config(raw), projects = cfg.projects, e = cfg.environments, a = cfg["account-pools"];
   const domain = a.authDomain || "", sites = a.pools || {}, systems = e.systems || {}, lookup = /* @__PURE__ */ new Map(), used = busy(tickets);
   const accounts = [], pools = [], jobs = [], shared = /* @__PURE__ */ new Map();
@@ -4221,7 +4414,7 @@ function editAccount(db, cfg, state2, d, create) {
 }
 function saveResources(p, request, write = writeFileAtomic) {
   requireValid(request.confirmed === true, "请核对本次保存内容");
-  requireValid(existsSync8(p.db), "找不到本机调度台账，请先初始化研发团队");
+  requireValid(existsSync9(p.db), "找不到本机调度台账，请先初始化研发团队");
   const rollback = [];
   try {
     return withDb(
@@ -4258,11 +4451,11 @@ function saveResources(p, request, write = writeFileAtomic) {
         db.put("podweft:resources", state2.meta);
         requireValid(isDeepStrictEqual(bytes(p), raw), "文件已变化，请核对后重试");
         for (const k of changed) {
-          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join13(p.base, k + ".json"), prior = raw[k];
+          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join14(p.base, k + ".json"), prior = raw[k];
           write(file, content);
           rollback.push(() => {
-            if (readFileSync6(file).equals(content)) {
-              if (prior === null) unlinkSync3(file);
+            if (readFileSync7(file).equals(content)) {
+              if (prior === null) unlinkSync4(file);
               else writeFileAtomic(file, prior);
             }
           });
@@ -4279,14 +4472,14 @@ function saveResources(p, request, write = writeFileAtomic) {
 }
 
 // engine/native.ts
-import { existsSync as existsSync9, readFileSync as readFileSync7, realpathSync as realpathSync5, lstatSync as lstatSync3 } from "node:fs";
-import { join as join15, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
+import { existsSync as existsSync10, readFileSync as readFileSync8, realpathSync as realpathSync5, lstatSync as lstatSync4 } from "node:fs";
+import { join as join16, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
 import { execFileSync } from "node:child_process";
 
 // engine/manual-policy.ts
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-var cardPath = (cache) => join14(cache, "bot-items.sqlite");
+var cardPath = (cache) => join15(cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current(db, owner, t) {
@@ -4313,7 +4506,7 @@ function current(db, owner, t) {
 function idle(cache, t) {
   const chats = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
   return withDb(
-    join14(cache, "agent-session-domain.db"),
+    join15(cache, "agent-session-domain.db"),
     (db) => [...chats].every(
       (c) => !!c && db.one(
         "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
@@ -4489,12 +4682,12 @@ function baseline(cfg, t) {
     stdio: ["ignore", "pipe", "pipe"]
   });
   const rev = (...args) => git2("rev-parse", ...args).trim();
-  if (realpathSync5.native(rev("--show-toplevel")) !== root2 || realpathSync5.native(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync5.native(join15(root2, ".git")))
+  if (realpathSync5.native(rev("--show-toplevel")) !== root2 || realpathSync5.native(rev("--path-format=absolute", "--git-common-dir")) !== realpathSync5.native(join16(root2, ".git")))
     return false;
   if (git2("branch", "--show-current").trim() !== w.branch || git2("check-ref-format", "--branch", w.branch).trim() !== w.branch)
     return false;
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"])
-    if (existsSync9(rev("--path-format=absolute", "--git-path", marker))) return false;
+    if (existsSync10(rev("--path-format=absolute", "--git-path", marker))) return false;
   if (rev("HEAD") !== w.head || git2("diff", "--cached", "--name-only")) return false;
   const changed = new Set(
     (git2("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", t.workspace.head, "--") + git2("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
@@ -4503,20 +4696,20 @@ function baseline(cfg, t) {
   if (changed.size !== Object.keys(old).length) return false;
   for (const key6 of changed) {
     if (!Object.hasOwn(old, key6)) return false;
-    const path2 = resolve5(root2, key6), st = lstatSync3(path2, { throwIfNoEntry: false });
+    const path2 = resolve5(root2, key6), st = lstatSync4(path2, { throwIfNoEntry: false });
     if (!st) {
       if (old[key6] !== null) return false;
       continue;
     }
     if (!st.isFile() || st.isSymbolicLink()) return false;
     const rel = relative6(root2, realpathSync5.native(path2));
-    if (isAbsolute7(rel) || rel.startsWith("..") || digest(readFileSync7(path2)) !== old[key6]) return false;
+    if (isAbsolute7(rel) || rel.startsWith("..") || digest(readFileSync8(path2)) !== old[key6]) return false;
   }
   return true;
 }
 function sync(p) {
   const cache = p.cache;
-  const expected = existsSync9(cardPath(cache)) ? withDb(p.db, (db) => candidates(db, cache, db.tickets())) : [];
+  const expected = existsSync10(cardPath(cache)) ? withDb(p.db, (db) => candidates(db, cache, db.tickets())) : [];
   if (!expected.length) return { released: [], held: [], wake: [] };
   return withDb(
     p.db,
@@ -4580,7 +4773,7 @@ async function notify2(p, target, cli) {
   return "sent";
 }
 async function nativeEvent(p, cli) {
-  if (!existsSync9(join15(p.base, "manual-workspace-events.enabled")) || !existsSync9(p.db))
+  if (!existsSync10(join16(p.base, "manual-workspace-events.enabled")) || !existsSync10(p.db))
     return { enabled: false };
   const { released, held, wake } = sync(p);
   const notified = [];
@@ -4595,11 +4788,11 @@ var checkItem = (item) => {
 };
 async function boardKey(run) {
   const plugins = (await run("plugin", "list")).plugins;
-  const matches2 = plugins.filter(
+  const matches3 = plugins.filter(
     (p) => p.pluginKey?.endsWith(".podweft") && p.commands?.some((c) => c.id === "podweft.open") && p.panels?.some((v) => v.id === "podweft")
   );
-  const running = matches2.filter((p) => p.status === "running");
-  const candidates2 = running.length ? running : matches2;
+  const running = matches3.filter((p) => p.status === "running");
+  const candidates2 = running.length ? running : matches3;
   if (candidates2.length !== 1) throw Error("请在 Orca 插件设置中仅启用一份 Podweft");
   return candidates2[0].pluginKey;
 }
@@ -4630,7 +4823,7 @@ function start(orca, paths, run) {
     subscription?.dispose();
   };
   function available2() {
-    return !existsSync10(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
+    return !existsSync11(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
   }
   function freeze() {
     try {
@@ -4647,7 +4840,22 @@ function start(orca, paths, run) {
     });
     return result2;
   }
-  const api = library(home, orca.storage);
+  const skillRoot = fileURLToPath3(new URL("./skills/rd-orchestrator/", import.meta.url));
+  const scheduler = schedulerSync(paths, skillRoot, orca.storage, void 0, () => stopped);
+  const syncChanged = () => notify3("pw.schedulerChanged", {});
+  async function resumeSync() {
+    if (await scheduler.resume()) void syncChanged();
+  }
+  const syncError = () => orca.log("请在能力中心核对待同步的调度器版本。");
+  const restored = serial(async () => {
+    await scheduler.restore();
+    await resumeSync();
+  }).catch(syncError);
+  const api = library(
+    home,
+    orca.storage,
+    () => scheduler.recordInstall().catch(() => orca.log("调度器已安装，版本记录未保存"))
+  );
   const handle = (key7, fn) => orca.panels.handle("pw." + key7, fn);
   const notify3 = (event, data) => Promise.resolve(orca.panels.post(event, data)).catch(() => {
   });
@@ -4670,7 +4878,6 @@ function start(orca, paths, run) {
     if (reads.size > 15) reads.delete(reads.keys().next().value);
     return cell.pending;
   }
-  const skillRoot = fileURLToPath3(new URL("./skills/rd-orchestrator/", import.meta.url));
   handle("setupPreview", () => onboarding(paths, orca.storage, run, skillRoot));
   handle(
     "firstTask",
@@ -4803,7 +5010,29 @@ function start(orca, paths, run) {
     });
     return pendingBots;
   });
-  handle("diagnostics", () => diagnostics(home, skillRoot));
+  handle("diagnostics", async () => {
+    await restored;
+    if (scheduler.status()?.state === "waiting") {
+      watchLedger();
+      await serial(resumeSync).catch(syncError);
+    }
+    const data = await diagnostics(home, skillRoot);
+    const pending2 = scheduler.status();
+    return pending2 ? { ...data, pending: pending2 } : data;
+  });
+  handle("schedulerPreview", () => scheduler.preview());
+  handle(
+    "schedulerApply",
+    (input) => serial(async () => {
+      const result2 = await scheduler.apply(input);
+      if (result2 === "queued") {
+        watchLedger();
+        await resumeSync();
+      }
+      return result2;
+    })
+  );
+  handle("schedulerCancel", ({ id }) => serial(() => scheduler.cancel(id)));
   handle(
     "catalog",
     async () => Promise.all(
@@ -4828,7 +5057,7 @@ function start(orca, paths, run) {
     "apply",
     (payload) => serial(async () => {
       if (payload.confirmed !== true) throw Error("confirm required");
-      if (!available2()) return { busy: true };
+      if (payload.id === "rd-orchestrator" ? scheduler.occupied() : !available2()) return { busy: true };
       return api.apply(payload);
     })
   );
@@ -4973,7 +5202,7 @@ function start(orca, paths, run) {
   function watchLedger() {
     if (watcher) return;
     try {
-      watcher = watch(join16(home, ".orca-rd"), { persistent: false }, (_, file) => {
+      watcher = watch(join17(home, ".orca-rd"), { persistent: false }, (_, file) => {
         if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
         reads.clear();
         clearTimeout(initial);
@@ -4982,6 +5211,7 @@ function start(orca, paths, run) {
           timer = void 0;
           notify3("pw.changed", {});
           freeze();
+          if (scheduler.status()?.state === "waiting") void serial(resumeSync).catch(syncError);
         }, 650);
       });
       initial = setTimeout(freeze, 800);
@@ -4997,7 +5227,7 @@ function start(orca, paths, run) {
     if (!orca.grantedCapabilities || orca.grantedCapabilities.includes("agent:read"))
       subscription = orca.events?.on("agent.status.changed", (event) => {
         if (stopped || !["working", "waiting", "blocked", "done"].includes(event?.state)) return;
-        if (!existsSync10(paths.db)) return;
+        if (!existsSync11(paths.db)) return;
         reads.clear();
         if (timer || itemTimer || statusTimer) return;
         statusTimer = setTimeout(() => {

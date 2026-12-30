@@ -87,7 +87,7 @@ export async function mounts(home: string) {
   return rows
 }
 
-export function library(home: string, storage: Storage) {
+export function library(home: string, storage: Storage, onSchedulerInstall?: () => Promise<void>) {
   const active = join(home, '.agents', 'skills')
   async function read(id: string) {
     if (!valid(id)) throw Error('unknown')
@@ -133,6 +133,7 @@ export function library(home: string, storage: Storage) {
       await cp(join(root, id), stage, { recursive: true, force: false, errorOnExist: true })
       await writeFile(join(stage, 'SKILL.md'), text)
       await rename(stage, dirname(target))
+      if (id === 'rd-orchestrator') await onSchedulerInstall?.()
     } else if (text !== value.local) {
       const tmp = target + '.' + randomUUID() + '.tmp'
       try {

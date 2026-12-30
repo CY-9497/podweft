@@ -924,6 +924,36 @@ export const messages = {
   读取失败: 'Unreadable',
   事项库: 'Items',
   配套脚本: 'Scripts',
+  参考文档: 'References',
+  查看差异与同步: 'Review and sync',
+  同步调度器: 'Sync scheduler',
+  空闲后同步: 'Sync when idle',
+  取消待同步: 'Cancel pending sync',
+  清除并重新核对: 'Clear and review',
+  等待空闲后同步: 'Waiting to sync',
+  '同步暂停，请重新核对': 'Sync paused. Review changes.',
+  '任务仍在执行或交接。可等所有团队空闲后同步本次清单。文件或目标版本变化时暂停，重启后保留安排。':
+    'Work or a handoff is in progress. Sync once all teams are idle. The request survives restarts and pauses if files or the target change.',
+  '已安排空闲后同步，可在能力中心取消。': 'Sync queued. Cancel it in Skills.',
+  补齐缺失文件: 'Add missing file',
+  更新已知旧版: 'Update known version',
+  保留本机内容: 'Keep local content',
+  无法核对: 'Unable to verify',
+  '仅更新清单中的旧版与缺失文件，保留自定义内容。所有挂载此目录的团队共用这些文件，旧会话可能需要重新加载。':
+    'Only listed updates and additions will be applied. Customizations stay local. All linked teams share these files. Existing chats may need to reload.',
+  '本机脚本包含未识别的改动或有文件无法核对。请先手动核对，本次不会写入。':
+    'An executable has local changes or a file could not be verified. Review it manually before syncing.',
+  '请先在 Skill 管理中选择 rd-orchestrator 并应用到本机。':
+    'Select rd-orchestrator in Skill management and apply it locally first.',
+  '已同步并复检，调度器与内置版本一致。': 'Sync verified. All scheduler files match the bundle.',
+  '已同步并复检，仍有差异，请核对保留的本机文件。':
+    'Sync verified with differences. Review the retained local files.',
+  '同步失败，已回退本次写入。': 'Sync failed. Changes were rolled back.',
+  '未能确认文件状态，请核对共享目录后再试。':
+    'Could not verify all files. Check the shared folder before retrying.',
+  '已同步，未能保存版本记录。下次更新时请手动核对。':
+    'Synced, but version tracking failed. Check the files manually before the next upgrade.',
+  '没有可自动同步的文件。': 'No files can be synced automatically.',
   '宿主要求 Orca ≥ 1.4.291。Node.js 取自插件环境的 PATH，Bot 环境可能不同。':
     'Requires Orca ≥ 1.4.291. Node.js is checked on the plugin PATH. Bot environments may differ.',
   'Orca CLI 的返回字段不兼容。请核对 Orca 和 CLI 版本后重新检查。':
@@ -971,8 +1001,8 @@ export const messages = {
   绑定待发布: 'Publish bindings',
   '专业岗位需要挂载 context-manager。实施运维岗位需要真实项目，不能用于此任务。':
     'A specialist needs context-manager. Operations requires a real project and cannot take this task.',
-  '请在能力中心核对本机和内置版本。已有脚本不自动覆盖，请保留自定义内容后手工核对 scripts 目录。':
-    'Compare local and bundled versions in Skills. Existing scripts are preserved. Review the scripts folder manually before replacing custom content.',
+  '请到能力中心查看差异与同步。自定义文件需要单独核对。':
+    'Use Review and sync in Skills. Review customized files separately.',
   '配置项目（可跳过）': 'Set up a project (optional)',
   已登记项目: 'Registered projects',
   '实际研发先添加环境，再配置工作区与分支。只读首单可跳过。':

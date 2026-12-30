@@ -1,6 +1,7 @@
 import type { Bot, Mount, Role } from '../../host/types'
 import type { roleProfiles } from '../../host/profiles'
 import type { Diagnostics } from '../../host/diagnostics'
+import type { SyncInput, SyncPlan, SyncResult } from '../../host/scheduler-sync'
 import type { activeSpan } from '../../engine/ledger'
 import type { BoardItem, FlowEvent } from '../model'
 
@@ -307,10 +308,14 @@ export interface PanelRequests {
   }
   roleDuty(input: DutyInput): DutyResult
   diagnostics(): Diagnostics
+  schedulerPreview(): SyncPlan
+  schedulerApply(input: SyncInput): SyncResult
+  schedulerCancel(input: { id: string }): boolean
 }
 export interface PanelEvents {
   'pw.showTeam': { section: 'organization' | 'roles' | 'skills' | 'metrics' }
   'pw.showBoard': object
   'pw.resourcesChanged': object
+  'pw.schedulerChanged': object
   'pw.changed': object
 }

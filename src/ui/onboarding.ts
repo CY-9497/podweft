@@ -60,6 +60,7 @@ export function checks(s: Readiness) {
       items ? database(msg('事项库') + ' · bot-items.sqlite', items) : null,
       check('rd-orchestrator', s.parity.skill === 'match', parity(s.parity.skill)),
       check(msg('配套脚本'), s.parity.scripts === 'match', parity(s.parity.scripts)),
+      check(msg('参考文档'), s.parity.references === 'match', parity(s.parity.references)),
     ]),
     h('p', msg('宿主要求 Orca ≥ 1.4.291。Node.js 取自插件环境的 PATH，Bot 环境可能不同。')),
     cli?.status === 'incompatible'
@@ -164,8 +165,8 @@ export function continueSetup(info: SetupPreview) {
   const s = info.readiness
   const linked = s.index >= 0 && state.team === s.index
   const mismatch =
-    [s.parity.skill, s.parity.scripts].some((v) => v === 'different' || v === 'unknown') ||
-    (s.parity.skill === 'match' && s.parity.scripts === 'missing')
+    Object.values(s.parity).some((v) => v === 'different' || v === 'unknown') ||
+    (s.parity.skill === 'match' && Object.values(s.parity).includes('missing'))
   return [
     step(3, msg('挂载能力并发布绑定'), [
       h('p', msg('仅补充缺少的共享 Skill 和目录链接。保留已有文件。挂载影响使用同一 Bot 的所有团队。')),
@@ -186,13 +187,7 @@ export function continueSetup(info: SetupPreview) {
       !s.specialists.length
         ? h('p', msg('专业岗位需要挂载 context-manager。实施运维岗位需要真实项目，不能用于此任务。'))
         : null,
-      mismatch
-        ? warning(
-            msg(
-              '请在能力中心核对本机和内置版本。已有脚本不自动覆盖，请保留自定义内容后手工核对 scripts 目录。',
-            ),
-          )
-        : null,
+      mismatch ? warning(msg('请到能力中心查看差异与同步。自定义文件需要单独核对。')) : null,
     ]),
     step(4, msg('配置项目（可跳过）'), [
       h('p', [

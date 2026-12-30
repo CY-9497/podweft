@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright-core'
 import { start, deactivate } from '../worker.mjs'
-import { realpathSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs'
+import { realpathSync, mkdtempSync, rmSync, mkdirSync, cpSync, unlinkSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { seedPanel } from './panel-data.mjs'
@@ -379,13 +379,47 @@ try {
   await el('#newFlow button[type=submit]').click()
   await click('saveFlow')
   await page.getByText('自定义冒烟流程', { exact: true }).first().waitFor()
+  const scheduler = join(home, '.agents', 'skills', 'rd-orchestrator')
+  cpSync('skills/rd-orchestrator', scheduler, { recursive: true })
+  const missing = join(scheduler, 'references', 'actions.md')
+  unlinkSync(missing)
   await go(5)
   await el('#capQuery').fill('rd-orchestrator')
   assert.equal(await el('.capGrid tbody tr:visible').count(), 1)
   await el('#capQuery').fill('')
   assert.equal(await el('.capGrid tbody tr:visible').count(), 16)
   await el('.skillVersions').waitFor()
-  assert.match(await el('.skillVersions').innerText(), /缺失|未安装/)
+  assert.match(await el('.skillVersions').innerText(), /参考文档 · 缺失/)
+  await click('schedulerPreview')
+  await el('#modal .startWarn').waitFor()
+  assert.match(await el('#modal').innerText(), /任务仍在执行或交接/)
+  const applySync = el('#modal [data-a^="schedulerApply:"]')
+  assert.equal(await applySync.innerText(), '空闲后同步')
+  await applySync.click()
+  const cancelSync = el('.skillVersions [data-a^="schedulerCancel:"]')
+  await cancelSync.waitFor()
+  assert.match(await el('.skillVersions').innerText(), /等待空闲后同步/)
+  await cancelSync.click()
+  await cancelSync.waitFor({ state: 'detached' })
+  await click('schedulerPreview')
+  await applySync.click()
+  await cancelSync.waitFor()
+  const ledger = new DatabaseSync(paths.db)
+  try {
+    const ticket = JSON.parse(ledger.prepare('SELECT data FROM tickets WHERE id=1').get().data)
+    ticket.jobs = {}
+    ticket.stage = 'done'
+    ledger.prepare('UPDATE tickets SET data=? WHERE id=1').run(JSON.stringify(ticket))
+  } finally {
+    ledger.close()
+  }
+  await cancelSync.waitFor({ state: 'detached' })
+  assert.equal(await el('.skillVersions [data-a="schedulerPreview"]').count(), 0)
+  assert.equal(await el('.skillVersions .chip.ok').count(), 3)
+  assert.equal(
+    readFileSync(missing, 'utf8'),
+    readFileSync('skills/rd-orchestrator/references/actions.md', 'utf8'),
+  )
   assert.equal(await el('.capGrid tbody tr').count(), 16)
   await click('capTab:1')
   await el('#syncHint').waitFor()

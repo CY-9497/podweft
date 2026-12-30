@@ -174,6 +174,19 @@ function versions(s: SkillsState) {
     h('b', msg('rd-orchestrator · 本机与内置版本')),
     item('SKILL.md', data.skill),
     item(msg('配套脚本'), data.scripts),
+    item(msg('参考文档'), data.references),
+    data.pending
+      ? [
+          badge(msg(data.pending.state === 'waiting' ? '等待空闲后同步' : '同步暂停，请重新核对'), 'warn'),
+          button(
+            'schedulerCancel:' + data.pending.id,
+            msg(data.pending.state === 'waiting' ? '取消待同步' : '清除并重新核对'),
+            'tiny',
+          ),
+        ]
+      : Object.values(data).some((status) => status !== 'match')
+        ? button('schedulerPreview', msg('查看差异与同步'), 'tiny')
+        : null,
   ])
 }
 export const Skills = defineComponent({

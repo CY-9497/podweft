@@ -39,6 +39,8 @@ import {
   confirmMount,
   linkSkill,
   compareSkill,
+  previewScheduler,
+  applyScheduler,
   editSkill,
   openFlow,
   defaults,
@@ -445,7 +447,18 @@ function guard(action: string) {
   }
   if (
     dirtySkill() &&
-    ['capTab', 'skill', 'team', 'teams', 'go', 'refresh', 'useLocal', 'reloadConfig'].includes(action)
+    [
+      'capTab',
+      'skill',
+      'team',
+      'teams',
+      'go',
+      'refresh',
+      'useLocal',
+      'reloadConfig',
+      'schedulerPreview',
+      'schedulerApply',
+    ].includes(action)
   ) {
     toast(msg('当前 Skill 还有修改。请先保存或放弃本次编辑。'))
     return true
@@ -781,6 +794,17 @@ async function click(e: MouseEvent) {
       break
     case 'compare':
       return compareSkill()
+    case 'schedulerPreview':
+      return previewScheduler()
+    case 'schedulerApply':
+      modal.close()
+      return applyScheduler(raw, arg === 'idle')
+    case 'schedulerCancel':
+      if (!(await ask('schedulerCancel', { id: raw })))
+        return toast(msg('内容已在其他窗口改变，请保留修改并刷新后再试。'))
+      if (!dirtySkill()) return refresh(true)
+      state.diagnostics = await ask('diagnostics')
+      break
     case 'useLocal':
       if (state.skillDetail?.local != null) state.skillDraft = state.skillDetail.local
       break
@@ -1005,6 +1029,12 @@ async function init() {
     document.querySelector<HTMLButtonElement>('[data-a="go:' + target + '"]')?.click()
   })
   orca.plugin.on('pw.showBoard', () => showTaskBoard().catch(handleError))
+  orca.plugin.on('pw.schedulerChanged', async () => {
+    if (state.page !== Page.Skills) return
+    if (!dirtySkill() && !modal.open) return refresh(true).catch(handleError)
+    state.diagnostics = await ask('diagnostics').catch(() => null)
+    render()
+  })
   orca.plugin.on('pw.resourcesChanged', () => {
     if (state.page === Page.Resources && !state.formBusy && !document.querySelector('dialog[open]'))
       refresh(false).catch(handleError)

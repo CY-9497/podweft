@@ -8,6 +8,7 @@ import { propose, installSkills } from './host/provision'
 import { onboarding, firstTask, firstProgress } from './host/onboarding'
 import { syncDuty } from './host/role-sync'
 import { diagnostics } from './host/diagnostics'
+import { schedulerSync } from './host/scheduler-sync'
 import { fileURLToPath } from 'node:url'
 import { createOrcaCli, orcaProfile } from './host/cli'
 import { watch, existsSync, type FSWatcher } from 'node:fs'
@@ -91,7 +92,20 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     queue = result.catch(() => {})
     return result
   }
-  const api = library(home, orca.storage)
+  const skillRoot = fileURLToPath(new URL('./skills/rd-orchestrator/', import.meta.url))
+  const scheduler = schedulerSync(paths, skillRoot, orca.storage, undefined, () => stopped)
+  const syncChanged = () => notify('pw.schedulerChanged', {})
+  async function resumeSync() {
+    if (await scheduler.resume()) void syncChanged()
+  }
+  const syncError = () => orca.log('请在能力中心核对待同步的调度器版本。')
+  const restored = serial(async () => {
+    await scheduler.restore()
+    await resumeSync()
+  }).catch(syncError)
+  const api = library(home, orca.storage, () =>
+    scheduler.recordInstall().catch(() => orca.log('调度器已安装，版本记录未保存')),
+  )
   const handle = (key: string, fn: (payload: any) => unknown) => orca.panels.handle('pw.' + key, fn)
   const notify = (event: string, data: Row) => Promise.resolve(orca.panels.post(event, data)).catch(() => {})
   const reads = new Map<string, { time: number; ready: boolean; pending: Promise<unknown> }>()
@@ -113,7 +127,6 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     if (reads.size > 15) reads.delete(reads.keys().next().value!)
     return cell.pending
   }
-  const skillRoot = fileURLToPath(new URL('./skills/rd-orchestrator/', import.meta.url))
   handle('setupPreview', () => onboarding(paths, orca.storage, run, skillRoot))
   handle('firstTask', (input) =>
     serial(async () => {
@@ -239,7 +252,29 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     })
     return pendingBots
   })
-  handle('diagnostics', () => diagnostics(home, skillRoot))
+  handle('diagnostics', async () => {
+    await restored
+    // A user refresh can recover a missed filesystem event without a poller.
+    if (scheduler.status()?.state === 'waiting') {
+      watchLedger()
+      await serial(resumeSync).catch(syncError)
+    }
+    const data = await diagnostics(home, skillRoot)
+    const pending = scheduler.status()
+    return pending ? { ...data, pending } : data
+  })
+  handle('schedulerPreview', () => scheduler.preview())
+  handle('schedulerApply', (input) =>
+    serial(async () => {
+      const result = await scheduler.apply(input)
+      if (result === 'queued') {
+        watchLedger()
+        await resumeSync()
+      }
+      return result
+    }),
+  )
+  handle('schedulerCancel', ({ id }) => serial(() => scheduler.cancel(id)))
   handle('catalog', async () =>
     Promise.all(
       Object.entries(catalog).map(async ([id, name]) => {
@@ -262,7 +297,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   handle('apply', (payload) =>
     serial(async () => {
       if (payload.confirmed !== true) throw Error('confirm required')
-      if (!available()) return { busy: true }
+      if (payload.id === 'rd-orchestrator' ? scheduler.occupied() : !available()) return { busy: true }
       return api.apply(payload)
     }),
   )
@@ -431,6 +466,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
           timer = undefined
           notify('pw.changed', {})
           freeze()
+          if (scheduler.status()?.state === 'waiting') void serial(resumeSync).catch(syncError)
         }, 650)
       })
       initial = setTimeout(freeze, 800)

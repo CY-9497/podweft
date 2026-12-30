@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest'
+import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import { insert, sandbox, sample } from './fixture'
+import { schedulerSync } from '../host/scheduler-sync'
+import { withDb, writeFileAtomic } from '../engine/store'
+
+function fixture(writer = writeFileAtomic) {
+  const paths = sandbox()
+  const root = join(paths.home, 'bundle')
+  const local = join(paths.home, '.agents', 'skills', 'rd-orchestrator')
+  cpSync('skills/rd-orchestrator', root, { recursive: true })
+  cpSync(root, local, { recursive: true })
+  const storage = new Map()
+  const api = schedulerSync(
+    paths,
+    root,
+    {
+      async get(k) {
+        return storage.get(k)
+      },
+      async set(k, v) {
+        storage.set(k, v)
+      },
+      async delete(k) {
+        storage.delete(k)
+      },
+    },
+    writer,
+  )
+  return { api, paths, root, local, storage }
+}
+const engine = 'scripts/engine.cjs'
+const guide = 'SKILL.md'
+const reference = 'references/actions.md'
+const read = (dir: string, name: string) => readFileSync(join(dir, name), 'utf8')
+const change = (dir: string, name: string) => writeFileSync(join(dir, name), read(dir, name) + '\n// change')
+describe('shared scheduler upgrades', () => {
+  it('waits for every assignment and only consumes the confirmed update once', async () => {
+    const { api, root, paths, local } = fixture()
+    await api.recordInstall()
+    change(root, engine)
+    const jobs = { a: { role: 'QA' } }
+    insert(paths, sample(1, { jobs }), sample(2, { jobs }))
+    const { rev } = await api.preview()
+    expect(await api.apply({ rev, confirmed: true, defer: true })).toBe('queued')
+    expect(await api.cancel('another-window')).toBe(false)
+    withDb(paths.db, (db) => db.run('DELETE FROM tickets WHERE id=1'), 'write')
+    expect(await api.resume()).toBe(false)
+    expect(read(local, engine)).not.toBe(read(root, engine))
+    // The developer has released the slot but the lead still has to dispatch QA.
+    withDb(
+      paths.db,
+      (db) =>
+        db.run(
+          'UPDATE tickets SET data=? WHERE id=2',
+          JSON.stringify(sample(2, { run: 'active', stage: 'test' })),
+        ),
+      'write',
+    )
+    expect(await api.resume()).toBe(false)
+    expect(read(local, engine)).not.toBe(read(root, engine))
+    withDb(paths.db, (db) => db.run('DELETE FROM tickets'), 'write')
+    expect(await api.resume()).toBe(true)
+    expect(read(local, engine)).toBe(read(root, engine))
+    expect(api.status()).toBeUndefined()
+    change(root, engine)
+    expect(await api.resume()).toBe(false)
+    expect(read(local, engine)).not.toBe(read(root, engine))
+  })
+  it.each(['bundle', 'local'])('requires a new confirmation after a queued %s change', async (side) => {
+    const { api, root, paths, local } = fixture()
+    await api.recordInstall()
+    change(root, engine)
+    insert(paths, sample(1, { jobs: { a: { role: 'QA' } } }))
+    const { rev } = await api.preview()
+    await api.apply({ rev, confirmed: true, defer: true })
+    change(side === 'bundle' ? root : local, reference)
+    withDb(paths.db, (db) => db.run('DELETE FROM tickets'), 'write')
+    expect(await api.resume()).toBe(true)
+    expect(api.status()?.state).toBe('review')
+    expect(await api.resume()).toBe(false)
+    expect(read(local, engine)).not.toBe(read(root, engine))
+    expect(await api.cancel(api.status()!.id)).toBe(true)
+    expect(api.status()).toBeUndefined()
+  })
+  it('recognizes an installed version, preserves edits and never exposes local content', async () => {
+    const { api, root, local } = fixture()
+    await api.recordInstall()
+    for (const name of [guide, engine, reference]) change(root, name)
+    writeFileSync(join(local, reference), 'private example')
+    writeFileSync(join(local, 'references/extra.md'), 'unrelated')
+    const plan = await api.preview()
+    expect(plan.files).toContainEqual({ name: reference, action: 'keep' })
+    expect(JSON.stringify(plan)).not.toContain('private example')
+    expect(await api.apply({ rev: plan.rev, confirmed: true })).toBe('updated')
+    for (const name of [guide, engine]) expect(read(local, name)).toBe(read(root, name))
+    expect(read(local, reference)).toBe('private example')
+    expect(read(local, 'references/extra.md')).toBe('unrelated')
+    expect((await api.preview()).files).toEqual([{ name: reference, action: 'keep' }])
+    change(root, engine)
+    expect((await api.preview()).files).toContainEqual({ name: engine, action: 'update' })
+  })
+  it('refuses stale previews, unconfirmed writes, and assignments started after preview', async () => {
+    const { paths, api, root, local } = fixture()
+    await api.recordInstall()
+    change(root, engine)
+    const { rev } = await api.preview()
+    expect(await api.apply({ rev, confirmed: false })).toBe('conflict')
+    change(local, reference)
+    expect(await api.apply({ rev, confirmed: true })).toBe('conflict')
+    const again = await api.preview()
+    insert(paths, sample(1, { jobs: { qa: { role: 'QA' } } }))
+    expect(await api.apply({ rev: again.rev, confirmed: true })).toBe('busy')
+    expect((await api.preview()).busy).toBe(true)
+    expect(read(local, engine)).not.toBe(read(root, engine))
+  })
+  it('never partially upgrades a customized executable set or follows a redirected directory', async () => {
+    const { api, root, local } = fixture()
+    change(local, engine)
+    writeFileSync(join(root, 'scripts/new.js'), 'new')
+    const plan = await api.preview()
+    expect(plan.blocked).toBe(true)
+    expect(await api.apply({ rev: plan.rev, confirmed: true })).toBe('blocked')
+    expect(existsSync(join(local, 'scripts/new.js'))).toBe(false)
+    const other = sandbox()
+    mkdirSync(join(other.home, '.agents'))
+    symlinkSync(join(local, '..'), join(other.home, '.agents/skills'), 'junction')
+    expect(
+      (await schedulerSync(other, root, { async get() {}, async set() {}, async delete() {} }).preview())
+        .blocked,
+    ).toBe(true)
+  })
+  it('rolls back replacements and additions if a later file cannot be written', async () => {
+    let count = 0
+    const { api, root, local } = fixture((file, data) => {
+      if (++count === 3) throw Error('locked')
+      writeFileAtomic(file, data)
+    })
+    await api.recordInstall()
+    change(root, guide)
+    change(root, engine)
+    change(root, reference)
+    writeFileSync(join(root, 'references/aaa.md'), 'added')
+    const { rev } = await api.preview()
+    expect(await api.apply({ rev, confirmed: true })).toBe('rolledBack')
+    expect(count).toBeGreaterThan(2)
+    expect(existsSync(join(local, 'references/aaa.md'))).toBe(false)
+    for (const name of [guide, engine, reference])
+      expect(read(local, name)).toBe(read('skills/rd-orchestrator', name))
+  })
+})

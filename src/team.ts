@@ -1,4 +1,4 @@
-import { tr, language, ui, msg } from './ui/i18n'
+import { tr, language, ui, msg, type MessageKey } from './ui/i18n'
 import { h, ref, type VNode } from 'vue'
 import { highlightLines } from './ui/content'
 import { state, currentTeam, Page } from './ui/state'
@@ -404,6 +404,84 @@ async function editSkill(op: 'save' | 'reset' | 'apply') {
   render()
   toast(local ? '已更新本机共享 Skill' : op === 'reset' ? '已还原该 Skill 的内置版本' : '已保存到插件')
 }
+const syncLabels = {
+  add: '补齐缺失文件',
+  update: '更新已知旧版',
+  keep: '保留本机内容',
+  check: '无法核对',
+} as const
+const syncWarnings = {
+  queued: '已安排空闲后同步，可在能力中心取消。',
+  busy: '有岗位正在执行，未更新共享文件。请在派工结束后再应用。',
+  blocked: '本机脚本包含未识别的改动或有文件无法核对。请先手动核对，本次不会写入。',
+  conflict: '内容已在其他窗口改变，请保留修改并刷新后再试。',
+  rolledBack: '同步失败，已回退本次写入。',
+  verify: '未能确认文件状态，请核对共享目录后再试。',
+  unrecorded: '已同步，未能保存版本记录。下次更新时请手动核对。',
+} as const satisfies Record<string, MessageKey>
+async function previewScheduler() {
+  const plan = await ask('schedulerPreview')
+  if (state.page !== Page.Skills || dirtySkill() || modal.open) return
+  const warning = plan.blocked
+    ? plan.files.every((f) => f.action === 'add')
+      ? '请先在 Skill 管理中选择 rd-orchestrator 并应用到本机。'
+      : syncWarnings.blocked
+    : !plan.files.some((f) => f.action === 'update' || f.action === 'add')
+      ? '没有可自动同步的文件。'
+      : null
+  dialog(msg('查看差异与同步'), [
+    h('b', '~/.agents/skills/rd-orchestrator'),
+    h(
+      'p',
+      msg(
+        '仅更新清单中的旧版与缺失文件，保留自定义内容。所有挂载此目录的团队共用这些文件，旧会话可能需要重新加载。',
+      ),
+    ),
+    h(
+      'div',
+      { class: 'startChecks' },
+      plan.files.map((f) =>
+        h('div', [
+          h('small', { style: { overflowWrap: 'anywhere' } }, f.name),
+          chip(msg(syncLabels[f.action]), f.action === 'keep' || f.action === 'check' ? 'warn' : 'ok'),
+        ]),
+      ),
+    ),
+    !warning && plan.busy
+      ? h(
+          'p',
+          { class: 'startWarn' },
+          msg(
+            '任务仍在执行或交接。可等所有团队空闲后同步本次清单。文件或目标版本变化时暂停，重启后保留安排。',
+          ),
+        )
+      : null,
+    warning
+      ? h('p', { class: 'startWarn' }, msg(warning))
+      : h('div', { class: 'endrow' }, [
+          B(msg('取消'), 'close'),
+          B(
+            msg(plan.busy ? '空闲后同步' : '同步调度器'),
+            'schedulerApply:' + plan.rev + (plan.busy ? ':idle' : ''),
+            'primary',
+          ),
+        ]),
+  ])
+}
+async function applyScheduler(rev: string, defer: boolean) {
+  const result = await ask('schedulerApply', { rev, confirmed: true, defer }).catch(() => 'verify' as const)
+  if (state.page === Page.Skills && !dirtySkill()) await refresh(true)
+  if (result !== 'updated') return toast(msg(syncWarnings[result]))
+  const d = state.diagnostics
+  if (!d) return toast(msg(syncWarnings.verify))
+  toast(
+    msg(
+      Object.values(d).every((v) => v === 'match')
+        ? '已同步并复检，调度器与内置版本一致。'
+        : '已同步并复检，仍有差异，请核对保留的本机文件。',
+    ),
+  )
+}
 function showMounts() {
   const requests = [],
     seen = new Set<string>()
@@ -505,6 +583,8 @@ export {
   confirmMount,
   linkSkill,
   compareSkill,
+  previewScheduler,
+  applyScheduler,
   editSkill,
   openFlow,
 }

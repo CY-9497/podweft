@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   copyFileSync,
+  cpSync,
+  unlinkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -70,28 +72,82 @@ it('reports failed board reads without exposing private values or treating old f
 it('compares only the bundled scheduler and scripts without overwriting custom content or reading settings', async () => {
   const { paths, request, storage, cli } = worker()
   const target = join(paths.home, '.agents', skill)
-  expect(await request('diagnostics')).toEqual({ skill: 'missing', scripts: 'missing' })
+  expect(await request('diagnostics')).toEqual({
+    skill: 'missing',
+    scripts: 'missing',
+    references: 'missing',
+  })
   mkdirSync(join(target, 'scripts'), { recursive: true })
   const text = readFileSync(join(skill, 'SKILL.md'), 'utf8')
   writeFileSync(join(target, 'SKILL.md'), text.replace(/\r?\n/g, '\r\n'))
   for (const name of readdirSync(join(skill, 'scripts')))
     copyFileSync(join(skill, 'scripts', name), join(target, 'scripts', name))
-  expect(await request('diagnostics')).toEqual({ skill: 'match', scripts: 'match' })
+  expect(await request('diagnostics')).toEqual({ skill: 'match', scripts: 'match', references: 'missing' })
   const custom = text + '\nprivate instructions'
   writeFileSync(join(target, 'SKILL.md'), custom)
-  expect(await request('diagnostics')).toEqual({ skill: 'different', scripts: 'match' })
+  expect(await request('diagnostics')).toEqual({
+    skill: 'different',
+    scripts: 'match',
+    references: 'missing',
+  })
   writeFileSync(join(target, 'scripts', 'engine.cjs'), 'private code')
-  expect(await request('diagnostics')).toEqual({ skill: 'different', scripts: 'different' })
+  expect(await request('diagnostics')).toEqual({
+    skill: 'different',
+    scripts: 'different',
+    references: 'missing',
+  })
   expect(readFileSync(join(target, 'SKILL.md'), 'utf8')).toBe(custom)
   expect(readFileSync(join(target, 'scripts', 'engine.cjs'), 'utf8')).toBe('private code')
-  for (const call of [cli, storage.get, storage.set, storage.delete]) expect(call).not.toHaveBeenCalled()
+  expect(storage.get.mock.calls).toEqual([['rd-orchestrator.pending']])
+  for (const call of [cli, storage.set, storage.delete]) expect(call).not.toHaveBeenCalled()
+})
+
+it('resumes one authorized upgrade after a worker restart, with no calls to Bots', async () => {
+  const data = new Map<string, unknown>()
+  const storage = {
+    async get(k: string) {
+      return data.get(k)
+    },
+    async set(k: string, v: unknown) {
+      data.set(k, v)
+    },
+    async delete(k: string) {
+      data.delete(k)
+    },
+  }
+  const { paths, request } = worker({ storage })
+  await request('initialize')
+  const target = join(paths.home, '.agents', skill)
+  cpSync(skill, target, { recursive: true })
+  const missing = join(target, 'references', 'actions.md')
+  unlinkSync(missing)
+  insert(paths, sample(1, { jobs: { qa: { role: 'QA' } } }))
+  const { rev } = (await request('schedulerPreview')) as { rev: string }
+  expect(await request('schedulerApply', { rev, confirmed: true, defer: true })).toBe('queued')
+  deactivate()
+  withDb(
+    paths.db,
+    (db) => db.run('UPDATE tickets SET data=? WHERE id=1', JSON.stringify(sample(1, { stage: 'done' }))),
+    'write',
+  )
+  const cli = vi.fn(),
+    post = vi.fn()
+  start({ storage, panels: { handle() {}, post }, commands: { register() {} }, log: vi.fn() }, paths, cli)
+  await vi.waitFor(() => expect(post).toHaveBeenCalledWith('pw.schedulerChanged', {}))
+  expect(readFileSync(missing, 'utf8')).toEqual(readFileSync(join(skill, 'references', 'actions.md'), 'utf8'))
+  expect(data.has('rd-orchestrator.pending')).toBe(false)
+  expect(cli).not.toHaveBeenCalled()
 })
 
 it('does not follow a redirected user skill directory', async () => {
   const { paths, request } = worker()
   mkdirSync(join(paths.home, '.agents', 'skills'), { recursive: true })
   symlinkSync(join(process.cwd(), skill), join(paths.home, '.agents', skill), 'junction')
-  expect(await request('diagnostics')).toEqual({ skill: 'unknown', scripts: 'unknown' })
+  expect(await request('diagnostics')).toEqual({
+    skill: 'unknown',
+    scripts: 'unknown',
+    references: 'unknown',
+  })
 })
 
 it('retains the original consent by default, with an explicit reversible agent event opt-in', () => {
