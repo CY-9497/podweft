@@ -1,3 +1,6 @@
+import { inputs, type Payload, type PanelKey } from '../host/panel-input'
+import type { PanelRequests } from '../src/ui/contracts'
+import { expectTypeOf } from 'vitest'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   copyFileSync,
@@ -36,7 +39,7 @@ function worker(extra: Partial<Host> = {}) {
     cli,
   )
   const request = async (name: string, payload: unknown = {}) => handlers.get('pw.' + name)?.(payload)
-  return { paths, post, cli, request, storage }
+  return { paths, post, cli, request, storage, handlers }
 }
 
 afterEach(() => {
@@ -285,4 +288,156 @@ it('exposes matching board, run and metrics and invalidates a cached run on forc
   expect(await request('teamView', { section: 'metrics' })).toEqual({ section: 'metrics' })
   expect(post).toHaveBeenCalledWith('pw.showTeam', { section: 'metrics' })
   expect(cli).not.toHaveBeenCalled()
+})
+
+it('rejects malformed writes at the RPC boundary without changing storage, files or Bots', async () => {
+  const { request, storage, cli, paths, post } = worker()
+  await request('initialize')
+  const bytes = readFileSync(paths.db)
+  for (const [name, input] of Object.entries({
+    save: { version: 0, settings: { teams: ['team'], templates: [{ roles: 'wrong' }] } },
+    pushConsent: { item: 1, digest: 'private-value', confirmed: 'yes' },
+    ticketAuthority: {
+      item: 1,
+      version: 1,
+      confirmed: true,
+      revision: 0,
+      authority: { level: 9, scopes: [] },
+    },
+    teamAuthority: { selected: 'team', confirmed: true, revision: 1, version: 2, team: 0 },
+    'resource-save': {
+      kind: 'account',
+      confirmed: true,
+      create: true,
+      fields: { password: ['private-value'] },
+      rev: 'old',
+    },
+    schedulerApply: { rev: 'x', confirmed: 'false' },
+    schedulerReset: { confirmed: true, name: 1, rev: 'x' },
+    setupOffer: { confirmed: true, missing: 'private-value' },
+    publishScope: { confirmed: true, version: 1, revision: -1, team: 0 },
+    update: { id: 'rd-orchestrator', op: 'save', rev: 'old', text: null },
+    chooseTeam: { index: 0.5 },
+  })) {
+    await expect(request(name, input), name).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: expect.not.stringContaining('private-value'),
+    })
+  }
+  expect(await request('workflow', { team: 0, selected: 'team', enabled: true })).toMatchObject({
+    active: null,
+    code: 'workflow_stale',
+  })
+  expect(await request('recovery', { item: 1, key: 'old', action: 'resend' })).toEqual({ status: 'changed' })
+  for (const call of [storage.set, storage.delete, cli, post]) expect(call).not.toHaveBeenCalled()
+  expect(readFileSync(paths.db)).toEqual(bytes)
+  expect(readdirSync(paths.home)).not.toContain('.agents')
+})
+it('handles simultaneous edits and preserves prior resource data on a stale save', async () => {
+  const { request, paths, post, cli } = worker()
+  await request('initialize')
+  const { rev } = (await request('resources')) as { rev: string }
+  const data = {
+    kind: 'env',
+    confirmed: true,
+    create: true,
+    fields: { key: 'test', entry: 'https://test.invalid' },
+    rev,
+  }
+  const results = await Promise.all([
+    request('resource-save', data),
+    request('resource-save', { ...data, fields: { ...data.fields, key: 'other' } }),
+  ])
+  expect(results).toMatchObject([{ saved: true }, { code: 'config_stale' }])
+  expect(
+    JSON.parse(readFileSync(join(paths.base, 'environments.json'), 'utf8')).environments,
+  ).not.toHaveProperty('other')
+  expect(post).toHaveBeenCalledExactlyOnceWith('pw.resourcesChanged', {})
+  expect(cli).not.toHaveBeenCalled()
+})
+it('returns stale or busy for valid requests when the team or running jobs change', async () => {
+  const { request, paths, cli, storage } = worker()
+  await request('initialize')
+  const base = { team: 0, version: 3, confirmed: true }
+  const role = { id: 'r', on: true, bot: 'b', skills: ['task-recovery'] }
+  storage.get.mockImplementation(async (name) =>
+    name === 'configuration'
+      ? { version: 3, settings: { teams: ['t'], templates: [{ roles: [role] }] } }
+      : undefined,
+  )
+  insert(paths, sample(1, { jobs: { dev: { role: 'dev' } } }))
+  const mount = { ...base, id: 'task-recovery', role: 'r', botId: 'b', attach: true }
+  expect(await request('mount', { ...mount, version: 2 })).toEqual({ conflict: true })
+  expect(await request('mount', mount)).toEqual({ busy: true })
+  expect(await request('setupSkills', base)).toEqual({ busy: true })
+  expect(
+    await request('apply', { id: 'task-recovery', confirmed: true, op: 'apply', rev: 'v', text: null }),
+  ).toEqual({ busy: true })
+  expect(
+    await request('ticketAuthority', { item: 1, revision: 5, version: 1, confirmed: true, authority: null }),
+  ).toMatchObject({ error: 'stale' })
+  expect(cli).not.toHaveBeenCalled()
+})
+
+it('matches panel requests to worker schemas and actual registered handlers', () => {
+  type Requests = keyof PanelRequests
+  // Loose persisted settings allow plugin extensions without requiring
+  // callers to declare an index signature on every nested interface.
+  type KnownFields<T> = T extends object
+    ? { [P in keyof T as string extends P ? never : P]: KnownFields<T[P]> }
+    : T
+  type Mismatches = {
+    [K in Requests]: NonNullable<Parameters<PanelRequests[K]>[0]> extends KnownFields<Payload<K>> ? never : K
+  }[Requests]
+  expectTypeOf<Mismatches>().toBeNever()
+  expectTypeOf<PanelKey>().toEqualTypeOf<Requests | 'studio' | 'teamView'>()
+  const { handlers } = worker()
+  expect([...handlers.keys()].sort()).toEqual(
+    Object.keys(inputs)
+      .map((name) => 'pw.' + name)
+      .sort(),
+  )
+})
+
+it('retains legacy templates and extended settings on concurrent saves and rejects stale role changes', async () => {
+  const data = new Map<string, unknown>()
+  const storage = {
+    async get(k: string) {
+      return data.get(k)
+    },
+    async set(k: string, v: unknown) {
+      data.set(k, v)
+    },
+    async delete(k: string) {
+      data.delete(k)
+    },
+  }
+  const { request, cli } = worker({ storage })
+  const definitions = {
+    teams: ['team'],
+    templates: [{ owners: ['bot'], enabled: [true], skills: [['task-recovery']], extension: 'preserved' }],
+  }
+  const payload = { settings: definitions, version: 0 }
+  expect(await Promise.all([request('save', payload), request('save', payload)])).toEqual([
+    { version: 1 },
+    { conflict: true },
+  ])
+  expect(await request('settings')).toMatchObject({ settings: definitions, version: 1 })
+  expect(await request('chooseTeam', { index: 0 })).toEqual({ selected: 0 })
+  cli.mockResolvedValue({ bots: [{ id: 'bot', name: 'dev', paused: true }] })
+  await expect(
+    request('mount', {
+      team: 0,
+      role: 'r0',
+      version: 1,
+      botId: 'bot',
+      id: 'task-recovery',
+      attach: true,
+      confirmed: true,
+    }),
+  ).rejects.toThrow(/unknown bot/)
+  expect(
+    await request('roleDuty', { action: 'preview', botId: 'bot', role: 'r0', version: 0, team: 0 }),
+  ).toEqual({ conflict: true })
+  expect(cli).toHaveBeenCalledExactlyOnceWith('bot', 'list')
 })

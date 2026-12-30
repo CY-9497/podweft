@@ -388,13 +388,9 @@ async function editSkill(op: 'save' | 'reset' | 'apply') {
   const submitted = state.skillDraft
   const local = op === 'apply'
   if (local && dirtySkill()) return toast(msg('请先保存修改，再应用到本机'))
-  const s = await ask(local ? 'apply' : 'update', {
-    id,
-    rev,
-    op,
-    confirmed: local,
-    text: op === 'save' ? state.skillDraft : null,
-  })
+  const s = local
+    ? await ask('apply', { id, rev, confirmed: true })
+    : await ask('update', op === 'save' ? { id, rev, op, text: submitted } : { id, rev, op })
   if ('busy' in s) return toast(msg('有岗位正在执行，未更新共享文件。请在派工结束后再应用。'))
   if ('conflict' in s) return toast(msg('内容已在其他窗口改变，请保留修改并刷新后再试。'))
   if (state.skillDetail?.id === s.id) {

@@ -1,3 +1,4 @@
+import { decodeRequest, type PanelKey, type Payload } from './host/panel-input'
 import { requestReviewer } from './host/reviewer'
 import { previewPush, authorizePush, revokePush } from './engine/publication'
 import { publishTeam, teamSettings } from './engine/team-scope'
@@ -107,7 +108,20 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   const api = library(home, orca.storage, () =>
     scheduler.recordInstall().catch(() => orca.log('调度器已安装，版本记录未保存')),
   )
-  const handle = (key: string, fn: (payload: any) => unknown) => orca.panels.handle('pw.' + key, fn)
+  const handle = <K extends PanelKey>(key: K, fn: (payload: Payload<K>) => unknown) =>
+    orca.panels.handle('pw.' + key, (raw) => {
+      // Older panels handle stale role or mount requests as a conflict.
+      let payload: Payload<K>
+      try {
+        payload = decodeRequest(key, raw)
+      } catch (err) {
+        if (key === 'roleDuty' || key === 'mount') return { conflict: true }
+        if (key === 'recovery') return { status: 'changed' }
+        if (key === 'workflow') return { ...workflowSettings(paths.db), ...configFailure('workflow_stale') }
+        throw err
+      }
+      return fn(payload)
+    })
   const notify = (event: string, data: Row) => Promise.resolve(orca.panels.post(event, data)).catch(() => {})
   const reads = new Map<string, { time: number; ready: boolean; pending: Promise<unknown> }>()
   function cached(key: string, force: boolean, request: () => Promise<unknown>) {
@@ -171,7 +185,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     }),
   )
   handle('list', (input) =>
-    cached('list', input?.force, async () => {
+    cached('list', !!input.force, async () => {
       let list
       try {
         list = readCards(paths, 'list')
@@ -187,7 +201,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     }),
   )
   handle('run', ({ item, force }) =>
-    cached('run:' + checkItem(item), force, async () => readCards(paths, 'run', item)),
+    cached('run:' + checkItem(item), !!force, async () => readCards(paths, 'run', item)),
   )
   handle('detail', ({ item }) => readCards(paths, 'detail', checkItem(item)))
   handle('recovery', (input) =>
@@ -208,8 +222,6 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   })
   handle('resource-save', (payload) =>
     serial(async () => {
-      if (payload?.confirmed !== true || !['project', 'pool', 'env', 'account'].includes(payload.kind))
-        throw Error('invalid operation')
       let reply
       try {
         reply = saveResources(paths, payload)
@@ -297,7 +309,6 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   handle('update', (payload) => serial(() => api.update(payload)))
   handle('apply', (payload) =>
     serial(async () => {
-      if (payload.confirmed !== true) throw Error('confirm required')
       if (payload.id === 'rd-orchestrator' ? scheduler.occupied() : !available()) return { busy: true }
       return api.apply(payload)
     }),
@@ -336,7 +347,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     }),
   )
   handle('language', async (input) => {
-    if (['zh', 'en'].includes(input?.language)) await orca.storage.set('language', input.language)
+    if (input.language) await orca.storage.set('language', input.language)
     return { language: (await orca.storage.get('language')) === 'en' ? 'en' : 'zh' }
   })
   handle('pushPlan', ({ item }) => previewPush(paths.db, checkItem(item)))
@@ -367,8 +378,8 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       teamAuthority(
         paths.db,
         await orca.storage.get('configuration'),
-        input?.selected === undefined && Object.keys(input ?? {}).length ? input : undefined,
-        input?.selected,
+        'team' in input ? input : undefined,
+        'selected' in input ? input.selected : undefined,
       ),
     ),
   )
@@ -388,8 +399,8 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       return workflowSettings(
         paths.db,
         saved,
-        input?.selected === undefined ? input : undefined,
-        input?.selected,
+        'team' in input ? input : undefined,
+        'selected' in input ? input.selected : undefined,
       )
     }),
   )
@@ -418,7 +429,6 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     }),
   )
   handle('chooseTeam', async ({ index }) => {
-    if (!Number.isSafeInteger(index) || index < 0) throw Error('invalid team')
     await orca.storage.set('selectedTeam', index)
     return { selected: index }
   })
@@ -426,12 +436,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     serial(async () => {
       const current = await orca.storage.get('configuration')
       if (version !== (current?.version || 0)) return { conflict: true }
-      if (
-        !Array.isArray(settings?.teams) ||
-        !Array.isArray(settings?.templates) ||
-        settings.teams.length !== settings.templates.length
-      )
-        throw Error('invalid settings')
+      if (settings.teams.length !== settings.templates.length) throw Error('invalid settings')
       const next = { version: version + 1, settings }
       await orca.storage.set('configuration', next)
       return { version: next.version }
@@ -448,7 +453,6 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   }
   handle('studio', openBoard)
   handle('teamView', async ({ section }) => {
-    if (!['organization', 'roles', 'skills', 'metrics'].includes(section)) throw Error('unknown section')
     await orca.panels.post('pw.showTeam', { section })
     return { section }
   })

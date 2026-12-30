@@ -14,7 +14,7 @@ export interface Storage {
   delete(key: string): Promise<unknown>
 }
 export interface Panels {
-  handle(key: string, fn: (payload: any) => unknown): void
+  handle(key: string, fn: (payload: unknown) => unknown): void
   post(key: string, payload: Row): unknown
 }
 export interface Host {

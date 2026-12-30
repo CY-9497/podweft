@@ -1,127 +1,1712 @@
-// engine/domain-error.ts
-var DomainError = class extends Error {
-};
-
-// scheduler/collections.ts
-var ValueError = class extends DomainError {
-  constructor(s, reason = "operation_blocked", field2, completed) {
-    super(s);
-    this.reason = reason;
-    this.field = field2;
-    this.completed = completed;
-    this.name = "ValueError";
-  }
-  reason;
-  field;
-  completed;
-};
-var CliError = class extends ValueError {
-  code;
-  constructor(err, reason = "orca_rejected") {
-    super(
-      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
-      reason
-    );
-    this.code = err?.code;
-  }
-};
-function ensure(ok, why, reason) {
-  if (!nonempty(ok)) throw new ValueError(why, reason);
+// node_modules/zod/v4/core/util.js
+function jsonStringifyReplacer(_, value) {
+  if (typeof value === "bigint")
+    return value.toString();
+  return value;
 }
-function nonempty(v) {
-  if (!v) return false;
-  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
-  if (v instanceof Map || v instanceof Set) return v.size > 0;
-  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
-}
-
-// host/cli-contract.ts
-var CliShapeError = class extends CliError {
-  constructor(issue) {
-    super(
-      {
-        code: "incompatible_output",
-        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue + "。"
-      },
-      "orca_incompatible"
-    );
-    this.issue = issue;
+var Cached = class {
+  constructor(getter) {
+    this._getter = getter;
+    this._value = void 0;
   }
-  issue;
+  get value() {
+    const getter = this._getter;
+    if (getter !== void 0) {
+      this._value = getter();
+      this._getter = void 0;
+    }
+    return this._value;
+  }
 };
-var hasReference = (value) => typeof value === "string" && !!value.trim();
-var text = hasReference;
-var flag = (value) => value === void 0 || typeof value === "boolean";
-function isReadCommand([command, sub, action]) {
-  return command === "status" || command === "plugin" && sub === "list" || command === "bot" && (sub === "list" || sub === "chats" && (!action || action.startsWith("--")) || sub === "item" && (action === "list" || action === "show")) || command === "orchestration" && sub === "inbox";
+function cached(getter) {
+  return new Cached(getter);
 }
-function cliIssue(args, result2) {
-  if (!isReadCommand(args)) return;
-  const [command, sub, action] = args;
-  if (command === "status") {
-    if (typeof result2?.app?.running !== "boolean") return "app.running";
-    if (result2.target && result2.target.kind !== "local") return "target.kind";
-    if (!flag(result2.runtime?.reachable)) return "runtime.reachable";
+function nullish(input) {
+  return input === null || input === void 0;
+}
+function cleanRegex(source) {
+  const start2 = source.startsWith("^") ? 1 : 0;
+  const end = source.endsWith("$") ? source.length - 1 : source.length;
+  return source.slice(start2, end);
+}
+function assignProp(target, prop2, value) {
+  Object.defineProperty(target, prop2, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+}
+var captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {
+};
+function isObject(data) {
+  return typeof data === "object" && data !== null && !Array.isArray(data);
+}
+function isPlainObject(o) {
+  if (isObject(o) === false)
+    return false;
+  const ctor = o.constructor;
+  if (ctor === void 0)
+    return true;
+  if (typeof ctor !== "function")
+    return true;
+  const prot = ctor.prototype;
+  if (isObject(prot) === false)
+    return false;
+  if (Object.prototype.hasOwnProperty.call(prot, "isPrototypeOf") === false) {
+    return false;
   }
-  if (command === "bot" && sub === "list") {
-    if (!Array.isArray(result2?.bots)) return "bots";
-    for (const bot of result2.bots) {
-      if (!text(bot?.id)) return "bots[].id";
-      if (!text(bot.name)) return "bots[].name";
-      if (!flag(bot.paused)) return "bots[].paused";
+  return true;
+}
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function clone(inst, def, params) {
+  const cl = new inst._zod.constr(def ?? inst._zod.def);
+  if (!def || params?.parent)
+    cl._zod.parent = inst;
+  return cl;
+}
+function normalizeParams(_params) {
+  const params = _params;
+  if (!params)
+    return {};
+  if (typeof params === "string")
+    return { error: () => params };
+  if (params?.message !== void 0) {
+    if (params?.error !== void 0)
+      throw new Error("Cannot specify both `message` and `error` params");
+    params.error = params.message;
+  }
+  delete params.message;
+  if (typeof params.error === "string")
+    return { ...params, error: () => params.error };
+  return params;
+}
+function optionalKeys(shape) {
+  return Object.keys(shape).filter((k) => {
+    return shape[k]._zod.optin !== void 0 && shape[k]._zod.optout === "optional";
+  });
+}
+var NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
+  safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+  int32: [-2147483648, 2147483647],
+  uint32: [0, 4294967295],
+  float32: [-34028234663852886e22, 34028234663852886e22],
+  float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
+}))();
+function aborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex; i < x.issues.length; i++) {
+    if (x.issues[i]?.continue !== true) {
+      return true;
     }
   }
-  if (command === "plugin" && sub === "list") {
-    if (!Array.isArray(result2?.plugins)) return "plugins";
-    for (const plugin of result2.plugins) {
-      if (!text(plugin?.pluginKey)) return "plugins[].pluginKey";
-      for (const key6 of ["commands", "panels"]) {
-        const entries2 = plugin[key6];
-        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text(e?.id))))
-          return "plugins[]." + key6;
+  return false;
+}
+function explicitlyAborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex; i < x.issues.length; i++) {
+    if (x.issues[i]?.continue === false) {
+      return true;
+    }
+  }
+  return false;
+}
+function prefixIssues(path2, issues) {
+  return issues.map((iss) => {
+    var _a2;
+    (_a2 = iss).path ?? (_a2.path = []);
+    iss.path.unshift(path2);
+    return iss;
+  });
+}
+function unwrapMessage(message) {
+  return typeof message === "string" ? message : message?.message;
+}
+function sizeCaps(defChecks) {
+  const caps = [];
+  for (const ch of defChecks ?? []) {
+    const d = ch._zod.def;
+    if (!/_(length|size)$|_equals$/.test(d.check))
+      break;
+    const max = d.maximum ?? d.length ?? d.size;
+    if (max >= 0)
+      caps.push([max, ch]);
+  }
+  return caps;
+}
+function attachSchema(issues, start2, inst) {
+  var _a2;
+  for (let i = start2; i < issues.length; i++) {
+    (_a2 = issues[i]).schema ?? (_a2.schema = inst);
+  }
+}
+function finalizeIssue(iss, ctx, config3) {
+  var _a2;
+  const traits = iss.inst?._zod?.traits;
+  if (traits?.has("$ZodType")) {
+    if (traits.has("$ZodCheck"))
+      (_a2 = iss).schema ?? (_a2.schema = iss.inst);
+    else
+      iss.schema = iss.inst;
+  }
+  const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : void 0;
+  const message = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(schemaError?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config3.customError?.(iss)) ?? unwrapMessage(config3.localeError?.(iss)) ?? "Invalid input";
+  const full = {};
+  for (const k of Object.keys(iss)) {
+    if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__")
+      continue;
+    full[k] = iss[k];
+  }
+  full.path ?? (full.path = []);
+  full.message = message;
+  if (ctx?.reportInput) {
+    full.input = iss.input;
+  }
+  return full;
+}
+var highSurrogate = /[\uD800-\uDBFF]/;
+function codePointLength(str) {
+  const units = str.length;
+  if (!highSurrogate.test(str))
+    return units;
+  let count = units;
+  for (let i = 0; i < units - 1; i++) {
+    if ((str.charCodeAt(i) & 64512) === 55296 && (str.charCodeAt(i + 1) & 64512) === 56320) {
+      count--;
+      i++;
+    }
+  }
+  return count;
+}
+function getLengthableOrigin(input) {
+  if (Array.isArray(input))
+    return "array";
+  if (typeof input === "string")
+    return "string";
+  return "unknown";
+}
+function members(proto, table) {
+  for (const key6 in table) {
+    const desc = Object.getOwnPropertyDescriptor(table, key6);
+    if (desc.get)
+      Object.defineProperty(proto, key6, { ...desc, enumerable: false });
+    else
+      defineBound(proto, key6, desc.value);
+  }
+}
+function own(inst, key6, value, enumerable = true) {
+  Object.defineProperty(inst, key6, { configurable: true, writable: true, enumerable, value });
+  return value;
+}
+function hide(inst, key6, value) {
+  return own(inst, key6, value, false);
+}
+function defineBound(proto, key6, fn) {
+  Object.defineProperty(proto, key6, {
+    configurable: true,
+    get() {
+      return this == null ? fn : own(this, key6, fn.bind(this));
+    },
+    set(value) {
+      own(this, key6, value);
+    }
+  });
+}
+function claim(inst, sentinel) {
+  const proto = Object.getPrototypeOf(inst);
+  return sentinel in proto ? void 0 : proto;
+}
+var installing;
+var broke = false;
+var breaker = {
+  configurable: true,
+  get() {
+    broke = true;
+    return void 0;
+  }
+};
+function defineLazyInternal(inst, key6, compute) {
+  const proto = Object.getPrototypeOf(inst._zod);
+  if (key6 in proto && installing !== inst._zod) {
+    installing = void 0;
+    return;
+  }
+  installing = inst._zod;
+  Object.defineProperty(proto, key6, {
+    configurable: true,
+    get() {
+      Object.defineProperty(this, key6, breaker);
+      const outer = broke;
+      broke = false;
+      try {
+        const value = compute(this);
+        if (broke)
+          delete this[key6];
+        else
+          Object.defineProperty(this, key6, { configurable: true, writable: true, value });
+        broke = broke || outer;
+        return value;
+      } catch (err) {
+        delete this[key6];
+        broke = broke || outer;
+        throw err;
+      }
+    },
+    set(value) {
+      Object.defineProperty(this, key6, { configurable: true, writable: true, value });
+    }
+  });
+}
+function installLazyProp(inst, key6, make, enumerable) {
+  const proto = claim(inst, key6);
+  if (!proto)
+    return;
+  Object.defineProperty(proto, key6, {
+    configurable: true,
+    get() {
+      const desc = { configurable: true, writable: true, enumerable, value: void 0 };
+      Object.defineProperty(this, key6, desc);
+      desc.value = make(this);
+      Object.defineProperty(this, key6, desc);
+      return desc.value;
+    },
+    set(value) {
+      Object.defineProperty(this, key6, { configurable: true, writable: true, enumerable, value });
+    }
+  });
+}
+
+// node_modules/zod/v4/core/core.js
+var _a;
+var _zodDesc = { value: void 0, enumerable: false };
+var _E = "captureStackTrace" in Error ? Error : null;
+function newError(Definition) {
+  const E = _E;
+  if (E) {
+    const saved = E.stackTraceLimit;
+    if (typeof saved === "number") {
+      try {
+        E.stackTraceLimit = 0;
+      } catch {
+        _E = null;
+        return new Definition();
+      }
+      try {
+        return new Definition();
+      } finally {
+        E.stackTraceLimit = saved;
       }
     }
   }
-  if (command === "bot" && sub === "chats" && action !== "open") {
-    if (result2?.bot != null && !text(result2.bot)) return "bot";
-    if (!flag(result2?.truncated)) return "truncated";
-    if (!Array.isArray(result2?.chats)) return "chats";
-    for (const chat of result2.chats) {
-      if (!text(chat?.id)) return "chats[].id";
-      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
-      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
+  return new Definition();
+}
+// @__NO_SIDE_EFFECTS__
+function $constructor(name, initializer2, proto, params) {
+  const zodProto = {};
+  function Internals(def) {
+    this.def = def;
+    this.constr = _;
+    this.traits = /* @__PURE__ */ new Set();
+  }
+  Internals.prototype = zodProto;
+  const protoMembers = proto;
+  const initialized = protoMembers && /* @__PURE__ */ new WeakSet();
+  function init(inst, def) {
+    if (!inst._zod) {
+      _zodDesc.value = new Internals(def);
+      try {
+        Object.defineProperty(inst, "_zod", _zodDesc);
+      } finally {
+        _zodDesc.value = void 0;
+      }
+    } else if (inst._zod.traits.has(name)) {
+      return;
+    }
+    inst._zod.traits.add(name);
+    initializer2(inst, def);
+    if (initialized) {
+      const own2 = Object.getPrototypeOf(inst);
+      const ctorProto = inst._zod.constr.prototype;
+      let up = own2;
+      while (up && up !== ctorProto)
+        up = Object.getPrototypeOf(up);
+      const target = up ?? own2;
+      if (!initialized.has(target)) {
+        initialized.add(target);
+        members(target, protoMembers);
+      }
+    }
+    const proto2 = _.prototype;
+    for (const k in proto2) {
+      if (!Object.prototype.hasOwnProperty.call(proto2, k))
+        continue;
+      if (!(k in inst)) {
+        inst[k] = proto2[k].bind(inst);
+      }
     }
   }
-  if (command === "bot" && sub === "item" && (action === "show" || action === "list")) {
-    const cards = action === "list" ? result2?.items : [result2?.item];
-    if (!Array.isArray(cards)) return "items";
-    for (const card of cards) {
-      if (!Number.isSafeInteger(card?.number)) return "item.number";
-      if (!Number.isSafeInteger(card.version)) return "item.version";
-      if (!text(card.status)) return "item.status";
-      if (card.updatedAt != null && !Number.isSafeInteger(card.updatedAt)) return "item.updatedAt";
-      if (card.doneMeans != null && typeof card.doneMeans !== "string") return "item.doneMeans";
-      if (card.title != null && typeof card.title !== "string") return "item.title";
-      if (card.chat != null && !text(card.chat.id)) return "item.chat.id";
-      if (card.owner != null && !text(card.owner.botId)) return "item.owner.botId";
-    }
-    if (action === "list" && result2.nextCursor != null && typeof result2.nextCursor !== "string")
-      return "nextCursor";
+  const Parent = params?.Parent ?? Object;
+  class Definition extends Parent {
   }
-  if (command === "orchestration" && sub === "inbox") {
-    if (!Array.isArray(result2?.messages)) return "messages";
-    for (const entry of result2.messages) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
-      for (const field2 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "type"])
-        if (entry[field2] != null && !text(entry[field2])) return "messages[]." + field2;
-      if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text(entry.delivered_at))
-        return "messages[].delivered_at";
+  Object.defineProperty(Definition, "name", { value: name });
+  function _(def) {
+    const inst = params?.Parent ? newError(Definition) : this;
+    init(inst, def);
+    const deferred = inst._zod.deferred;
+    if (deferred) {
+      for (const fn of deferred) {
+        fn();
+      }
+      inst._zod.deferred = void 0;
     }
+    const pp = globalThis.__zod_globalConfig?.postProcessor;
+    if (pp)
+      pp(inst);
+    return inst;
+  }
+  Object.defineProperty(_, "init", { value: init });
+  Object.defineProperty(_, Symbol.hasInstance, {
+    value: (inst) => {
+      if (params?.Parent && inst instanceof params.Parent)
+        return true;
+      return inst?._zod?.traits?.has(name);
+    }
+  });
+  Object.defineProperty(_, "name", { value: name });
+  return _;
+}
+var $ZodAsyncError = class extends Error {
+  constructor() {
+    super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
+  }
+};
+(_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
+var globalConfig = globalThis.__zod_globalConfig;
+function config(newConfig) {
+  if (newConfig)
+    Object.assign(globalConfig, newConfig);
+  return globalConfig;
+}
+
+// node_modules/zod/v4/core/errors.js
+function _getMessage() {
+  const internals = this._zod;
+  internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
+  return internals.message;
+}
+function _setMessage(value) {
+  this._zod.message = value;
+}
+var _messageDesc = {
+  get: _getMessage,
+  set: _setMessage,
+  enumerable: true,
+  configurable: true
+};
+var _issuesDesc = { value: void 0, enumerable: false };
+var _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+var initializer = (inst, def) => {
+  inst.name = "$ZodError";
+  _issuesDesc.value = def;
+  Object.defineProperty(inst, "issues", _issuesDesc);
+  _issuesDesc.value = void 0;
+  Object.defineProperty(inst, "message", _messageDesc);
+  const proto = Object.getPrototypeOf(inst);
+  if (!_installedToString.has(proto)) {
+    _installedToString.add(proto);
+    Object.defineProperty(proto, "toString", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        const value = () => this.message;
+        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+        return value;
+      },
+      set(value) {
+        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+      }
+    });
+  }
+};
+var $ZodError = $constructor("$ZodError", initializer);
+var $ZodRealError = $constructor("$ZodError", initializer, void 0, {
+  Parent: Error
+});
+
+// node_modules/zod/v4/core/parse.js
+var _parse = (_Err) => {
+  const fn = (schema, value, _ctx, _params) => {
+    const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+    const result2 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result2 instanceof Promise) {
+      throw new $ZodAsyncError();
+    }
+    if (result2.issues.length) {
+      const e = new (_params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      captureStackTrace(e, _params?.callee ?? fn);
+      throw e;
+    }
+    return result2.value;
+  };
+  return fn;
+};
+var parse = /* @__PURE__ */ _parse($ZodRealError);
+var _parseAsync = (_Err) => {
+  const fn = async (schema, value, _ctx, params) => {
+    const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+    let result2 = schema._zod.run({ value, issues: [] }, ctx);
+    if (result2 instanceof Promise)
+      result2 = await result2;
+    if (result2.issues.length) {
+      const e = new (params?.Err ?? _Err)(result2.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      captureStackTrace(e, params?.callee ?? fn);
+      throw e;
+    }
+    return result2.value;
+  };
+  return fn;
+};
+var parseAsync = /* @__PURE__ */ _parseAsync($ZodRealError);
+var _safeParse = (_Err) => (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+  const result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise) {
+    throw new $ZodAsyncError();
+  }
+  return result2.issues.length ? failure(_Err, result2.issues, ctx) : { success: true, data: result2.value };
+};
+var safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
+function failure(Err, issues, ctx) {
+  let error;
+  return {
+    success: false,
+    get error() {
+      if (!error) {
+        error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config())));
+        issues = void 0;
+        ctx = void 0;
+      }
+      return error;
+    },
+    set error(e) {
+      error = e;
+      issues = void 0;
+      ctx = void 0;
+    }
+  };
+}
+var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+  let result2 = schema._zod.run({ value, issues: [] }, ctx);
+  if (result2 instanceof Promise)
+    result2 = await result2;
+  return result2.issues.length ? failure(_Err, result2.issues, ctx) : { success: true, data: result2.value };
+};
+var safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
+
+// node_modules/zod/v4/core/regexes.js
+var anyString = /^[\s\S]{0,}$/;
+var number = /^-?\d+(?:\.\d+)?$/;
+var boolean = /^(?:true|false)$/i;
+var _null = /^null$/i;
+
+// node_modules/zod/v4/core/checks.js
+var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
+  var _a2;
+  inst._zod ?? (inst._zod = {});
+  inst._zod.def = def;
+  (_a2 = inst._zod).onattach ?? (_a2.onattach = []);
+});
+var _whenHasLength = (payload) => {
+  const val = payload.value;
+  return !nullish(val) && val.length !== void 0;
+};
+var numericOriginMap = {
+  number: "number",
+  bigint: "bigint",
+  object: "date"
+};
+var $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  const origin = numericOriginMap[typeof def.value];
+  inst._zod.check = (payload) => {
+    if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+      return;
+    }
+    payload.issues.push({
+      origin: numericOriginMap[typeof payload.value] ?? origin,
+      code: "too_small",
+      minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
+      input: payload.value,
+      inclusive: def.inclusive,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  def.format = def.format || "float64";
+  const isInt = def.format?.includes("int");
+  const origin = isInt ? "int" : "number";
+  const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    if (isInt) {
+      if (!Number.isInteger(input)) {
+        payload.issues.push({
+          expected: origin,
+          format: def.format,
+          code: "invalid_type",
+          continue: false,
+          input,
+          inst
+        });
+        return;
+      }
+      if (!Number.isSafeInteger(input)) {
+        if (input > 0) {
+          payload.issues.push({
+            input,
+            code: "too_big",
+            maximum: Number.MAX_SAFE_INTEGER,
+            note: "Integers must be within the safe integer range.",
+            inst,
+            origin,
+            inclusive: true,
+            continue: !def.abort
+          });
+        } else {
+          payload.issues.push({
+            input,
+            code: "too_small",
+            minimum: Number.MIN_SAFE_INTEGER,
+            note: "Integers must be within the safe integer range.",
+            inst,
+            origin,
+            inclusive: true,
+            continue: !def.abort
+          });
+        }
+        return;
+      }
+    }
+    if (input < minimum) {
+      payload.issues.push({
+        origin: "number",
+        input,
+        code: "too_small",
+        minimum,
+        inclusive: true,
+        inst,
+        continue: !def.abort
+      });
+    }
+    if (input > maximum) {
+      payload.issues.push({
+        origin: "number",
+        input,
+        code: "too_big",
+        maximum,
+        inclusive: true,
+        inst,
+        continue: !def.abort
+      });
+    }
+  };
+});
+var $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (inst, def) => {
+  var _a2;
+  $ZodCheck.init(inst, def);
+  (_a2 = inst._zod.def).when ?? (_a2.when = _whenHasLength);
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    const units = input.length;
+    const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
+    if (length >= def.minimum)
+      return;
+    const origin = getLengthableOrigin(input);
+    payload.issues.push({
+      origin,
+      code: "too_small",
+      minimum: def.minimum,
+      inclusive: true,
+      input,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+
+// node_modules/zod/v4/core/versions.js
+var version = {
+  major: 4,
+  minor: 6,
+  patch: 7
+};
+
+// node_modules/zod/v4/core/schemas.js
+var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
+  var _a2;
+  inst ?? (inst = {});
+  inst._zod.def = def;
+  inst._zod.bag = inst._zod.bag || {};
+  inst._zod.version = version;
+  const defChecks = inst._zod.def.checks;
+  const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
+  for (const ch of checks) {
+    for (const fn of ch._zod.onattach) {
+      fn(inst);
+    }
+  }
+  if (checks.length === 0) {
+    (_a2 = inst._zod).deferred ?? (_a2.deferred = []);
+    inst._zod.deferred?.push(() => {
+      inst._zod.run = inst._zod.parse;
+    });
+  } else {
+    const runChecks = (payload, checks2, ctx) => {
+      if (payload.memo)
+        return payload;
+      let isAborted = aborted(payload);
+      let asyncResult;
+      for (const ch of checks2) {
+        if (ch._zod.def.when) {
+          if (explicitlyAborted(payload))
+            continue;
+          const shouldRun = ch._zod.def.when(payload);
+          if (!shouldRun)
+            continue;
+        } else if (isAborted) {
+          continue;
+        }
+        const currLen = payload.issues.length;
+        const _ = ch._zod.check(payload);
+        if (_ instanceof Promise && ctx?.async === false) {
+          throw new $ZodAsyncError();
+        }
+        if (asyncResult || _ instanceof Promise) {
+          asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
+            await _;
+            const nextLen = payload.issues.length;
+            if (nextLen === currLen)
+              return;
+            attachSchema(payload.issues, currLen, inst);
+            if (!isAborted)
+              isAborted = aborted(payload, currLen);
+          });
+        } else {
+          const nextLen = payload.issues.length;
+          if (nextLen === currLen)
+            continue;
+          attachSchema(payload.issues, currLen, inst);
+          if (!isAborted)
+            isAborted = aborted(payload, currLen);
+        }
+      }
+      if (asyncResult) {
+        return asyncResult.then(() => {
+          return payload;
+        });
+      }
+      return payload;
+    };
+    const handleCanaryResult = (canary, payload, ctx) => {
+      if (aborted(canary)) {
+        canary.aborted = true;
+        return canary;
+      }
+      const checkResult = runChecks(payload, checks, ctx);
+      if (checkResult instanceof Promise) {
+        if (ctx.async === false)
+          throw new $ZodAsyncError();
+        return checkResult.then((checkResult2) => inst._zod.parse(checkResult2, ctx));
+      }
+      return inst._zod.parse(checkResult, ctx);
+    };
+    inst._zod.run = (payload, ctx) => {
+      if (ctx.skipChecks) {
+        return inst._zod.parse(payload, ctx);
+      }
+      if (ctx.direction === "backward") {
+        const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+        if (canary instanceof Promise) {
+          return canary.then((canary2) => {
+            return handleCanaryResult(canary2, payload, ctx);
+          });
+        }
+        return handleCanaryResult(canary, payload, ctx);
+      }
+      const result2 = inst._zod.parse(payload, ctx);
+      if (result2 instanceof Promise) {
+        if (ctx.async === false)
+          throw new $ZodAsyncError();
+        return result2.then((result3) => runChecks(result3, checks, ctx));
+      }
+      return runChecks(result2, checks, ctx);
+    };
+  }
+}, {
+  // Wrappers extend this by installing a richer factory over it; reading it eagerly would defeat the laziness.
+  get "~standard"() {
+    return hide(this, "~standard", standardProps(this));
+  },
+  set "~standard"(value) {
+    own(this, "~standard", value);
+  }
+});
+var toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value };
+async function validateAsync(inst, value) {
+  const ctx = { async: true };
+  return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
+}
+function standardProps(inst) {
+  return {
+    validate: (value) => {
+      const ctx = { async: false };
+      try {
+        const r = inst._zod.run({ value, issues: [] }, ctx);
+        if (!(r instanceof Promise))
+          return toStandardResult(r, ctx);
+      } catch (_) {
+      }
+      return validateAsync(inst, value);
+    },
+    vendor: "zod",
+    version: 1
+  };
+}
+var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = def.pattern ?? anyString;
+  inst._zod.parse = (payload, _) => {
+    if (def.coerce)
+      try {
+        payload.value = String(payload.value);
+      } catch (_2) {
+      }
+    if (typeof payload.value === "string")
+      return payload;
+    payload.issues.push({
+      expected: "string",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = number;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = Number(payload.value);
+      } catch (_) {
+      }
+    const input = payload.value;
+    if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
+      return payload;
+    }
+    const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : void 0 : void 0;
+    payload.issues.push({
+      expected: "number",
+      code: "invalid_type",
+      input,
+      inst,
+      ...received ? { received } : {}
+    });
+    return payload;
+  };
+});
+var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
+  $ZodCheckNumberFormat.init(inst, def);
+  $ZodNumber.init(inst, def);
+});
+var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = boolean;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = Boolean(payload.value);
+      } catch (_) {
+      }
+    const input = payload.value;
+    if (typeof input === "boolean")
+      return payload;
+    payload.issues.push({
+      expected: "boolean",
+      code: "invalid_type",
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = _null;
+  inst._zod.values = /* @__PURE__ */ new Set([null]);
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (input === null)
+      return payload;
+    payload.issues.push({
+      expected: "null",
+      code: "invalid_type",
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload) => payload;
+});
+var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, _ctx) => {
+    payload.issues.push({
+      expected: "never",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+function capSize(inst, size) {
+  const caps = sizeCaps(inst._zod.def.checks);
+  if (!caps.length)
+    return;
+  const cap = Math.min(...caps.map((c) => c[0]));
+  const parse3 = inst._zod.parse;
+  inst._zod.parse = (payload, ctx) => {
+    const n = size(payload.value);
+    if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
+      for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
+        if (n > max && ch._zod.def.when(payload)) {
+          const start2 = payload.issues.length;
+          ch._zod.check(payload);
+          payload.issues[start2].continue = false;
+          attachSchema(payload.issues, start2, inst);
+          return payload;
+        }
+      }
+    }
+    return parse3(payload, ctx);
+  };
+}
+var arraySize = (input) => Array.isArray(input) ? input.length : -1;
+function handleArrayResult(result2, final, index2) {
+  if (result2.issues.length) {
+    final.issues.push(...prefixIssues(index2, result2.issues));
+  }
+  final.value[index2] = result2.value;
+}
+var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
+  $ZodType.init(inst, def);
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!Array.isArray(input)) {
+      payload.issues.push({
+        expected: "array",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+    const proms = [];
+    const abortEarly = ctx?.abortEarly;
+    for (let i = 0; i < input.length; i++) {
+      const item2 = input[i];
+      const result2 = def.element._zod.run({
+        value: item2,
+        issues: []
+      }, ctx);
+      if (result2 instanceof Promise) {
+        proms.push(result2.then((result3) => handleArrayResult(result3, payload, i)));
+      } else {
+        handleArrayResult(result2, payload, i);
+        if (abortEarly && result2.issues.length !== 0 && aborted(result2))
+          break;
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+  capSize(inst, arraySize);
+});
+function handlePropertyResult(result2, final, key6, input, optin, optout) {
+  const isPresent = key6 in input;
+  const isOptionalOut = optout === "optional";
+  if (!isPresent && isOptionalOut && optin === "optional") {
+    return;
+  }
+  if (result2.issues.length) {
+    if (optin !== void 0 && isOptionalOut && !isPresent) {
+      return;
+    }
+    final.issues.push(...prefixIssues(key6, result2.issues));
+  }
+  if (!isPresent && optin === void 0) {
+    if (!result2.issues.length) {
+      final.issues.push({
+        code: "invalid_type",
+        expected: "nonoptional",
+        input: void 0,
+        path: [key6]
+      });
+    }
+    return;
+  }
+  if (result2.value === void 0) {
+    if (isPresent || optin === "defaulted" && !isOptionalOut) {
+      final.value[key6] = void 0;
+    }
+  } else {
+    final.value[key6] = result2.value;
   }
 }
-function runtimeVersion(status2) {
-  const value = status2?.runtime?.appVersion;
-  return typeof value === "string" ? /^\d{1,6}\.\d{1,6}\.\d{1,6}(?=$|[-+])/.exec(value)?.[0] : void 0;
+var NO_SYMBOL_KEYS = [];
+function normalizeDef(def) {
+  const keys = Object.keys(def.shape);
+  const ownSymbols = Object.getOwnPropertySymbols(def.shape);
+  const symbolKeys = ownSymbols.length ? ownSymbols : NO_SYMBOL_KEYS;
+  const allKeys = symbolKeys.length ? [...keys, ...symbolKeys] : keys;
+  for (const k of allKeys) {
+    if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) {
+      throw new Error(`Invalid element at key "${String(k)}": expected a Zod schema`);
+    }
+  }
+  const okeys = optionalKeys(def.shape);
+  return {
+    ...def,
+    allKeys,
+    symbolKeys,
+    // string-only: handleCatchall matches it against `for...in`, which never yields a symbol
+    keySet: new Set(keys),
+    numKeys: keys.length,
+    optionalKeys: new Set(okeys)
+  };
+}
+function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
+  const unrecognized = [];
+  const keySet = def.keySet;
+  const _catchall = def.catchall._zod;
+  const t = _catchall.def.type;
+  const optin = _catchall.optin;
+  const optout = _catchall.optout;
+  let seen = 0;
+  for (const key6 in input) {
+    if (abortEarly && payload.issues.length !== seen) {
+      if (aborted(payload, seen))
+        break;
+      seen = payload.issues.length;
+    }
+    if (keySet.has(key6))
+      continue;
+    if (key6 === "__proto__") {
+      if (t === "never")
+        unrecognized.push(key6);
+      continue;
+    }
+    if (t === "never") {
+      unrecognized.push(key6);
+      continue;
+    }
+    const r = _catchall.run({ value: input[key6], issues: [] }, ctx);
+    if (r instanceof Promise) {
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+    } else {
+      handlePropertyResult(r, payload, key6, input, optin, optout);
+    }
+  }
+  if (unrecognized.length) {
+    payload.issues.push({
+      code: "unrecognized_keys",
+      keys: unrecognized,
+      input,
+      inst,
+      // Describes the shape of the input, not the validity of the parsed value, so it never aborts. The parse still fails; the schema's own checks just get to run first, and an enclosing intersection can reconcile the key against a sibling operand.
+      continue: true
+    });
+  }
+  if (!proms.length)
+    return payload;
+  return Promise.all(proms).then(() => {
+    return payload;
+  });
+}
+var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
+  $ZodType.init(inst, def);
+  const desc = Object.getOwnPropertyDescriptor(def, "shape");
+  const sh = desc?.get ? desc.get.raw : def.shape ?? {};
+  if (sh) {
+    const get2 = () => {
+      const newSh = { ...sh };
+      Object.defineProperty(def, "shape", { value: newSh });
+      get2.raw = newSh;
+      return newSh;
+    };
+    get2.raw = sh;
+    Object.defineProperty(def, "shape", { get: get2 });
+  }
+  const _normalized = cached(() => normalizeDef(def));
+  defineLazyInternal(inst, "propValues", (zod) => {
+    const shape = zod.def.shape;
+    const propValues = {};
+    for (const key6 in shape) {
+      const field2 = shape[key6]._zod;
+      if (field2.values) {
+        if (!Object.prototype.hasOwnProperty.call(propValues, key6)) {
+          assignProp(propValues, key6, /* @__PURE__ */ new Set());
+        }
+        for (const v of field2.values)
+          propValues[key6].add(v);
+        if (field2.optin !== void 0)
+          propValues[key6].add(void 0);
+      }
+    }
+    return propValues;
+  });
+  const isObject2 = isObject;
+  const catchall = def.catchall;
+  let value;
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    value ?? (value = _normalized.value);
+    const input = payload.value;
+    if (!isObject2(input)) {
+      payload.issues.push({
+        expected: "object",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+    const proms = [];
+    const shape = value.shape;
+    const abortEarly = ctx?.abortEarly;
+    let seen = payload.issues.length;
+    for (const key6 of value.allKeys) {
+      if (abortEarly && payload.issues.length !== seen) {
+        if (aborted(payload, seen))
+          break;
+        seen = payload.issues.length;
+      }
+      if (key6 === "__proto__")
+        continue;
+      const el = shape[key6];
+      const optin = el._zod.optin;
+      const optout = el._zod.optout;
+      const r = el._zod.run({ value: input[key6], issues: [] }, ctx);
+      if (r instanceof Promise) {
+        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+      } else {
+        handlePropertyResult(r, payload, key6, input, optin, optout);
+      }
+    }
+    if (!catchall) {
+      return proms.length ? Promise.all(proms).then(() => payload) : payload;
+    }
+    return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
+  };
+});
+function handleUnionResults(results, final, inst, ctx) {
+  for (const result2 of results) {
+    if (result2.issues.length === 0) {
+      final.value = result2.value;
+      return final;
+    }
+  }
+  const nonaborted = results.filter((r) => !aborted(r));
+  if (nonaborted.length === 1) {
+    final.value = nonaborted[0].value;
+    return nonaborted[0];
+  }
+  final.issues.push({
+    code: "invalid_union",
+    input: final.value,
+    inst,
+    errors: results.map((result2) => result2.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+  });
+  return final;
+}
+var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.options.some((o) => o._zod.optin === "defaulted") ? "defaulted" : zod.def.options.some((o) => o._zod.optin !== void 0) ? "optional" : void 0);
+  defineLazyInternal(inst, "optout", (zod) => zod.def.options.some((o) => o._zod.optout === "optional") ? "optional" : void 0);
+  defineLazyInternal(inst, "values", (zod) => {
+    if (zod.def.options.every((o) => o._zod.values)) {
+      return new Set(zod.def.options.flatMap((option) => Array.from(option._zod.values)));
+    }
+    return void 0;
+  });
+  defineLazyInternal(inst, "pattern", (zod) => {
+    if (zod.def.options.every((o) => o._zod.pattern)) {
+      const patterns = zod.def.options.map((o) => o._zod.pattern);
+      return new RegExp(`^(${patterns.map((p) => cleanRegex(p.source)).join("|")})$`);
+    }
+    return void 0;
+  });
+  const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+  inst._zod.parse = (payload, ctx) => {
+    if (first) {
+      return first(payload, ctx);
+    }
+    let async = false;
+    const results = [];
+    for (const option of def.options) {
+      const result2 = option._zod.run({
+        value: payload.value,
+        issues: []
+      }, ctx);
+      if (result2 instanceof Promise) {
+        results.push(result2);
+        async = true;
+      } else {
+        if (result2.issues.length === 0)
+          return result2;
+        results.push(result2);
+      }
+    }
+    if (!async)
+      return handleUnionResults(results, payload, inst, ctx);
+    return Promise.all(results).then((results2) => {
+      return handleUnionResults(results2, payload, inst, ctx);
+    });
+  };
+});
+var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
+  $ZodType.init(inst, def);
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!isPlainObject(input)) {
+      payload.issues.push({
+        expected: "record",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    const proms = [];
+    const values2 = def.keyType._zod.values;
+    if (values2 && !def.partial) {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      const recordKeys = /* @__PURE__ */ new Set();
+      for (const key6 of values2) {
+        if (typeof key6 === "string" || typeof key6 === "number" || typeof key6 === "symbol") {
+          recordKeys.add(typeof key6 === "number" ? key6.toString() : key6);
+          if (key6 === "__proto__")
+            continue;
+          const keyResult = def.keyType._zod.run({ value: key6, issues: [] }, ctx);
+          if (keyResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (keyResult.issues.length) {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key6,
+              path: [key6],
+              inst
+            });
+            continue;
+          }
+          const outKey = keyResult.value;
+          if (outKey === "__proto__")
+            continue;
+          const result2 = def.valueType._zod.run({ value: input[key6], issues: [] }, ctx);
+          if (result2 instanceof Promise) {
+            proms.push(result2.then((result3) => {
+              if (result3.issues.length) {
+                payload.issues.push(...prefixIssues(key6, result3.issues));
+              }
+              payload.value[outKey] = result3.value;
+            }));
+          } else {
+            if (result2.issues.length) {
+              payload.issues.push(...prefixIssues(key6, result2.issues));
+            }
+            payload.value[outKey] = result2.value;
+          }
+        }
+      }
+      let unrecognized;
+      for (const key6 in input) {
+        if (!recordKeys.has(key6)) {
+          if (def.mode === "loose") {
+            if (key6 === "__proto__")
+              continue;
+            payload.value[key6] = input[key6];
+          } else {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key6);
+          }
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    } else {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      let unrecognized;
+      for (const key6 of Reflect.ownKeys(input)) {
+        if (key6 === "__proto__")
+          continue;
+        if (!Object.prototype.propertyIsEnumerable.call(input, key6))
+          continue;
+        let keyResult = def.keyType._zod.run({ value: key6, issues: [] }, ctx);
+        if (keyResult instanceof Promise) {
+          throw new Error("Async schemas not supported in object keys currently");
+        }
+        const checkNumericKey = typeof key6 === "string" && number.test(key6) && keyResult.issues.length;
+        if (checkNumericKey) {
+          const retryResult = def.keyType._zod.run({ value: Number(key6), issues: [] }, ctx);
+          if (retryResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (retryResult.issues.length === 0) {
+            keyResult = retryResult;
+          }
+        }
+        if (keyResult.issues.length) {
+          if (def.mode === "loose") {
+            payload.value[key6] = input[key6];
+          } else if (values2) {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key6);
+          } else {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key6,
+              path: [key6],
+              inst
+            });
+          }
+          continue;
+        }
+        const outKey = keyResult.value;
+        if (outKey === "__proto__")
+          continue;
+        const result2 = def.valueType._zod.run({ value: input[key6], issues: [] }, ctx);
+        if (result2 instanceof Promise) {
+          proms.push(result2.then((result3) => {
+            if (result3.issues.length) {
+              payload.issues.push(...prefixIssues(key6, result3.issues));
+            }
+            payload.value[outKey] = result3.value;
+          }));
+        } else {
+          if (result2.issues.length) {
+            payload.issues.push(...prefixIssues(key6, result2.issues));
+          }
+          payload.value[outKey] = result2.value;
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+});
+var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
+  $ZodType.init(inst, def);
+  const values2 = new Set(def.values);
+  inst._zod.values = values2;
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const vals = zod.def.values;
+    return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
+  });
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (values2.has(input)) {
+      return payload;
+    }
+    payload.issues.push({
+      code: "invalid_value",
+      values: def.values,
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+function handleOptionalResult(payload, result2) {
+  payload.value = result2.issues.length ? void 0 : result2.value;
+  return payload;
+}
+var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+  inst._zod.optout = "optional";
+  defineLazyInternal(inst, "values", (zod) => {
+    const values2 = zod.def.innerType._zod.values;
+    return values2 ? /* @__PURE__ */ new Set([...values2, void 0]) : void 0;
+  });
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const pattern = zod.def.innerType._zod.pattern;
+    return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
+  });
+  inst._zod.parse = (payload, ctx) => {
+    if (payload.value === void 0) {
+      if (def.innerType._zod.optin !== "defaulted")
+        return payload;
+      const result2 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+      if (result2 instanceof Promise)
+        return result2.then((result3) => handleOptionalResult(payload, result3));
+      return handleOptionalResult(payload, result2);
+    }
+    return def.innerType._zod.run(payload, ctx);
+  };
+});
+var $ZodNullable = /* @__PURE__ */ $constructor("$ZodNullable", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin);
+  defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const pattern = zod.def.innerType._zod.pattern;
+    return pattern ? new RegExp(`^(${cleanRegex(pattern.source)}|null)$`) : void 0;
+  });
+  defineLazyInternal(inst, "values", (zod) => {
+    return zod.def.innerType._zod.values ? /* @__PURE__ */ new Set([...zod.def.innerType._zod.values, null]) : void 0;
+  });
+  inst._zod.parse = (payload, ctx) => {
+    if (payload.value === null)
+      return payload;
+    return def.innerType._zod.run(payload, ctx);
+  };
+});
+
+// node_modules/zod/v4/core/api.js
+function snapshotChecks(def) {
+  if (def.checks)
+    def.checks = [...def.checks];
+  return def;
+}
+// @__NO_SIDE_EFFECTS__
+function _string(Class, params) {
+  return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
+}
+// @__NO_SIDE_EFFECTS__
+function _int(Class, params) {
+  return new Class({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "safeint",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _boolean(Class, params) {
+  return new Class({
+    type: "boolean",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _null2(Class, params) {
+  return new Class({
+    type: "null",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _unknown(Class) {
+  return new Class({
+    type: "unknown"
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _never(Class, params) {
+  return new Class({
+    type: "never",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _gt(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: false
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _gte(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: true
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function _positive(params) {
+  return /* @__PURE__ */ _gt(0, params);
+}
+// @__NO_SIDE_EFFECTS__
+function _minLength(minimum, params) {
+  return new $ZodCheckMinLength({
+    check: "min_length",
+    ...normalizeParams(params),
+    minimum
+  });
+}
+
+// node_modules/zod/v4/mini/schemas.js
+var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
+  if (!inst._zod)
+    throw new Error("Uninitialized schema in ZodMiniType.");
+  $ZodType.init(inst, def);
+  inst.def = def;
+  inst.type = def.type;
+}, {
+  // `with` is an alias for `check`: the same function object, not a wrapper.
+  get with() {
+    return this.check;
+  },
+  set with(value) {
+    own(this, "with", value);
+  },
+  parse(data, params) {
+    return parse(this, data, params, { callee: this.parse });
+  },
+  parseAsync(data, params) {
+    return parseAsync(this, data, params, { callee: this.parseAsync });
+  },
+  safeParse(data, params) {
+    return safeParse(this, data, params);
+  },
+  safeParseAsync(data, params) {
+    return safeParseAsync(this, data, params);
+  },
+  check(...checks) {
+    const def = this.def;
+    return this.clone({
+      ...def,
+      checks: [
+        ...def.checks ?? [],
+        ...checks.map((ch) => typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch)
+      ]
+    }, { parent: true });
+  },
+  clone(_def, params) {
+    return clone(this, _def, params);
+  },
+  brand() {
+    return this;
+  },
+  register(reg, meta2) {
+    reg.add(this, meta2);
+    return this;
+  },
+  apply(fn, ...args) {
+    return args.length === 0 ? fn(this) : fn(this, ...args);
+  }
+});
+var ZodMiniString = /* @__PURE__ */ $constructor("ZodMiniString", (inst, def) => {
+  $ZodString.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function string2(params) {
+  return _string(ZodMiniString, params);
+}
+var ZodMiniNumber = /* @__PURE__ */ $constructor("ZodMiniNumber", (inst, def) => {
+  $ZodNumber.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+var ZodMiniNumberFormat = /* @__PURE__ */ $constructor("ZodMiniNumberFormat", (inst, def) => {
+  $ZodNumberFormat.init(inst, def);
+  ZodMiniNumber.init(inst, def);
+});
+function int(params) {
+  return _int(ZodMiniNumberFormat, params);
+}
+var ZodMiniBoolean = /* @__PURE__ */ $constructor("ZodMiniBoolean", (inst, def) => {
+  $ZodBoolean.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function boolean2(params) {
+  return _boolean(ZodMiniBoolean, params);
+}
+var ZodMiniNull = /* @__PURE__ */ $constructor("ZodMiniNull", (inst, def) => {
+  $ZodNull.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function _null3(params) {
+  return _null2(ZodMiniNull, params);
+}
+var ZodMiniUnknown = /* @__PURE__ */ $constructor("ZodMiniUnknown", (inst, def) => {
+  $ZodUnknown.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function unknown() {
+  return _unknown(ZodMiniUnknown);
+}
+var ZodMiniNever = /* @__PURE__ */ $constructor("ZodMiniNever", (inst, def) => {
+  $ZodNever.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function never(params) {
+  return _never(ZodMiniNever, params);
+}
+var ZodMiniArray = /* @__PURE__ */ $constructor("ZodMiniArray", (inst, def) => {
+  $ZodArray.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function array(element, params) {
+  return new ZodMiniArray({
+    type: "array",
+    element,
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniObject = /* @__PURE__ */ $constructor("ZodMiniObject", (inst, def) => {
+  $ZodObject.init(inst, def);
+  ZodMiniType.init(inst, def);
+  installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+});
+// @__NO_SIDE_EFFECTS__
+function object(shape, params) {
+  const def = {
+    type: "object",
+    shape: shape ?? {},
+    ...normalizeParams(params)
+  };
+  return new ZodMiniObject(def);
+}
+// @__NO_SIDE_EFFECTS__
+function strictObject(shape, params) {
+  return new ZodMiniObject({
+    type: "object",
+    shape,
+    catchall: /* @__PURE__ */ never(),
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
+function looseObject(shape, params) {
+  return new ZodMiniObject({
+    type: "object",
+    shape,
+    catchall: /* @__PURE__ */ unknown(),
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniUnion = /* @__PURE__ */ $constructor("ZodMiniUnion", (inst, def) => {
+  $ZodUnion.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function union(options2, params) {
+  return new ZodMiniUnion({
+    type: "union",
+    options: options2,
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniRecord = /* @__PURE__ */ $constructor("ZodMiniRecord", (inst, def) => {
+  $ZodRecord.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function record(keyType, valueType, params) {
+  if (!valueType || !valueType._zod) {
+    return new ZodMiniRecord({
+      type: "record",
+      keyType: /* @__PURE__ */ string2(),
+      valueType: keyType,
+      ...normalizeParams(valueType)
+    });
+  }
+  return new ZodMiniRecord({
+    type: "record",
+    keyType,
+    valueType,
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniLiteral = /* @__PURE__ */ $constructor("ZodMiniLiteral", (inst, def) => {
+  $ZodLiteral.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function literal(value, params) {
+  return new ZodMiniLiteral({
+    type: "literal",
+    values: Array.isArray(value) ? value : [value],
+    ...normalizeParams(params)
+  });
+}
+var ZodMiniOptional = /* @__PURE__ */ $constructor("ZodMiniOptional", (inst, def) => {
+  $ZodOptional.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function optional(innerType) {
+  return new ZodMiniOptional({
+    type: "optional",
+    innerType
+  });
+}
+var ZodMiniNullable = /* @__PURE__ */ $constructor("ZodMiniNullable", (inst, def) => {
+  $ZodNullable.init(inst, def);
+  ZodMiniType.init(inst, def);
+});
+// @__NO_SIDE_EFFECTS__
+function nullable(innerType) {
+  return new ZodMiniNullable({
+    type: "nullable",
+    innerType
+  });
 }
 
 // engine/labels.ts
@@ -208,10 +1793,10 @@ var valid = (x) => typeof x === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-
 function ownership(t) {
   const links = /* @__PURE__ */ new Map();
   for (const c of [t.coordinatorChat, ...t.coordinatorHistory || []]) if (valid(c)) links.set(c, LEAD);
-  for (const [role2, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role2);
+  for (const [role3, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role3);
   return links;
 }
-function text2(s, n = 120) {
+function text(s, n = 120) {
   const v = String(s || "").trim().replace(/\s+/g, " ");
   if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
     v
@@ -220,7 +1805,7 @@ function text2(s, n = 120) {
   return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
 }
 function display(s, n) {
-  return text2(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+  return text(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
     /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
     ""
   );
@@ -235,14 +1820,352 @@ function secs(a, b) {
   return Number.isFinite(diff) ? Math.max(0, Math.trunc(diff)) : null;
 }
 
+// engine/authority.ts
+var LABELS = {
+  requirements: "需求范围",
+  prototype: "交互原型",
+  experience: "需求与原型",
+  architecture: "架构取舍",
+  solution: "技术设计与代码实施计划",
+  change: "增量变更",
+  repair: "新修复方案",
+  operations: "环境更新",
+  workflow: "流程节点确认",
+  choice: "方案选择"
+};
+var scopes = [
+  "technical",
+  "planning",
+  "fix",
+  "testing",
+  "recovery",
+  "local",
+  "prototype",
+  "architecture",
+  "solution",
+  "requirements",
+  "repair"
+];
+var names = {
+  technical: ["技术方案选择", "Technical choices"],
+  planning: ["计划与任务调整", "Planning and scheduling"],
+  fix: ["缺陷修复方案", "Fix strategy"],
+  testing: ["测试与补验策略", "Test strategy"],
+  recovery: ["异常恢复处理", "Recovery"],
+  local: ["本机环境更新", "Local services"],
+  prototype: ["交互原型确认", "Prototype review"],
+  architecture: ["重大架构取舍", "Architecture review"],
+  solution: ["技术设计与实施计划", "Solution review"],
+  requirements: ["需求范围确认", "Requirements review"],
+  repair: ["超限返工一次", "One extra repair"]
+};
+var scopeLabel = (s, en = false) => names[s][en ? 1 : 0];
+var levelLabel = (n, en = false) => (en ? ["L0 · Human decisions", "L1 · Limited autonomy", "L2 · Full autonomy"] : ["L0 · 人工决策", "L1 · 有限自主决策", "L2 · 完全自主决策"])[n];
+var routine = ["technical", "planning", "fix", "testing", "recovery", "local"];
+var developer = ["technical", "fix", "testing", "recovery", "local"];
+var byRole = /* @__PURE__ */ new Map([
+  [LEAD, routine],
+  ["前端工程师", developer],
+  ["后端工程师", developer],
+  ["需求分析师", ["planning", "recovery"]],
+  ["架构师", ["technical", "planning", "fix", "recovery"]],
+  ["代码审查工程师", ["technical", "recovery"]],
+  ["测试工程师", ["testing", "recovery"]],
+  ["实施运维工程师", ["local", "recovery", "technical"]],
+  ["文档工程师", ["planning", "technical", "recovery"]]
+]);
+function permitted(role3, level) {
+  if (level === 0) return [];
+  if (role3 === LEAD && level === 2) return [...scopes];
+  return [...byRole.get(role3) ?? ["planning", "recovery"]];
+}
+function preset(level, role3 = LEAD) {
+  return { level, scopes: permitted(role3, level) };
+}
+function validAuthority(x, role3 = LEAD) {
+  if (!x || typeof x !== "object" || !("level" in x) || !("scopes" in x) || !Array.isArray(x.scopes))
+    return false;
+  if (x.level !== 0 && x.level !== 1 && x.level !== 2) return false;
+  const valid4 = permitted(role3, x.level);
+  return new Set(x.scopes).size === x.scopes.length && x.scopes.every((s) => valid4.includes(s));
+}
+function effective(policy, role3 = LEAD) {
+  const stored = policy?.roles?.[role3];
+  const base = validAuthority(stored, role3) ? stored : preset(0);
+  const override = policy?.override;
+  if (!override) return base;
+  if (!validAuthority(override)) return preset(0);
+  if (role3 === LEAD) return { level: override.level, scopes: override.scopes };
+  return {
+    level: Math.min(override.level, base.level),
+    scopes: base.scopes.filter((s) => override.scopes.includes(s))
+  };
+}
+function authorityView(policy, editable) {
+  return {
+    ...effective(policy),
+    source: policy?.override?.source ?? (policy?.team ? "team" : "default"),
+    ...policy?.team ? { team: policy.team } : {},
+    revision: policy?.revision ?? 0,
+    editable
+  };
+}
+
+// host/panel-input.ts
+var empty = strictObject({});
+var text2 = string2();
+var ref = text2.check(_minLength(1));
+var index = int().check(_gte(0));
+var item = int().check(_positive());
+var bool = boolean2();
+var confirmed = literal(true);
+var language = literal(["en", "zh"]);
+var team = { version: index, team: index, confirmed };
+var publication = { ...team, revision: index };
+var assignment = { team: index, role: ref, botId: ref, version: index };
+var authority = object({ level: literal([0, 1, 2]), scopes: array(literal(scopes)) });
+var file = { rev: ref, name: ref };
+var skill = { id: ref, rev: ref };
+var task = object({ item, force: optional(bool) });
+var role = looseObject({
+  id: ref,
+  name: text2,
+  on: bool,
+  group: text2,
+  icon: text2,
+  bot: text2,
+  skills: array(text2),
+  duty: text2,
+  authority: optional(authority)
+});
+var step = looseObject({
+  label: text2,
+  owner: union([text2, index]),
+  kind: index,
+  work: text2,
+  fail: index
+});
+var template = looseObject({
+  roles: optional(array(role)),
+  owners: optional(array(nullable(text2))),
+  defs: optional(array(looseObject({ name: text2, steps: array(array(step)) }))),
+  groups: optional(
+    array(union([index, looseObject({ id: ref, name: text2, parent: text2, color: text2 })]))
+  )
+});
+var settings = looseObject({ teams: array(text2), templates: array(template) });
+var optionalRead = object({ force: optional(bool) });
+var settingsQuery = { selected: optional(text2) };
+var inputs = {
+  setupPreview: empty,
+  initialize: empty,
+  directory: empty,
+  shared: empty,
+  diagnostics: empty,
+  schedulerPreview: empty,
+  catalog: empty,
+  settings: empty,
+  resources: empty,
+  studio: empty,
+  list: optionalRead,
+  run: task,
+  detail: task,
+  bots: object({ refresh: optional(bool) }),
+  teamView: object({ section: literal(["organization", "roles", "skills", "metrics"]) }),
+  firstTask: object({ ...publication, role: ref, language }),
+  reviewerOffer: object({ ...team, name: ref, language }),
+  setupOffer: object({ confirmed, host: ref, missing: array(ref), retry: optional(bool), language }),
+  setupSkills: object(team),
+  recovery: object({ item, key: ref, action: literal(["verify", "inbox", "sender", "coordinator"]) }),
+  "resource-save": object({
+    kind: literal(["project", "pool", "account", "env"]),
+    create: bool,
+    confirmed,
+    rev: ref,
+    fields: record(text2, union([text2, bool]))
+  }),
+  schedulerFile: object(file),
+  schedulerReset: object({ ...file, confirmed }),
+  schedulerApply: object({ rev: ref, confirmed, defer: optional(bool) }),
+  schedulerCancel: object({ id: ref }),
+  read: object({ id: ref }),
+  update: union([
+    object({ ...skill, op: literal("save"), text: text2 }),
+    object({ ...skill, op: literal("reset"), text: optional(_null3()) })
+  ]),
+  apply: object({ ...skill, confirmed, missingOnly: optional(bool), op: optional(literal("apply")) }),
+  mount: object({ ...assignment, id: ref, attach: bool, confirmed }),
+  language: object({ language: optional(language) }),
+  pushPlan: object({ item }),
+  pushConsent: object({ item, digest: ref, confirmed, revoke: optional(bool) }),
+  teamSettings: object({ name: text2 }),
+  publishScope: object({ ...publication, makeDefault: optional(bool) }),
+  teamAuthority: union([
+    strictObject(settingsQuery),
+    strictObject({ ...publication, enabled: optional(bool) })
+  ]),
+  ticketAuthority: object({
+    item,
+    version: index,
+    revision: index,
+    authority: nullable(authority),
+    confirmed
+  }),
+  workflow: union([
+    strictObject(settingsQuery),
+    strictObject({ ...team, revision: ref, flow: index, enabled: bool })
+  ]),
+  roleDuty: union([
+    object({ ...assignment, action: literal("preview") }),
+    object({ ...assignment, action: literal("apply"), rev: ref, confirmed })
+  ]),
+  chooseTeam: object({ index }),
+  save: object({ version: index, settings }),
+  chat: object({ item, chat: text2 })
+};
+function decodeRequest(key6, raw) {
+  const parsed = safeParse(inputs[key6], raw === void 0 ? {} : raw);
+  if (!parsed.success) {
+    const hint = parsed.error.issues.some((issue2) => issue2.path[0] === "confirmed") ? "confirmation required, refresh before continuing" : "invalid input";
+    throw Object.assign(Error("pw." + key6 + ": " + hint), { code: "invalid_input" });
+  }
+  return parsed.data;
+}
+
+// engine/domain-error.ts
+var DomainError = class extends Error {
+};
+
+// scheduler/collections.ts
+var ValueError = class extends DomainError {
+  constructor(s, reason = "operation_blocked", field2, completed) {
+    super(s);
+    this.reason = reason;
+    this.field = field2;
+    this.completed = completed;
+    this.name = "ValueError";
+  }
+  reason;
+  field;
+  completed;
+};
+var CliError = class extends ValueError {
+  code;
+  constructor(err, reason = "orca_rejected") {
+    super(
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送",
+      reason
+    );
+    this.code = err?.code;
+  }
+};
+function ensure(ok, why, reason) {
+  if (!nonempty(ok)) throw new ValueError(why, reason);
+}
+function nonempty(v) {
+  if (!v) return false;
+  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
+  if (v instanceof Map || v instanceof Set) return v.size > 0;
+  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
+}
+
+// host/cli-contract.ts
+var CliShapeError = class extends CliError {
+  constructor(issue2) {
+    super(
+      {
+        code: "incompatible_output",
+        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
+      },
+      "orca_incompatible"
+    );
+    this.issue = issue2;
+  }
+  issue;
+};
+var hasReference = (value) => typeof value === "string" && !!value.trim();
+var text3 = hasReference;
+var flag = (value) => value === void 0 || typeof value === "boolean";
+function isReadCommand([command, sub, action]) {
+  return command === "status" || command === "plugin" && sub === "list" || command === "bot" && (sub === "list" || sub === "chats" && (!action || action.startsWith("--")) || sub === "item" && (action === "list" || action === "show")) || command === "orchestration" && sub === "inbox";
+}
+function cliIssue(args, result2) {
+  if (!isReadCommand(args)) return;
+  const [command, sub, action] = args;
+  if (command === "status") {
+    if (typeof result2?.app?.running !== "boolean") return "app.running";
+    if (result2.target && result2.target.kind !== "local") return "target.kind";
+    if (!flag(result2.runtime?.reachable)) return "runtime.reachable";
+  }
+  if (command === "bot" && sub === "list") {
+    if (!Array.isArray(result2?.bots)) return "bots";
+    for (const bot of result2.bots) {
+      if (!text3(bot?.id)) return "bots[].id";
+      if (!text3(bot.name)) return "bots[].name";
+      if (!flag(bot.paused)) return "bots[].paused";
+    }
+  }
+  if (command === "plugin" && sub === "list") {
+    if (!Array.isArray(result2?.plugins)) return "plugins";
+    for (const plugin of result2.plugins) {
+      if (!text3(plugin?.pluginKey)) return "plugins[].pluginKey";
+      for (const key6 of ["commands", "panels"]) {
+        const entries2 = plugin[key6];
+        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text3(e?.id))))
+          return "plugins[]." + key6;
+      }
+    }
+  }
+  if (command === "bot" && sub === "chats" && action !== "open") {
+    if (result2?.bot != null && !text3(result2.bot)) return "bot";
+    if (!flag(result2?.truncated)) return "truncated";
+    if (!Array.isArray(result2?.chats)) return "chats";
+    for (const chat of result2.chats) {
+      if (!text3(chat?.id)) return "chats[].id";
+      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
+      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
+    }
+  }
+  if (command === "bot" && sub === "item" && (action === "show" || action === "list")) {
+    const cards = action === "list" ? result2?.items : [result2?.item];
+    if (!Array.isArray(cards)) return "items";
+    for (const card of cards) {
+      if (!Number.isSafeInteger(card?.number)) return "item.number";
+      if (!Number.isSafeInteger(card.version)) return "item.version";
+      if (!text3(card.status)) return "item.status";
+      if (card.updatedAt != null && !Number.isSafeInteger(card.updatedAt)) return "item.updatedAt";
+      if (card.doneMeans != null && typeof card.doneMeans !== "string") return "item.doneMeans";
+      if (card.title != null && typeof card.title !== "string") return "item.title";
+      if (card.chat != null && !text3(card.chat.id)) return "item.chat.id";
+      if (card.owner != null && !text3(card.owner.botId)) return "item.owner.botId";
+    }
+    if (action === "list" && result2.nextCursor != null && typeof result2.nextCursor !== "string")
+      return "nextCursor";
+  }
+  if (command === "orchestration" && sub === "inbox") {
+    if (!Array.isArray(result2?.messages)) return "messages";
+    for (const entry of result2.messages) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
+      for (const field2 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "type"])
+        if (entry[field2] != null && !text3(entry[field2])) return "messages[]." + field2;
+      if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text3(entry.delivered_at))
+        return "messages[].delivered_at";
+    }
+  }
+}
+function runtimeVersion(status2) {
+  const value = status2?.runtime?.appVersion;
+  return typeof value === "string" ? /^\d{1,6}\.\d{1,6}\.\d{1,6}(?=$|[-+])/.exec(value)?.[0] : void 0;
+}
+
 // engine/role-binding.ts
-var roleKey = (role2) => role2.roleKey || role2.name;
-function botName(t, role2) {
+var roleKey = (role3) => role3.roleKey || role3.name;
+function botName(t, role3) {
   const scope = t.teamScope;
-  if (!scope || role2 === LEAD || role2 === "Worker") return role2;
-  if (!ROLES.has(role2) || !Object.hasOwn(scope.bots, role2))
+  if (!scope || role3 === LEAD || role3 === "Worker") return role3;
+  if (!ROLES.has(role3) || !Object.hasOwn(scope.bots, role3))
     throw new DomainError("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
-  return scope.bots[role2].name;
+  return scope.bots[role3].name;
 }
 function matchesBinding(bots, name, id) {
   const matches3 = bots.filter((b) => b.name === name);
@@ -250,8 +2173,8 @@ function matchesBinding(bots, name, id) {
 }
 
 // src/ui/reviewer-template.ts
-function reviewerTemplate(language) {
-  const en = language === "en";
+function reviewerTemplate(language2) {
+  const en = language2 === "en";
   return {
     id: "reviewer",
     roleKey: "代码审查工程师",
@@ -267,10 +2190,10 @@ function reviewerTemplate(language) {
 
 // host/reviewer.ts
 var key = "podweft:reviewer-offer";
-async function requestReviewer(run, storage, config2, input) {
-  if (!config2 || input?.confirmed !== true || input.version !== config2.version || config2.settings.teams[input.team] !== input.name)
+async function requestReviewer(run, storage, config3, input) {
+  if (!config3 || input?.confirmed !== true || input.version !== config3.version || config3.settings.teams[input.team] !== input.name)
     return "changed";
-  const roles = config2.settings.templates[input.team]?.roles ?? [];
+  const roles = config3.settings.templates[input.team]?.roles ?? [];
   const reviewer = reviewerTemplate(input.language === "en" ? "en" : "zh");
   const candidate = roles.find((r) => roleKey(r) === reviewer.name && r.on);
   const lead = roles.find((r) => roleKey(r) === LEAD && r.on);
@@ -326,26 +2249,26 @@ function expandShortPath(path2) {
 // engine/codec.ts
 function decodeLedger(raw) {
   return JSON.parse(raw, (_key, value, ctx) => {
-    const literal = ctx?.source;
-    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal && /^-?\d+$/.test(literal) ? BigInt(literal) : value;
+    const literal2 = ctx?.source;
+    return typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && literal2 && /^-?\d+$/.test(literal2) ? BigInt(literal2) : value;
   });
 }
 function encodeLedger(value, options2 = {}) {
-  const encode = (v) => {
+  const encode2 = (v) => {
     if (v == null) return "null";
     if (typeof v === "bigint") return v.toString();
-    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode).join(", ") + "]";
+    if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
     if (typeof v === "object") {
-      if ("toJSON" in v && typeof v.toJSON === "function") return encode(v.toJSON());
-      const record = v;
-      const keys = Object.keys(record);
+      if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
+      const record2 = v;
+      const keys = Object.keys(record2);
       if (options2.sortKeys) keys.sort();
-      return "{" + keys.map((k) => encode(k) + ": " + encode(record[k])).join(", ") + "}";
+      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record2[k])).join(", ") + "}";
     }
     const encoded = JSON.stringify(v);
     return options2.escapeUnicode === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
   };
-  return encode(value);
+  return encode2(value);
 }
 var canonicalJson = (value) => encodeLedger(value, { sortKeys: true });
 
@@ -463,7 +2386,7 @@ function initialize(p) {
 }
 
 // engine/publication.ts
-var role = "代码审查工程师";
+var role2 = "代码审查工程师";
 function check(ok, message) {
   if (!ok) throw new DomainError(message);
 }
@@ -479,8 +2402,8 @@ function git(root2, ...args) {
   check(proc.status === 0, "Git 未确认完成。请先核实本地和远端状态，勿重复推送");
   return proc.stdout.trim();
 }
-function ticket(db, item) {
-  const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+function ticket(db, item2) {
+  const row = db.one("SELECT data FROM tickets WHERE id=?", item2);
   check(row, "事项不存在");
   return decodeLedger(row.data);
 }
@@ -494,10 +2417,10 @@ function destinationLabel(raw) {
   if (scp) return scp[1] + "/" + scp[2];
   return clean.replaceAll("\\", "/").split("/").slice(-2).join("/");
 }
-var key2 = (item) => "podweft:publication:" + item;
-function prepare(file, t) {
+var key2 = (item2) => "podweft:publication:" + item2;
+function prepare(file2, t) {
   const w = t.workspace, r = t.codeReview;
-  const reviewer = t.teamScope?.bots[role], chat = t.chats?.[role];
+  const reviewer = t.teamScope?.bots[role2], chat = t.chats?.[role2];
   check(
     t.stage === "done" && !t.externalClosure && !t.reportedFailures?.length && t.mode === "delivery" && t.projectId && w?.mode === "write" && t.testRef && r?.required && r.status === "passed" && r.ref && r.ref !== t.testRef && r.evidence && reviewer && chat && chat !== t.coordinatorChat,
     "仅限已验收且完成独立审查的交付"
@@ -506,7 +2429,7 @@ function prepare(file, t) {
     t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
     "审批版本不匹配"
   );
-  const projects = JSON.parse(readFileSync2(join2(dirname2(file), "projects.json"), "utf8")).projects;
+  const projects = JSON.parse(readFileSync2(join2(dirname2(file2), "projects.json"), "utf8")).projects;
   const p = projects[t.projectId];
   check(
     p && Object.hasOwn(projects, t.projectId) && p.root && resolve(p.root) === resolve(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
@@ -547,44 +2470,44 @@ function prepare(file, t) {
   const stamp = digest(JSON.stringify([plan, t.rev, r.ref, t.testRef, chat, reviewer.id, urls[0], root2]));
   return { plan: { ...plan, digest: stamp }, root: root2, chat, reviewer };
 }
-function previewPush(file, item) {
+function previewPush(file2, item2) {
   const plan = prepare(
-    file,
-    withDb(file, (db) => ticket(db, item))
+    file2,
+    withDb(file2, (db) => ticket(db, item2))
   ).plan;
-  const row = withDb(file, (db) => db.one("SELECT data FROM config WHERE name=?", key2(item)));
+  const row = withDb(file2, (db) => db.one("SELECT data FROM config WHERE name=?", key2(item2)));
   const prior = row && JSON.parse(row.data);
   return { ...plan, approved: prior?.state === "approved" && prior.digest === plan.digest };
 }
-function authorizePush(file, item, stamp, confirmed) {
-  check(confirmed === true && stamp, "需要用户明确授权");
-  const current2 = withDb(file, (db) => ticket(db, item));
-  const { plan } = prepare(file, current2);
+function authorizePush(file2, item2, stamp, confirmed2) {
+  check(confirmed2 === true && stamp, "需要用户明确授权");
+  const current2 = withDb(file2, (db) => ticket(db, item2));
+  const { plan } = prepare(file2, current2);
   check(plan.digest === stamp, "请重新核实推送清单");
   return withDb(
-    file,
+    file2,
     (db) => {
-      check(ticket(db, item).rev === current2.rev, "事项已更新");
-      const old = db.one("SELECT data FROM config WHERE name=?", key2(item));
+      check(ticket(db, item2).rev === current2.rev, "事项已更新");
+      const old = db.one("SELECT data FROM config WHERE name=?", key2(item2));
       if (old) {
         const last = JSON.parse(old.data);
         check(last.state !== "unknown" && last.state !== "running", "上次推送未确认，请先核实远端记录");
       }
       const grant = { digest: stamp, head: plan.head, state: "approved", at: iso() };
-      db.put(key2(item), grant);
+      db.put(key2(item2), grant);
       return { state: grant.state };
     },
     "write"
   );
 }
-function revokePush(file, item, stamp) {
+function revokePush(file2, item2, stamp) {
   return withDb(
-    file,
+    file2,
     (db) => {
-      const row = db.one("SELECT data FROM config WHERE name=?", key2(item));
+      const row = db.one("SELECT data FROM config WHERE name=?", key2(item2));
       const old = row && JSON.parse(row.data);
       check(old?.state === "approved" && old.digest === stamp, "授权已变化");
-      db.put(key2(item), { ...old, state: "revoked", at: iso() });
+      db.put(key2(item2), { ...old, state: "revoked", at: iso() });
       return { state: "revoked" };
     },
     "write"
@@ -595,7 +2518,7 @@ function revokePush(file, item, stamp) {
 import { existsSync as existsSync2 } from "node:fs";
 var implicitKey = "podweft:implicit-team";
 var defaultKey = "podweft:default-team";
-var key3 = (team) => "podweft:bindings:" + team;
+var key3 = (team2) => "podweft:bindings:" + team2;
 function get(db, k) {
   return db.one("SELECT data FROM config WHERE name=?", k)?.data;
 }
@@ -612,27 +2535,27 @@ function status(db, name) {
     ...current2 ? { defaultTeam: current2 } : {}
   };
 }
-function teamSettings(file, name) {
-  return existsSync2(file) ? withDb(file, (db) => status(db, name)) : { revision: 0, error: "missing" };
+function teamSettings(file2, name) {
+  return existsSync2(file2) ? withDb(file2, (db) => status(db, name)) : { revision: 0, error: "missing" };
 }
-function publishTeam(file, config2, input, bots) {
-  if (!existsSync2(file)) return { revision: 0, error: "missing" };
-  if (!config2 || input.confirmed !== true || input.version !== config2.version || !Number.isSafeInteger(input.team))
+function publishTeam(file2, config3, input, bots) {
+  if (!existsSync2(file2)) return { revision: 0, error: "missing" };
+  if (!config3 || input.confirmed !== true || input.version !== config3.version || !Number.isSafeInteger(input.team))
     return { revision: 0, error: "stale" };
-  const team = config2.settings.teams[input.team], roles = config2.settings.templates[input.team]?.roles;
-  if (!team?.trim() || !Array.isArray(roles) || config2.settings.teams.filter((x) => x === team).length !== 1)
+  const team2 = config3.settings.teams[input.team], roles = config3.settings.templates[input.team]?.roles;
+  if (!team2?.trim() || !Array.isArray(roles) || config3.settings.teams.filter((x) => x === team2).length !== 1)
     return { revision: 0, error: "invalid" };
   return withDb(
-    file,
+    file2,
     (db) => {
-      const old = status(db, team);
+      const old = status(db, team2);
       if (old.revision !== input.revision) return { ...old, error: "stale" };
       const bindings = {};
-      for (const role2 of roles) {
-        if (!role2.on || !role2.bot) continue;
-        const fn = roleKey(role2);
+      for (const role3 of roles) {
+        if (!role3.on || !role3.bot) continue;
+        const fn = roleKey(role3);
         if (!ROLES.has(fn)) continue;
-        const bot = bots.find((b) => b.id === role2.bot);
+        const bot = bots.find((b) => b.id === role3.bot);
         if (!bot?.id || !bot.name || !matchesBinding(bots, bot.name, bot.id) || Object.hasOwn(bindings, fn))
           return { ...old, error: "conflict" };
         if (fn === LEAD !== (bot.name === LEAD)) return { ...old, error: "lead" };
@@ -643,10 +2566,10 @@ function publishTeam(file, config2, input, bots) {
       const reviewer = bindings["代码审查工程师"];
       if (reviewer && Object.values(bindings).some((b) => b !== reviewer && b.id === reviewer.id))
         return { ...old, error: "conflict" };
-      const scope = { team, bots: bindings, revision: old.revision + 1 };
-      db.put(key3(team), scope);
-      if (!old.defaultTeam || input.makeDefault === true) db.put(defaultKey, team);
-      return status(db, team);
+      const scope = { team: team2, bots: bindings, revision: old.revision + 1 };
+      db.put(key3(team2), scope);
+      if (!old.defaultTeam || input.makeDefault === true) db.put(defaultKey, team2);
+      return status(db, team2);
     },
     "write"
   );
@@ -659,9 +2582,9 @@ function resolveTeam(db, requested) {
   if (!scope) throw new DomainError("请先在 Podweft 发布目标团队的岗位绑定");
   return scope;
 }
-function policyRow(db, base, team) {
+function policyRow(db, base, team2) {
   const implicit = get(db, implicitKey);
-  const name = team ?? defaultTeam(db) ?? (implicit ? JSON.parse(implicit) : void 0);
+  const name = team2 ?? defaultTeam(db) ?? (implicit ? JSON.parse(implicit) : void 0);
   if (name) {
     const row = get(db, base + ":" + name);
     if (row) return JSON.parse(row);
@@ -671,9 +2594,9 @@ function policyRow(db, base, team) {
   const value = JSON.parse(old);
   if (!name || name === (value.team ?? value.active?.team)) return value;
 }
-function putPolicy(db, base, team, value) {
-  db.put(base + ":" + team, value);
-  if (!defaultTeam(db) && !get(db, implicitKey)) db.put(implicitKey, team);
+function putPolicy(db, base, team2, value) {
+  db.put(base + ":" + team2, value);
+  if (!defaultTeam(db) && !get(db, implicitKey)) db.put(implicitKey, team2);
 }
 
 // host/practices.ts
@@ -911,9 +2834,9 @@ var practices = [
     ]
   ]
 ];
-function practiceText(index, language) {
-  const sections = index === 0 ? practices[index] : [...practices[index], ...handoff];
-  return sections.map(([zh, en, cn, english]) => language === "en" ? en + "\n" + english : "【" + zh + "】\n" + cn).join("\n\n");
+function practiceText(index2, language2) {
+  const sections = index2 === 0 ? practices[index2] : [...practices[index2], ...handoff];
+  return sections.map(([zh, en, cn, english]) => language2 === "en" ? en + "\n" + english : "【" + zh + "】\n" + cn).join("\n\n");
 }
 
 // host/profiles.ts
@@ -1023,11 +2946,11 @@ var profiles = [
     ]
   }
 ];
-function roleProfiles(language) {
+function roleProfiles(language2) {
   return profiles.map((p, i) => {
-    const [summary, delivery] = language === "en" ? p.enUS : p.zh;
+    const [summary, delivery] = language2 === "en" ? p.enUS : p.zh;
     const purpose = summary.split(/(?<=[。.]\s?)/u)[0].trim();
-    const duty = summary + "\n\n" + practiceText(i, language) + "\n\n" + (language === "en" ? "Delivery criteria" : "【交付标准】") + "\n" + delivery;
+    const duty = summary + "\n\n" + practiceText(i, language2) + "\n\n" + (language2 === "en" ? "Delivery criteria" : "【交付标准】") + "\n" + delivery;
     return {
       id: "r" + i,
       name: p.name,
@@ -1058,106 +2981,15 @@ function nativeStates(cache, owner) {
     );
   });
 }
-function liveItem(db, owner, item) {
-  return db.one("SELECT status,version FROM items WHERE owner_bot_id=? AND number=?", owner, item);
+function liveItem(db, owner, item2) {
+  return db.one("SELECT status,version FROM items WHERE owner_bot_id=? AND number=?", owner, item2);
 }
-function statusEvents(db, owner, item) {
+function statusEvents(db, owner, item2) {
   return db.all(
     "SELECT i.status,i.version,i.updated_at updatedAt,i.title,i.chat_id chat,e.id event,e.created_at at, json_extract(e.actor,'$.kind') actor,json_extract(e.data,'$.to') target FROM items i JOIN item_events e ON e.id=(SELECT max(id) FROM item_events WHERE item_uid=i.uid AND kind='status') WHERE i.owner_bot_id=? AND i.number=?",
     owner,
-    item
+    item2
   );
-}
-
-// engine/authority.ts
-var LABELS = {
-  requirements: "需求范围",
-  prototype: "交互原型",
-  experience: "需求与原型",
-  architecture: "架构取舍",
-  solution: "技术设计与代码实施计划",
-  change: "增量变更",
-  repair: "新修复方案",
-  operations: "环境更新",
-  workflow: "流程节点确认",
-  choice: "方案选择"
-};
-var scopes = [
-  "technical",
-  "planning",
-  "fix",
-  "testing",
-  "recovery",
-  "local",
-  "prototype",
-  "architecture",
-  "solution",
-  "requirements",
-  "repair"
-];
-var names = {
-  technical: ["技术方案选择", "Technical choices"],
-  planning: ["计划与任务调整", "Planning and scheduling"],
-  fix: ["缺陷修复方案", "Fix strategy"],
-  testing: ["测试与补验策略", "Test strategy"],
-  recovery: ["异常恢复处理", "Recovery"],
-  local: ["本机环境更新", "Local services"],
-  prototype: ["交互原型确认", "Prototype review"],
-  architecture: ["重大架构取舍", "Architecture review"],
-  solution: ["技术设计与实施计划", "Solution review"],
-  requirements: ["需求范围确认", "Requirements review"],
-  repair: ["超限返工一次", "One extra repair"]
-};
-var scopeLabel = (s, en = false) => names[s][en ? 1 : 0];
-var levelLabel = (n, en = false) => (en ? ["L0 · Human decisions", "L1 · Limited autonomy", "L2 · Full autonomy"] : ["L0 · 人工决策", "L1 · 有限自主决策", "L2 · 完全自主决策"])[n];
-var routine = ["technical", "planning", "fix", "testing", "recovery", "local"];
-var developer = ["technical", "fix", "testing", "recovery", "local"];
-var byRole = /* @__PURE__ */ new Map([
-  [LEAD, routine],
-  ["前端工程师", developer],
-  ["后端工程师", developer],
-  ["需求分析师", ["planning", "recovery"]],
-  ["架构师", ["technical", "planning", "fix", "recovery"]],
-  ["代码审查工程师", ["technical", "recovery"]],
-  ["测试工程师", ["testing", "recovery"]],
-  ["实施运维工程师", ["local", "recovery", "technical"]],
-  ["文档工程师", ["planning", "technical", "recovery"]]
-]);
-function permitted(role2, level) {
-  if (level === 0) return [];
-  if (role2 === LEAD && level === 2) return [...scopes];
-  return [...byRole.get(role2) ?? ["planning", "recovery"]];
-}
-function preset(level, role2 = LEAD) {
-  return { level, scopes: permitted(role2, level) };
-}
-function validAuthority(x, role2 = LEAD) {
-  if (!x || typeof x !== "object" || !("level" in x) || !("scopes" in x) || !Array.isArray(x.scopes))
-    return false;
-  if (x.level !== 0 && x.level !== 1 && x.level !== 2) return false;
-  const valid4 = permitted(role2, x.level);
-  return new Set(x.scopes).size === x.scopes.length && x.scopes.every((s) => valid4.includes(s));
-}
-function effective(policy, role2 = LEAD) {
-  const stored = policy?.roles?.[role2];
-  const base = validAuthority(stored, role2) ? stored : preset(0);
-  const override = policy?.override;
-  if (!override) return base;
-  if (!validAuthority(override)) return preset(0);
-  if (role2 === LEAD) return { level: override.level, scopes: override.scopes };
-  return {
-    level: Math.min(override.level, base.level),
-    scopes: base.scopes.filter((s) => override.scopes.includes(s))
-  };
-}
-function authorityView(policy, editable) {
-  return {
-    ...effective(policy),
-    source: policy?.override?.source ?? (policy?.team ? "team" : "default"),
-    ...policy?.team ? { team: policy.team } : {},
-    revision: policy?.revision ?? 0,
-    editable
-  };
 }
 
 // engine/queue-policy.ts
@@ -1267,41 +3099,41 @@ function planQueue({ tickets, projects, native, now, held, inventory: inventory3
   candidates2.sort(
     (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
   );
-  for (const step of ["integrate", "workspace"])
+  for (const step2 of ["integrate", "workspace"])
     for (const t of candidates2) {
       const id = t.projectId, root2 = id && projects.projects?.[id]?.root;
-      if (!id || !root2 || seen.has(id) || (step === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
+      if (!id || !root2 || seen.has(id) || (step2 === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
         continue;
       const holders = workspaceOwners(t, tickets, root2, aliases);
-      if (holders.length && (step !== "workspace" || t.workspaceWait?.mode !== "read" || holders.some((o) => o.workspace?.mode === "write")))
+      if (holders.length && (step2 !== "workspace" || t.workspaceWait?.mode !== "read" || holders.some((o) => o.workspace?.mode === "write")))
         continue;
       seen.add(id);
-      ready.push({ item: t.item, version: t.version, job: step, step, coordinatorChat: t.coordinatorChat });
+      ready.push({ item: t.item, version: t.version, job: step2, step: step2, coordinatorChat: t.coordinatorChat });
     }
   return { grants, ready };
 }
 
 // engine/authority-store.ts
 var key4 = "podweft:authority";
-function published(db, team) {
-  return policyRow(db, key4, team) ?? { revision: 0, roles: {} };
+function published(db, team2) {
+  return policyRow(db, key4, team2) ?? { revision: 0, roles: {} };
 }
-function teamAuthority(file, config2, input, selected) {
-  if (!existsSync3(file)) return { revision: 0, roles: {}, error: "missing" };
+function teamAuthority(file2, config3, input, selected) {
+  if (!existsSync3(file2)) return { revision: 0, roles: {}, error: "missing" };
   return withDb(
-    file,
+    file2,
     (db) => {
-      const old = published(db, input ? config2?.settings.teams[input.team] : selected);
+      const old = published(db, input ? config3?.settings.teams[input.team] : selected);
       if (!input) return old;
-      if (input.confirmed !== true || input.revision !== old.revision || !config2 || config2.version !== input.version)
+      if (input.confirmed !== true || input.revision !== old.revision || !config3 || config3.version !== input.version)
         return { ...old, error: "stale" };
-      const team = config2.settings.teams[input.team], template = config2.settings.templates[input.team];
+      const team2 = config3.settings.teams[input.team], template2 = config3.settings.templates[input.team];
       const roles = {};
       const invalid = { ...old, error: "invalid" };
-      if (!Number.isSafeInteger(input.team) || !template || typeof team !== "string" || !team.trim() || input.enabled !== void 0 && typeof input.enabled !== "boolean")
+      if (!Number.isSafeInteger(input.team) || !template2 || typeof team2 !== "string" || !team2.trim() || input.enabled !== void 0 && typeof input.enabled !== "boolean")
         return invalid;
       if (input.enabled !== false) {
-        for (const r of template.roles) {
+        for (const r of template2.roles) {
           const fn = roleKey(r);
           if (!ROLES.has(fn) || r.on !== true) continue;
           const a = r.authority === void 0 ? preset(0) : r.authority;
@@ -1310,62 +3142,62 @@ function teamAuthority(file, config2, input, selected) {
         }
         if (!roles[LEAD]) return invalid;
       }
-      const next = { revision: old.revision + 1, roles, ...input.enabled === false ? {} : { team } };
-      putPolicy(db, key4, team, next);
+      const next = { revision: old.revision + 1, roles, ...input.enabled === false ? {} : { team: team2 } };
+      putPolicy(db, key4, team2, next);
       return next;
     },
     input ? "write" : "read"
   );
 }
-function nativeClosed(p, db, item) {
+function nativeClosed(p, db, item2) {
   const owner = db.one("SELECT data FROM config WHERE name='bot'")?.data;
-  const mirror2 = db.has("native") ? db.one("SELECT version,json_extract(data,'$.status') as status FROM native WHERE id=?", item) : null;
+  const mirror2 = db.has("native") ? db.one("SELECT version,json_extract(data,'$.status') as status FROM native WHERE id=?", item2) : null;
   let status2 = mirror2?.status;
   const cache = cardPath(p.cache);
   if (owner && existsSync3(cache)) {
-    const live = withDb(cache, (c) => liveItem(c, owner, item));
+    const live = withDb(cache, (c) => liveItem(c, owner, item2));
     if (live && live.version >= (mirror2?.version ?? 0)) status2 = live.status;
   }
   return CLOSED.has(status2) || status2 === "cancelled";
 }
 function ticketAuthority(p, input) {
   if (!existsSync3(p.db)) return { error: "missing" };
-  const { item, authority } = input;
-  if (input.confirmed !== true || !Number.isSafeInteger(item) || item <= 0 || authority !== null && !validAuthority(authority))
+  const { item: item2, authority: authority2 } = input;
+  if (input.confirmed !== true || !Number.isSafeInteger(item2) || item2 <= 0 || authority2 !== null && !validAuthority(authority2))
     return { error: "invalid" };
   return withDb(
     p.db,
     (db) => {
       const row = db.one(
         "SELECT json_extract(data,'$.authority') AS policy,json_extract(data,'$.version') AS version,json_extract(data,'$.stage') AS stage FROM tickets WHERE id=?",
-        item
+        item2
       );
-      if (!row || !Number.isSafeInteger(row.version) || CLOSED.has(row.stage) || nativeClosed(p, db, item))
+      if (!row || !Number.isSafeInteger(row.version) || CLOSED.has(row.stage) || nativeClosed(p, db, item2))
         return { error: "closed" };
       const policy = row.policy ? JSON.parse(row.policy) : { revision: 0, roles: {} };
       if (row.version !== input.version || policy.revision !== input.revision)
         return { error: "stale" };
-      if (authority) policy.override = { level: authority.level, scopes: authority.scopes, source: "ticket" };
+      if (authority2) policy.override = { level: authority2.level, scopes: authority2.scopes, source: "ticket" };
       else delete policy.override;
       policy.revision++;
       db.run(
         "UPDATE tickets SET data=json_set(data,'$.authority',json(?)) WHERE id=?",
         JSON.stringify(policy),
-        item
+        item2
       );
       const view = authorityView(policy, true);
       const event = uid(), data = {
         event,
-        item,
+        item: item2,
         version: row.version,
         op: "authority",
         level: view.level,
         scopes: view.scopes,
-        source: authority ? "ticket" : view.source,
-        note: authority ? "本次需求单独设置，后续决策生效" : "已恢复受理时的授权",
+        source: authority2 ? "ticket" : view.source,
+        note: authority2 ? "本次需求单独设置，后续决策生效" : "已恢复受理时的授权",
         revision: policy.revision
       };
-      db.run("INSERT INTO events VALUES(?,?,?,?)", event, item, iso(), JSON.stringify(data));
+      db.run("INSERT INTO events VALUES(?,?,?,?)", event, item2, iso(), JSON.stringify(data));
       return view;
     },
     "write"
@@ -1659,11 +3491,11 @@ var configMessages = {
     en: "Save unconfirmed. Refresh and verify the result before submitting again."
   }
 };
-function configMessage(code, language, item) {
-  return configMessages[code][language].replace("{item}", Number.isSafeInteger(item) ? String(item) : "?");
+function configMessage(code, language2, item2) {
+  return configMessages[code][language2].replace("{item}", Number.isSafeInteger(item2) ? String(item2) : "?");
 }
-function configFailure(code, item) {
-  return { code, error: configMessage(code, "zh", item), ...Number.isSafeInteger(item) ? { item } : {} };
+function configFailure(code, item2) {
+  return { code, error: configMessage(code, "zh", item2), ...Number.isSafeInteger(item2) ? { item: item2 } : {} };
 }
 
 // engine/workflow.ts
@@ -1673,18 +3505,18 @@ function valid2(value) {
   return typeof value === "string" && !!value.trim();
 }
 function snapshot(input, saved) {
-  const team = saved.settings.teams[input.team], config2 = saved.settings.templates[input.team];
-  const flow = config2?.defs[input.flow];
-  if (!valid2(team) || !valid2(flow?.name) || !flow.steps?.length) throw Error();
+  const team2 = saved.settings.teams[input.team], config3 = saved.settings.templates[input.team];
+  const flow = config3?.defs[input.flow];
+  if (!valid2(team2) || !valid2(flow?.name) || !flow.steps?.length) throw Error();
   const stages = flow.steps.map((row) => {
     if (!row.length) throw Error();
     return row.map(({ owner, label: label2, kind, work, fail }) => {
-      const role2 = config2.roles.find((r) => r.id === owner);
-      if (![0, 1, 2].includes(kind) || ![0, 1, 2].includes(fail) || !valid2(label2) || typeof work !== "string" || kind !== 1 && (!role2?.on || !valid2(role2.name) || !ROLES.has(roleKey(role2))) || kind === 2 && (!role2 || roleKey(role2) !== "测试工程师"))
+      const role3 = config3.roles.find((r) => r.id === owner);
+      if (![0, 1, 2].includes(kind) || ![0, 1, 2].includes(fail) || !valid2(label2) || typeof work !== "string" || kind !== 1 && (!role3?.on || !valid2(role3.name) || !ROLES.has(roleKey(role3))) || kind === 2 && (!role3 || roleKey(role3) !== "测试工程师"))
         throw Error();
       return {
         roleId: kind === 1 ? "user" : owner,
-        role: kind === 1 ? "用户" : roleKey(role2),
+        role: kind === 1 ? "用户" : roleKey(role3),
         label: label2,
         kind,
         work,
@@ -1692,11 +3524,11 @@ function snapshot(input, saved) {
       };
     });
   });
-  const data = { name: flow.name, team, stages };
+  const data = { name: flow.name, team: team2, stages };
   return { ...data, revision: digest(canonicalJson(data)).slice(0, 12) };
 }
-function settings(db, team) {
-  return policyRow(db, activeKey, team) ?? { revision: "0", active: null };
+function settings2(db, team2) {
+  return policyRow(db, activeKey, team2) ?? { revision: "0", active: null };
 }
 function display2({ active, revision: revision2 }, error) {
   return {
@@ -1705,15 +3537,15 @@ function display2({ active, revision: revision2 }, error) {
     ...error ? configFailure(error) : {}
   };
 }
-function workflowSettings(file, saved, input, selected) {
-  const empty = { revision: "0", active: null };
+function workflowSettings(file2, saved, input, selected) {
+  const empty2 = { revision: "0", active: null };
   const writing = !!input && Object.hasOwn(input, "enabled");
-  if (!existsSync4(file)) return display2(empty, writing ? "workflow_missing" : void 0);
+  if (!existsSync4(file2)) return display2(empty2, writing ? "workflow_missing" : void 0);
   return withDb(
-    file,
+    file2,
     (db) => {
-      const name = input ? saved?.settings.teams[input.team] ?? (!saved && !input.enabled ? settings(db).active?.team : void 0) : selected;
-      const current2 = settings(db, name);
+      const name = input ? saved?.settings.teams[input.team] ?? (!saved && !input.enabled ? settings2(db).active?.team : void 0) : selected;
+      const current2 = settings2(db, name);
       if (!writing) return display2(current2);
       if (!name || input.confirmed !== true || typeof input.enabled !== "boolean" || input.revision !== current2.revision)
         return display2(current2, "workflow_stale");
@@ -1753,10 +3585,10 @@ function workflowNext(flow) {
 
 // host/provision.ts
 var core = roleProfiles("zh").map((p) => [p.name, p.en, p.purpose]);
-function inventory(bots, team) {
+function inventory(bots, team2) {
   return core.map(([name, en, purpose], i) => {
     const id = "r" + i;
-    const linked2 = team?.roles.find((r) => r.id === id && roleKey(r) === name)?.bot;
+    const linked2 = team2?.roles.find((r) => r.id === id && roleKey(r) === name)?.bot;
     const target = linked2 && i > 0 ? bots.find((b) => b.id === linked2)?.name : name;
     const matches3 = bots.filter((b) => b.name === target);
     const bot = matches3.length === 1 ? matches3[0] : null;
@@ -1770,20 +3602,20 @@ function inventory(bots, team) {
     };
   });
 }
-async function propose(run, storage, { confirmed, host, missing, retry, language }) {
-  if (confirmed !== true || !Array.isArray(missing)) throw Error("confirmation required");
+async function propose(run, storage, { confirmed: confirmed2, host, missing, retry, language: language2 }) {
+  if (confirmed2 !== true || !Array.isArray(missing)) throw Error("confirmation required");
   const { bots } = await run("bot", "list");
   const source = bots.find((b) => b.id === host && !b.paused);
-  const settings2 = (await storage.get("configuration"))?.settings;
+  const settings3 = (await storage.get("configuration"))?.settings;
   const rows = inventory(
     bots,
-    settings2?.templates.find((t) => t.starter)
+    settings3?.templates.find((t) => t.starter)
   ).filter((r) => r.state === "missing");
   if (!source || !rows.length || rows.map((r) => r.id).join() !== missing.join()) return { changed: true };
   const key6 = rows.map((r) => r.id);
   const last = await storage.get("setup-pending");
   if (last?.key?.some((id) => key6.includes(id)) && retry !== true) return { pending: true };
-  const profiles2 = roleProfiles(language);
+  const profiles2 = roleProfiles(language2);
   const body = [
     "这是用户通过 Podweft 发起的建队请求。仅在本机当前 Bot 聊天中，先用 orca bot list 复核同名 Bot，跳过已存在或已提议的岗位。为每个仍缺失的岗位分别执行下面的原生提议命令。不要创建项目顾问，不修改已有 Bot，不派发业务任务，不操作项目文件。回复各项提议是否成功，等待用户在卡片确认。",
     ...rows.map(
@@ -1812,22 +3644,22 @@ async function propose(run, storage, { confirmed, host, missing, retry, language
   }
 }
 async function installSkills({
-  team,
+  team: team2,
   bots,
   api,
   mount,
-  confirmed
+  confirmed: confirmed2
 }) {
-  if (!confirmed || !team?.starter) throw Error("confirmation required");
+  if (!confirmed2 || !team2?.starter) throw Error("confirmation required");
   const result2 = { installed: 0, linked: 0, existing: 0, failed: [] };
-  const ready = inventory(bots, team).filter((r) => r.state === "ready");
+  const ready = inventory(bots, team2).filter((r) => r.state === "ready");
   const seen = /* @__PURE__ */ new Set();
-  for (const role2 of team.roles) {
-    const reviewer = roleKey(role2) === "代码审查工程师" && role2.bot && bots.find((b) => b.id === role2.bot && !b.paused);
-    const row = reviewer && bots.filter((b) => b.name === reviewer.name).length === 1 ? { bot: reviewer.id, name: roleKey(role2) } : ready.find((r) => r.id === role2.id && r.bot === role2.bot);
-    if (!row || !role2.on || row.name !== roleKey(role2)) continue;
+  for (const role3 of team2.roles) {
+    const reviewer = roleKey(role3) === "代码审查工程师" && role3.bot && bots.find((b) => b.id === role3.bot && !b.paused);
+    const row = reviewer && bots.filter((b) => b.name === reviewer.name).length === 1 ? { bot: reviewer.id, name: roleKey(role3) } : ready.find((r) => r.id === role3.id && r.bot === role3.bot);
+    if (!row || !role3.on || row.name !== roleKey(role3)) continue;
     const bot = bots.find((b) => b.id === row.bot);
-    for (const id of new Set(role2.skills)) {
+    for (const id of new Set(role3.skills)) {
       try {
         if (bot.skills?.includes(id)) {
           result2.existing++;
@@ -1870,10 +3702,10 @@ function capabilities(db) {
   return features;
 }
 function checkSessions(cache) {
-  const file = sessionPath(cache);
-  if (!existsSync5(file)) return { status: "missing", issues: [] };
+  const file2 = sessionPath(cache);
+  if (!existsSync5(file2)) return { status: "missing", issues: [] };
   try {
-    return withDb(file, (db) => {
+    return withDb(file2, (db) => {
       const features = capabilities(db);
       const issues = Object.entries(features).filter(([, enabled]) => !enabled).map(([name]) => name);
       return {
@@ -1960,20 +3792,20 @@ var Sessions = class {
   calls(chat, lo, hi) {
     if (!this.features.signals) return null;
     const q = this.db.db.prepare(journalQuery);
-    const text4 = (x) => typeof x === "string" ? x : null;
+    const text5 = (x) => typeof x === "string" ? x : null;
     const num = (x) => typeof x === "number" && Number.isFinite(x) ? x : null;
     return Array.from(q.iterate(chat, lo, hi), (row) => {
       const { atMs: at, command, code, ms, head, state: state2, digest: digest4, size, name } = row;
       return [
         num(at),
-        text4(command),
+        text5(command),
         num(code),
         num(ms),
-        text4(head),
-        text4(state2),
-        text4(digest4),
+        text5(head),
+        text5(state2),
+        text5(digest4),
         num(size),
-        text4(name) ?? void 0
+        text5(name) ?? void 0
       ];
     });
   }
@@ -1982,8 +3814,8 @@ var Sessions = class {
     return directChats(this.db, t, links, assignments);
   }
 };
-function readSessions(cache, read2, file = sessionPath(cache), timeoutMs = 450) {
-  return withDb(file, (db) => read2(new Sessions(db)), "read", timeoutMs);
+function readSessions(cache, read2, file2 = sessionPath(cache), timeoutMs = 450) {
+  return withDb(file2, (db) => read2(new Sessions(db)), "read", timeoutMs);
 }
 function directChats(db, t, links, assignments) {
   const extra = /* @__PURE__ */ new Map();
@@ -2011,18 +3843,18 @@ function directChats(db, t, links, assignments) {
     if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
       continue;
     const parts = row.firstLine.slice(a, b).split(" · ");
-    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
-    if (parts[0] !== "#" + t.item || role2.length !== 1) {
+    const role3 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
+    if (parts[0] !== "#" + t.item || role3.length !== 1) {
       extra.delete(chat);
       refused.add(chat);
       continue;
     }
-    if (extra.has(chat) && extra.get(chat) !== role2[0]) {
+    if (extra.has(chat) && extra.get(chat) !== role3[0]) {
       extra.delete(chat);
       refused.add(chat);
       continue;
     }
-    extra.set(chat, role2[0]);
+    extra.set(chat, role3[0]);
     const previous2 = assignments.get(m.messageId);
     if (!previous2) assignments.set(m.messageId, { chat, start: row.sent });
     else if (previous2.chat !== chat) {
@@ -2043,7 +3875,7 @@ function directChats(db, t, links, assignments) {
     );
     if (mixed) extra.delete(chat);
   }
-  for (const [ref, a] of assignments) if (!extra.has(a.chat)) assignments.delete(ref);
+  for (const [ref2, a] of assignments) if (!extra.has(a.chat)) assignments.delete(ref2);
   if (assignments.size)
     for (const row of db.all(
       `SELECT json_extract(payload_json,'$.observedAt') atMs,
@@ -2082,16 +3914,16 @@ import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2
 import { dirname as dirname3, join as join5 } from "node:path";
 import { createHash as createHash2 } from "node:crypto";
 var Invalid = class extends Error {
-  constructor(code, item) {
-    super(configMessage(code, "zh", item));
+  constructor(code, item2) {
+    super(configMessage(code, "zh", item2));
     this.code = code;
-    this.item = item;
+    this.item = item2;
   }
   code;
   item;
 };
-function requireValid(cond, code, item) {
-  if (!cond) throw new Invalid(code, item);
+function requireValid(cond, code, item2) {
+  if (!cond) throw new Invalid(code, item2);
 }
 var names2 = ["projects", "environments", "account-pools"];
 var disabled = "podweft-disabled";
@@ -2192,14 +4024,14 @@ function decodeConfig(raw) {
     throw new Invalid("config_format");
   }
 }
-var config = (raw) => Object.fromEntries(names2.map((k) => [k, decodeConfig(raw[k])]));
+var config2 = (raw) => Object.fromEntries(names2.map((k) => [k, decodeConfig(raw[k])]));
 function resources(db) {
   if (!db) return { tickets: [], held: {}, meta: {} };
   const held = Object.fromEntries(
     db.all("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'").map((r) => [r.name.slice(5), JSON.parse(r.data)])
   );
-  const meta = JSON.parse(db.one("SELECT data FROM config WHERE name='podweft:resources'")?.data || "{}");
-  return { tickets: db.tickets(), held, meta };
+  const meta2 = JSON.parse(db.one("SELECT data FROM config WHERE name='podweft:resources'")?.data || "{}");
+  return { tickets: db.tickets(), held, meta: meta2 };
 }
 function revision(raw, s) {
   const hash = createHash2("sha256");
@@ -2250,10 +4082,10 @@ var firstJob = "first-handoff";
 
 // engine/schema.ts
 import { statSync } from "node:fs";
-function checkDatabase(file, kind, read2) {
+function checkDatabase(file2, kind, read2) {
   try {
-    if (!statSync(file, { throwIfNoEntry: false })) return { status: "missing", issues: [] };
-    return withDb(file, (db) => {
+    if (!statSync(file2, { throwIfNoEntry: false })) return { status: "missing", issues: [] };
+    return withDb(file2, (db) => {
       const probe = probeSchema(db, kind);
       if (probe.status === "ready" || probe.status === "limited") read2?.(db);
       return probe;
@@ -2278,14 +4110,14 @@ var items = [
 ];
 function probeSchema(db, kind) {
   const userVersion = Number(db.one("PRAGMA user_version").user_version);
-  const required = [];
+  const required2 = [];
   const limited = [];
   const ledger2 = kind === "state";
-  for (const { name, columns, optional, optionalColumns } of ledger2 ? state : items) {
+  for (const { name, columns, optional: optional2, optionalColumns } of ledger2 ? state : items) {
     const info = db.one("SELECT type,wr FROM pragma_table_list(?) WHERE schema='main'", name);
     if (!info || info.type !== "table") {
-      if (optional && !info) limited.push(name);
-      else required.push(name);
+      if (optional2 && !info) limited.push(name);
+      else required2.push(name);
       continue;
     }
     const actual = db.all(
@@ -2295,10 +4127,10 @@ function probeSchema(db, kind) {
     const names3 = actual.map((c) => c.name);
     const missing = columns.filter((field2) => !names3.includes(field2));
     for (const field2 of missing) {
-      const issues = optionalColumns?.includes(field2) || name === "item_events" ? limited : required;
+      const issues = optionalColumns?.includes(field2) || name === "item_events" ? limited : required2;
       issues.push(name + "." + field2);
     }
-    if (name === "events" && info.wr) required.push("events.rowid");
+    if (name === "events" && info.wr) required2.push("events.rowid");
     if (!ledger2 || missing.length) continue;
     if (columns.length !== names3.length || columns.some((field2, i) => field2 !== names3[i]))
       limited.push(name + ".layout");
@@ -2308,9 +4140,9 @@ function probeSchema(db, kind) {
       limited.push(name + "." + columns[0] + ".type");
   }
   return {
-    status: required.length ? "incompatible" : limited.length ? "limited" : "ready",
+    status: required2.length ? "incompatible" : limited.length ? "limited" : "ready",
     userVersion,
-    issues: [...required, ...limited]
+    issues: [...required2, ...limited]
   };
 }
 
@@ -2320,7 +4152,7 @@ function proofFor(t) {
   return !["plan", "canceled"].includes(t.stage) && t.candidate && p?.candidate === t.candidate && p.version === t.version && (!t.testRef || p.testRef === t.testRef) && !t.externalClosure ? p : void 0;
 }
 function trace(t, records, now, brief = false) {
-  const describe = brief ? () => "" : label;
+  const describe2 = brief ? () => "" : label;
   const timeline = [], flow = [], runs = [];
   const slots = /* @__PURE__ */ new Map(), byRef = /* @__PURE__ */ new Map(), chats = ownership(t);
   let verdict = null, unfinished = 0, changes = 0, fails = 0, tester = "测试工程师", latest = null, stage = "plan";
@@ -2328,55 +4160,55 @@ function trace(t, records, now, brief = false) {
   function add2(kind, ts, body) {
     return flow.push({ kind, ts, ...body }) - 1;
   }
-  function attach(ts, a, ref, id, partial = false) {
-    const role2 = a.role, chat = valid(id) ? id : null;
-    if (chat) chats.set(chat, role2);
-    const task = stage === "test" && role2 === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role2 ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
+  function attach(ts, a, ref2, id, partial2 = false) {
+    const role3 = a.role, chat = valid(id) ? id : null;
+    if (chat) chats.set(chat, role3);
+    const task2 = stage === "test" && role3 === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role3 ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
     const idx = add2("send", ts, {
-      role: brief ? role2 : text2(role2, 26),
+      role: brief ? role3 : text(role3, 26),
       chat,
-      task,
-      note: describe(a.note, 210),
-      partial
+      task: task2,
+      note: describe2(a.note, 210),
+      partial: partial2
     });
-    if (repair && ["修复", "复验"].includes(task)) flow[idx].cause = repair.index;
-    Object.assign(a, { ref, chat, sent: ts, idx });
-    byRef.set(ref, a);
+    if (repair && ["修复", "复验"].includes(task2)) flow[idx].cause = repair.index;
+    Object.assign(a, { ref: ref2, chat, sent: ts, idx });
+    byRef.set(ref2, a);
   }
   for (const [ts, x] of records) {
-    const { op, job, ref } = x;
-    let name = OPS[op], role2 = "", note = "", info = "";
+    const { op, job, ref: ref2 } = x;
+    let name = OPS[op], role3 = "", note = "", info = "";
     const a = slots.get(job);
     if (op === "unqueue" && !a?.ref) slots.delete(job);
     if (op === "reserve") {
-      role2 = x.role || "";
+      role3 = x.role || "";
       if (a) {
         if (!a.ref && x.note) a.note = x.note;
         continue;
       }
-      slots.set(job, { role: role2, at: ts, note: x.note });
+      slots.set(job, { role: role3, at: ts, note: x.note });
       name = "申请派工";
     }
     if (op === "attach") {
-      if (!a || a.ref || !ref || byRef.has(ref)) continue;
-      role2 = a.role;
-      attach(ts, a, ref, x.chat);
+      if (!a || a.ref || !ref2 || byRef.has(ref2)) continue;
+      role3 = a.role;
+      attach(ts, a, ref2, x.chat);
       info = flow.at(-1).task;
     }
     if (op === "release") {
-      if (!a || (a.ref || null) !== (ref || null) || x.confirmed === false || x.chat && a.chat !== x.chat)
+      if (!a || (a.ref || null) !== (ref2 || null) || x.confirmed === false || x.chat && a.chat !== x.chat)
         continue;
       slots.delete(job);
-      role2 = a.role;
+      role3 = a.role;
       info = "未派出";
-      if (ref) {
+      if (ref2) {
         const complete = x.completed === true && x.confirmed === true, explicit = x.completed === false;
         const kind = complete ? "reply" : explicit ? "stopped" : "unknown";
         name = { reply: "收到回执", stopped: "未交付", unknown: "结束执行" }[kind];
         info = complete || explicit ? "" : "未记录交付结论";
-        add2(kind, ts, { send: a.idx, note: describe(x.note || x.evidence, 240) });
+        add2(kind, ts, { send: a.idx, note: describe2(x.note || x.evidence, 240) });
         runs.push({
-          role: role2,
+          role: role3,
           chat: a.chat,
           start: a.sent,
           end: ts,
@@ -2385,16 +4217,16 @@ function trace(t, records, now, brief = false) {
           complete
         });
         if (!complete) unfinished++;
-        if (!explicit && stage === "test" && role2 === tester) latest = a.idx;
+        if (!explicit && stage === "test" && role3 === tester) latest = a.idx;
       }
     }
     if (op === "escalation" || op === "checkpoint") {
-      if (!a || ref && a.ref !== ref) continue;
-      role2 = a.role;
-      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: describe(x.stopReason, 80) });
+      if (!a || ref2 && a.ref !== ref2) continue;
+      role3 = a.role;
+      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: describe2(x.stopReason, 80) });
       if (op === "checkpoint") {
-        if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role2) timeline.pop();
-        note = describe(x.done, 100);
+        if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role3) timeline.pop();
+        note = describe2(x.done, 100);
       }
     }
     if (["reopen", "revise", "candidate", "integrate", "reconcile-branch"].includes(op)) {
@@ -2413,14 +4245,14 @@ function trace(t, records, now, brief = false) {
     if (op === "verdict") {
       verdict = x.result ?? null;
       info = { PASS: "通过", FAIL: "不通过", BLOCKED: "受阻" }[x.result] || "待核实";
-      const index = add2("verdict", ts, {
+      const index2 = add2("verdict", ts, {
         send: latest,
         result: verdict,
-        note: describe(x.evidence || x.note, 200)
+        note: describe2(x.evidence || x.note, 200)
       });
       if (verdict === "FAIL") {
         fails++;
-        repair = { index, owner: x.owner };
+        repair = { index: index2, owner: x.owner };
         stage = repair.owner ? "fix" : "diagnose";
       } else if (verdict === "PASS") repair = null;
       latest = null;
@@ -2439,8 +4271,8 @@ function trace(t, records, now, brief = false) {
       "release",
       "verdict"
     ].includes(op))
-      note = describe(x.stopReason || x.evidence || x.note, 115);
-    if (name) timeline.push({ ts, op, role: text2(role2, 26), name, info, note });
+      note = describe2(x.stopReason || x.evidence || x.note, 115);
+    if (name) timeline.push({ ts, op, role: text(role3, 26), name, info, note });
   }
   for (const j of values(t.jobs)) {
     if (!j.ref) continue;
@@ -2448,7 +4280,7 @@ function trace(t, records, now, brief = false) {
     if (!byRef.has(j.ref)) attach(ts, { role: j.role, at: ts }, j.ref, j.chat, true);
     const send = byRef.get(j.ref).idx;
     if (j.attention && !flow.some((e) => e.kind === "alert" && e.send === send))
-      add2("alert", j.attention.at || t.updated || now, { send, note: describe(j.attention.stopReason, 80) });
+      add2("alert", j.attention.at || t.updated || now, { send, note: describe2(j.attention.stopReason, 80) });
   }
   const proof = proofFor(t);
   if (t.stage === "plan" || t.currentPhase && t.stage === "build" || any(t.assessment) && !proof)
@@ -2465,27 +4297,27 @@ function trace(t, records, now, brief = false) {
 function project(t, h, metrics, now, native = {}, brief = false) {
   const { roles: links, runs, flow, timeline } = h, jobs = values(t.jobs), owners = ownership(t), people = [];
   const roles = /* @__PURE__ */ new Set([LEAD, ...links.values(), ...jobs.map((j) => j.role), ...runs.map((r) => r.role)]);
-  let covered = 0, tokens = 0, cached = 0, partial = false;
+  let covered = 0, tokens = 0, cached2 = 0, partial2 = false;
   if (!brief)
-    for (const role2 of roles) {
-      const chats = [...links].filter(([, r]) => r === role2).map(([c]) => c);
-      if (role2 === LEAD && !chats.length && !t.coordinatorChat) continue;
+    for (const role3 of roles) {
+      const chats = [...links].filter(([, r]) => r === role3).map(([c]) => c);
+      if (role3 === LEAD && !chats.length && !t.coordinatorChat) continue;
       for (const chat of chats.length ? chats : [null]) {
         const m = chat && metrics.get(chat) || {}, u = m.usage;
         if (u) {
           covered++;
           tokens += u.total;
-          cached = cached != null && u.cached != null ? cached + u.cached : null;
-          partial ||= u.partial;
+          cached2 = cached2 != null && u.cached != null ? cached2 + u.cached : null;
+          partial2 ||= u.partial;
         }
-        const running = jobs.filter((j) => j.role === role2 && (j.chat ?? null) === chat && j.ref);
-        const completed = runs.filter((r) => r.role === role2 && r.chat === chat);
+        const running = jobs.filter((j) => j.role === role3 && (j.chat ?? null) === chat && j.ref);
+        const completed = runs.filter((r) => r.role === role3 && r.chat === chat);
         people.push({
-          role: text2(role2, 26),
+          role: text(role3, 26),
           chat,
-          openable: !!chat && ROLES.has(role2) && owners.get(chat) === role2 && !t.coordinatorHistory?.includes(chat),
+          openable: !!chat && ROLES.has(role3) && owners.get(chat) === role3 && !t.coordinatorHistory?.includes(chat),
           state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
-          retired: !ROLES.has(role2) && role2 !== "Worker",
+          retired: !ROLES.has(role3) && role3 !== "Worker",
           usage: u ?? null,
           activity: m.activity ?? null,
           gap: u ? "" : m.gap || (chat ? "无法读取 Orca 会话记录" : "未关联会话"),
@@ -2497,8 +4329,8 @@ function project(t, h, metrics, now, native = {}, brief = false) {
       }
     }
   const closed = ["done", "canceled"].includes(t.stage), waits = [...values(t.slotWait), ...values(t.accountWait)];
-  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text2(j.role) + " · " + text2(j.attention.stopReason || "执行异常"));
-  for (const e of values(t.checkStop)) issues.push(text2(e.role) + " · 待核实中断现场");
+  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
   if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
   if (any(t.handoffs)) issues.push("中断已核实，待接管");
   const cases = (brief ? [] : t.criteria || []).map((k) => ({
@@ -2556,7 +4388,7 @@ function project(t, h, metrics, now, native = {}, brief = false) {
     batch: t.batches?.length || 0,
     attempts: flow.filter((e) => e.kind === "send").length,
     fails: h.fails,
-    waitingRoles: waits.map((w) => text2(w.role)),
+    waitingRoles: waits.map((w) => text(w.role)),
     unfinished: h.unfinished,
     events: timeline.length,
     changes: h.changes,
@@ -2570,9 +4402,9 @@ function project(t, h, metrics, now, native = {}, brief = false) {
     ]),
     evidence: proof || !any(t.assessment) && h.outcome ? label(t.evidence, 170) : "",
     tokens: covered ? tokens : null,
-    cached: covered ? cached : null,
+    cached: covered ? cached2 : null,
     covered,
-    partial,
+    partial: partial2,
     known: links.size,
     unlinked: runs.filter((r) => !r.chat).length,
     dispatchSeconds: runs.reduce((s, r) => s + (r.delay || 0), 0),
@@ -2617,8 +4449,8 @@ var catalog = {
   "progress-report": "进度汇报",
   "opensource-integration": "开源集成"
 };
-var digest2 = (text4) => createHash3("sha256").update(text4).digest("hex");
-var normalize = (text4) => text4.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var digest2 = (text5) => createHash3("sha256").update(text5).digest("hex");
+var normalize = (text5) => text5.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
 var pathFor = (folder, id) => join6(folder, id, "SKILL.md");
 var valid3 = (id) => typeof id === "string" && Object.hasOwn(catalog, id);
 async function maybe(f) {
@@ -2631,11 +4463,11 @@ async function maybe(f) {
 }
 function check2(id, raw) {
   if (!valid3(id) || typeof raw !== "string" || raw.length > 58e3) throw Error("invalid skill");
-  const text4 = normalize(raw);
-  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text4);
+  const text5 = normalize(raw);
+  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text5);
   if (!parts || !parts[2].trim() || parts[1].match(/^name:[ \t]*(.+)$/m)?.[1].trim() !== id || !/^description:[ \t]+\S/m.test(parts[1]) || parts[1].match(/^name:/gm)?.length !== 1 || parts[1].match(/^description:/gm)?.length !== 1)
     throw Error("invalid metadata");
-  return text4;
+  return text5;
 }
 async function mounts(home) {
   const dir = join6(home, ".orca", "bots"), rows = [];
@@ -2671,44 +4503,49 @@ function library(home, storage, onSchedulerInstall) {
       throw Error("external link");
     const local = await maybe(f);
     const override = await storage.get("skill." + id);
-    const text4 = override?.text ?? builtin;
+    const text5 = override?.text ?? builtin;
     return {
       id,
       builtin,
-      text: text4,
+      text: text5,
       local,
-      custom: text4 !== builtin,
-      rev: digest2(JSON.stringify([builtin, local, text4]))
+      custom: text5 !== builtin,
+      rev: digest2(JSON.stringify([builtin, local, text5]))
     };
   }
-  async function update({ id, rev, op, text: text4 }) {
+  async function update({
+    id,
+    rev,
+    op,
+    text: text5
+  }) {
     const current2 = await read2(id);
     if (!rev || rev !== current2.rev) return { conflict: true };
     if (op === "reset") await storage.delete("skill." + id);
     else if (op === "save") {
-      const clean = check2(id, text4);
+      const clean = check2(id, text5);
       if (clean === current2.builtin) await storage.delete("skill." + id);
       else await storage.set("skill." + id, { text: clean });
     } else throw Error("invalid operation");
     return read2(id);
   }
-  async function apply({ id, rev, confirmed, missingOnly }) {
+  async function apply({ id, rev, confirmed: confirmed2, missingOnly }) {
     const value = await read2(id);
-    if (!confirmed || rev !== value.rev || missingOnly && value.local !== null) return { conflict: true };
-    const text4 = check2(id, value.text), target = pathFor(active, id);
+    if (!confirmed2 || rev !== value.rev || missingOnly && value.local !== null) return { conflict: true };
+    const text5 = check2(id, value.text), target = pathFor(active, id);
     await mkdir(active, { recursive: true });
     if (await realpath(active) !== active) throw Error("redirected skill root");
     if (value.local === null) {
       if (await lstat(dirname4(target)).catch(() => null)) throw Error("existing skill directory");
       const stage = join6(active, ".podweft-" + randomUUID2());
       await cp(join6(root, id), stage, { recursive: true, force: false, errorOnExist: true });
-      await writeFile(join6(stage, "SKILL.md"), text4);
+      await writeFile(join6(stage, "SKILL.md"), text5);
       await rename(stage, dirname4(target));
       if (id === "rd-orchestrator") await onSchedulerInstall?.();
-    } else if (text4 !== value.local) {
+    } else if (text5 !== value.local) {
       const tmp = target + "." + randomUUID2() + ".tmp";
       try {
-        await writeFile(tmp, text4, { flag: "wx" });
+        await writeFile(tmp, text5, { flag: "wx" });
         if ((await read2(id)).rev !== rev) return { conflict: true };
         await rename(tmp, target);
       } finally {
@@ -2720,8 +4557,8 @@ function library(home, storage, onSchedulerInstall) {
   }
   return { read: read2, update, apply };
 }
-async function setMount(home, { botId, id, attach, confirmed }) {
-  if (!valid3(id) || confirmed !== true || typeof attach !== "boolean" || typeof botId !== "string")
+async function setMount(home, { botId, id, attach, confirmed: confirmed2 }) {
+  if (!valid3(id) || confirmed2 !== true || typeof attach !== "boolean" || typeof botId !== "string")
     throw Error("invalid request");
   const agents = join6(home, ".orca", "bots");
   const roots = [];
@@ -2803,17 +4640,17 @@ function inUse(db) {
     (t) => any(t.jobs) || any(t.checkStop) || !!t.integrationOwner || t.run && (executing.has(t.stage) || t.stage === "plan" && t.currentPhase)
   );
 }
-var text3 = (b) => b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
-var fingerprint = (b) => digest(text3(b));
-function plainFile(base, file) {
+var text4 = (b) => b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+var fingerprint = (b) => digest(text4(b));
+function plainFile(base, file2) {
   let path2 = base;
-  for (const segment of relative3(base, file).split(/[\\/]/)) {
+  for (const segment of relative3(base, file2).split(/[\\/]/)) {
     path2 = join7(path2, segment);
     const info = lstatSync2(path2, { throwIfNoEntry: false });
     if (!info) return null;
-    if (path2 === file ? !info.isFile() : !info.isDirectory()) throw Error("unexpected file type");
+    if (path2 === file2 ? !info.isFile() : !info.isDirectory()) throw Error("unexpected file type");
   }
-  return readFileSync4(file);
+  return readFileSync4(file2);
 }
 function schedulerFiles(home, bundled) {
   const local = join7(home, ".agents", "skills", "rd-orchestrator");
@@ -2827,16 +4664,16 @@ function schedulerFiles(home, bundled) {
     names3.push(...files.map((f) => dir + "/" + f));
   }
   return names3.map((name) => {
-    const file = join7(local, name);
+    const file2 = join7(local, name);
     try {
       const bytes2 = plainFile(bundled, join7(bundled, name));
       if (!bytes2?.length) throw Error("incomplete bundle");
-      const original = plainFile(home, file);
+      const original = plainFile(home, file2);
       const target = fingerprint(bytes2);
       const current2 = original && fingerprint(original);
       return {
         name,
-        file,
+        file: file2,
         bytes: bytes2,
         original,
         target,
@@ -2844,7 +4681,7 @@ function schedulerFiles(home, bundled) {
         status: current2 === null ? "missing" : current2 === target ? "match" : "different"
       };
     } catch {
-      return { name, file, status: "unknown" };
+      return { name, file: file2, status: "unknown" };
     }
   });
 }
@@ -2898,7 +4735,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
     const { plan, readable } = prepare2(await baseline2(), false);
     if (plan.rev !== input?.rev) return null;
     const row = readable.find((r) => r.name === input.name);
-    return row ? { local: row.original ? text3(row.original) : null, builtin: text3(row.bytes) } : null;
+    return row ? { local: row.original ? text4(row.original) : null, builtin: text4(row.bytes) } : null;
   }
   function replace(changes) {
     const written = [];
@@ -3012,15 +4849,15 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
 
 // host/diagnostics.ts
 import { promisify } from "node:util";
-function supportedNode(version) {
-  const match = /^v?(\d+)\.(\d+)\.\d+$/.exec(version);
+function supportedNode(version2) {
+  const match = /^v?(\d+)\.(\d+)\.\d+$/.exec(version2);
   return !!match && (+match[1] > 22 || +match[1] === 22 && +match[2] >= 16);
 }
 async function nodeVersion(path2 = process.env.PATH || "") {
-  const file = process.platform === "win32" ? "node.exe" : "node";
+  const file2 = process.platform === "win32" ? "node.exe" : "node";
   for (const dir of path2.split(delimiter)) {
     if (!isAbsolute2(dir)) continue;
-    const exe = join8(dir, file);
+    const exe = join8(dir, file2);
     if (!(await stat(exe).catch(() => null))?.isFile()) continue;
     const { stdout } = await promisify(execFile)(exe, ["--version"], {
       windowsHide: true,
@@ -3028,8 +4865,8 @@ async function nodeVersion(path2 = process.env.PATH || "") {
       maxBuffer: 512,
       env: { ...process.env, NODE_OPTIONS: "" }
     });
-    const version = stdout.trim();
-    return /^v\d+\.\d+\.\d+$/.test(version) ? version : "";
+    const version2 = stdout.trim();
+    return /^v\d+\.\d+\.\d+$/.test(version2) ? version2 : "";
   }
   return "";
 }
@@ -3043,10 +4880,10 @@ async function diagnostics(home, bundled, storage) {
     const base = await versionBaseline(storage);
     const files = schedulerFiles(home, bundled);
     const versions = {};
-    for (const file of files) {
-      const state2 = versionState(file, base);
+    for (const file2 of files) {
+      const state2 = versionState(file2, base);
       if (state2 === "match") continue;
-      const group3 = file.name === "SKILL.md" ? "skill" : file.name.startsWith("scripts/") ? "scripts" : "references";
+      const group3 = file2.name === "SKILL.md" ? "skill" : file2.name.startsWith("scripts/") ? "scripts" : "references";
       const counts = versions[group3] ??= {};
       counts[state2] = (counts[state2] ?? 0) + 1;
     }
@@ -3066,27 +4903,27 @@ function progress(db) {
   const value = db.one("SELECT data FROM config WHERE name=?", firstTaskKey);
   if (!value) return null;
   const request = JSON.parse(value.data);
-  const { delivery, role: role2, intakeId, team, revision: revision2 } = request;
+  const { delivery, role: role3, intakeId, team: team2, revision: revision2 } = request;
   const rows = db.all("SELECT id,data FROM tickets WHERE json_extract(data,'$.intakeId')=?", intakeId);
-  if (rows.length !== 1) return { delivery, team };
-  const item = rows[0].id;
+  if (rows.length !== 1) return { delivery, team: team2 };
+  const item2 = rows[0].id;
   const ticket2 = JSON.parse(rows[0].data);
-  if (ticket2.teamScope?.team !== team || ticket2.teamScope?.revision !== revision2)
-    return { delivery, team, stopped: true };
-  const events = db.all("SELECT ts,data FROM events WHERE item=? ORDER BY rowid", item);
+  if (ticket2.teamScope?.team !== team2 || ticket2.teamScope?.revision !== revision2)
+    return { delivery, team: team2, stopped: true };
+  const events = db.all("SELECT ts,data FROM events WHERE item=? ORDER BY rowid", item2);
   const { flow } = trace(
     ticket2,
     events.map((r) => [r.ts, JSON.parse(r.data)]),
     iso(),
     true
   );
-  const i = flow.findIndex((e) => e.kind === "send" && !e.partial && e.role === role2);
-  const received = !!ticket2.firstHandoff?.receipt && ticket2.firstHandoff.role === role2 && i >= 0 && flow.some((e) => e.kind === "reply" && e.send === i);
+  const i = flow.findIndex((e) => e.kind === "send" && !e.partial && e.role === role3);
+  const received = !!ticket2.firstHandoff?.receipt && ticket2.firstHandoff.role === role3 && i >= 0 && flow.some((e) => e.kind === "reply" && e.send === i);
   const stopped = !received && (flow.some((e) => e.kind === "stopped" && e.send === i) || ["done", "canceled", "blocked", "paused"].includes(ticket2.stage));
   return {
     delivery,
-    team,
-    item,
+    team: team2,
+    item: item2,
     assigned: i >= 0,
     received,
     stopped,
@@ -3104,15 +4941,15 @@ function firstProgress(paths) {
 async function checkCli(run) {
   try {
     const result2 = await run("bot", "list");
-    const issue = cliIssue(["bot", "list"], result2);
-    if (issue) throw new CliShapeError(issue);
+    const issue2 = cliIssue(["bot", "list"], result2);
+    if (issue2) throw new CliShapeError(issue2);
     const status2 = await run("status");
     const statusIssue = cliIssue(["status"], status2);
     if (statusIssue) throw new CliShapeError(statusIssue);
     if (!status2.app.running || status2.runtime?.reachable === false)
       return { cli: { status: "unavailable" }, bots: [] };
-    const version = runtimeVersion(status2);
-    return { cli: { status: "ready", ...version && { version } }, bots: result2.bots };
+    const version2 = runtimeVersion(status2);
+    return { cli: { status: "ready", ...version2 && { version: version2 } }, bots: result2.bots };
   } catch (err) {
     const cli = err instanceof CliShapeError ? { status: "incompatible", issue: err.issue } : { status: "unavailable" };
     return { cli, bots: [] };
@@ -3127,11 +4964,11 @@ async function onboarding(paths, storage, run, skillRoot) {
     nodeVersion().catch(() => ""),
     diagnostics(paths.home, skillRoot, storage)
   ]);
-  const settings2 = saved?.settings;
-  const index = settings2?.templates.findIndex((t) => t.starter) ?? -1;
-  const team = settings2?.templates[index];
-  const name = settings2?.teams[index];
-  const rows = inventory(bots, team);
+  const settings3 = saved?.settings;
+  const index2 = settings3?.templates.findIndex((t) => t.starter) ?? -1;
+  const team2 = settings3?.templates[index2];
+  const name = settings3?.teams[index2];
+  const rows = inventory(bots, team2);
   const hosts = bots.filter((b) => !b.paused).map(({ name: name2, id }) => ({ name: name2, id, unique: bots.filter((b) => b.name === name2).length === 1 }));
   const pending2 = rows.some((r) => r.state === "missing" && previous2?.key?.includes(r.id));
   const details = {};
@@ -3146,12 +4983,12 @@ async function onboarding(paths, storage, run, skillRoot) {
   const sessions = checkSessions(paths.cache);
   let projects = null;
   try {
-    projects = Object.keys(config(bytes(paths)).projects.projects ?? {}).length;
+    projects = Object.keys(config2(bytes(paths)).projects.projects ?? {}).length;
   } catch {
   }
   const scope = name && ledger2 === "ready" ? teamSettings(paths.db, name) : void 0;
   const bound = rows.filter(
-    (r) => r.state === "ready" && team?.roles.some((s) => s.on && s.id === r.id && roleKey(s) === r.name && s.bot === r.bot)
+    (r) => r.state === "ready" && team2?.roles.some((s) => s.on && s.id === r.id && roleKey(s) === r.name && s.bot === r.bot)
   );
   const published2 = !!scope?.scope && bound.length > 0 && bound.every((r) => {
     const bot = scope.scope?.bots[r.name];
@@ -3159,8 +4996,8 @@ async function onboarding(paths, storage, run, skillRoot) {
   });
   const lead = bound.find((r) => r.name === LEAD);
   const ownerMatches = !owner || !lead || lead.bot === owner;
-  const linked2 = (id, skill) => dirs.some(
-    (d) => d.id === id && d.shared.includes(skill) && d.name === bots.find((b) => b.id === id)?.name
+  const linked2 = (id, skill2) => dirs.some(
+    (d) => d.id === id && d.shared.includes(skill2) && d.name === bots.find((b) => b.id === id)?.name
   );
   const leadLinked = !!lead && linked2(lead.bot, "rd-orchestrator");
   const specialists = bound.filter((r) => r !== lead && r.name !== OPS2 && r.bot !== lead?.bot && linked2(r.bot, "context-manager")).map((r) => r.id);
@@ -3185,7 +5022,7 @@ async function onboarding(paths, storage, run, skillRoot) {
       revision: scope?.revision ?? 0,
       canStart,
       first: first ?? null,
-      index,
+      index: index2,
       version: saved?.version ?? 0
     }
   };
@@ -3221,7 +5058,7 @@ async function firstTask(paths, storage, run, input, skillRoot) {
     en ? "After plan, use rd.cjs act dispatch once to the role below. Ask for the total of 17 and 25 tickets, showing the addition in the linked reply. After checking the actual answer and that work has stopped, use act review with the same job, ref=question ID, receipt=reply ID, confirmed=true, completed=true, reviewed=true and note=verified addition. Only after stage=done use act finish with note to close the original card, then report back. No retries or substitute roles." : "plan 后在方案阶段用 rd.cjs act dispatch 仅派一次给指定岗位，要求原消息关联回复两天 17 和 25 张工单的合计与算式。核实真实答案和岗位已停操后执行 act review，沿用原 job，传 ref=派工消息ID、receipt=回复消息ID、confirmed=true、completed=true、reviewed=true、note=核实后的算式。仅在 stage=done 后用 act finish 传 note 关闭原卡并汇报。不得重发或换人。",
     JSON.stringify({ role: specialist.name, job: firstJob })
   ].join("\n");
-  const record = {
+  const record2 = {
     spec,
     intakeId,
     role: specialist.name,
@@ -3232,8 +5069,8 @@ async function firstTask(paths, storage, run, input, skillRoot) {
   const claimed = withDb(
     paths.db,
     (db) => {
-      if (resolveTeam(db, record.team)?.revision !== record.revision) return 0;
-      return db.run("INSERT OR IGNORE INTO config(name,data) VALUES(?,?)", firstTaskKey, JSON.stringify(record)).changes;
+      if (resolveTeam(db, record2.team)?.revision !== record2.revision) return 0;
+      return db.run("INSERT OR IGNORE INTO config(name,data) VALUES(?,?)", firstTaskKey, JSON.stringify(record2)).changes;
     },
     "write"
   );
@@ -3259,9 +5096,9 @@ async function firstTask(paths, storage, run, input, skillRoot) {
       paths.db,
       (db) => db.run(
         "UPDATE config SET data=? WHERE name=? AND data=?",
-        JSON.stringify({ ...record, delivery: "sent" }),
+        JSON.stringify({ ...record2, delivery: "sent" }),
         firstTaskKey,
-        JSON.stringify(record)
+        JSON.stringify(record2)
       ),
       "write"
     );
@@ -3275,7 +5112,7 @@ async function firstTask(paths, storage, run, input, skillRoot) {
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
 import { readFile as readFile2, realpath as realpath2, readdir as readdir2, lstat as lstat2, writeFile as writeFile2, rename as rename2, unlink as unlink2 } from "node:fs/promises";
 import { join as join9 } from "node:path";
-var normalize2 = (text4) => text4.replace(/\r\n/g, "\n").trim();
+var normalize2 = (text5) => text5.replace(/\r\n/g, "\n").trim();
 var digest3 = (bytes2) => createHash4("sha256").update(bytes2).digest("hex");
 function section(raw) {
   const title2 = raw.match(/^\uFEFF?# [^\r\n]+\r?\n/);
@@ -3288,8 +5125,8 @@ function section(raw) {
   const duty = normalize2(body);
   return {
     duty,
-    replace(text4) {
-      const next = normalize2(text4);
+    replace(text5) {
+      const next = normalize2(text5);
       if (!next || /^ {0,3}#{1,6}(?:\s|$)/m.test(next) || next.includes("\0")) throw Error("invalid duty");
       const start2 = body.match(/^\s*/)[0];
       const end = body.match(/\s*$/)[0];
@@ -3300,9 +5137,9 @@ function section(raw) {
 async function locate(home, bot) {
   const base = join9(home, ".orca", "bots");
   const matches3 = [];
-  for (const item of await readdir2(base, { withFileTypes: true })) {
-    if (!item.isDirectory()) continue;
-    const dir = join9(base, item.name);
+  for (const item2 of await readdir2(base, { withFileTypes: true })) {
+    if (!item2.isDirectory()) continue;
+    const dir = join9(base, item2.name);
     let info;
     try {
       info = JSON.parse(await readFile2(join9(dir, "bot.json"), "utf8"));
@@ -3312,15 +5149,15 @@ async function locate(home, bot) {
     if (info.id === bot.id && info.name === bot.name) matches3.push(dir);
   }
   if (matches3.length !== 1) throw Error("unknown bot");
-  const file = join9(matches3[0], "SOUL.md");
-  const stat2 = await lstat2(file);
-  if (!stat2.isFile() || stat2.nlink !== 1 || stat2.size > 256 * 1024 || await realpath2(file) !== file)
+  const file2 = join9(matches3[0], "SOUL.md");
+  const stat2 = await lstat2(file2);
+  if (!stat2.isFile() || stat2.nlink !== 1 || stat2.size > 256 * 1024 || await realpath2(file2) !== file2)
     throw Error("unexpected soul file");
-  return file;
+  return file2;
 }
 async function syncDuty(home, bot, request) {
-  const file = await locate(home, bot);
-  const bytes2 = await readFile2(file);
+  const file2 = await locate(home, bot);
+  const bytes2 = await readFile2(file2);
   const raw = bytes2.toString("utf8");
   if (!Buffer.from(raw).equals(bytes2)) throw Error("invalid encoding");
   const part2 = section(raw);
@@ -3330,12 +5167,12 @@ async function syncDuty(home, bot, request) {
   if (request.rev !== rev) return { conflict: true };
   const next = part2.replace(request.duty);
   if (next === raw) return { saved: true };
-  const tmp = file + "." + randomUUID3() + ".tmp";
+  const tmp = file2 + "." + randomUUID3() + ".tmp";
   try {
     await writeFile2(tmp, next, { flag: "wx", mode: 384 });
-    if (await locate(home, bot) !== file || digest3(await readFile2(file)) !== rev) return { conflict: true };
-    await rename2(tmp, file);
-    return { saved: await readFile2(file, "utf8") === next };
+    if (await locate(home, bot) !== file2 || digest3(await readFile2(file2)) !== rev) return { conflict: true };
+    await rename2(tmp, file2);
+    return { saved: await readFile2(file2, "utf8") === next };
   } finally {
     await unlink2(tmp).catch(() => {
     });
@@ -3351,7 +5188,7 @@ import { statSync as statSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute as isAbsolute3, join as join10, normalize as normalize3, resolve as resolve3 } from "node:path";
 var windows = process.platform === "win32";
-var key5 = (file) => windows ? normalize3(file).toLowerCase() : normalize3(file);
+var key5 = (file2) => windows ? normalize3(file2).toLowerCase() : normalize3(file2);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" }, "orca_unavailable");
 var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" }, "orca_unconfirmed");
 function orcaProfile(env = process.env) {
@@ -3361,18 +5198,18 @@ function executable(option, env) {
   const pinned = env.ORCA_CLI_COMMAND;
   if (option && pinned && key5(option) !== key5(pinned))
     throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" }, "orca_unavailable");
-  let file = option || pinned;
-  if (!file) {
+  let file2 = option || pinned;
+  if (!file2) {
     const resources2 = env.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
-    if (resources2) file = join10(resources2, "bin", windows ? "orca.exe" : "orca");
+    if (resources2) file2 = join10(resources2, "bin", windows ? "orca.exe" : "orca");
     else if (windows && !env.ORCA_DEV_REPO_ROOT) {
       const local = env.LOCALAPPDATA || join10(homedir(), "AppData", "Local");
-      file = join10(local, "Programs", "orca", "resources", "bin", "orca.exe");
+      file2 = join10(local, "Programs", "orca", "resources", "bin", "orca.exe");
     }
   }
-  if (!file || !isAbsolute3(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
+  if (!file2 || !isAbsolute3(file2) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file2)) throw unavailable();
   try {
-    if (statSync2(file).isFile()) return file;
+    if (statSync2(file2).isFile()) return file2;
   } catch {
   }
   throw unavailable();
@@ -3383,12 +5220,12 @@ function argsFor(args) {
     throw new CliError({ message: "只能使用当前实例的本机环境。" });
   return at < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
 }
-function result(status2, stdout, parse2, args) {
+function result(status2, stdout, parse3, args) {
   if (status2 === null) throw uncertain();
   const invalid = () => status2 === 0 && isReadCommand(args) ? new CliShapeError("ok/result") : uncertain();
   let doc;
   try {
-    doc = parse2(stdout.replace(/^\uFEFF/, ""));
+    doc = parse3(stdout.replace(/^\uFEFF/, ""));
   } catch {
     throw invalid();
   }
@@ -3402,18 +5239,18 @@ function result(status2, stdout, parse2, args) {
     throw invalid();
   if (args[0] === "orchestration" && ["send", "reply"].includes(args[1]) && (doc.result.sent === false || doc.result.ok === false))
     throw uncertain();
-  const issue = cliIssue(args, doc.result);
-  if (issue) throw new CliShapeError(issue);
+  const issue2 = cliIssue(args, doc.result);
+  if (issue2) throw new CliShapeError(issue2);
   return doc.result;
 }
 var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
 function createOrcaCli() {
   const env = { ...process.env };
   return async (...args) => {
-    const file = executable(null, env);
+    const file2 = executable(null, env);
     const argv = argsFor(args);
     const response = await new Promise((resolve6) => {
-      execFile2(file, argv, { ...options, env, timeout: 18e3 }, (error, stdout) => {
+      execFile2(file2, argv, { ...options, env, timeout: 18e3 }, (error, stdout) => {
         const status2 = !error ? 0 : !error.killed && typeof error.code === "number" ? error.code : null;
         resolve6({ status: status2, stdout });
       });
@@ -3435,16 +5272,16 @@ function auditSummary(t, grant) {
   return {
     item: t.item,
     status: r.status,
-    reason: text2(r.reason, 100),
-    head: text2(r.head, 12),
-    evidence: text2(r.evidence, 240),
+    reason: text(r.reason, 100),
+    head: text(r.head, 12),
+    evidence: text(r.evidence, 240),
     findings: (r.findings ?? []).map((f) => ({
       level: f.level,
-      file: text2(f.file, 140),
+      file: text(f.file, 140),
       line: f.line,
-      problem: text2(f.problem, 300),
-      evidence: text2(f.evidence, 300),
-      suggestion: text2(f.suggestion, 300)
+      problem: text(f.problem, 300),
+      evidence: text(f.evidence, 300),
+      suggestion: text(f.suggestion, 300)
     })),
     available: t.stage === "done" && !t.externalClosure && !!t.testRef && r.status === "passed" && r.head === t.workspace?.head && r.candidate === t.candidate && t.version === r.version,
     ...grant && (!grant.head || grant.head === r.head) ? { publication: grant.state, ...grant.state === "approved" ? { stamp: grant.digest } : {} } : {}
@@ -3464,38 +5301,38 @@ function boundaries(db, t, events) {
   let priorVerdict = 0;
   const queue = [];
   for (const [ts, e] of events) {
-    let time = Date.parse(ts);
-    if (!Number.isFinite(time)) continue;
+    let time2 = Date.parse(ts);
+    if (!Number.isFinite(time2)) continue;
     if (e.op === "phases") {
       queue.push(...e.phaseQueue ?? []);
       continue;
     }
-    if (e.op === "phase-blocked") priorVerdict = time;
+    if (e.op === "phase-blocked") priorVerdict = time2;
     if (e.op === "verdict") {
-      priorVerdict = time;
+      priorVerdict = time2;
       if (e.result !== "PASS" || !queue.length) continue;
       const phase = queue.shift();
       list.push({
-        time,
+        time: time2,
         version: e.version + 1,
-        label: text2(phase.label || phase.criteria.join("、"), 60),
+        label: text(phase.label || phase.criteria.join("、"), 60),
         group: list.at(-1)?.group ?? "v" + (e.version + 1)
       });
     }
     if (e.op !== "new" && e.op !== "reopen") continue;
     if (e.op === "reopen") {
-      const turn = turns.find((r) => r.start <= time + 999 && r.finish >= time && r.start > priorVerdict);
-      if (turn) time = turn.start;
+      const turn = turns.find((r) => r.start <= time2 + 999 && r.finish >= time2 && r.start > priorVerdict);
+      if (turn) time2 = turn.start;
     }
     const resume = e.op === "reopen" && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria);
     if (resume) queue.shift();
     if (e.phaseQueue) queue.push(...e.phaseQueue);
-    const version = e.op === "new" ? 1 : e.version + 1;
+    const version2 = e.op === "new" ? 1 : e.version + 1;
     list.push({
-      time,
-      version,
-      group: resume && list.at(-1)?.group || batchName(e) || "v" + version,
-      label: text2(e.criteria?.join("、") ?? "", 60)
+      time: time2,
+      version: version2,
+      group: resume && list.at(-1)?.group || batchName(e) || "v" + version2,
+      label: text(e.criteria?.join("、") ?? "", 60)
     });
   }
   return list;
@@ -3510,7 +5347,7 @@ function phaseActivity(p, t, events, roles, links) {
       for (const chat of extra.keys()) if (!retained.has(chat)) extra.delete(chat);
       const timeline = boundaries(db, t, events);
       const buckets = timeline.map(() => /* @__PURE__ */ new Map());
-      const phases = timeline.map(({ label: label2, version }) => ({ label: label2, version, calls: {} }));
+      const phases = timeline.map(({ label: label2, version: version2 }) => ({ label: label2, version: version2, calls: {} }));
       const byVersion = new Map(phases.map((p2) => [p2.version, p2]));
       for (const [, e] of events) {
         const row = byVersion.get(e.version);
@@ -3541,18 +5378,18 @@ function phaseActivity(p, t, events, roles, links) {
           }
         }
       }
-      let partial = !db.features.activity;
+      let partial2 = !db.features.activity;
       if (phases.length > 1)
-        for (const [chat, role2] of [...roles, ...extra]) {
+        for (const [chat, role3] of [...roles, ...extra]) {
           if ((links.get(chat)?.size ?? 1) !== 1) {
-            partial = true;
+            partial2 = true;
             continue;
           }
           const rows = db.toolTimes(chat);
-          if (!rows.length) partial = true;
+          if (!rows.length) partial2 = true;
           for (const { atMs } of rows) {
             if (!Number.isSafeInteger(atMs)) {
-              partial = true;
+              partial2 = true;
               continue;
             }
             const idx = Math.max(
@@ -3561,13 +5398,13 @@ function phaseActivity(p, t, events, roles, links) {
             );
             const counts = phases[idx].calls;
             buckets[idx].set(chat, (buckets[idx].get(chat) ?? 0) + 1);
-            counts[role2] = (counts[role2] ?? 0) + 1;
+            counts[role3] = (counts[role3] ?? 0) + 1;
           }
         }
       return {
         extra,
         phases: phases.length > 1 ? phases : [],
-        partial,
+        partial: partial2,
         timeline,
         buckets,
         assignments: [...assignments.values()]
@@ -3607,10 +5444,10 @@ function efficiencyScope(card, stats, detail, now, span) {
   const end = card.closed ? card.updated : now;
   const live = !card.closed && !["paused", "decision", "blocked"].includes(card.stage);
   const windows2 = (chat) => stats.get(chat)?.execution?.windows ?? [];
-  function summarize2(group, index = 0) {
-    const start2 = group && index ? group.start : -Infinity;
-    const ceiling = group ? groups[index + 1]?.start ?? Infinity : Infinity;
-    const includes = (time) => !group || time >= start2 && time < ceiling;
+  function summarize2(group, index2 = 0) {
+    const start2 = group && index2 ? group.start : -Infinity;
+    const ceiling = group ? groups[index2 + 1]?.start ?? Infinity : Infinity;
+    const includes = (time2) => !group || time2 >= start2 && time2 < ceiling;
     const since = Number.isFinite(start2) ? new Date(start2).toISOString() : card.created;
     const until = Number.isFinite(ceiling) ? new Date(ceiling).toISOString() : end;
     const active = live && ceiling === Infinity;
@@ -3621,7 +5458,7 @@ function efficiencyScope(card, stats, detail, now, span) {
         for (const [id, n] of detail.buckets[i]) calls.set(id, (calls.get(id) ?? 0) + n);
     const people = [];
     const byChat = /* @__PURE__ */ new Map();
-    const key6 = (chat, role2) => chat ?? "role:" + role2;
+    const key6 = (chat, role3) => chat ?? "role:" + role3;
     for (const a of assignments) {
       const k = key6(a.chat, a.role);
       const list = byChat.get(k) ?? [];
@@ -3630,16 +5467,16 @@ function efficiencyScope(card, stats, detail, now, span) {
     }
     for (const r of card.roles) {
       const id = r.chat;
-      const own = byChat.get(key6(id, r.role)) ?? [];
+      const own2 = byChat.get(key6(id, r.role)) ?? [];
       const turns = windows2(id);
       const count = turns.filter(([a]) => includes(a)).length;
       const coordinator = r.role === LEAD;
-      if (group && !own.length && !calls.has(id) && !count && !(coordinator && id === card.coordinator))
+      if (group && !own2.length && !calls.has(id) && !count && !(coordinator && id === card.coordinator))
         continue;
-      const dedicated = !group || !!id && (count > 0 || own.length > 0) && count === turns.length && !all.some((a) => a.chat === id && !includes(a.start)) && (calls.get(id) ?? 0) === (r.activity?.tools ?? 0);
-      const measured = own.filter((a) => a.end != null && Number.isFinite(a.start) && a.end >= a.start);
-      const pending2 = own.findLast((a) => a.end == null && !a.direct && r.current);
-      const direct = own.some((a) => a.direct);
+      const dedicated = !group || !!id && (count > 0 || own2.length > 0) && count === turns.length && !all.some((a) => a.chat === id && !includes(a.start)) && (calls.get(id) ?? 0) === (r.activity?.tools ?? 0);
+      const measured = own2.filter((a) => a.end != null && Number.isFinite(a.start) && a.end >= a.start);
+      const pending2 = own2.findLast((a) => a.end == null && !a.direct && r.current);
+      const direct = own2.some((a) => a.direct);
       const coordination = coordinator && id ? span([id], stats, since, until, active) : void 0;
       const runningSeconds = pending2 && active && Number.isFinite(pending2.start) ? secs(new Date(pending2.start).toISOString(), now) : null;
       people.push({
@@ -3647,7 +5484,7 @@ function efficiencyScope(card, stats, detail, now, span) {
         coordinator,
         ...coordination ? { coordination } : {},
         direct,
-        attempts: own.length,
+        attempts: own2.length,
         current: !!pending2,
         runningSeconds,
         measured: measured.length,
@@ -3737,8 +5574,8 @@ function decisionReport(t, events, now) {
     if (event && seen.has(event)) continue;
     if (event) seen.add(event);
     const at = Number.isFinite(Date.parse(ts)) ? ts : "";
-    const version = Number.isSafeInteger(x.version) && x.version > 0 ? x.version : void 0;
-    const stamp = { at, ...version ? { version } : {} };
+    const version2 = Number.isSafeInteger(x.version) && x.version > 0 ? x.version : void 0;
+    const stamp = { at, ...version2 ? { version: version2 } : {} };
     if (["cancel", "reopen", "revise", "paused", "blocked"].includes(op)) {
       if (pending2?.id) closed.add(pending2.id);
       invalidated = true;
@@ -3756,11 +5593,11 @@ function decisionReport(t, events, now) {
         reason: label(x.note, 320)
       });
     } else if (op === "resolve-decision") {
-      const role2 = label(field(x.role), 48);
-      if (!field(event) || !role2 || !["auto", "lead"].includes(x.kind)) continue;
+      const role3 = label(field(x.role), 48);
+      if (!field(event) || !role3 || !["auto", "lead"].includes(x.kind)) continue;
       const entry = {
         ...stamp,
-        role: role2,
+        role: role3,
         kind: x.kind,
         title: x.step && Object.hasOwn(LABELS, x.step) ? LABELS[x.step] : scopes.includes(x.category) ? scopeLabel(x.category) : "自主决策",
         reason: label(x.reason, 320),
@@ -3774,7 +5611,7 @@ function decisionReport(t, events, now) {
       stats.autonomous++;
     } else if (op === "decision-result") {
       const entry = bots.get(x.decision);
-      if (!entry || entry.outcome !== "pending" || !sameVersion(version, entry.version) || !["pass", "fail", "rework"].includes(x.outcome) || !field(x.evidence))
+      if (!entry || entry.outcome !== "pending" || !sameVersion(version2, entry.version) || !["pass", "fail", "rework"].includes(x.outcome) || !field(x.evidence))
         continue;
       entry.outcome = x.outcome;
       entry.evidence = [entry.evidence, label(x.evidence, 320)].filter(Boolean).join(" · ");
@@ -3791,8 +5628,8 @@ function decisionReport(t, events, now) {
       });
       stats.autonomous++;
     } else if (op === "review" || steps.has(op)) {
-      const step = op === "review" ? x.step : steps.get(op);
-      const title2 = Object.hasOwn(LABELS, step) ? LABELS[step] : "请求用户决定";
+      const step2 = op === "review" ? x.step : steps.get(op);
+      const title2 = Object.hasOwn(LABELS, step2) ? LABELS[step2] : "请求用户决定";
       const entry = {
         ...stamp,
         kind: "request",
@@ -3804,12 +5641,12 @@ function decisionReport(t, events, now) {
       };
       const req = {
         entry,
-        step,
+        step: step2,
         id: field(x.request),
         artifact: field(x.artifact),
         summary: field(x.note)
       };
-      if (step === "change" && ![...snapshots.values(), t.approval].some((a) => a && matches2(req, a)))
+      if (step2 === "change" && ![...snapshots.values(), t.approval].some((a) => a && matches2(req, a)))
         continue;
       decisionLog.push(entry);
       pending2 = req;
@@ -3824,7 +5661,7 @@ function decisionReport(t, events, now) {
       if (snapshot3 && (snapshot3.id !== x.request || snapshot3.choice && snapshot3.choice !== x.choice))
         continue;
       const req = pending2?.step ? pending2 : void 0;
-      if (req && (req.id && req.id !== x.request || !sameVersion(req.entry.version, version) || snapshot3 && !matches2(req, snapshot3)))
+      if (req && (req.id && req.id !== x.request || !sameVersion(req.entry.version, version2) || snapshot3 && !matches2(req, snapshot3)))
         continue;
       if (!req && (invalidated || x.verified !== true && !snapshot3)) continue;
       if (x.replyRef) replies.add(x.replyRef);
@@ -3858,7 +5695,7 @@ function decisionReport(t, events, now) {
           plan: label(x.note)
         });
         stats.human++;
-        if (pending2 && !pending2.step && sameVersion(pending2.entry.version, version)) wait(pending2, at);
+        if (pending2 && !pending2.step && sameVersion(pending2.entry.version, version2)) wait(pending2, at);
       }
       pending2 = void 0;
     }
@@ -3867,8 +5704,8 @@ function decisionReport(t, events, now) {
     pending2.entry.outcome = "pending";
     wait(pending2, now);
   }
-  const time = (entry) => entry.at ? Date.parse(entry.at) : -Infinity;
-  decisionLog.sort((a, b) => time(a) - time(b));
+  const time2 = (entry) => entry.at ? Date.parse(entry.at) : -Infinity;
+  decisionLog.sort((a, b) => time2(a) - time2(b));
   return { decisionLog, decisionStats: stats };
 }
 
@@ -3909,17 +5746,17 @@ function health(t) {
   if (t.stage === "blocked") rows.push({ role: "研发总负责人", code: "blocked" });
   return rows;
 }
-function noticeTarget(t, job, kind, ref) {
+function noticeTarget(t, job, kind, ref2) {
   const j = t.jobs?.[job];
   const lead = t.coordinatorChat;
   if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
     return;
   const qa2 = kind === "results";
-  if (qa2 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
+  if (qa2 ? !j.receipt?.results || j.ref !== ref2 : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref2)
     return;
   return {
     kind,
-    ref,
+    ref: ref2,
     question: j.ref,
     from: qa2 ? j.chat : lead,
     to: qa2 ? lead : j.chat,
@@ -3960,15 +5797,15 @@ function recoveryTargets(t, card, mirror2) {
   if (card.closed || CLOSED.has(t.stage) || CLOSED.has(native) || native === "cancelled" || t.externalClosure)
     return rows;
   const owner = ownership(t);
-  function linked2(chat, role2) {
-    return valid(chat) && owner.get(chat) === role2 && !t.coordinatorHistory?.includes(chat) ? chat : void 0;
+  function linked2(chat, role3) {
+    return valid(chat) && owner.get(chat) === role3 && !t.coordinatorHistory?.includes(chat) ? chat : void 0;
   }
   const lead = linked2(t.coordinatorChat, LEAD);
   const key6 = (code, source, notice) => digest(
     canonicalJson([t.item, t.version, t.rev, t.run, t.candidate, t.coordinatorChat, code, source, notice])
   );
-  function add2(code, source = "", role2 = LEAD, evidence, serviceIssue) {
-    const view = { key: key6(code, source), code, role: label(role2, 32) || LEAD };
+  function add2(code, source = "", role3 = LEAD, evidence, serviceIssue) {
+    const view = { key: key6(code, source), code, role: label(role3, 32) || LEAD };
     if (lead) view.action = "coordinator";
     if (evidence) view.evidence = label(evidence, 120);
     if (serviceIssue) view.serviceIssue = serviceIssue;
@@ -3988,7 +5825,7 @@ function recoveryTargets(t, card, mirror2) {
   else if (t.stage === "escalate") add2("ruling", "", LEAD, t.evidence);
   else if (t.stage === "blocked" || native === "waiting" && ![t.workspaceWait, t.slotWait, t.accountWait, t.waitingGrant].some(any))
     add2("blocked", "", LEAD, t.stage === "blocked" ? t.next : void 0).nativeHold = native === "waiting";
-  if (any(t.recoveryLimit)) for (const role2 of Object.keys(t.recoveryLimit)) add2("limit", role2, role2);
+  if (any(t.recoveryLimit)) for (const role3 of Object.keys(t.recoveryLimit)) add2("limit", role3, role3);
   for (const [id, j] of entries(t.checkStop)) add2("stopped", id, j.role, j.checkpoint?.done);
   if (rows.length) return rows;
   if (any(t.workspaceWait)) {
@@ -3996,8 +5833,8 @@ function recoveryTargets(t, card, mirror2) {
     if (Array.isArray(t.workspaceWait.owners))
       row.owners = t.workspaceWait.owners.filter((id) => Number.isSafeInteger(id) && id > 0);
   }
-  for (const [role2, j] of entries(t.handoffs))
-    add2("handoff", role2, j.role || role2, j.verified || j.checkpoint?.done);
+  for (const [role3, j] of entries(t.handoffs))
+    add2("handoff", role3, j.role || role3, j.verified || j.checkpoint?.done);
   const active = card.stage === "test" && (!native || ["working", "in-progress"].includes(native)) && permits(t, mirror2);
   for (const [id, j] of Object.entries(t.jobs ?? {})) {
     const code = jobHealth(t, id, j);
@@ -4037,8 +5874,8 @@ function recoveryTargets(t, card, mirror2) {
   for (const [component, r] of entries(t.services)) {
     if (!r) continue;
     const state2 = serviceState(r);
-    const issue = r.environment && t.environment && r.environment !== t.environment ? "environment" : r.head && t.workspace?.head && r.head !== t.workspace.head ? "head" : state2 === "down" || state2 === "degraded" ? state2 : void 0;
-    if (issue) add2("service", component, "实施运维工程师", component, issue);
+    const issue2 = r.environment && t.environment && r.environment !== t.environment ? "environment" : r.head && t.workspace?.head && r.head !== t.workspace.head ? "head" : state2 === "down" || state2 === "degraded" ? state2 : void 0;
+    if (issue2) add2("service", component, "实施运维工程师", component, issue2);
   }
   return rows;
 }
@@ -4115,7 +5952,7 @@ function saveCache(path2, data) {
     return false;
   }
 }
-var number = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+var number2 = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 function* reverseLines(path2) {
   const fd = openSync2(path2, "r");
   try {
@@ -4140,10 +5977,10 @@ function* reverseLines(path2) {
     closeSync2(fd);
   }
 }
-function breakdown(root2, file, key6, folder) {
-  if (!file) return {};
+function breakdown(root2, file2, key6, folder) {
+  if (!file2) return {};
   try {
-    const path2 = realpathSync3(file.replace(/^\\\\\?\\/, ""));
+    const path2 = realpathSync3(file2.replace(/^\\\\\?\\/, ""));
     if (!basename(path2).endsWith("-" + key6 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
       const name = relative4(join11(realpathSync3(root2), d), path2);
       return !!name && !isAbsolute4(name) && !name.startsWith("..");
@@ -4160,11 +5997,11 @@ function breakdown(root2, file, key6, folder) {
         if (type !== "event_msg" || payload?.type !== "token_count") continue;
         const v = payload.info.total_token_usage;
         const counts = {
-          total: number(v.total_tokens),
-          inputs: number(v.input_tokens),
-          cached: number(v.cached_input_tokens),
-          outputs: number(v.output_tokens),
-          reasoning: number(v.reasoning_output_tokens)
+          total: number2(v.total_tokens),
+          inputs: number2(v.input_tokens),
+          cached: number2(v.cached_input_tokens),
+          outputs: number2(v.output_tokens),
+          reasoning: number2(v.reasoning_output_tokens)
         };
         if (!counts.total) continue;
         saveCache(cache, { stamp, counts });
@@ -4213,7 +6050,7 @@ function provider(home, keys, folder) {
           return rows2;
         });
         for (const r of rows) {
-          const total = number(r.tokens_used) || 0;
+          const total = number2(r.tokens_used) || 0;
           let row = breakdown(root2, r.path, r.id, folder);
           if (total > (row.total || 0)) row = { total };
           if (!row.total) continue;
@@ -4270,7 +6107,7 @@ function activity(db, chat) {
   return {
     tools: stats.tools,
     turns: stats.turns,
-    peak: number(stats.peak),
+    peak: number2(stats.peak),
     failed,
     reads,
     repeat,
@@ -4282,8 +6119,8 @@ function add(m, k, v) {
   m.get(k).add(v);
 }
 var stampPart = (v) => v == null ? "None" : "'" + v + "'";
-function frozenKey(item, range, chat) {
-  return digest("(" + item + ", (" + range.map(stampPart).join(", ") + "), '" + chat + "')");
+function frozenKey(item2, range, chat) {
+  return digest("(" + item2 + ", (" + range.map(stampPart).join(", ") + "), '" + chat + "')");
 }
 function usage(p, links, closed, focus) {
   const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
@@ -4325,10 +6162,10 @@ function usage(p, links, closed, focus) {
   const wanted = /* @__PURE__ */ new Map(), frozen = /* @__PURE__ */ new Map(), paths = /* @__PURE__ */ new Map();
   for (const [chat, items2] of filtered) {
     if (items2.size !== 1) continue;
-    const [item] = items2, keys = [...ids.get(chat) || []];
-    const range = closed.get(item);
+    const [item2] = items2, keys = [...ids.get(chat) || []];
+    const range = closed.get(item2);
     if (range) {
-      const path2 = join11(folder, "closed", frozenKey(item, range, chat) + ".json");
+      const path2 = join11(folder, "closed", frozenKey(item2, range, chat) + ".json");
       paths.set(chat, path2);
       const old = jsonFile(path2);
       if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
@@ -4357,11 +6194,11 @@ function usage(p, links, closed, focus) {
       if (!unique.has(key6)) continue;
       const v = cache.get(key6) || {};
       const fallback = {
-        total: number(v.totalTokens),
-        cached: number(v.totalCachedInputTokens),
-        inputs: number(v.totalInputTokens),
-        outputs: number(v.totalOutputTokens),
-        reasoning: number(v.totalReasoningOutputTokens),
+        total: number2(v.totalTokens),
+        cached: number2(v.totalCachedInputTokens),
+        inputs: number2(v.totalInputTokens),
+        outputs: number2(v.totalOutputTokens),
+        reasoning: number2(v.totalReasoningOutputTokens),
         source: "Orca 缓存"
       };
       let row = indexed.get(key6) || fallback;
@@ -4387,14 +6224,14 @@ function usage(p, links, closed, focus) {
       if (old && old.usage.total > u.total) continue;
       if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) && JSON.stringify(old.activity) === JSON.stringify(s.activity))
         continue;
-      const record = {
+      const record2 = {
         version: 2,
         keys: keys.map(digest).sort(),
         usage: u,
         activity: s.activity ?? null,
         at: now
       };
-      if (saveCache(path2, record)) frozen.set(chat, record);
+      if (saveCache(path2, record2)) frozen.set(chat, record2);
       else frozen.delete(chat);
     }
   }
@@ -4409,25 +6246,25 @@ function usage(p, links, closed, focus) {
 // engine/ledger.ts
 function progression(tickets, events, summaries, n) {
   const current2 = tickets.get(n), pid = current2.projectId;
-  const team = new Map([...tickets].filter(([k, t]) => t.projectId === pid && (pid || k === n)));
+  const team2 = new Map([...tickets].filter(([k, t]) => t.projectId === pid && (pid || k === n)));
   const versions = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
-  for (const id of team.keys()) {
+  for (const id of team2.keys()) {
     versions.set(id, /* @__PURE__ */ new Map());
     parents.set(id, /* @__PURE__ */ new Set());
     children.set(id, /* @__PURE__ */ new Set());
   }
   function connect(id, k) {
-    if (team.has(k) && k < id) {
+    if (team2.has(k) && k < id) {
       parents.get(id).add(k);
       children.get(k).add(id);
     }
   }
   for (const r of summaries) {
-    if (!team.has(r.item) || r.projectId !== pid) continue;
+    if (!team2.has(r.item) || r.projectId !== pid) continue;
     versions.get(r.item).set(r.version, r);
     for (const k of r.related || []) connect(r.item, k);
   }
-  for (const [id, t] of team) {
+  for (const [id, t] of team2) {
     if (t.relatedItem) connect(id, t.relatedItem);
     for (const s of [t.title, ...values(t.strategy?.materials)])
       for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) connect(id, +m[1]);
@@ -4441,7 +6278,7 @@ function progression(tickets, events, summaries, n) {
     }
   }
   function info(id, relation) {
-    const t = team.get(id);
+    const t = team2.get(id);
     return {
       item: id,
       relation,
@@ -4465,14 +6302,14 @@ function progression(tickets, events, summaries, n) {
     if (["reopen", "revise", "change", "answer"].includes(x.op) && x.version)
       reasons.set(x.version + 1, label(x.impact || x.note || x.summary, 180));
   const details = versions.get(n), latest = current2.version || 1;
-  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version) => {
-    const d = details.get(version) || {}, row = {
-      version,
+  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version2) => {
+    const d = details.get(version2) || {}, row = {
+      version: version2,
       at: d.at ?? null,
       result: d.result ?? null,
-      reason: reasons.get(version) ?? null,
+      reason: reasons.get(version2) ?? null,
       design: d.verification === "design",
-      current: version === current2.version
+      current: version2 === current2.version
     };
     for (const k of [
       "summary",
@@ -4501,13 +6338,13 @@ function activeSpan(chats, stats, created, until, live) {
   const floor = created ? Date.parse(created) : NaN;
   const limit = Date.parse(until);
   const spans = [];
-  let partial = false;
+  let partial2 = false;
   for (const chat of chats) {
     const data = stats.get(chat)?.execution;
-    if (!data?.windows.length || data.incomplete) partial = true;
+    if (!data?.windows.length || data.incomplete) partial2 = true;
     for (const [a, b] of data?.windows ?? []) {
       if (b == null && !live) {
-        partial = true;
+        partial2 = true;
         continue;
       }
       const start2 = Math.max(a, floor), end = Math.min(b ?? limit, limit);
@@ -4519,7 +6356,7 @@ function activeSpan(chats, stats, created, until, live) {
     ms += Math.max(0, end - Math.max(start2, right));
     right = Math.max(right, end);
   }
-  return { seconds: spans.length ? Math.round(ms / 1e3) : null, partial };
+  return { seconds: spans.length ? Math.round(ms / 1e3) : null, partial: partial2 };
 }
 function reflect(p, cards, owner, versions) {
   if (!owner || !cards.length) return;
@@ -4559,10 +6396,10 @@ function reflect(p, cards, owner, versions) {
 var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval".split(
   " "
 );
-function readCards(p, op, item, capture) {
+function readCards(p, op, item2, capture) {
   if (!existsSync8(p.db)) return op === "list" ? { cards: [], missing: true } : null;
   const now = iso(), single = op === "run", brief = op === "list", tickets = /* @__PURE__ */ new Map(), versions = /* @__PURE__ */ new Map(), native = /* @__PURE__ */ new Map(), events = /* @__PURE__ */ new Map();
-  const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
+  const filter = single ? " WHERE id=?" : "", params = single ? [item2] : [];
   const { owner, summaries } = withDb(p.db, (db) => {
     for (const r of db.all("SELECT id,data FROM tickets" + filter, ...params))
       tickets.set(r.id, JSON.parse(r.data));
@@ -4598,7 +6435,7 @@ function readCards(p, op, item, capture) {
   });
   const links = /* @__PURE__ */ new Map(), closed = /* @__PURE__ */ new Map(), traces = /* @__PURE__ */ new Map();
   for (const [id, t2] of tickets) {
-    const h = trace(t2, events.get(id) || [], now, brief || item != null && item !== id);
+    const h = trace(t2, events.get(id) || [], now, brief || item2 != null && item2 !== id);
     traces.set(id, h);
     for (const c of h.roles.keys()) {
       if (!links.has(c)) links.set(c, /* @__PURE__ */ new Set());
@@ -4606,17 +6443,17 @@ function readCards(p, op, item, capture) {
     }
     if (t2.stage === "done" || t2.stage === "canceled") closed.set(id, [t2.created, t2.updated]);
   }
-  const details = op === "detail" && item != null && tickets.has(item) ? phaseActivity(p, tickets.get(item), events.get(item) ?? [], traces.get(item).roles, links) : void 0;
-  if (details && item != null)
-    for (const [chat, role2] of details.extra) {
-      links.set(chat, /* @__PURE__ */ new Set([item]));
-      traces.get(item).roles.set(chat, role2);
+  const details = op === "detail" && item2 != null && tickets.has(item2) ? phaseActivity(p, tickets.get(item2), events.get(item2) ?? [], traces.get(item2).roles, links) : void 0;
+  if (details && item2 != null)
+    for (const [chat, role3] of details.extra) {
+      links.set(chat, /* @__PURE__ */ new Set([item2]));
+      traces.get(item2).roles.set(chat, role3);
     }
-  const { stats, at } = brief || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item);
+  const { stats, at } = brief || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item2);
   if (op === "snapshot") return { covered: [...stats.values()].filter((s) => s.usage).length };
   const cards = [];
   for (const [id, t2] of tickets)
-    if (item == null || item === id)
+    if (item2 == null || item2 === id)
       cards.push(project(t2, traces.get(id), stats, now, native.get(id), brief));
   reflect(p, cards, owner, versions);
   if (brief) {
@@ -4661,8 +6498,8 @@ function readCards(p, op, item, capture) {
   const status2 = card.closed ? [] : health(t).filter((row) => ["registered", "reviewed"].includes(row.code) || has(row.code));
   if (status2.length) Object.assign(card, { health: status2 });
   if (pending2) {
-    const { action, job, role: role2 } = pending2;
-    Object.assign(card, { pendingNotice: { action, job, role: role2 } });
+    const { action, job, role: role3 } = pending2;
+    Object.assign(card, { pendingNotice: { action, job, role: role3 } });
   }
   if (t.codeReview) {
     const grant = withDb(
@@ -4688,7 +6525,7 @@ function readCards(p, op, item, capture) {
     ...efficiencyScope(card, stats, details, now, activeSpan),
     pendingCleanupVersions: Object.entries(t.qaCleanup ?? {}).filter(([, s]) => s === "pending").map(([v]) => Number(v)).filter(Number.isSafeInteger),
     usageAt: at,
-    evolution: progression(tickets, events, summaries, item),
+    evolution: progression(tickets, events, summaries, item2),
     ...details ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size } : {}
   };
 }
@@ -4705,19 +6542,19 @@ function snapshot2(p) {
   const out = readCards(p, "snapshot");
   if (out?.covered) saveCache(stamp, { key: key6 });
 }
-async function openChat(p, item, chat, run) {
+async function openChat(p, item2, chat, run) {
   if (!valid(chat) || !existsSync8(p.db)) return false;
-  const role2 = withDb(p.db, (db) => {
-    const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+  const role3 = withDb(p.db, (db) => {
+    const row = db.one("SELECT data FROM tickets WHERE id=?", item2);
     if (!row) return;
     const t = JSON.parse(row.data);
     const fn = ownership(t).get(chat);
     if (fn && ROLES.has(fn) && !t.coordinatorHistory?.includes(chat)) return botName(t, fn);
   });
-  if (!role2) return false;
-  const list = await run("bot", "chats", "--bot", role2, "--environment", "local");
-  if (list.bot !== role2 || !list.chats?.some((c) => c.id === chat && !c.closed && !c.home)) return false;
-  const opened = await run("bot", "chats", "open", chat, "--bot", role2, "--focus", "--environment", "local");
+  if (!role3) return false;
+  const list = await run("bot", "chats", "--bot", role3, "--environment", "local");
+  if (list.bot !== role3 || !list.chats?.some((c) => c.id === chat && !c.closed && !c.home)) return false;
+  const opened = await run("bot", "chats", "open", chat, "--bot", role3, "--focus", "--environment", "local");
   return !!opened && opened.opened !== false;
 }
 
@@ -4894,17 +6731,17 @@ import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var entryFile = typeof __filename === "string" ? __filename : process.argv[1];
 
 // scheduler/notices.ts
-function inspectNotification(file, item, job, mail) {
+function inspectNotification(file2, item2, job, mail) {
   return withDb(
-    file,
+    file2,
     (db) => {
-      const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+      const row = db.one("SELECT data FROM tickets WHERE id=?", item2);
       if (!row) return false;
       const t = decodeLedger(row.data);
       const n = t.jobs?.[job]?.notice;
       if (!n || n.state === "delivered" || n.state === "pending") return false;
       const current2 = noticeTarget(t, job, n.kind, n.ref);
-      if (!current2 || !matchesNotice(n, current2) || !permits(t, mirror(db, item))) return false;
+      if (!current2 || !matchesNotice(n, current2) || !permits(t, mirror(db, item2))) return false;
       const answers = mail.filter(
         (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
       );
@@ -4914,7 +6751,7 @@ function inspectNotification(file, item, job, mail) {
       db.run(
         "UPDATE tickets SET data=? WHERE id=?",
         encodeLedger(t, { escapeUnicode: false, sortKeys: true }),
-        item
+        item2
       );
       return true;
     },
@@ -4923,10 +6760,10 @@ function inspectNotification(file, item, job, mail) {
 }
 
 // host/recovery.ts
-async function recoverHandoff(p, { item, key: key6, action }, run) {
+async function recoverHandoff(p, { item: item2, key: key6, action }, run) {
   function current2() {
     let target;
-    readCards(p, "run", item, (rows) => {
+    readCards(p, "run", item2, (rows) => {
       target = rows.find(
         ({ view }) => view.key === key6 && (action === "inbox" ? view.inbox : !!view.action && view.action === action)
       );
@@ -4938,13 +6775,13 @@ async function recoverHandoff(p, { item, key: key6, action }, run) {
     if (!target) return { status: "changed" };
     if (action !== "verify") {
       if (!target.chat) return { status: "changed" };
-      return { status: await openChat(p, item, target.chat, run) ? "opened" : "unavailable" };
+      return { status: await openChat(p, item2, target.chat, run) ? "opened" : "unavailable" };
     }
     if (!target.run || !target.job || target.run.startsWith("-")) return { status: "unavailable" };
     const inbox = await run("orchestration", "inbox", "--run", target.run, "--full", "--limit", "100");
     if (!Array.isArray(inbox?.messages)) return { status: "unavailable" };
     if (!current2()) return { status: "changed" };
-    const matched = inspectNotification(p.db, item, target.job, inbox.messages);
+    const matched = inspectNotification(p.db, item2, target.job, inbox.messages);
     return { status: matched ? "verified" : "unconfirmed" };
   } catch {
     return { status: "unavailable" };
@@ -4958,13 +6795,13 @@ import { isDeepStrictEqual } from "node:util";
 function resourceView(p) {
   const load = (db) => ({ raw: bytes(p), state: resources(db) });
   const { raw, state: state2 } = existsSync10(p.db) ? withDb(p.db, load) : load();
-  const { tickets, held, meta } = state2, cfg = config(raw), projects = cfg.projects, e = cfg.environments, a = cfg["account-pools"];
+  const { tickets, held, meta: meta2 } = state2, cfg = config2(raw), projects = cfg.projects, e = cfg.environments, a = cfg["account-pools"];
   const domain = a.authDomain || "", sites = a.pools || {}, systems = e.systems || {}, lookup = /* @__PURE__ */ new Map(), used = busy(tickets);
   const accounts = [], pools = [], jobs = [], shared = /* @__PURE__ */ new Map();
   const ids = inventory2(a);
   for (const list of ids.values()) for (const id of list) shared.set(id, (shared.get(id) || 0) + 1);
   for (const [site, items2] of entries(sites)) {
-    const web = site.includes("://"), prefix = web ? domain : site.split("/")[0], opt = meta.pools?.[site] || {};
+    const web = site.includes("://"), prefix = web ? domain : site.split("/")[0], opt = meta2.pools?.[site] || {};
     pools.push({
       key: site,
       name: opt.name ?? site,
@@ -4975,7 +6812,7 @@ function resourceView(p) {
     });
     for (const pair of items2) {
       const login = pair.split("/")[0], id = web ? identity(domain, login) : "account:" + prefix + "/" + login;
-      const task = used.get(id), record = held[id], key6 = slot(site, login), pending2 = !!record && record.reason !== disabled;
+      const task2 = used.get(id), record2 = held[id], key6 = slot(site, login), pending2 = !!record2 && record2.reason !== disabled;
       lookup.set(id + "\0" + site, login);
       if (!lookup.has(id)) lookup.set(id, login);
       accounts.push({
@@ -4984,15 +6821,15 @@ function resourceView(p) {
         pool: site,
         domain: prefix,
         web,
-        state: task ? "占用中" : pending2 ? "待核实" : record ? "停用" : "可用",
-        enabled: !record,
+        state: task2 ? "占用中" : pending2 ? "待核实" : record2 ? "停用" : "可用",
+        enabled: !record2,
         pending: pending2,
-        reason: record?.reason === "unknown" ? "上次任务未报告退出结果" : record?.reason === "online" ? "上次登录提示账号在线" : "",
+        reason: record2?.reason === "unknown" ? "上次任务未报告退出结果" : record2?.reason === "online" ? "上次登录提示账号在线" : "",
         shared: shared.get(id),
-        alias: meta.notes?.[key6] || "",
-        role: task?.j.role || "",
-        title: task ? title(task.t.title) : "",
-        since: task?.j.since ?? null
+        alias: meta2.notes?.[key6] || "",
+        role: task2?.j.role || "",
+        title: task2 ? title(task2.t.title) : "",
+        since: task2?.j.since ?? null
       });
     }
   }
@@ -5000,7 +6837,7 @@ function resourceView(p) {
     for (const j of values(t.jobs)) {
       const key6 = j.account || j.resources?.find((r) => r.startsWith("account:"));
       jobs.push({
-        role: text2(j.role),
+        role: text(j.role),
         title: title(t.title),
         project: label(t.project),
         account: lookup.get(key6 + "\0" + j.accountPool) ?? lookup.get(key6) ?? (key6 ? "待核对" : ""),
@@ -5023,7 +6860,7 @@ function resourceView(p) {
         remote: r.remote || "origin",
         aliases: (r.aliases || []).join(", "),
         env,
-        pool: meta.bindings?.[key6] ?? (Object.hasOwn(sites, site) ? site : "")
+        pool: meta2.bindings?.[key6] ?? (Object.hasOwn(sites, site) ? site : "")
       };
     }),
     pools,
@@ -5034,13 +6871,13 @@ function resourceView(p) {
     systems: entries(systems).map(([name, v]) => ({ name, entry: cleanUrl(v.url) }))
   };
 }
-function prop(d, k, required = false) {
+function prop(d, k, required2 = false) {
   const v = d[k] ?? "";
   requireValid(typeof v === "string" && v.length <= 500 && !/[\x00-\x1f]/.test(v), "field_format");
-  requireValid(v.trim() || !required, "field_required");
+  requireValid(v.trim() || !required2, "field_required");
   return v.trim();
 }
-function number2(d, k) {
+function number3(d, k) {
   const v = String(d[k]);
   requireValid(/^\d+$/.test(v) && +v > 0 && +v <= 999, "field_range");
   return +v;
@@ -5060,7 +6897,7 @@ function keyOf(d, rows, create) {
   requireValid(Object.hasOwn(rows, key6) !== create, "key_conflict");
   return key6;
 }
-function editProject(cfg, { meta }, d, create) {
+function editProject(cfg, { meta: meta2 }, d, create) {
   const rows = cfg.projects.projects ??= {}, key6 = keyOf(d, rows, create), env = prop(d, "env", true);
   const target = cfg.environments.environments?.[env];
   requireValid(target && (!target.projects?.length || target.projects.includes(key6)), "project_environment");
@@ -5097,7 +6934,7 @@ function editProject(cfg, { meta }, d, create) {
     remote,
     aliases
   };
-  (meta.bindings ??= {})[key6] = pool;
+  (meta2.bindings ??= {})[key6] = pool;
 }
 function jobPath(s) {
   const path2 = s.startsWith("/job/") ? s.replace(/\/+$/, "") + "/" : s.replace(/^\/+|\/+$/g, "").split("/").map((v) => "/job/" + v).join("") + "/";
@@ -5153,10 +6990,10 @@ function editEnvironment(cfg, d, create) {
     }
     url(value);
     if (value !== old[kind] || kind === "k8s" && ["cluster", "workspace"].some((k) => get2(k) !== old[k])) {
-      let ref = "podweft-" + key6 + "-" + kind;
-      requireValid(!Object.hasOwn(systems, ref) || spec.site === ref, "system_conflict");
-      if (entries(rows).some(([k, v]) => k !== key6 && v.systems?.[kind]?.site === ref))
-        ref += "-" + uid().slice(0, 10);
+      let ref2 = "podweft-" + key6 + "-" + kind;
+      requireValid(!Object.hasOwn(systems, ref2) || spec.site === ref2, "system_conflict");
+      if (entries(rows).some(([k, v]) => k !== key6 && v.systems?.[kind]?.site === ref2))
+        ref2 += "-" + uid().slice(0, 10);
       const site = { ...systems[spec.site], url: value }, host = canonical(new URL(value).origin);
       if (value !== old[kind]) {
         delete site.poolRef;
@@ -5164,8 +7001,8 @@ function editEnvironment(cfg, d, create) {
       }
       if (kind !== "nacos") Object.assign(site, { access: "read-only", mutation: "ask-each-time" });
       if (kind === "k8s") Object.assign(site, { cluster: get2("cluster"), workspace: get2("workspace") });
-      systems[ref] = site;
-      spec.site = ref;
+      systems[ref2] = site;
+      spec.site = ref2;
     }
     const fields = kind === "jenkins" ? ["front", "back"] : kind === "k8s" ? ["deployFront", "deployBack"] : [];
     fields.forEach((f, i) => {
@@ -5183,7 +7020,7 @@ function editEnvironment(cfg, d, create) {
     (row.systems ??= {})[kind] = spec;
   }
 }
-function editPool(cfg, { tickets, held, meta }, d, create) {
+function editPool(cfg, { tickets, held, meta: meta2 }, d, create) {
   const doc = cfg["account-pools"], pools = doc.pools ??= {}, id = prop(d, "key", true), domain = prop(d, "domain", true);
   let key6 = canonical(id);
   requireValid(key6.includes("://"), "site_required");
@@ -5202,17 +7039,17 @@ function editPool(cfg, { tickets, held, meta }, d, create) {
     key6 = id;
   }
   ;
-  (meta.pools ??= {})[key6] = {
+  (meta2.pools ??= {})[key6] = {
     name: prop(d, "name", true),
-    browsers: number2(d, "browsers"),
-    idle: number2(d, "idle")
+    browsers: number3(d, "browsers"),
+    idle: number3(d, "idle")
   };
-  (cfg.projects.policy ??= {}).maxExecutors = number2(d, "workers");
+  (cfg.projects.policy ??= {}).maxExecutors = number3(d, "workers");
 }
 function accountState(db, key6, d, { tickets, held }, shared) {
-  const record = held[key6];
+  const record2 = held[key6];
   let enable = d.on;
-  if (record && record.reason !== disabled) {
+  if (record2 && record2.reason !== disabled) {
     requireValid(["keep", "available", "disabled"].includes(d.review), "account_review");
     if (d.review === "keep") return;
     requireValid(!busy(tickets).has(key6), "account_busy");
@@ -5220,16 +7057,16 @@ function accountState(db, key6, d, { tickets, held }, shared) {
   } else {
     requireValid(!d.review, "account_changed");
     requireValid(typeof enable === "boolean", "account_enable");
-    if (enable === !record) return;
+    if (enable === !record2) return;
   }
   requireValid(shared <= 1 || d.confirmDomain === true, "account_shared");
-  if (record) {
-    requireValid(record.event, "logout_missing");
+  if (record2) {
+    requireValid(record2.event, "logout_missing");
     requireValid(
       db.run(
         "DELETE FROM config WHERE name=? AND json_extract(data,'$.event')=?",
         "hold:" + key6,
-        record.event
+        record2.event
       ).changes === 1,
       "review_changed"
     );
@@ -5237,8 +7074,8 @@ function accountState(db, key6, d, { tickets, held }, shared) {
   if (!enable) db.put("hold:" + key6, { reason: disabled, event: uid(), item: null });
 }
 function editAccount(db, cfg, state2, d, create) {
-  const { meta, tickets, held } = state2, doc = cfg["account-pools"], domain = doc.authDomain, pools = doc.pools || {};
-  const target = prop(d, "pool", true), user = prop(d, "login", true), notes = meta.notes ??= {};
+  const { meta: meta2, tickets, held } = state2, doc = cfg["account-pools"], domain = doc.authDomain, pools = doc.pools || {};
+  const target = prop(d, "pool", true), user = prop(d, "login", true), notes = meta2.notes ??= {};
   requireValid(Object.hasOwn(pools, target), "pool_select");
   const original = create ? "" : prop(d, "key", true);
   if (!target.includes("://")) {
@@ -5313,7 +7150,7 @@ function saveResources(p, request, write = writeFileAtomic) {
     return withDb(
       p.db,
       (db) => {
-        const state2 = resources(db), raw = bytes(p), cfg = config(raw), original = structuredClone(cfg);
+        const state2 = resources(db), raw = bytes(p), cfg = config2(raw), original = structuredClone(cfg);
         requireValid(request.rev === revision(raw, state2), "config_stale");
         const { fields: d, create, kind } = request;
         requireValid(
@@ -5346,12 +7183,12 @@ function saveResources(p, request, write = writeFileAtomic) {
         db.put("podweft:resources", state2.meta);
         requireValid(isDeepStrictEqual(bytes(p), raw), "file_changed");
         for (const k of changed) {
-          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file = join14(p.base, k + ".json"), prior = raw[k];
-          write(file, content);
+          const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file2 = join14(p.base, k + ".json"), prior = raw[k];
+          write(file2, content);
           rollback.push(() => {
-            if (readFileSync7(file).equals(content)) {
-              if (prior === null) unlinkSync3(file);
-              else writeFileAtomic(file, prior);
+            if (readFileSync7(file2).equals(content)) {
+              if (prior === null) unlinkSync3(file2);
+              else writeFileAtomic(file2, prior);
             }
           });
         }
@@ -5412,10 +7249,10 @@ function candidates(db, cache, tasks) {
   if (!owner) return [];
   return withDb(cardPath(cache), (cards) => {
     const result2 = [];
-    for (const task of tasks) {
-      if (!eligible(task)) continue;
-      const card = current(cards, owner, task);
-      if (matchesOwner(task, card, mirror(db, task.item))) result2.push({ owner, task, card });
+    for (const task2 of tasks) {
+      if (!eligible(task2)) continue;
+      const card = current(cards, owner, task2);
+      if (matchesOwner(task2, card, mirror(db, task2.item))) result2.push({ owner, task: task2, card });
     }
     return result2;
   });
@@ -5442,20 +7279,20 @@ function reconcile(db, cache, expected, tasks, options2) {
   if (!owner) return result2;
   const byId = new Map(tasks.map((t) => [t.item, t]));
   for (const old of expected) {
-    const item = old.task.item;
-    const t = byId.get(item);
+    const item2 = old.task.item;
+    const t = byId.get(item2);
     if (owner !== old.owner || !t || !isDeepStrictEqual2(t, old.task)) continue;
     const lookup = () => withDb(cardPath(cache), (cards) => current(cards, owner, t));
     const card = lookup();
-    const m = mirror(db, item);
+    const m = mirror(db, item2);
     if (!matchesOwner(t, card, m) || !isDeepStrictEqual2(card, old.card)) continue;
-    const token = "manual-state-" + item + "-" + card.event;
+    const token = "manual-state-" + item2 + "-" + card.event;
     if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
     const allow = options2.safe(t);
     if (!isDeepStrictEqual2(lookup(), card)) continue;
     if (allow || card.version > (m?.nativeVersion ?? 0)) options2.importCard(card);
     if (!allow || t.rev == null) {
-      result2.held.push(item);
+      result2.held.push(item2);
       continue;
     }
     const status2 = card.status;
@@ -5463,7 +7300,7 @@ function reconcile(db, cache, expected, tasks, options2) {
     const audit = {
       op: "manual-state",
       event: token,
-      item,
+      item: item2,
       version: t.version,
       rev: t.rev,
       nativeVersion: card.version,
@@ -5502,15 +7339,15 @@ function reconcile(db, cache, expected, tasks, options2) {
       synced: rev,
       owner: LEAD
     });
-    db.run("UPDATE tickets SET data=? WHERE id=?", options2.encode(t), item);
+    db.run("UPDATE tickets SET data=? WHERE id=?", options2.encode(t), item2);
     db.run(
       "INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)",
       token,
-      item,
+      item2,
       options2.now(),
       options2.encode(audit)
     );
-    result2.released.push(item);
+    result2.released.push(item2);
   }
   return result2;
 }
@@ -5523,8 +7360,8 @@ function readyText(t) {
   return "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
 }
 function claimWake(db, cache, target, tasks, ready) {
-  const record = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual2(r.target, target));
-  if (!record || !ready.some((d) => isDeepStrictEqual2(d, target))) return { error: "stale" };
+  const record2 = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual2(r.target, target));
+  if (!record2 || !ready.some((d) => isDeepStrictEqual2(d, target))) return { error: "stale" };
   const t = tasks.find((v) => v.item === target.item);
   const owner = ownerOf(db);
   if (!t?.workspaceWait || !owner || t.coordinatorChat !== target.coordinatorChat)
@@ -5533,16 +7370,16 @@ function claimWake(db, cache, target, tasks, ready) {
   if (!card || !["working", "waiting", "in_progress", "in-progress"].includes(card.status) || [t.jobs, t.checkStop, t.approval].some(populated))
     return { error: "blocked" };
   if (!idle(cache, t)) return { error: "busy" };
-  const id = record.id;
-  db.put("wake:" + id, { ...record, status: "verify" });
+  const id = record2.id;
+  db.put("wake:" + id, { ...record2, status: "verify" });
   return { id, text: readyText(t) };
 }
 function accepted(out, chat) {
   return out.status === "accepted" && out.receipt?.orcaSessionId === chat && hasReference(out.receipt.requestId) ? out.receipt.requestId : void 0;
 }
 function markSent(db, id, requestId) {
-  const record = pending(db).find((r) => r.id === id && r.status === "verify");
-  if (record) db.put("wake:" + id, { ...record, status: "sent", requestId });
+  const record2 = pending(db).find((r) => r.id === id && r.status === "verify");
+  if (record2) db.put("wake:" + id, { ...record2, status: "sent", requestId });
 }
 
 // engine/native.ts
@@ -5599,7 +7436,7 @@ function sync(p) {
   return withDb(
     p.db,
     (db) => {
-      const cfg = config(bytes(p));
+      const cfg = config2(bytes(p));
       const state2 = resources(db);
       const before = available(db, cfg, state2);
       const result2 = reconcile(db, cache, expected, state2.tickets, {
@@ -5611,11 +7448,11 @@ function sync(p) {
           }
         },
         importCard(card) {
-          const { number: item, title: title2, status: status2, chat, updatedAt } = card;
-          const data = { item, title: title2, status: status2, chat: chat.id, updated: iso(updatedAt) };
+          const { number: item2, title: title2, status: status2, chat, updatedAt } = card;
+          const data = { item: item2, title: title2, status: status2, chat: chat.id, updated: iso(updatedAt) };
           db.run(
             "INSERT INTO native(id,data,version) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version",
-            item,
+            item2,
             JSON.stringify(data),
             card.version
           );
@@ -5634,27 +7471,27 @@ async function notify2(p, target, cli) {
   if (!valid(chat)) return "unavailable";
   const listing = await cli("bot", "chats", "--bot", LEAD, "--environment", "local");
   if (!activeChild(listing, chat)) return "unavailable";
-  const claim = withDb(
+  const claim2 = withDb(
     p.db,
     (db) => {
       const state2 = resources(db);
-      return claimWake(db, p.cache, target, state2.tickets, available(db, config(bytes(p)), state2));
+      return claimWake(db, p.cache, target, state2.tickets, available(db, config2(bytes(p)), state2));
     },
     "write"
   );
-  if (claim.error) return claim.error;
+  if (claim2.error) return claim2.error;
   const out = await cli(
     "agent",
     "send",
     "orca_session_id:" + chat,
     "--text",
-    claim.text,
+    claim2.text,
     "--environment",
     "local"
   );
   const request = accepted(out, chat);
   if (!request) return "verify";
-  withDb(p.db, (db) => markSent(db, claim.id, request), "write");
+  withDb(p.db, (db) => markSent(db, claim2.id, request), "write");
   return "sent";
 }
 async function nativeEvent(p, cli) {
@@ -5667,9 +7504,9 @@ async function nativeEvent(p, cli) {
 }
 
 // worker.ts
-var checkItem = (item) => {
-  if (!Number.isSafeInteger(item) || item <= 0) throw Error("invalid item");
-  return item;
+var checkItem = (item2) => {
+  if (!Number.isSafeInteger(item2) || item2 <= 0) throw Error("invalid item");
+  return item2;
 };
 async function boardKey(run) {
   const plugins = (await run("plugin", "list")).plugins;
@@ -5741,11 +7578,22 @@ function start(orca, paths, run) {
     orca.storage,
     () => scheduler.recordInstall().catch(() => orca.log("调度器已安装，版本记录未保存"))
   );
-  const handle = (key7, fn) => orca.panels.handle("pw." + key7, fn);
+  const handle = (key7, fn) => orca.panels.handle("pw." + key7, (raw) => {
+    let payload;
+    try {
+      payload = decodeRequest(key7, raw);
+    } catch (err) {
+      if (key7 === "roleDuty" || key7 === "mount") return { conflict: true };
+      if (key7 === "recovery") return { status: "changed" };
+      if (key7 === "workflow") return { ...workflowSettings(paths.db), ...configFailure("workflow_stale") };
+      throw err;
+    }
+    return fn(payload);
+  });
   const notify3 = (event, data) => Promise.resolve(orca.panels.post(event, data)).catch(() => {
   });
   const reads = /* @__PURE__ */ new Map();
-  function cached(key7, force, request) {
+  function cached2(key7, force, request) {
     const old = reads.get(key7);
     if (!force && old && (!old.ready || Date.now() - old.time < 15e3)) return old.pending;
     const cell = { time: Date.now(), ready: false, pending: Promise.resolve(null) };
@@ -5811,7 +7659,7 @@ function start(orca, paths, run) {
   );
   handle(
     "list",
-    (input) => cached("list", input?.force, async () => {
+    (input) => cached2("list", !!input.force, async () => {
       let list;
       try {
         list = readCards(paths, "list");
@@ -5826,9 +7674,9 @@ function start(orca, paths, run) {
   );
   handle(
     "run",
-    ({ item, force }) => cached("run:" + checkItem(item), force, async () => readCards(paths, "run", item))
+    ({ item: item2, force }) => cached2("run:" + checkItem(item2), !!force, async () => readCards(paths, "run", item2))
   );
-  handle("detail", ({ item }) => readCards(paths, "detail", checkItem(item)));
+  handle("detail", ({ item: item2 }) => readCards(paths, "detail", checkItem(item2)));
   handle(
     "recovery",
     (input) => serial(async () => {
@@ -5849,8 +7697,6 @@ function start(orca, paths, run) {
   handle(
     "resource-save",
     (payload) => serial(async () => {
-      if (payload?.confirmed !== true || !["project", "pool", "env", "account"].includes(payload.kind))
-        throw Error("invalid operation");
       let reply;
       try {
         reply = saveResources(paths, payload);
@@ -5863,7 +7709,7 @@ function start(orca, paths, run) {
   );
   handle(
     "directory",
-    () => cached("directory", false, async () => {
+    () => cached2("directory", false, async () => {
       const rows = await mounts(home);
       if (!rows.length) throw Error("无法读取本机岗位目录");
       return rows.map((r) => ({ ...r, known: true }));
@@ -5941,7 +7787,6 @@ function start(orca, paths, run) {
   handle(
     "apply",
     (payload) => serial(async () => {
-      if (payload.confirmed !== true) throw Error("confirm required");
       if (payload.id === "rd-orchestrator" ? scheduler.occupied() : !available2()) return { busy: true };
       return api.apply(payload);
     })
@@ -5950,15 +7795,15 @@ function start(orca, paths, run) {
     "mount",
     (payload) => serial(async () => {
       const saved = await orca.storage.get("configuration");
-      const team = saved?.settings?.templates?.[payload.team];
-      const roles = team?.roles ?? team?.owners?.map((bot, i) => ({
+      const team2 = saved?.settings?.templates?.[payload.team];
+      const roles = team2?.roles ?? team2?.owners?.map((bot, i) => ({
         id: "r" + i,
         bot,
-        on: team.enabled[i],
-        skills: team.skills[i]
+        on: team2.enabled[i],
+        skills: team2.skills[i]
       }));
-      const role2 = roles?.find((r) => r.id === payload.role);
-      if (!role2 || saved.version !== payload.version || !role2.on || !role2.bot || role2.bot !== payload.botId || role2.skills.includes(payload.id) !== payload.attach || roles.some((r) => r.on && r.bot === role2.bot && r.skills.includes(payload.id)) !== payload.attach)
+      const role3 = roles?.find((r) => r.id === payload.role);
+      if (!role3 || saved.version !== payload.version || !role3.on || !role3.bot || role3.bot !== payload.botId || role3.skills.includes(payload.id) !== payload.attach || roles.some((r) => r.on && r.bot === role3.bot && r.skills.includes(payload.id)) !== payload.attach)
         return { conflict: true };
       if (!available2()) return { busy: true };
       const native = await run("bot", "list");
@@ -5970,14 +7815,14 @@ function start(orca, paths, run) {
     })
   );
   handle("language", async (input) => {
-    if (["zh", "en"].includes(input?.language)) await orca.storage.set("language", input.language);
+    if (input.language) await orca.storage.set("language", input.language);
     return { language: await orca.storage.get("language") === "en" ? "en" : "zh" };
   });
-  handle("pushPlan", ({ item }) => previewPush(paths.db, checkItem(item)));
+  handle("pushPlan", ({ item: item2 }) => previewPush(paths.db, checkItem(item2)));
   handle(
     "pushConsent",
-    ({ item, digest: digest4, confirmed, revoke }) => serial(async () => {
-      const out = revoke === true ? revokePush(paths.db, checkItem(item), digest4) : authorizePush(paths.db, checkItem(item), digest4, confirmed);
+    ({ item: item2, digest: digest4, confirmed: confirmed2, revoke }) => serial(async () => {
+      const out = revoke === true ? revokePush(paths.db, checkItem(item2), digest4) : authorizePush(paths.db, checkItem(item2), digest4, confirmed2);
       reads.clear();
       notify3("pw.changed", {});
       return out;
@@ -6001,8 +7846,8 @@ function start(orca, paths, run) {
       async () => teamAuthority(
         paths.db,
         await orca.storage.get("configuration"),
-        input?.selected === void 0 && Object.keys(input ?? {}).length ? input : void 0,
-        input?.selected
+        "team" in input ? input : void 0,
+        "selected" in input ? input.selected : void 0
       )
     )
   );
@@ -6024,8 +7869,8 @@ function start(orca, paths, run) {
       return workflowSettings(
         paths.db,
         saved,
-        input?.selected === void 0 ? input : void 0,
-        input?.selected
+        "team" in input ? input : void 0,
+        "selected" in input ? input.selected : void 0
       );
     })
   );
@@ -6038,37 +7883,35 @@ function start(orca, paths, run) {
     "roleDuty",
     (input) => serial(async () => {
       const saved = await orca.storage.get("configuration");
-      const role2 = saved?.settings?.templates?.[input.team]?.roles?.find((r) => r.id === input.role);
+      const role3 = saved?.settings?.templates?.[input.team]?.roles?.find((r) => r.id === input.role);
       const writing = input.action === "apply";
-      if ((saved?.version ?? 0) !== input.version || !input.botId || saved && role2?.bot !== input.botId || writing && !role2)
+      if ((saved?.version ?? 0) !== input.version || !input.botId || saved && role3?.bot !== input.botId || writing && !role3)
         return { conflict: true };
       const bots = (await run("bot", "list")).bots;
       const bot = bots.find((b) => b.id === input.botId);
       if (!bot) throw Error("unknown bot");
       if (writing && !available2()) return { busy: true };
-      return syncDuty(home, bot, { ...input, duty: role2?.duty });
+      return syncDuty(home, bot, { ...input, duty: role3?.duty });
     })
   );
-  handle("chooseTeam", async ({ index }) => {
-    if (!Number.isSafeInteger(index) || index < 0) throw Error("invalid team");
-    await orca.storage.set("selectedTeam", index);
-    return { selected: index };
+  handle("chooseTeam", async ({ index: index2 }) => {
+    await orca.storage.set("selectedTeam", index2);
+    return { selected: index2 };
   });
   handle(
     "save",
-    ({ version, settings: settings2 }) => serial(async () => {
+    ({ version: version2, settings: settings3 }) => serial(async () => {
       const current2 = await orca.storage.get("configuration");
-      if (version !== (current2?.version || 0)) return { conflict: true };
-      if (!Array.isArray(settings2?.teams) || !Array.isArray(settings2?.templates) || settings2.teams.length !== settings2.templates.length)
-        throw Error("invalid settings");
-      const next = { version: version + 1, settings: settings2 };
+      if (version2 !== (current2?.version || 0)) return { conflict: true };
+      if (settings3.teams.length !== settings3.templates.length) throw Error("invalid settings");
+      const next = { version: version2 + 1, settings: settings3 };
       await orca.storage.set("configuration", next);
       return { version: next.version };
     })
   );
-  handle("chat", async ({ item, chat }) => {
+  handle("chat", async ({ item: item2, chat }) => {
     if (typeof chat !== "string" || !/^[a-f0-9-]{36}$/i.test(chat)) return { opened: false };
-    return { opened: await openChat(paths, checkItem(item), chat, run) };
+    return { opened: await openChat(paths, checkItem(item2), chat, run) };
   });
   let key6;
   const openBoard = async () => {
@@ -6077,7 +7920,6 @@ function start(orca, paths, run) {
   };
   handle("studio", openBoard);
   handle("teamView", async ({ section: section2 }) => {
-    if (!["organization", "roles", "skills", "metrics"].includes(section2)) throw Error("unknown section");
     await orca.panels.post("pw.showTeam", { section: section2 });
     return { section: section2 };
   });
@@ -6087,8 +7929,8 @@ function start(orca, paths, run) {
   function watchLedger() {
     if (watcher) return;
     try {
-      watcher = watch(join16(home, ".orca-rd"), { persistent: false }, (_, file) => {
-        if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
+      watcher = watch(join16(home, ".orca-rd"), { persistent: false }, (_, file2) => {
+        if (!/^state\.sqlite(?:-wal|-journal)?$/.test(file2 || "")) return;
         reads.clear();
         clearTimeout(initial);
         if (timer) return;
@@ -6151,8 +7993,8 @@ function start(orca, paths, run) {
     }
   }
   try {
-    itemWatcher = watch(paths.cache, { persistent: false }, (_, file) => {
-      if (!/^bot-items\.sqlite(?:-wal|-journal)?$/.test(file || "")) return;
+    itemWatcher = watch(paths.cache, { persistent: false }, (_, file2) => {
+      if (!/^bot-items\.sqlite(?:-wal|-journal)?$/.test(file2 || "")) return;
       reads.clear();
       if (itemTimer) return;
       itemTimer = setTimeout(() => {

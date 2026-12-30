@@ -230,13 +230,7 @@ export interface RunCard extends BoardItem, RunStatus {
 }
 
 type SkillWrite = SkillDetail | { conflict: true } | { busy: true }
-type SkillInput = {
-  id: string
-  rev: string
-  confirmed: boolean
-  op: 'apply' | 'reset' | 'save'
-  text: string | null
-}
+type SkillInput = { id: string; rev: string }
 type DutyInput = { team: number; role: string; botId: string; version: number } & (
   | { action: 'preview' }
   | { action: 'apply'; rev: string; confirmed: true }
@@ -269,7 +263,7 @@ export interface PanelRequests {
     language: Language
   }): { result: string }
   pushPlan(input: { item: number }): ReturnType<typeof import('../../engine/publication').previewPush>
-  pushConsent(input: { item: number; digest: string; confirmed: boolean; revoke?: boolean }): {
+  pushConsent(input: { item: number; digest: string; confirmed: true; revoke?: boolean }): {
     state: string
   }
   teamSettings(input: { name: string }): ReturnType<typeof import('../../engine/team-scope').teamSettings>
@@ -345,9 +339,9 @@ export interface PanelRequests {
   'resource-save'(input: ResourceInput): { saved: true } | ConfigError
   catalog(): Skill[]
   read(input: { id: string }): SkillDetail
-  update(input: SkillInput): SkillWrite
-  apply(input: SkillInput): SkillWrite
-  mount(input: Mount & { team: number; role: string; version: number }): {
+  update(input: SkillInput & ({ op: 'save'; text: string } | { op: 'reset' })): SkillWrite
+  apply(input: SkillInput & { confirmed: true }): SkillWrite
+  mount(input: Mount & { confirmed: true; team: number; role: string; version: number }): {
     changed?: boolean
     busy?: boolean
     conflict?: boolean
@@ -356,8 +350,8 @@ export interface PanelRequests {
   diagnostics(): Diagnostics
   schedulerPreview(): SyncPlan
   schedulerFile(input: SchedulerSelection): SchedulerContent | null
-  schedulerReset(input: SchedulerSelection & { confirmed: boolean }): SyncResult
-  schedulerApply(input: SyncInput): SyncResult
+  schedulerReset(input: SchedulerSelection & { confirmed: true }): SyncResult
+  schedulerApply(input: SyncInput & { confirmed: true }): SyncResult
   schedulerCancel(input: { id: string }): boolean
 }
 export interface PanelEvents {

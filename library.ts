@@ -109,7 +109,17 @@ export function library(home: string, storage: Storage, onSchedulerInstall?: () 
       rev: digest(JSON.stringify([builtin, local, text])),
     }
   }
-  async function update({ id, rev, op, text }: { id: string; rev: string; op: string; text: string }) {
+  async function update({
+    id,
+    rev,
+    op,
+    text,
+  }: {
+    id: string
+    rev: string
+    op: string
+    text?: string | null
+  }) {
     const current = await read(id)
     if (!rev || rev !== current.rev) return { conflict: true }
     if (op === 'reset') await storage.delete('skill.' + id)
