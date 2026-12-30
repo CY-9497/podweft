@@ -19,6 +19,7 @@ import {
 import * as environments from './environments'
 import * as evolution from './evolution'
 import { names, val } from './fields'
+import { checkEncoding } from './transfer'
 import { requireReviewBinding } from './code-review'
 import { checkFirstInput } from './first-task'
 import { resolveTeam } from '../engine/team-scope'
@@ -63,18 +64,21 @@ function decision(
   chat: string,
   live: ReadonlySet<string> | null,
 ) {
-  if (!hasProjects(db)) return null
-  const target = resolveNew(db, chat, x)
+  if (!x.nonProject && !hasProjects(db)) {
+    ensure(x.relation !== 'continue', '项目登记不可用，先核实原事项，不新建需求')
+    return null
+  }
+  const target = x.nonProject ? { projectId: null } : resolveNew(db, chat, x)
   if ('clarify' in target) return target
   policy.route(x)
-  if (x.environment) environments.select(db, target.projectId, x.environment)
+  if (x.environment && target.projectId) environments.select(db, target.projectId, x.environment)
   const prior: evolution.Continuation | null = projects.get(db, 'follow:' + id)
   if (prior) return { duplicate: true, check: prior }
   if (projects.get(db, 'intake:' + id)) return { duplicate: true, check: intake(db, id) }
   const follow = evolution.decide(db, target.projectId, x, live, chat)
   if (!follow || !('continueItem' in follow) || follow.action === 'here') return follow
   if (!live?.has(follow.coordinatorChat)) return { checkRelated: [follow] }
-  if (x.source === 'user') projects.focus(db, chat, follow.continueItem, 'user')
+  if (x.source === 'user' && target.projectId) projects.focus(db, chat, follow.continueItem, 'user')
   projects.put(db, 'follow:' + id, { ...follow, delivery: 'verify' })
   return follow
 }
@@ -82,15 +86,27 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
   const title = val(x, 'title', 120),
     brief = val(x, 'brief', 6000),
     id = val(x, 'intakeId', 120)
+  checkEncoding('title', title)
+  checkEncoding('brief', brief)
+  ensure(!(x.nonProject && x.projectId), '非项目单不能同时指定 projectId')
   if (x.decisionGrant) validateGrant(x.decisionGrant)
   if (x.workType === 'maintenance') ensure(!x.nonProject, 'Git 维护须指定已登记项目')
   const selected = withLedger((db) => resolveTeam(new Store(db.db), x.team))
   if (selected) x = { ...x, team: selected.team }
-  const follow = x.nonProject ? null : withLedger((db) => decision(db, id, x, me.id, live))
+  const follow =
+    x.nonProject && x.relation !== 'continue' ? null : withLedger((db) => decision(db, id, x, me.id, live))
   if (!follow) return start_new(exe, me, x)
   if ('link' in follow) return start_new(exe, me, { ...x, relatedItem: follow.link })
   if (!('continueItem' in follow) || follow.action === 'here') return follow
-  const fields = ['materials', 'environment', 'workType', 'size', 'hasUI', 'independentRequired'] as const
+  const fields = [
+    'materials',
+    'environment',
+    'workType',
+    'size',
+    'hasUI',
+    'independentRequired',
+    'phaseQueue',
+  ] as const
   const delta = Object.fromEntries(fields.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]))
   const note =
     brief +
@@ -104,7 +120,7 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
     follow.continueItem +
     ' v' +
     follow.version +
-    '。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执。\n' +
+    '。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执，只回结论、边界、待决定项与事项入口，明细留在本单。\n' +
     note
   const receipt = mail(exe, follow.coordinatorChat, title, body)
   withLedger((db) =>
@@ -163,9 +179,12 @@ function message(record: Intake, x: IntakeInput, brief: string) {
     (record.projectId ?? '非项目') +
     '。 受理号 ' +
     record.intakeId +
-    '。你是同一研发总负责人的独立需求协调者。此消息已分流，不再转派给自己。已给项目 ID 时直接按 references/actions.md 的 coord.cjs init 示例登记，不重复 resolve、mine、projects。非项目按 routing.md。仅你维护本单主卡、Run、派工和复验。按 rd-orchestrator/references/actions.md 用 rd.cjs next 和 act dispatch 给真实岗位 Bot 的独立聊天发 question，要求岗位在本聊天用普通文字记录进展和结论，禁止用临时 Worker 顶替。在卡片评论写可见的阶段结论，首句给出实际答案和未完成项。无需向入口重复报接单。用户在此直接提问时正常回答。完成后按原消息 ID 回一条带原生事项链接和具体结果的摘要，重大异常、跨单冲突或必要决策可提前上报。用户目标和边界如下。\n' +
+    '。本聊天协调此单，不再分流。已给项目 ID 则按 references/actions.md 直接 coord.cjs init，非项目按 routing.md。维护原卡和 Run。用 rd.cjs act dispatch 派真实岗位子会话并保留可见结论，勿用 Worker 顶替。相邻步骤用 steps，核实回执，缺证回原岗，不重复跑命令。原卡已有阶段评论不重复写。按原消息回一次结论、边界和事项链接，必要决策或重大阻塞提前报。用户在此提问直接答。用户目标和边界如下。\n' +
     brief
-  if (x.mode === 'report' && x.workType === 'verify')
+  if (x.mode === 'report' && !record.projectId)
+    body +=
+      '\n非项目隔离报告按实际渠道冻结用例，按授权的当前阶段执行。结构化回执用 review → decide，阶段统计用 rd.cjs summary。'
+  else if (x.mode === 'report' && x.workType === 'verify')
     body +=
       '\n本单为独立测试报告。直接用 actions.md 的选测快捷方式和 act report 收尾。已指定来源和编号则不要重新编写基础 cases 或重复派单。'
   if (record.smallBatch) body += '\n同项目小项合办，统一计划、按岗分批提交和整批验收，保留逐项清单。'

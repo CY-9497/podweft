@@ -326,7 +326,7 @@ type Decision =
 // Only the original coordinator may reopen the ticket.
 export function decide(
   db: Connection,
-  pid: string,
+  pid: string | null,
   x: Request,
   live: ReadonlySet<string> | null,
   caller: string,
@@ -337,6 +337,13 @@ export function decide(
     '关系须为 continue、independent 或 linked',
   )
   let item = x.relatedItem
+  // Non-project work has no shared project namespace for matching. Only
+  // an explicit continuation of an identified item can use its coordinator.
+  if (pid === null)
+    ensure(
+      relation === 'continue' && Number.isSafeInteger(item) && Number(item) > 0,
+      '非项目续办须明确原事项编号',
+    )
   if (workType === 'maintenance') {
     if (!item) return null
     ensure(pid && tickets(db)[item]?.projectId === pid, '维护原事项项目不匹配')
@@ -344,6 +351,7 @@ export function decide(
   }
   if (relation === 'independent') return null
   if (item == null) {
+    if (!pid) throw new ValueError('请核实原事项')
     if (x.smallBatch && !relation) return null
     const choices = candidates(db, pid, x)
     const exact = choices.filter((c) => c.reason !== '内容相近')
@@ -362,10 +370,16 @@ export function decide(
   }
   const t = tickets(db)[item]
   ensure(
-    t && t.projectId === pid && pid && (!x.team || !t.teamScope || x.team === t.teamScope.team),
+    t &&
+      (pid === null ? !t.projectId : !!pid && t.projectId === pid) &&
+      (!x.team || !t.teamScope || x.team === t.teamScope.team),
     '核实关联单及项目和团队',
   )
   const { stage, version, coordinatorChat } = t
+  if (pid === null) {
+    if (stage === 'canceled') return { hold: item, stage }
+    if (!coordinatorChat || !live?.has(coordinatorChat)) return { recover: item, stage }
+  }
   if (
     relation === 'linked' ||
     stage === 'canceled' ||

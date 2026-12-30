@@ -9,12 +9,13 @@ import { ensure, nonempty, ValueError } from './collections'
 import * as coord from './coord'
 import type { Card, Executable } from './coord-host'
 import * as maintenance from './git_maintenance'
-import { gaps, usage_text } from './handoff'
+import { gaps, usage_text, expandCases } from './handoff'
 import { safe } from './routing_policy'
 import type { FilePath } from './runtime'
 import { dump } from './task-helpers'
 
 export function build(home: FilePath, t: ActionTask, x: Fields) {
+  if (Object.hasOwn(x, 'cases')) x.cases = expandCases(x.cases)
   ensure(t.stage !== 'build', '已进入 build，直接派工，不重复 build。')
   if (!t.projectId && (x.integration || x.verification === 'self'))
     throw new ValueError(
@@ -39,6 +40,8 @@ export function build(home: FilePath, t: ActionTask, x: Fields) {
 
 export function review(t: ActionTask, x: Fields) {
   const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : undefined
+  if (job?.receipt && t.stage === 'test')
+    ensure(x.completed === true, '已登记回执，请按完成交付接收，验收结论另行裁决')
   if (job?.receipt && x.completed) {
     for (const [key, value] of Object.entries(job.receipt)) {
       if (!Object.hasOwn(x, key))
@@ -63,10 +66,12 @@ function observations(t: ActionTask) {
   if (!report) throw new ValueError('缺少字段 caseReport')
   for (const [key, c] of Object.entries(t.cases ?? {})) {
     const row = report.results[key]
-    const dim = row.via === 'ui' ? 'flow' : row.via === 'api' || row.via === 'data' ? 'logic' : 'result'
     const parts = (records[c.ac] ??= {})
-    const text = [parts[dim] ?? '', key, row.actual, row.evidence].join(' ').trim()
-    parts[dim] = [...text].length > 500 ? '详见本次逐项实测回执 ' + report.ref : text
+    for (const channel of row.via.split('+')) {
+      const dim = channel === 'ui' ? 'flow' : channel === 'api' || channel === 'data' ? 'logic' : 'result'
+      const text = [parts[dim] ?? '', key, row.actual, row.evidence].join(' ').trim()
+      parts[dim] = [...text].length > 500 ? '详见本次逐项实测回执 ' + report.ref : text
+    }
   }
   return records
 }

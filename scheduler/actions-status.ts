@@ -18,6 +18,7 @@ import * as maintenance from './git_maintenance'
 import * as handoff from './handoff'
 import { authorityHint } from './delegation'
 import { next_step } from './next-step'
+import { contextAdvice, contextLoad, thresholds } from './session-policy'
 import { inspectNotification } from './notices'
 import * as projects from './projects'
 import { readyTarget } from './restart'
@@ -114,7 +115,19 @@ function initialHint(t: ActionTask, n: Hints, current: boolean) {
     return '保留失败或阻塞记录，若已授权继续仅 reopen 队首，不重复追加队列'
   if (step === 'done' && t.synced !== t.rev) return 'finish'
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction!
-  if (jobs.length) return jobs.some((j) => !j.ref) ? '核实未绑定消息，勿重发' : '收到终态回执后 review'
+  if (jobs.length) {
+    if (jobs.some((j) => !j.ref)) return '核实未绑定消息，勿重发'
+    if (
+      jobs.length === 1 &&
+      t.stage === 'build' &&
+      !t.projectId &&
+      !t.verification &&
+      t.mode === 'report' &&
+      jobs[0].role !== QA
+    )
+      return '收到原岗终态后核对候选和证据，齐全时 steps 合并 review → verify → dispatch，勿重复运行开发验证'
+    return '收到终态回执后 review'
+  }
   if (nonempty(waits(t))) return '已有排队，待资源通知'
   if (step === 'done') return '已结单'
   if (HOLD.has(step) || CLOSED.has(step)) return t.next ?? null
@@ -187,7 +200,7 @@ function addContext(t: ActionTask, n: Hints, build: boolean) {
 
 function coverageHint(t: ActionTask, n: Hints, hint: string, gaps: Record<string, string>) {
   const jobs = Object.values(t.jobs)
-  if (jobs.length === 1 && nonempty(jobs[0].receipt) && t.mode === 'report')
+  if (jobs.length === 1 && nonempty(jobs[0].receipt) && t.mode === 'report' && !handoff.isolatedReport(t))
     hint = '核对证据后 act report，传 ref、candidate、result、confirmed=true、reviewed=true、note'
   if (nonempty(gaps))
     hint = Object.values(gaps).includes('FAIL')
@@ -333,7 +346,10 @@ export function status(t: Ticket | ActionTask) {
         }
       : {}),
     ...(t.phaseIssues?.length ? { phaseIssues: t.phaseIssues } : {}),
+    ...(t.qaCleanup?.[t.version] ? { qaCleanup: t.qaCleanup[t.version] } : {}),
     ...(t.transfer ? { handoffRoles: Object.keys(t.transfer) } : {}),
+    ...(t.testMode ? { testMode: t.testMode } : {}),
+    ...(t.blind ? { blind: true } : {}),
     ...(t.stage === 'done' && !t.phaseQueue?.length
       ? {
           continueWith:
@@ -345,7 +361,7 @@ export function status(t: Ticket | ActionTask) {
           buildHint:
             t.workspace?.mode === 'write'
               ? '按验收风险选择自测或独立验收。可用 steps 合并 build/dispatch。'
-              : '无写工作区时不传 integration 或 verification=self。非项目源码题用 cases.via=source，按独立证据验收。',
+              : '无写工作区不传 integration 或 verification=self。按实际渠道冻结用例，多渠道传 required 数组。可合并 build → dispatch。',
         }
       : {}),
     jobs,
@@ -378,7 +394,10 @@ export function next(home: FilePath, exe: Executable, t: ActionTask) {
       // Older hosts can still review the recorded result without inbox access.
     }
   }
-  const result = status(t)
+  const context = t.coordinatorChat
+    ? contextAdvice('coordinator', contextLoad(t.coordinatorChat), readLedger(home, thresholds))
+    : undefined
+  const result = { ...status(t), ...(context ? { context } : {}) }
   const { projectId } = t
   if (!projectId || CLOSED.has(t.stage)) return result
   return readLedger(home, (db) => {

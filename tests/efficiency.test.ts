@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { sandbox } from './fixture'
 import { Connection, Path } from '../scheduler/runtime'
 import { withDb } from '../engine/store'
+import { CallSignals, summarizeSignals } from '../engine/call-signals'
 import {
   aggregate,
   build_key,
@@ -15,6 +16,38 @@ import {
 } from '../scheduler/efficiency'
 afterEach(() => vi.unstubAllEnvs())
 
+it('distinguishes repeated reads from changes, search misses, assertion runs and browser setup', () => {
+  const signals = new CallSignals()
+  signals.record({ name: 'shell', command: 'Get-Content foo.ts', digest: 'abc', bytes: 400, code: 0 })
+  signals.record({ name: 'shell', command: 'cat foo.ts', digest: 'abc', bytes: 400, code: 0 })
+  signals.record({ name: 'shell', command: 'cat foo.ts', digest: 'xyz', bytes: 400, code: 0 })
+  signals.record({ name: 'shell', command: 'rg missing src', bytes: 0, code: 1 })
+  signals.record({ name: 'shell', command: 'npm test', code: 1 })
+  signals.record({ name: 'shell', command: 'pnpm exec playwright install chromium', code: 1, ms: 97000 })
+  expect(signals.counts()).toMatchObject({
+    duplicateContent: 1,
+    searchMiss: 1,
+    testExit: 1,
+    browserSetup: 1,
+    unclassified: 1,
+  })
+  expect(JSON.stringify(signals.counts())).not.toMatch(/foo|chromium|abc|xyz/)
+})
+
+it('keeps test preparation hints per chat and does not infer a test from filenames', () => {
+  const signals = new CallSignals()
+  for (let i = 0; i < 16; i++) signals.record({ command: 'Get-Content vitest.config.ts' })
+  signals.record({ command: 'rg jest tests' })
+  expect(signals.counts()).toMatchObject({ checks: 0, lookupsBeforeTest: 17 })
+  const row = { activity: { signals: signals.counts() } }
+  expect(summarizeSignals([row, row])).toMatchObject({ maxLookupsBeforeTest: null, recommendations: [] })
+  for (let i = 0; i < 15; i++) signals.record({ command: 'git grep abc' })
+  signals.record({ command: 'mvn -pl module test' })
+  expect(summarizeSignals([{ activity: { signals: signals.counts() } }], true)).toMatchObject({
+    maxLookupsBeforeTest: 32,
+    recommendations: [expect.stringContaining('targeted')],
+  })
+})
 it('coalesces interpreter mismatches into batches, excluding explicit bridges and no-match searches', () => {
   const cmd = 'cmd /d /c Get-Content tests.log'
   expect(

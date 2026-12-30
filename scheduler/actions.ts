@@ -3,7 +3,8 @@ import { delegatedStep, consult } from './delegation'
 import { randomUUID } from 'node:crypto'
 import { actInput } from './inputs'
 import { checkDispatch, dispatch } from './actions-dispatch'
-import { homePath, load } from './actions-ledger'
+import { homePath, load, readLedger } from './actions-ledger'
+import { contextAdvice as pressureHint, contextLoad, thresholds } from './session-policy'
 import { closeReport, retestReport } from './actions-report'
 import { next, status } from './actions-status'
 import type { ActionTask, Applied, Execute, Fields, Options, Request } from './actions-types'
@@ -189,6 +190,7 @@ function perform(opt: Options, t: ActionTask, action: Action, x: Fields, execute
     'cardNotice',
     'cardUpdate',
     'reviewSignal',
+    'performanceAdvice',
     'guideNotice',
     'cleanupNotice',
     'cleaned',
@@ -221,9 +223,14 @@ function perform(opt: Options, t: ActionTask, action: Action, x: Fields, execute
   if (out.continuation) result.continuation = out.continuation
   if (action === 'finish' && final.requestRef)
     result.replyHint = '核实以原 requestRef 关联回复入口一次，勿重复发送'
+  const context =
+    final.coordinatorChat && ['decide', 'phase-blocked', 'reopen', 'finish'].includes(action)
+      ? pressureHint('coordinator', contextLoad(final.coordinatorChat), readLedger(home, thresholds))
+      : undefined
   return {
     ...status(final),
     ...result,
+    ...(context ? { context } : {}),
     ...(contextAdvice ? { contextAdvice } : {}),
     ...(out.approval ? { approval: out.approval } : {}),
   }
@@ -274,15 +281,18 @@ function chain(opt: Options, t: ActionTask, request: Request, execute: Execute) 
     ensure(steps[0].completed === true && steps[0].confirmed === true, '先核对原回执')
   const runStep = step(opt, execute)
   const completed: string[] = []
+  const observations: Pick<Applied, 'reviewSignal' | 'performanceAdvice'> = {}
   let rev = t.rev
   for (const s of steps) {
     try {
       const out = runStep({ ...s, rev })
+      if (out.reviewSignal) observations.reviewSignal = out.reviewSignal
+      if (out.performanceAdvice) observations.performanceAdvice = out.performanceAdvice
       if (s.action === 'dispatch' && (out.queued || (out.delivery && 'pending' in out.delivery)))
-        return { ...out, completed }
+        return { ...out, ...observations, completed }
       completed.push(s.action)
       if (s === steps.at(-1) || out.queued || out.cardNotice || out.approval || out.continuation)
-        return { ...out, completed }
+        return { ...out, ...observations, completed }
       ensure(out.rev === rev + 1 && out.version === t.version, '其他操作已更新事项，请核实本次版本')
       rev = out.rev
     } catch (error) {

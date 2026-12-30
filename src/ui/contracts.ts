@@ -179,7 +179,12 @@ export interface RunRole {
     | (Partial<Record<UsageCount, number>> & { snapshot?: string; partial?: boolean; sources?: string[] })
     | null
   activity?:
-    | (Partial<Record<'failed' | 'repeat', number>> & { tools: number; turns: number | null; peak?: number })
+    | (Partial<Record<'failed' | 'repeat', number>> & {
+        tools: number
+        turns: number | null
+        peak?: number
+        signals?: import('../../engine/call-signals').SignalCounts
+      })
     | null
 }
 export interface RunCard extends BoardItem, RunStatus {
@@ -194,6 +199,8 @@ export interface RunCard extends BoardItem, RunStatus {
       | 'partial'
       | 'tokens'
       | 'timing'
+      | 'wallSeconds'
+      | 'otherSeconds'
       | 'replies'
       | 'nativeReplies'
       | 'directCount'
@@ -217,6 +224,8 @@ export interface RunCard extends BoardItem, RunStatus {
   issues?: string[]
   tokens: number | null
   timing?: ReturnType<typeof activeSpan>
+  wallSeconds?: number | null
+  otherSeconds?: number | null
 }
 
 type SkillWrite = SkillDetail | { conflict: true } | { busy: true }

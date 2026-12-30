@@ -120,6 +120,9 @@ export function efficiencyScope(
     }
     const chats = people.flatMap((r) => (r.chat ? [r.chat] : []))
     const used = people.filter((r) => r.usage)
+    const elapsed = Date.parse(until) - (since ? Date.parse(since) : NaN)
+    const wallSeconds = Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed / 1000) : null
+    const timing = span(chats, stats, since, until, active)
     return {
       roles: people,
       attempts: assignments.length,
@@ -130,7 +133,11 @@ export function efficiencyScope(
       unlinked: assignments.filter((a) => !a.chat).length,
       tokens: used.length ? used.reduce((n, r) => n + r.usage.total, 0) : null,
       partial: used.length < chats.length || used.some((r) => r.usage.partial),
-      timing: span(chats, stats, since, until, active),
+      timing,
+      wallSeconds,
+      // The gap also contains unobserved work and time between phases.
+      otherSeconds:
+        wallSeconds != null && timing.seconds != null ? Math.max(0, wallSeconds - timing.seconds) : null,
       fails: failures.filter(includes).length,
     }
   }

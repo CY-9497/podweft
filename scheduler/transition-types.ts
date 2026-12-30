@@ -49,6 +49,7 @@ export interface WaitingJob extends Wait, Placement, Routing {
   role: string
 }
 interface Receipt {
+  temporary?: 'removed' | 'retained' | 'pending'
   transfer?: import('./transfer').Transfer
   results?: Record<string, { via: string; status: Outcome | 'UNTESTED'; actual: string; evidence: string }>
   fixture?: { name: string; method: 'copy' | 'new'; retained: boolean; note: string }
@@ -197,6 +198,10 @@ export interface TransitionTask
   currentPhase?: string
   phaseIssues?: { version: number; criteria: string[]; result: 'FAIL' | 'BLOCKED' }[]
   sessionScope?: string
+  setupHint?: { key: string; version: number; cache: string }
+  qaCleanup?: Record<number, NonNullable<Receipt['temporary']>>
+  blind?: boolean
+  testMode?: 'business' | 'reproduction' | 'technical'
   smallBatch?: boolean
   transfer?: import('./transfer').Transfers
   chatScopes?: Record<string, { key: string; version: number }>
@@ -239,6 +244,10 @@ interface Reopen extends Note, Scope {
 }
 interface Build extends Note, Scope {
   sessionScope?: string
+  repository?: string
+  baseline?: string
+  blind?: boolean
+  testMode?: 'business' | 'reproduction' | 'technical'
   codeReviewRequired?: boolean
   fromItem?: number
   copyFrom?: string

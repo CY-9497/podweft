@@ -68,6 +68,7 @@ export interface Applied
   cardNotice?: string
   cardUpdate?: string
   reviewSignal?: object
+  performanceAdvice?: string[]
   guideNotice?: string
   cleanupNotice?: string
   cleaned?: unknown

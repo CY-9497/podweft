@@ -151,6 +151,8 @@ The timeline shows 12 requests per page. Dots mark short tasks. Bars include wai
 
 After restarting Orca or Codex, ask the lead in Home to “resume the unfinished requests.” The lead checks each request and its prior effects. A recovery notice starts that check. Look for a reply from the original coordinating chat to confirm progress.
 
+In the development build, the lead keeps the same Home chat when context runs low. The scheduler can rebuild a short index of open requests and pending replies on demand. A context warning alone never opens a new Home, resends work or approves another phase. In **Efficiency**, select a phase to compare its assignments, calls and active time with the previous phase. Suggested checks use available tool records and can include expected test failures.
+
 ## Teams and workflows
 
 ### Organization and roles

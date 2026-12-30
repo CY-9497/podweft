@@ -381,6 +381,10 @@ export function readCards(
   return {
     ...card,
     ...efficiencyScope(card, stats, details, now, activeSpan),
+    pendingCleanupVersions: Object.entries(t.qaCleanup ?? {})
+      .filter(([, s]) => s === 'pending')
+      .map(([v]) => Number(v))
+      .filter(Number.isSafeInteger),
     usageAt: at,
     evolution: progression(tickets, events, summaries, item!),
     ...(details

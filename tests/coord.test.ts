@@ -156,6 +156,46 @@ it('resolves an existing item, sends only to its active coordinator and records 
   expect(orca).toHaveBeenCalledOnce()
 })
 
+it('continues only explicit non-project requests in their existing coordinator and never falls back to a new intake', async () => {
+  const { p, coord, log, messages } = await scenario()
+  insert(
+    p,
+    sample(8, {
+      parentChat: entry.id,
+      stage: 'done',
+      mode: 'report',
+      run: 'run_report',
+      coordinatorChat: owner.id,
+    }),
+    sample(9, { stage: 'paused', coordinatorChat: owner.id }),
+    sample(10, { stage: 'done', projectId: 'demo', coordinatorChat: owner.id }),
+  )
+  const live = new Set([owner.id])
+  const next = { ...request, relation: 'continue', relatedItem: 8, source: 'user' }
+  expect(() => coord.start('fake', entry, { ...next, relatedItem: undefined }, live)).toThrow()
+  expect(() => coord.start('fake', entry, { ...next, relatedItem: 10 }, live)).toThrow()
+  expect(coord.start('fake', entry, { ...next, relatedItem: 9 }, live)).toMatchObject({ hold: 9 })
+  expect(coord.start('fake', entry, next, new Set())).toMatchObject({ recover: 8 })
+  expect(coord.start('fake', owner, next, live)).toMatchObject({ action: 'here', continueItem: 8 })
+  expect(orca).not.toHaveBeenCalled()
+  orca.mockImplementationOnce((_exe, args) => {
+    log(args)
+    return { messageId: 'msg_resume' }
+  })
+  expect(coord.start('fake', entry, next, live)).toMatchObject({
+    action: 'reopen',
+    continueItem: 8,
+    sent: true,
+  })
+  expect(coord.start('fake', entry, next, live)).toMatchObject({ duplicate: true })
+  expect(messages).toHaveLength(1)
+  expect(messages[0].chat).toBe(owner.id)
+  expect(withDb(p.db, (db) => db.tickets()[0])).toMatchObject({
+    stage: 'done',
+    run: 'run_report',
+    coordinatorChat: owner.id,
+  })
+})
 it('filters mine by entry, hides bound intakes, caps closed routes and counts all occupied jobs', async () => {
   const { p, run } = await scenario()
   writeFileSync(join(p.base, 'projects.json'), JSON.stringify({ policy: { summaryLimit: 1 } }))

@@ -1,4 +1,5 @@
 import { assignment, waits } from './assignment'
+import { inferScope } from './session-policy'
 import { check_chat, key, names, val } from './fields'
 import { clear_wait } from './clear-wait'
 import { firstCheck, reserveReview } from './code-review'
@@ -368,6 +369,10 @@ export function reserve(
   const job: string = val(event, 'job')
   ensure(!Object.hasOwn(t.jobs, job), '已占用任务编号')
   const role: string = val(event, 'role')
+  if (!t.projectId && !t.sessionScope && ENGINEERS.has(role) && t.stage === 'build') {
+    const inferred = inferScope(event)
+    if (inferred) t.sessionScope = inferred
+  }
   if (t.coordinatorChat) {
     ensure(SPECIALISTS.has(role) || role === 'Worker', '仅向团队在用岗位派工，评审及裁决由本单负责人完成')
   }

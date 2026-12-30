@@ -6,6 +6,7 @@ import * as casebook from './casebook'
 import * as delivery from './delivery'
 import * as evolution from './evolution'
 import * as policy from './routing_policy'
+import { isolatedReport } from './handoff'
 import * as projects from './projects'
 import * as schedule from './schedule'
 import { QA, REVIEWER, ENGINEERS } from './roles'
@@ -97,9 +98,47 @@ export function dispatch_context(db: R.Connection, ref: string) {
   if (R.nonempty(j.testData)) out.testData = j.testData
   if (j.chat) out.chat = j.chat
   policy.compact(t, j, out)
+  const testMode =
+    t.testMode ??
+    (isolatedReport(t) && Object.values(t.cases ?? {}).some((c) => c.via === 'source')
+      ? 'reproduction'
+      : 'business')
+  if (j.role === QA && t.stage === 'test') {
+    out.testMode = testMode
+    out.testFocus = {
+      business:
+        '以用户操作及真实数据为准，优先主路径、关键分支与相邻回归。安装编译、源码调查和类型检查交原开发岗。',
+      reproduction:
+        '用独立输入复现基线，再对同一候选验证差异。复用已核实的命令和兼容缓存，避免重复安装或全仓检查。',
+      technical: '只验证授权的专项指标、边界及回归。明确环境、输入、测量方法与未测范围。',
+    }[testMode]
+    if (t.blind) {
+      out.blind = true
+      delete out.usage
+      delete out.navigation
+    }
+  }
+  if (
+    t.setupHint &&
+    t.setupHint.version < t.version &&
+    t.setupHint.key === t.sessionScope &&
+    ((ENGINEERS.has(j.role) && t.stage === 'build') ||
+      (j.role === QA && !t.blind && !Object.values(t.transfer ?? {}).some((v) => v.details.cache)))
+  ) {
+    out.cacheHint = {
+      cache: t.setupHint.cache,
+      check:
+        '同事项同范围的工具缓存线索。先核对锁文件、工具版本和可用性。写目录、账号、数据与浏览器配置独立。',
+    }
+  }
+  if (!t.projectId && !t.workspace && t.mode === 'report' && t.build?.validation !== 'runtime') {
+    out.isolated = true
+    out.local =
+      '本轮仅限指定隔离目录，不执行 rd.cjs observe、commit 或 workspace。按本次授权在本地保留差异、验证命令与证据。'
+  }
   if (ENGINEERS.has(j.role) && ['build', 'fix'].includes(t.stage) && !j.jointCheck && !j.parentRef)
     out.transferCommand =
-      '将脱敏 JSON 交给 node $rd handoff <本次原消息ID>。按需填写 root 工作目录、baseline 基线、candidate 候选、setup 安装参数及生成步骤、command 验证命令、entry 操作入口、changed 变更定位、limits 限制、cache 可复用工具、evidence 证据位置。每项为短字符串，勿传凭据。已登记后仍须回复原消息。'
+      'node $rd handoff <本次原消息ID> --file <UTF-8 JSON 文件>。按需填 root、baseline、candidate、setup、command、entry、changed、limits、cache、evidence。每项短字符串，不传凭据。登记后仍须回复原消息。'
   if (
     t.transfer &&
     ['test', 'fix', 'diagnose'].includes(t.stage) &&
@@ -108,20 +147,35 @@ export function dispatch_context(db: R.Connection, ref: string) {
     const current = Object.entries(t.transfer).filter(
       ([, v]) => v.version === t.version && v.scope.some((k) => (j.scope ?? t.criteria).includes(k)),
     )
-    if (current.length) out.handoff = Object.fromEntries(current.map(([role, v]) => [role, v.details]))
+    if (current.length)
+      out.handoff = Object.fromEntries(
+        current.map(([role, v]) => {
+          if (j.role !== QA) return [role, v.details]
+          const visible = t.blind
+            ? ['root', 'candidate', 'baseline']
+            : [
+                'root',
+                'candidate',
+                'baseline',
+                'cache',
+                'entry',
+                'setup',
+                'command',
+                'limits',
+                ...(testMode === 'business' ? [] : ['changed']),
+              ]
+          return [role, project(v.details, visible)]
+        }),
+      )
   }
-  if (
-    !t.projectId &&
-    t.mode === 'report' &&
-    t.stage === 'test' &&
-    j.role === QA &&
-    t.cases &&
-    Object.keys(t.cases).length &&
-    !casebook.required(t) &&
-    t.build?.validation !== 'runtime'
-  ) {
+  if (j.role === QA && isolatedReport(t)) {
     out.goal =
-      '隔离复验同版结果。优先复用 handoff 中的工作目录、命令和依赖缓存。自行验证边界，UI 题必须真实交互。直接按原消息回复 results，勿执行 observe 或 test-results。'
+      (t.blind ? '按需求独立准备输入，不读取开发结论。' : '核对同版候选和兼容环境，复用已有入口与工具。') +
+      '独立验证主路径和边界。UI 须真实交互。'
+    out.resultCommand =
+      '按 context.cases 的每个编号独立记录 results，运行 node $rd test-results <本次原消息ID> --file <UTF-8 JSON 文件>。自动关联通知，成功或投递未知均不另发消息。'
+    out.cleanup =
+      '有临时副本才传 temporary。仅回收本岗本轮创建、已确认可丢弃的临时副本，记录 removed。须留证或仍被使用填 retained。归属不明或清理受阻填 pending 并说明原因。不得删除原目录、已有副本或共享缓存。'
   }
   if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
     const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role)
@@ -143,12 +197,12 @@ export function dispatch_context(db: R.Connection, ref: string) {
   if (t.stage === 'fix' && t.codeReview?.findings?.length) out.reviewFindings = t.codeReview.findings
   if (j.restartFor) out.localRestart = restart.pinned(t, j)
   if (R.at(t, 'stage') === 'test' && R.equal(R.at(j, 'role'), QA) && R.nonempty(casebook.required(t))) {
-    if (R.nonempty(R.get(t, 'caseSource'))) {
+    if (!t.blind && R.nonempty(R.get(t, 'caseSource'))) {
       out['caseSource'] = R.at(t, 'caseSource')
     }
     if (R.get(t, 'mode') === 'report') {
       out['resultCommand'] =
-        'observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。命令按原消息通知负责人，见 continuation。已发送或结果未知均勿重复回复，勿自行结单。'
+        'observe after 和退出清理后，按 ref 用 rd.cjs test-results <ref> --file <UTF-8 JSON 文件> 提交 results、账号状态和可选 fixture。命令按原消息通知负责人，见 continuation。已发送或结果未知均勿重复回复，勿自行结单。'
     }
     const pending = j.fullRetest ? undefined : retry.followup(t)
     if (pending) out.followup = pending
@@ -176,14 +230,14 @@ export function dispatch_context(db: R.Connection, ref: string) {
       R.equal(R.at(j, 'role'), QA))
   ) {
     out['observe'] =
-      '实际操作前后各用 rd.cjs observe <原消息ID>，标准输入 JSON {point:before或after,runtime:{pid:实测服务进程号,deployment:实测版本依据}}。运行工作区 runtime 对象还需实际对象 runtimeDigest，与候选核对。'
+      '实际操作前后各用 rd.cjs observe <原消息ID>，用 --file 或标准输入提交 JSON {point:before或after,runtime:{pid:实测服务进程号,deployment:实测版本依据}}。运行工作区 runtime 对象还需实际对象 runtimeDigest，与候选核对。'
     if (!R.nonempty(R.get(j, 'jointCheck')) && R.nonempty(R.get(R.get(t, 'build', {}), 'runtimeDigest'))) {
       out['runtimeDigest'] = R.at(R.at(t, 'build'), 'runtimeDigest')
     }
   }
-  const baseline = evolution.carry(db, t)
-  if (R.nonempty(baseline) && !R.equal(R.at(j, 'role'), QA)) {
-    out['priorDelivery'] = baseline
+  if (j.role !== QA) {
+    const baseline = evolution.carry(db, t)
+    if (R.nonempty(baseline)) out.priorDelivery = baseline
   }
   return out
 }

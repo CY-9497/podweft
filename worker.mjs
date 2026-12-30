@@ -1585,12 +1585,12 @@ var firstJob = "first-handoff";
 
 // engine/schema.ts
 import { statSync } from "node:fs";
-function checkDatabase(file, kind, read) {
+function checkDatabase(file, kind, read2) {
   try {
     if (!statSync(file, { throwIfNoEntry: false })) return { status: "missing", issues: [] };
     return withDb(file, (db) => {
       const probe = probeSchema(db, kind);
-      if (probe.status === "ready" || probe.status === "limited") read?.(db);
+      if (probe.status === "ready" || probe.status === "limited") read2?.(db);
       return probe;
     });
   } catch {
@@ -1996,7 +1996,7 @@ async function mounts(home) {
 }
 function library(home, storage, onSchedulerInstall) {
   const active = join5(home, ".agents", "skills");
-  async function read(id) {
+  async function read2(id) {
     if (!valid3(id)) throw Error("unknown");
     const builtin = check2(id, await maybe(pathFor(root, id)));
     const f = pathFor(active, id);
@@ -2017,7 +2017,7 @@ function library(home, storage, onSchedulerInstall) {
     };
   }
   async function update({ id, rev, op, text: text4 }) {
-    const current2 = await read(id);
+    const current2 = await read2(id);
     if (!rev || rev !== current2.rev) return { conflict: true };
     if (op === "reset") await storage.delete("skill." + id);
     else if (op === "save") {
@@ -2025,10 +2025,10 @@ function library(home, storage, onSchedulerInstall) {
       if (clean === current2.builtin) await storage.delete("skill." + id);
       else await storage.set("skill." + id, { text: clean });
     } else throw Error("invalid operation");
-    return read(id);
+    return read2(id);
   }
   async function apply({ id, rev, confirmed, missingOnly }) {
-    const value = await read(id);
+    const value = await read2(id);
     if (!confirmed || rev !== value.rev || missingOnly && value.local !== null) return { conflict: true };
     const text4 = check2(id, value.text), target = pathFor(active, id);
     await mkdir(active, { recursive: true });
@@ -2044,16 +2044,16 @@ function library(home, storage, onSchedulerInstall) {
       const tmp = target + "." + randomUUID2() + ".tmp";
       try {
         await writeFile(tmp, text4, { flag: "wx" });
-        if ((await read(id)).rev !== rev) return { conflict: true };
+        if ((await read2(id)).rev !== rev) return { conflict: true };
         await rename(tmp, target);
       } finally {
         await unlink(tmp).catch(() => {
         });
       }
     }
-    return read(id);
+    return read2(id);
   }
-  return { read, update, apply };
+  return { read: read2, update, apply };
 }
 async function setMount(home, { botId, id, attach, confirmed }) {
   if (!valid3(id) || confirmed !== true || typeof attach !== "boolean" || typeof botId !== "string")
@@ -2264,7 +2264,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
       return restored ? "rolledBack" : "verify";
     }
   }
-  async function install(rev, single) {
+  async function install2(rev, single) {
     const base = await baseline2();
     const run = () => {
       const { plan, changes, readable } = prepare2(base, false);
@@ -2311,7 +2311,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
   async function resetFile(input) {
     if (stopped() || pending2 || input?.confirmed !== true || typeof input.name !== "string" || !input.rev)
       return "conflict";
-    return install(input.rev, input.name);
+    return install2(input.rev, input.name);
   }
   async function apply(input) {
     if (stopped() || pending2 || input?.confirmed !== true || !input.rev) return "conflict";
@@ -2325,7 +2325,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
         return "queued";
       }
     }
-    return install(input.rev);
+    return install2(input.rev);
   }
   async function resume() {
     if (stopped() || pending2?.state !== "waiting") return false;
@@ -2334,7 +2334,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
     if (present && occupied2()) return false;
     await save({ ...request, state: "review" });
     if (!present || stopped()) return true;
-    const result2 = await install(request.rev);
+    const result2 = await install2(request.rev);
     if (result2 === "busy") {
       await save(request);
       return false;
@@ -3022,6 +3022,36 @@ function phaseActivity(p, t, events, roles, links) {
       const timeline = boundaries(db, t, events);
       const buckets = timeline.map(() => /* @__PURE__ */ new Map());
       const phases = timeline.map(({ label: label2, version }) => ({ label: label2, version, calls: {} }));
+      const byVersion = new Map(phases.map((p2) => [p2.version, p2]));
+      for (const [, e] of events) {
+        const row = byVersion.get(e.version);
+        if (!row) continue;
+        if (e.op === "candidate") {
+          delete row.result;
+          delete row.checks;
+          delete row.channels;
+        }
+        if (e.op === "cancel") row.result = "CANCELED";
+        if (e.op === "phase-blocked") row.result = "BLOCKED";
+        if (e.op === "verdict" && ["PASS", "FAIL", "BLOCKED"].includes(e.result)) row.result = e.result;
+        if (e.op === "release" && e.confirmed && e.completed && e.results) {
+          if (["removed", "retained", "pending"].includes(e.temporary)) row.temporary = e.temporary;
+          const counts = {};
+          const observed = /* @__PURE__ */ new Set();
+          for (const result2 of Object.values(e.results)) {
+            const s = result2?.status;
+            if (s && ["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(s)) counts[s] = (counts[s] ?? 0) + 1;
+            if ((s === "PASS" || s === "FAIL") && typeof result2.via === "string") {
+              for (const via of result2.via.split("+"))
+                if (["source", "ui", "api", "data", "manual", "ops", "mock"].includes(via)) observed.add(via);
+            }
+          }
+          if (Object.keys(counts).length) {
+            row.checks = counts;
+            row.channels = [...observed];
+          }
+        }
+      }
       let partial = false;
       if (phases.length > 1)
         for (const [chat, role2] of [...roles, ...extra]) {
@@ -3145,6 +3175,9 @@ function efficiencyScope(card, stats, detail, now, span) {
     }
     const chats = people.flatMap((r) => r.chat ? [r.chat] : []);
     const used = people.filter((r) => r.usage);
+    const elapsed = Date.parse(until) - (since ? Date.parse(since) : NaN);
+    const wallSeconds = Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed / 1e3) : null;
+    const timing = span(chats, stats, since, until, active);
     return {
       roles: people,
       attempts: assignments.length,
@@ -3155,7 +3188,10 @@ function efficiencyScope(card, stats, detail, now, span) {
       unlinked: assignments.filter((a) => !a.chat).length,
       tokens: used.length ? used.reduce((n, r) => n + r.usage.total, 0) : null,
       partial: used.length < chats.length || used.some((r) => r.usage.partial),
-      timing: span(chats, stats, since, until, active),
+      timing,
+      wallSeconds,
+      // The gap also contains unobserved work and time between phases.
+      otherSeconds: wallSeconds != null && timing.seconds != null ? Math.max(0, wallSeconds - timing.seconds) : null,
       fails: failures.filter(includes).length
     };
   }
@@ -3538,6 +3574,51 @@ import {
 } from "node:fs";
 import { join as join12, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname6 } from "node:path";
 import { homedir as homedir2 } from "node:os";
+
+// engine/call-signals.ts
+var read = /(?:^|[\s;|"'&])(?:Get-Content|Select-String|Get-ChildItem|cat|type|more|head|tail|sed\s+-n|rg(?:\.exe)?|git\s+(?:grep|show))\s/i;
+var check3 = /(?:^|[\s"';&|/\\])(?:(?:jest|vitest|pytest)(?:\.cmd|\.exe)?|playwright(?:\.cmd)?\s+test|(?:npm|pnpm|bun|yarn)(?:\.cmd)?\s+(?:run\s+)?test(?::[\w-]+)?|(?:mvnw?|gradlew?)(?:\.cmd|\.bat)?\s+(?:[^;|\r\n]*\s)?(?:test|verify))(?=$|[\s"';&|])/i;
+var search = /(?:^|[\s;|"'])((?:rg(?:\.exe)?|git\s+grep)\s)/i;
+var install = /\bplaywright(?:\.cmd)?\s+install\b/i;
+var CallSignals = class {
+  digests = /* @__PURE__ */ new Set();
+  totals = {
+    duplicateContent: 0,
+    searchMiss: 0,
+    testExit: 0,
+    unclassified: 0,
+    browserSetup: 0,
+    lookupsBeforeTest: 0,
+    checks: 0,
+    largeReads: 0
+  };
+  record(call) {
+    if (["running", "cancelled", "canceled"].includes(call.state ?? "")) return;
+    const cmd = typeof call.command === "string" ? call.command : "";
+    const failed = call.state === "failed" || Number.isInteger(call.code) && call.code !== 0;
+    const test = check3.test(cmd) && (!read.test(cmd) || /[;\n]|&&/.test(cmd));
+    const lookup = !test && (call.name === "read" || read.test(cmd));
+    if (test) this.totals.checks++;
+    if (lookup && !this.totals.checks) this.totals.lookupsBeforeTest++;
+    if (install.test(cmd) && (failed || (call.ms ?? 0) >= 6e4)) this.totals.browserSetup++;
+    if (failed) {
+      if (test) this.totals.testExit++;
+      else if (call.code === 1 && call.bytes === 0 && search.test(cmd)) this.totals.searchMiss++;
+      else this.totals.unclassified++;
+      return;
+    }
+    if (!lookup) return;
+    if ((call.bytes ?? 0) >= 128 * 1024) this.totals.largeReads++;
+    if (typeof call.digest !== "string" || !call.digest || (call.bytes ?? 0) < 256) return;
+    if (this.digests.has(call.digest)) this.totals.duplicateContent++;
+    this.digests.add(call.digest);
+  }
+  counts() {
+    return { ...this.totals };
+  }
+};
+
+// engine/usage.ts
 import { gunzipSync } from "node:zlib";
 function saveCache(path2, data) {
   try {
@@ -3674,6 +3755,7 @@ function executionWindows(db, chat) {
   return { windows: windows2, incomplete: windows2.length !== rows.length };
 }
 function activity(db, chat) {
+  const signals = new CallSignals();
   const seen = /* @__PURE__ */ new Set();
   let failed = 0, reads = 0, repeat = 0;
   const stats = db.one(
@@ -3681,15 +3763,24 @@ function activity(db, chat) {
     chat
   );
   if (!stats?.n) return;
-  const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)";
-  for (const { name, state: state2, code, raw } of db.db.prepare(sql).iterate(chat)) {
+  const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')";
+  for (const { name, state: state2, code, raw, hash, bytes: bytes2, ms } of db.db.prepare(sql).iterate(chat)) {
     if (state2 === "failed" || Number.isInteger(code) && code !== 0) failed++;
-    if (typeof raw !== "string") continue;
-    let command = raw;
+    let command = typeof raw === "string" ? raw : "";
     try {
-      command = JSON.parse(raw)?.command || "";
+      command = JSON.parse(command)?.command || "";
     } catch {
     }
+    signals.record({
+      name,
+      command,
+      code: typeof code === "number" ? code : null,
+      state: typeof state2 === "string" ? state2 : null,
+      ms: typeof ms === "number" ? ms : null,
+      bytes: typeof bytes2 === "number" ? bytes2 : null,
+      digest: typeof hash === "string" ? hash : null
+    });
+    if (typeof raw !== "string") continue;
     if (name !== "read" && !(name === "shell" && typeof command === "string" && /(?:^|[\s;|"'])(Get-Content|cat|type|more|head|tail|sed\s+-n)\s/i.test(command)))
       continue;
     reads++;
@@ -3697,7 +3788,15 @@ function activity(db, chat) {
     if (seen.has(key6)) repeat++;
     seen.add(key6);
   }
-  return { tools: stats.tools, turns: stats.turns, peak: number(stats.peak), failed, reads, repeat };
+  return {
+    tools: stats.tools,
+    turns: stats.turns,
+    peak: number(stats.peak),
+    failed,
+    reads,
+    repeat,
+    signals: signals.counts()
+  };
 }
 function add(m, k, v) {
   if (!m.has(k)) m.set(k, /* @__PURE__ */ new Set());
@@ -4122,6 +4221,7 @@ function readCards(p, op, item, capture) {
   return {
     ...card,
     ...efficiencyScope(card, stats, details, now, activeSpan),
+    pendingCleanupVersions: Object.entries(t.qaCleanup ?? {}).filter(([, s]) => s === "pending").map(([v]) => Number(v)).filter(Number.isSafeInteger),
     usageAt: at,
     evolution: progression(tickets, events, summaries, item),
     ...details ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size } : {}

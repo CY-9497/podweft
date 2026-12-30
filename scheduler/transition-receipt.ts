@@ -186,6 +186,8 @@ export function release(t: TransitionTask, event: Release, db: Connection | null
   t.next = val(event, 'note')
   const completed = Object.hasOwn(event, 'completed') ? event.completed : false
   ensure(typeof completed === 'boolean' && (!completed || job.ref), '交付必须有实际派工引用和布尔完成标记')
+  if (job.receipt && t.stage === 'test')
+    ensure(completed, '已登记的实测结果须原样接收。未通过或未测按真实结果裁决，不可丢弃回执')
   if (completed) recordCompleted(t, event, job)
   else receipt.record(t, job, event)
   accounts.release(db, t, job, event)

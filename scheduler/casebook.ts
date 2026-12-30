@@ -123,7 +123,7 @@ function planSpec(t: CaseTask, input: unknown) {
     const extra = spec.extra
     ensure(
       isRecord(extra) &&
-        Object.values(extra).every((c) => isRecord(c) && c.via !== 'mock' && c.via !== 'source'),
+        Object.values(handoff.expandCases(extra)).every((c) => c.via !== 'mock' && c.via !== 'source'),
       '独立黑盒新增用例须按实际渠道验证',
     )
     handoff.define(t, { cases: extra })
@@ -148,7 +148,7 @@ function validateScope(cases: Cases, steps: Steps, scope: unknown): asserts scop
   const covered = new Set<string>()
   for (const [id, row] of Object.entries(steps)) {
     const c = cases[id]
-    const signature = JSON.stringify([at(c, 'action'), at(c, 'expect'), row.input.trim()])
+    const signature = JSON.stringify([at(c, 'via'), at(c, 'action'), at(c, 'expect'), row.input.trim()])
     ensure(!seen.has(signature), '重复用例，请区分输入与预期')
     seen.add(signature)
     covered.add(row.kind)
@@ -216,27 +216,37 @@ export function submit(db: Connection, t: CaseTask, x: Submission, actor: string
 // Stage a structured receipt. The lead still verifies it and owns the verdict.
 export function submit_results(t: CaseTask, x: Submission, actor: string | null): null {
   const job = t.jobs[at(x, 'job')]
+  const isolated = handoff.isolatedReport(t)
   if (
-    !required(t) ||
-    !valid(t) ||
+    (!isolated && (!required(t) || !valid(t) || !nonempty(job?.after) || !job || !validPair(job))) ||
     at(t, 'stage') !== 'test' ||
     job?.role !== QA ||
     !actor ||
     job.chat !== actor ||
     job.ref !== at(x, 'ref') ||
-    !nonempty(job.after) ||
-    !validPair(job)
+    (isolated &&
+      (t.chats?.[QA] !== actor ||
+        job.parentRef ||
+        job.restartFor ||
+        job.jointCheck ||
+        !t.run ||
+        !t.coordinatorChat))
   ) {
-    throw new ValueError('需原测试岗完成同版本前后观测')
+    throw new ValueError(isolated ? '请核对本轮原测试岗、会话和派工引用' : '需原测试岗完成同版本前后观测')
   }
   const data = at(x, 'receipt')
   if (
     !isRecord(data) ||
-    !Object.keys(data).every((k) => ['results', 'accountStatus', 'fixture'].includes(k)) ||
+    !Object.keys(data).every(
+      (k) => ['results', 'accountStatus', 'fixture'].includes(k) || (isolated && k === 'temporary'),
+    ) ||
     !isRecord(data.results)
   )
-    throw new ValueError('只传 results、账号退出状态和可选 fixture')
-  const receipt = data as Pick<Receipt, 'fixture'> & { results: Results; accountStatus?: string }
+    throw new ValueError('只传 results、账号退出状态和可选 fixture' + (isolated ? '、temporary' : ''))
+  const receipt = data as Pick<Receipt, 'fixture' | 'temporary'> & {
+    results: Results
+    accountStatus?: string
+  }
   if (job.account) {
     ensure(
       ['logged-out', 'unused', 'unknown'].includes(receipt.accountStatus ?? ''),
@@ -246,7 +256,15 @@ export function submit_results(t: CaseTask, x: Submission, actor: string | null)
     ensure(!Object.hasOwn(data, 'accountStatus'), '未分配账号，无须传退出状态')
   }
   validateResults(t, job, receipt.results)
-  handoff.record(structuredClone(t), job, { ...receipt, completed: true })
+  const trial = structuredClone(t)
+  handoff.record(trial, job, { ...receipt, completed: true })
+  if (isolated) {
+    trial.testRef = job.ref
+    const missing = handoff.gaps(trial)
+    for (const [id, issue] of Object.entries(missing))
+      if (receipt.results[id]?.status === 'PASS')
+        throw new ValueError(id + ' 的 via 不符，' + issue + '。保留真实渠道，缺证填 UNTESTED')
+  }
   ensure(!nonempty(job.receipt) || equal(job.receipt, data), '已提交，不能覆盖原回执')
   job.receipt = receipt
   job.progressAt = now()

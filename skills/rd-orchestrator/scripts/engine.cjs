@@ -33,12 +33,132 @@ __export(cli_exports, {
   main: () => main2
 });
 module.exports = __toCommonJS(cli_exports);
-var import_node_path13 = require("node:path");
+var import_node_path17 = require("node:path");
+var import_node_fs11 = require("node:fs");
 
-// engine/publication.ts
-var import_node_child_process = require("node:child_process");
-var import_node_fs3 = require("node:fs");
-var import_node_path3 = require("node:path");
+// engine/labels.ts
+var STAGES = {
+  queued: "待安排",
+  plan: "方案",
+  build: "实施",
+  test: "验收",
+  fix: "修复",
+  escalate: "待裁定",
+  diagnose: "定位",
+  integrate: "集成",
+  done: "已完成",
+  decision: "待决定",
+  blocked: "阻塞",
+  canceled: "已取消",
+  paused: "暂停"
+};
+var NATIVE = {
+  done: "done",
+  canceled: "canceled",
+  "in-progress": "native",
+  "needs-you": "decision",
+  planned: "queued",
+  waiting: "blocked",
+  paused: "paused"
+};
+var OPS = {
+  new: "受理需求",
+  "restore-case-definitions": "恢复用例定义",
+  plan: "确定方案",
+  bind: "关联运行",
+  workspace: "绑定工作区",
+  append: "追加小项",
+  change: "登记变更",
+  revise: "修订范围",
+  candidate: "提交候选",
+  review: "提交审批",
+  answer: "记录答复",
+  build: "进入实施",
+  verdict: "验收裁定",
+  attach: "派工",
+  release: "结束执行",
+  escalation: "执行异常",
+  checked: "核实现场",
+  "code-review": "提交代码审查",
+  "review-decision": "裁决审查意见",
+  commit: "本地提交",
+  integrate: "分支集成",
+  transfer: "移交协调",
+  cleanup: "回收工作区",
+  decision: "待决定",
+  paused: "暂停",
+  blocked: "阻塞",
+  resume: "恢复",
+  independent: "转独立验收",
+  ruling: "负责人裁定",
+  route: "确认修复人",
+  cancel: "取消",
+  reopen: "续办",
+  phases: "追加阶段",
+  "phase-blocked": "登记阶段阻塞",
+  handoff: "登记开发交接",
+  checkpoint: "进展",
+  unqueue: "退出排队",
+  priority: "调整优先级",
+  depend: "依赖变化",
+  observe: "运行观测",
+  guides: "更新约定"
+};
+var LEAD = "研发总负责人";
+var ROLES = /* @__PURE__ */ new Set([
+  LEAD,
+  "需求分析师",
+  "架构师",
+  "前端工程师",
+  "后端工程师",
+  "测试工程师",
+  "文档工程师",
+  "实施运维工程师",
+  "代码审查工程师"
+]);
+var valid = (x) => typeof x === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(x);
+function ownership(t) {
+  const links = /* @__PURE__ */ new Map();
+  for (const c of [t.coordinatorChat, ...t.coordinatorHistory || []]) if (valid(c)) links.set(c, LEAD);
+  for (const [role2, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role2);
+  return links;
+}
+function text(s, n = 120) {
+  const v = String(s || "").trim().replace(/\s+/g, " ");
+  if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
+    v
+  ))
+    return "含敏感信息，已省略";
+  return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
+}
+function display(s, n) {
+  return text(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+    /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
+    ""
+  );
+}
+var title = (s) => display(s, Infinity).trim().replace(/\s+/g, " ") || "未命名事项";
+function label(s, n = 160) {
+  const v = display(s, 2400).replace(/[（(]\s*(?:关联|续|来自|源)?\s*#\d+\s*[）)]/g, "").replace(/#\d+|(?<![a-z0-9])AC[-_]?\d+[a-z]?(?:[/、]\d+[a-z]?)*(?![a-z0-9])/gi, "").replace(/\s+/g, " ").replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, "");
+  return v.slice(0, n).trimEnd() + (v.length > n ? "…" : "");
+}
+function secs(a, b) {
+  const diff = (Date.parse(b || "") - Date.parse(a || "")) / 1e3;
+  return Number.isFinite(diff) ? Math.max(0, Math.trunc(diff)) : null;
+}
+
+// engine/role-binding.ts
+function botName(t, role2) {
+  const scope2 = t.teamScope;
+  if (!scope2 || role2 === LEAD || role2 === "Worker") return role2;
+  if (!ROLES.has(role2) || !Object.hasOwn(scope2.bots, role2))
+    throw Error("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
+  return scope2.bots[role2].name;
+}
+function matchesBinding(bots, name, id) {
+  const matches2 = bots.filter((b) => b.name === name);
+  return matches2.length === 1 && !matches2[0].paused && (!id || matches2[0].id === id);
+}
 
 // engine/windows-path.ts
 var import_node_fs = require("node:fs");
@@ -84,10 +204,29 @@ var import_node_sqlite = require("node:sqlite");
 var import_node_crypto = require("node:crypto");
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = require("node:path");
+function locations(profile, roaming) {
+  const home2 = expandShortPath(profile);
+  const base = (0, import_node_path2.join)(home2, ".orca-rd");
+  const cache = (0, import_node_path2.join)(
+    roaming === void 0 ? (0, import_node_path2.join)(home2, "AppData", "Roaming") : expandShortPath(roaming),
+    "Orca"
+  );
+  return { home: home2, base, db: (0, import_node_path2.join)(base, "state.sqlite"), cache };
+}
 var entries = (v) => Object.entries(v || {});
+var values = (v) => Object.values(v || {});
+var any = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 var digest = (s) => (0, import_node_crypto.createHash)("sha256").update(s).digest("hex");
 var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
 var iso = (stamp = Date.now()) => new Date(stamp).toISOString().replace(/\.000Z$/, "Z").replace(/(\.\d{3})Z$/, (_, d) => d + "000Z").replace("Z", "+00:00");
+function jsonFile(path2) {
+  try {
+    const value = JSON.parse((0, import_node_fs2.readFileSync)(path2, "utf8").replace(/^\uFEFF/, ""));
+    if (value && typeof value === "object" && !Array.isArray(value)) return value;
+  } catch {
+  }
+  return {};
+}
 function writeFileAtomic(path2, data) {
   const tmp = (0, import_node_path2.join)((0, import_node_path2.dirname)(path2), ".pw-" + uid() + ".tmp");
   const fd = (0, import_node_fs2.openSync)(tmp, "wx", 384);
@@ -147,188 +286,3837 @@ function withDb(path2, work, mode = "read") {
   }
 }
 
-// engine/publication.ts
-var role = "代码审查工程师";
-function check(ok, message3) {
-  if (!ok) throw Error(message3);
+// scheduler/collections.ts
+var import_node_util = require("node:util");
+var ValueError = class extends Error {
+  constructor(s) {
+    super(s);
+    this.name = "ValueError";
+  }
+};
+var Exit = class extends Error {
+  constructor(status4) {
+    super("exit");
+    this.status = status4;
+  }
+  status;
+};
+var CliError = class extends ValueError {
+  code;
+  constructor(err) {
+    super(
+      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送"
+    );
+    this.code = err?.code;
+  }
+};
+function ensure(ok, why) {
+  if (!nonempty(ok)) throw new ValueError(why);
+}
+function safeText(v, n = 300) {
+  ensure(
+    typeof v === "string" && !!v.trim() && [...v].length <= n && !/(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i.test(
+      v
+    ),
+    "请用脱敏短文本或本地材料位置"
+  );
+  return String(v).trim();
+}
+var isKind = (v, k) => k === "dict" ? !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Set) && !Buffer.isBuffer(v) : k === "int" ? Number.isSafeInteger(v) || typeof v === "bigint" : k === "bool" ? typeof v === "boolean" : k === "list" ? Array.isArray(v) : k === "str" ? typeof v === "string" : k === "ValueError" ? v instanceof ValueError : typeof v === k;
+function nonempty(v) {
+  if (!v) return false;
+  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
+  if (v instanceof Map || v instanceof Set) return v.size > 0;
+  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
+}
+var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
+var int = (n) => {
+  if (typeof n === "string" && !/^[+-]?\d+$/.test(n.trim()) || n == null || !Number.isFinite(Number(n)))
+    throw new ValueError("需要整数");
+  return Math.trunc(Number(n));
+};
+var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
+function at(v, k) {
+  if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
+  throw new ValueError("缺少字段 " + String(k).slice(0, 80));
+}
+var get = (v, k, d = null) => v != null && Object.hasOwn(Object(v), k) ? Reflect.get(Object(v), k) : d;
+function TopologicalSorter(graph) {
+  return {
+    static_order: () => {
+      const pending5 = new Map(Object.entries(graph)), result3 = [];
+      while (pending5.size) {
+        const ready3 = [...pending5].filter(([, deps]) => deps.every((d) => !pending5.has(d)));
+        if (!ready3.length) throw new ValueError("任务之间存在循环依赖");
+        for (const [key8] of ready3) {
+          pending5.delete(key8);
+          result3.push(key8);
+        }
+      }
+      return result3;
+    }
+  };
+}
+
+// host/cli.ts
+var import_node_child_process = require("node:child_process");
+var import_node_fs3 = require("node:fs");
+var import_node_os = require("node:os");
+var import_node_path3 = require("node:path");
+
+// host/cli-contract.ts
+var CliShapeError = class extends CliError {
+  constructor(issue2) {
+    super({
+      code: "incompatible_output",
+      message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
+    });
+    this.issue = issue2;
+  }
+  issue;
+};
+var text2 = (value) => typeof value === "string" && !!value.trim();
+var flag = (value) => value === void 0 || typeof value === "boolean";
+function cliIssue(args, result3) {
+  const [command2, sub, action2] = args;
+  if (command2 === "status") {
+    if (typeof result3?.app?.running !== "boolean") return "app.running";
+    if (result3.target && result3.target.kind !== "local") return "target.kind";
+    if (!flag(result3.runtime?.reachable)) return "runtime.reachable";
+  }
+  if (command2 === "bot" && sub === "list") {
+    if (!Array.isArray(result3?.bots)) return "bots";
+    for (const bot of result3.bots) {
+      if (!text2(bot?.id)) return "bots[].id";
+      if (!text2(bot.name)) return "bots[].name";
+      if (!flag(bot.paused)) return "bots[].paused";
+    }
+  }
+  if (command2 === "plugin" && sub === "list") {
+    if (!Array.isArray(result3?.plugins)) return "plugins";
+    for (const plugin of result3.plugins) {
+      if (!text2(plugin?.pluginKey)) return "plugins[].pluginKey";
+      for (const key8 of ["commands", "panels"]) {
+        const entries2 = plugin[key8];
+        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text2(e?.id))))
+          return "plugins[]." + key8;
+      }
+    }
+  }
+  if (command2 === "bot" && sub === "chats" && action2 !== "open") {
+    if (!Array.isArray(result3?.chats)) return "chats";
+    for (const chat of result3.chats) {
+      if (!text2(chat?.id)) return "chats[].id";
+      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
+    }
+  }
+  if (command2 === "bot" && sub === "item" && (action2 === "show" || action2 === "list")) {
+    const cards = action2 === "list" ? result3?.items : [result3?.item];
+    if (!Array.isArray(cards)) return "items";
+    for (const card2 of cards) {
+      if (!Number.isSafeInteger(card2?.number)) return "item.number";
+      if (!Number.isSafeInteger(card2.version)) return "item.version";
+      if (!text2(card2.status)) return "item.status";
+    }
+  }
+  if (command2 === "orchestration" && sub === "inbox" && !Array.isArray(result3?.messages)) return "messages";
+}
+
+// host/cli.ts
+var windows = process.platform === "win32";
+var key = (file) => windows ? (0, import_node_path3.normalize)(file).toLowerCase() : (0, import_node_path3.normalize)(file);
+var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
+var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
+function orcaProfile(env2 = process.env) {
+  return env2.ORCA_USER_DATA_PATH ? (0, import_node_path3.resolve)(env2.ORCA_USER_DATA_PATH) : (0, import_node_path3.join)(env2.APPDATA || (0, import_node_path3.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
+}
+function executable(option, env2) {
+  const pinned2 = env2.ORCA_CLI_COMMAND;
+  if (option && pinned2 && key(option) !== key(pinned2))
+    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
+  let file = option || pinned2;
+  if (!file) {
+    const resources = env2.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
+    if (resources) file = (0, import_node_path3.join)(resources, "bin", windows ? "orca.exe" : "orca");
+    else if (windows && !env2.ORCA_DEV_REPO_ROOT) {
+      const local = env2.LOCALAPPDATA || (0, import_node_path3.join)((0, import_node_os.homedir)(), "AppData", "Local");
+      file = (0, import_node_path3.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
+    }
+  }
+  if (!file || !(0, import_node_path3.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
+  try {
+    if ((0, import_node_fs3.statSync)(file).isFile()) return file;
+  } catch {
+  }
+  throw unavailable();
+}
+function argsFor(args) {
+  const at2 = args.indexOf("--environment");
+  if (at2 >= 0 && (args[at2 + 1] !== "local" || at2 !== args.lastIndexOf("--environment")) || args.some((arg) => /^--(?:environment=|pairing-code(?:=|$))/.test(arg)))
+    throw new CliError({ message: "只能使用当前实例的本机环境。" });
+  return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
+}
+function result(status4, stdout, parse4, args) {
+  if (status4 === null) throw uncertain();
+  const invalid = () => status4 === 0 && (args[0] === "status" || args[1] === "list") ? new CliShapeError("ok/result") : uncertain();
+  let doc;
+  try {
+    doc = parse4(stdout.replace(/^\uFEFF/, ""));
+  } catch {
+    throw invalid();
+  }
+  if (doc?.ok === false) {
+    const code = doc.error?.code;
+    throw new CliError({
+      code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0
+    });
+  }
+  if (status4 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
+    throw invalid();
+  const issue2 = cliIssue(args, doc.result);
+  if (issue2) throw new CliShapeError(issue2);
+  return doc.result;
+}
+var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
+function runOrcaSync(option, args, parse4) {
+  const file = executable(option, process.env);
+  const argv = argsFor(args);
+  let response;
+  try {
+    response = (0, import_node_child_process.spawnSync)(file, argv, { ...options, env: process.env, timeout: 45e3 });
+  } catch {
+    throw uncertain();
+  }
+  if (response.error) throw uncertain();
+  return result(response.status, response.stdout, parse4, args);
+}
+
+// scheduler/runtime.ts
+var import_node_sqlite2 = require("node:sqlite");
+var fs = __toESM(require("node:fs"), 1);
+var path = __toESM(require("node:path"), 1);
+var env = __toESM(require("node:os"), 1);
+var import_node_crypto2 = require("node:crypto");
+var import_node_url = require("node:url");
+var import_node_child_process2 = require("node:child_process");
+
+// scheduler/strings.ts
+var casefold = (v) => [...v].map((c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
+var encode = (s, _encoding = "utf8") => Buffer.from(s, "utf8");
+var decode = (s, _encoding = "utf8") => s.toString("utf8").replace(/^\uFEFF/, "");
+var html = {
+  escape: (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+};
+function urlsplit(raw) {
+  const m = /^(https?):\/\/([^/?#]*)([^?#]*)/i.exec(raw);
+  if (!m)
+    return { scheme: "", hostname: "", path: "", netloc: "", port: null, username: null, password: null };
+  const u = new URL(raw);
+  return {
+    scheme: m[1].toLowerCase(),
+    hostname: u.hostname,
+    netloc: m[2],
+    path: m[3],
+    port: u.port ? +u.port : null,
+    username: m[2].includes("@") ? u.username : null,
+    password: u.password || null
+  };
+}
+
+// scheduler/runtime.ts
+var entryFile = typeof __filename === "string" ? __filename : process.argv[1];
+var uuid4 = () => ({ hex: (0, import_node_crypto2.randomUUID)().replaceAll("-", "") });
+function UUID(v) {
+  const hex = v.replaceAll("-", "").toLowerCase();
+  ensure(/^[0-9a-f]{32}$/.test(hex), "无效的会话 ID");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/, "$1-$2-$3-$4-$5");
+}
+var sys = {
+  stdin: { read: () => fs.readFileSync(0, "utf8").replace(/^\uFEFF/, ""), bytes: () => fs.readFileSync(0) },
+  exit: (code) => {
+    throw new Exit(code);
+  }
+};
+var print = (text5) => process.stdout.write(text5 + "\n");
+var time = { time: () => Date.now() / 1e3 };
+var Instant = class {
+  constructor(ms) {
+    this.ms = ms;
+    ensure(Number.isFinite(ms), "日期格式不正确");
+  }
+  ms;
+  timestamp() {
+    return this.ms / 1e3;
+  }
+  valueOf() {
+    return this.ms;
+  }
+  isoformat(opt) {
+    return new Date(this.ms).toISOString().replace(
+      /\.(\d{3})Z$/,
+      (_, d) => opt?.timespec === "seconds" || d === "000" ? "+00:00" : "." + d + "000+00:00"
+    );
+  }
+};
+var dt = {
+  timezone: { utc: 0 },
+  datetime: {
+    fromtimestamp: (n, _) => new Instant(n * 1e3),
+    fromisoformat: (s) => new Instant(Date.parse(s)),
+    now: (_) => new Instant(Date.now())
+  }
+};
+var hashlib = {
+  sha256: (data) => ({ hexdigest: () => (0, import_node_crypto2.createHash)("sha256").update(data).digest("hex") })
+};
+function fileDigest(paths) {
+  const hash = (0, import_node_crypto2.createHash)("sha256"), block3 = Buffer.alloc(524288);
+  for (const file of paths) {
+    const name = String(file);
+    hash.update(name);
+    const fd = fs.openSync(name, "r");
+    try {
+      let n;
+      while (n = fs.readSync(fd, block3, 0, block3.length, null)) hash.update(block3.subarray(0, n));
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  return hash.digest("hex");
+}
+var parse2 = (raw) => decodeLedger(raw);
+var json = { loads: parse2, dumps: encodeLedger };
+function readUnique(raw) {
+  const doc = parse2(raw), stack = [];
+  for (const m of raw.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
+    const token = m[0];
+    if (token === "{") stack.push(/* @__PURE__ */ new Set());
+    else if (token === "}") stack.pop();
+    else if (token.endsWith(":")) {
+      const k = JSON.parse(token.slice(0, -1)), keys = stack.at(-1);
+      ensure(!keys.has(k) && k !== "__proto__", "配置包含重复或无效分组");
+      keys.add(k);
+    }
+  }
+  return doc;
+}
+function canonicalPath(p, strict = false) {
+  const absolute = path.resolve(p);
+  if (strict || fs.existsSync(absolute)) return fs.realpathSync.native(absolute);
+  const up = path.dirname(absolute);
+  return up === absolute ? absolute : path.join(canonicalPath(up), path.basename(absolute));
+}
+var FilePath = class {
+  value;
+  constructor(raw) {
+    if (raw == null) throw new ValueError("路径缺失");
+    this.value = String(raw).replaceAll("/", path.sep);
+  }
+  toString() {
+    return this.value;
+  }
+  toJSON() {
+    return this.value;
+  }
+  valueOf() {
+    return this.value;
+  }
+  get name() {
+    return path.basename(this.value);
+  }
+  get parent() {
+    return Path(path.dirname(this.value));
+  }
+  get anchor() {
+    return path.parse(this.value).root;
+  }
+  get parts() {
+    return [this.anchor, ...this.value.slice(this.anchor.length).split(path.sep)].filter(Boolean);
+  }
+  get parents() {
+    return [this.parent, this.parent.parent];
+  }
+  is_reserved() {
+    return /^(?:CON|NUL|PRN|AUX|COM\d|LPT\d)(?:[.:]|$)/i.test(this.name);
+  }
+  resolve(opt = {}) {
+    return Path(canonicalPath(this.value, !!opt.strict));
+  }
+  as_uri() {
+    return (0, import_node_url.pathToFileURL)(this.value).href;
+  }
+  as_posix() {
+    return this.value.replaceAll("\\", "/");
+  }
+  is_absolute() {
+    return path.isAbsolute(this.value);
+  }
+  exists() {
+    return fs.existsSync(this.value);
+  }
+  is_file() {
+    return fs.statSync(this.value, { throwIfNoEntry: false })?.isFile() || false;
+  }
+  is_dir() {
+    return fs.statSync(this.value, { throwIfNoEntry: false })?.isDirectory() || false;
+  }
+  is_symlink() {
+    return fs.lstatSync(this.value, { throwIfNoEntry: false })?.isSymbolicLink() || false;
+  }
+  is_relative_to(base) {
+    const rel = path.relative(String(base), this.value);
+    return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
+  }
+  relative_to(base) {
+    ensure(this.is_relative_to(base), "路径不属于当前目录");
+    return Path(path.relative(String(base), this.value));
+  }
+  stat() {
+    const s = fs.statSync(this.value);
+    return { st_mtime: s.mtimeMs / 1e3, st_size: s.size };
+  }
+  mkdir(_opt) {
+    fs.mkdirSync(this.value, { recursive: true });
+  }
+  unlink(opt) {
+    if (opt?.missing_ok && !this.exists()) return;
+    fs.unlinkSync(this.value);
+  }
+  read_text(_opt) {
+    return fs.readFileSync(this.value, "utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+  }
+  read_bytes() {
+    return fs.readFileSync(this.value);
+  }
+  write_text(s, _opt) {
+    fs.writeFileSync(this.value, s, { mode: 384 });
+  }
+  glob(pattern) {
+    return this.is_dir() ? fs.globSync(pattern, { cwd: this.value }).map((s) => joinPath(this, s)) : [];
+  }
+  rglob(pattern) {
+    return this.glob("**/" + pattern);
+  }
+};
+var Path = Object.assign((p) => new FilePath(p), {
+  home: () => new FilePath(env.homedir())
+});
+function joinPath(a, b) {
+  return Path(path.isAbsolute(String(b)) ? String(b) : path.join(String(a), String(b)));
+}
+var tempfile = {
+  TemporaryDirectory: ({ prefix: prefix2 }) => {
+    const name = fs.mkdtempSync(path.join(env.tmpdir(), prefix2));
+    return { value: name, finish: () => fs.rmSync(name, { recursive: true, force: true }) };
+  }
+};
+var Connection = class {
+  db;
+  managed = false;
+  constructor(file, opts = {}) {
+    const url = opts.uri ? new URL(String(file)) : null;
+    const filename = url ? (0, import_node_url.fileURLToPath)(url) : String(file);
+    const mode = url?.searchParams.get("mode");
+    if (mode === "rw" && !fs.existsSync(filename)) throw new ValueError("调度台账不存在");
+    this.db = new import_node_sqlite2.DatabaseSync(filename, { readOnly: opts.readOnly || mode === "ro" });
+    this.db.exec("PRAGMA busy_timeout=" + Math.trunc((opts.timeout ?? 5) * 1e3));
+  }
+  execute(sql, args = []) {
+    const st = this.db.prepare(sql);
+    const params = args.map((a) => typeof a === "boolean" ? Number(a) : a);
+    if (!st.columns().length) {
+      const { changes } = st.run(...params);
+      return { rowcount: Number(changes) };
+    }
+    st.setReturnArrays(true);
+    const rows = st.all(...params);
+    return Object.assign(rows, { fetchone: () => rows[0] ?? null, fetchall: () => rows });
+  }
+  commit() {
+    if (this.db.isTransaction) this.db.exec("COMMIT");
+  }
+  rollback() {
+    if (this.db.isTransaction) this.db.exec("ROLLBACK");
+  }
+  finish(ok) {
+    try {
+      if (this.managed && ok) this.commit();
+      else this.rollback();
+    } finally {
+      this.db.close();
+    }
+  }
+};
+function ledger(home2, write = false) {
+  const f = joinPath(home2, "state.sqlite");
+  ensure(f.is_file(), "找不到调度台账");
+  const db = new Connection(f, { readOnly: !write, timeout: 10 });
+  try {
+    db.execute(write ? "BEGIN IMMEDIATE" : "BEGIN");
+    db.managed = true;
+    return db;
+  } catch (e) {
+    db.finish(false);
+    throw e;
+  }
+}
+var transaction = (home2) => ledger(home2, true);
+function command(exe, args, timeout, environment = process.env) {
+  const r = (0, import_node_child_process2.spawnSync)(exe, args, {
+    encoding: "utf8",
+    timeout,
+    env: environment,
+    windowsHide: true,
+    maxBuffer: 16 * 1024 * 1024
+  });
+  if (r.error) throw new ValueError("本机命令未完成，请先核实执行结果");
+  return r;
+}
+function gitWithStatus(root, args, ok) {
+  const vars = { ...process.env };
+  for (const k of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete vars[k];
+  const r = command(
+    "git",
+    ["--no-optional-locks", "-c", "core.quotepath=false", "-C", String(root), ...args.map(String)],
+    1e5,
+    vars
+  );
+  ensure(
+    r.status !== null && ok.includes(r.status),
+    "Git " + args[0] + " 未完成。核实分支、工作树和实际结果，禁止强制覆盖或重试未知写入"
+  );
+  return r.stdout.replace(/\n+$/, "");
 }
 function git(root, ...args) {
-  const env2 = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
-  for (const k of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]) delete env2[k];
-  const proc = (0, import_node_child_process.spawnSync)("git", ["-C", root, ...args], {
-    timeout: 3e4,
-    windowsHide: true,
-    encoding: "utf8",
-    env: env2
+  return gitWithStatus(root, args, [0]);
+}
+function orca(exe, ...args) {
+  return runOrcaSync(exe, args.map(String), parse2);
+}
+function processUsing(dir) {
+  if (process.platform !== "win32") return true;
+  const cmd = "$ErrorActionPreference='Stop';$root=$env:RD_CHECK_TREE.Replace('/','\\');$busy=Get-CimInstance Win32_Process | Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/','\\').IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0} | Select-Object -First 1; if($busy){'busy'}else{'free'}";
+  const r = command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], 12e3, {
+    ...process.env,
+    RD_CHECK_TREE: String(dir)
   });
-  check(proc.status === 0, "Git 未确认完成。请先核实本地和远端状态，勿重复推送");
-  return proc.stdout.trim();
+  return r.status !== 0 || r.stdout.trim() !== "free";
 }
-function ticket(db, item) {
-  const row = db.one("SELECT data FROM tickets WHERE id=?", item);
-  check(row, "事项不存在");
-  return decodeLedger(row.data);
+function processStamps(pids) {
+  const ids = [...new Set(pids)];
+  const stamps = /* @__PURE__ */ new Map();
+  if (!ids.length) return stamps;
+  ensure(
+    ids.every((pid) => Number.isInteger(pid) && pid > 0 && pid <= 4294967295),
+    "无效 PID"
+  );
+  const code = "Get-Process -Id " + ids.join(",") + " -ErrorAction SilentlyContinue | ForEach-Object { if ($_.StartTime){$_.Id.ToString() + '=' + $_.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()} }";
+  const r = command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", code], 6e3);
+  if (r.status === 0)
+    for (const line of r.stdout.trim().split(/\r?\n/)) {
+      const m = /^(\d+)=(\d+)$/.exec(line);
+      if (m) stamps.set(Number(m[1]), BigInt(m[2]));
+    }
+  return stamps;
 }
-function destinationLabel(raw) {
-  const clean3 = raw.split(/[?#]/, 1)[0];
-  if (/^[a-z]+:\/\//i.test(clean3)) {
-    const url = new URL(clean3);
-    return url.host + url.pathname;
-  }
-  const scp = /^(?:[^@/]+@)?([^:/\\]+):([^/\\].*)$/.exec(clean3);
-  if (scp) return scp[1] + "/" + scp[2];
-  return clean3.replaceAll("\\", "/").split("/").slice(-2).join("/");
-}
-var key = (item) => "podweft:publication:" + item;
-function prepare(file, t) {
-  const w = t.workspace, r = t.codeReview;
-  const reviewer = t.teamScope?.bots[role], chat = t.chats?.[role];
-  check(
-    t.stage === "done" && !t.externalClosure && !t.reportedFailures?.length && t.mode === "delivery" && t.projectId && w?.mode === "write" && t.testRef && r?.required && r.status === "passed" && r.ref && r.ref !== t.testRef && r.evidence && reviewer && chat && chat !== t.coordinatorChat,
-    "仅限已验收且完成独立审查的交付"
-  );
-  check(
-    t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
-    "审批版本不匹配"
-  );
-  const projects = JSON.parse((0, import_node_fs3.readFileSync)((0, import_node_path3.join)((0, import_node_path3.dirname)(file), "projects.json"), "utf8")).projects;
-  const p = projects[t.projectId];
-  check(
-    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path3.resolve)(p.root) === (0, import_node_path3.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
-    "仅支持登记的个人开发分支"
-  );
-  const { root, personalBranch: branch2, remote } = p;
-  check(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(remote) && branch2 && !branch2.startsWith("-"), "推送目标无效");
-  git(root, "check-ref-format", "refs/heads/" + branch2);
-  check(
-    git(root, "branch", "--show-current") === branch2 && git(root, "rev-parse", "HEAD") === w.head,
-    "本地分支或提交已变化"
-  );
-  const urls = git(root, "remote", "get-url", "--push", "--all", remote).split(/\r?\n/);
-  check(
-    urls.length === 1 && urls[0] === git(root, "remote", "get-url", remote),
-    "请先核对本机远程仓库的读写地址"
-  );
-  const base = git(root, "rev-parse", "--verify", "refs/remotes/" + remote + "/" + branch2);
-  const head = w.head;
-  check(base !== head && git(root, "merge-base", base, head) === base, "没有可推送的快进提交");
-  const commits = git(root, "rev-list", "--reverse", base + ".." + head).split(/\r?\n/);
-  check(
-    w.commits?.length && commits.every((c) => w.commits.includes(c)) && !git(root, "rev-list", "--merges", base + ".." + head),
-    "存在其他事项或未核实的提交，请逐笔核对"
-  );
-  const plan5 = {
-    item: t.item,
-    revision: t.rev,
-    branch: branch2,
-    remote,
-    destination: destinationLabel(urls[0]),
-    base,
-    head,
-    commits,
-    project: String(t.projectId),
-    version: t.version
-  };
-  const stamp = digest(JSON.stringify([plan5, t.rev, r.ref, t.testRef, chat, reviewer.id, urls[0], root]));
-  return { plan: { ...plan5, digest: stamp }, root, chat, reviewer };
-}
-function previewPush(file, item) {
-  const plan5 = prepare(
-    file,
-    withDb(file, (db) => ticket(db, item))
-  ).plan;
-  const row = withDb(file, (db) => db.one("SELECT data FROM config WHERE name=?", key(item)));
-  const prior = row && JSON.parse(row.data);
-  return { ...plan5, approved: prior?.state === "approved" && prior.digest === plan5.digest };
-}
-function publicationActor(file, item) {
-  const { reviewer, chat } = prepare(
-    file,
-    withDb(file, (db) => ticket(db, item))
-  );
-  return { reviewer, chat };
-}
-function executePush(file, item, actor) {
-  const { plan: plan5, chat, root } = prepare(
-    file,
-    withDb(file, (db) => ticket(db, item))
-  );
-  check(chat === actor, "仅原审查会话可执行");
-  const ref = "refs/heads/" + plan5.branch;
-  function verify2(db) {
-    const data = db.one("SELECT data FROM config WHERE name=?", key(item))?.data;
-    const permission = data && JSON.parse(data);
-    check(
-      permission?.state === "approved" && permission.digest === plan5.digest,
-      "未取得该版本的一次性推送授权"
-    );
-  }
-  withDb(file, verify2);
-  const target2 = () => git(root, "ls-remote", "--refs", plan5.remote, ref).split(/\s+/)[0];
-  check(target2() === plan5.base, "远端基线已变化，重新核实提交清单");
-  const latest = previewPush(file, item);
-  check(latest.digest === plan5.digest, "本地版本已变化");
-  const record7 = (db, state) => db.put(key(item), { digest: plan5.digest, head: plan5.head, state, at: iso() });
-  withDb(
-    file,
-    (db) => {
-      verify2(db);
-      const current4 = ticket(db, item);
-      check(
-        current4.stage === "done" && current4.rev === plan5.revision && current4.version === plan5.version && current4.build?.head === plan5.head,
-        "验收状态已变化"
-      );
-      record7(db, "running");
-    },
-    "write"
-  );
-  try {
-    git(
-      root,
-      "-c",
-      "push.followTags=false",
-      "-c",
-      "remote." + plan5.remote + ".mirror=false",
-      "push",
-      "--no-force",
-      "--recurse-submodules=no",
-      plan5.remote,
-      plan5.head + ":" + ref
-    );
-    check(target2() === plan5.head, "推送结果未知，请先核实远端");
-  } catch {
-    withDb(file, (db) => record7(db, "unknown"), "write");
-    throw Error("推送未确认，请核实远端，禁止直接重试");
-  }
-  withDb(file, (db) => record7(db, "pushed"), "write");
-  return { state: "pushed", head: plan5.head };
+function processStamp(pid) {
+  return processStamps([pid]).get(pid) ?? null;
 }
 
-// engine/labels.ts
-var LEAD = "研发总负责人";
-var ROLES = /* @__PURE__ */ new Set([
-  LEAD,
+// scheduler/roles.ts
+var PHASES = {
+  integrate: "待集成",
+  queued: "排队",
+  plan: "方案",
+  build: "开发",
+  test: "验收",
+  fix: "返工",
+  diagnose: "定位",
+  escalate: "负责人裁决",
+  blocked: "阻塞",
+  paused: "暂停",
+  decision: "待决策",
+  done: "完成",
+  canceled: "取消"
+};
+var ENGINEERS = /* @__PURE__ */ new Set(["前端工程师", "后端工程师"]);
+var REVIEWER = "代码审查工程师";
+var QA = "测试工程师";
+var OPS2 = "实施运维工程师";
+var SPECIALISTS = /* @__PURE__ */ new Set([
+  ...ENGINEERS,
+  QA,
+  REVIEWER,
+  OPS2,
   "需求分析师",
   "架构师",
-  "前端工程师",
-  "后端工程师",
-  "测试工程师",
-  "文档工程师",
-  "实施运维工程师",
-  "代码审查工程师"
+  "文档工程师"
 ]);
 
-// engine/role-binding.ts
-function botName(t, role2) {
-  const scope2 = t.teamScope;
-  if (!scope2 || role2 === LEAD || role2 === "Worker") return role2;
-  if (!ROLES.has(role2) || !Object.hasOwn(scope2.bots, role2))
-    throw Error("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
-  return scope2.bots[role2].name;
+// engine/queue-policy.ts
+var import_node_path4 = require("node:path");
+
+// engine/resource-policy.ts
+function slotCost(request2, jobs) {
+  const owner2 = request2.restartFor && jobs?.[request2.restartFor];
+  return owner2 && owner2.restartReady && !owner2.restartResult && !owner2.after ? 0 : 1;
 }
-function matchesBinding(bots, name, id) {
-  const matches = bots.filter((b) => b.name === name);
-  return matches.length === 1 && !matches[0].paused && (!id || matches[0].id === id);
+function selectAccounts(pool, held, busy3, count2 = 1) {
+  if (!Number.isInteger(count2) || count2 < 1) return;
+  const selected2 = [];
+  for (const key8 of new Set(pool)) {
+    if (held[key8] || busy3.some((group) => group.includes(key8))) continue;
+    selected2.push(key8);
+    if (selected2.length === count2) return selected2;
+  }
+}
+function overlap(a, b) {
+  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
+  const first = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
+  return first === second || first.startsWith(second + "/") || second.startsWith(first + "/");
+}
+
+// engine/queue-policy.ts
+var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
+var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
+var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
+function pathKey(path2, aliases) {
+  const absolute = (0, import_node_path4.resolve)(aliases?.get(path2) ?? path2);
+  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
+function permits(t, card2) {
+  if (!card2 || !occupied(card2)) return true;
+  if (card2.chat && t.coordinatorChat && t.coordinatorChat !== card2.chat) return false;
+  if (!card2.status || card2.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card2.status ?? ""))
+    return false;
+  if (card2.status === "planned" && (t.startedNative || (t.nativeVersion ?? card2.nativeVersion ?? 0) < (card2.nativeVersion ?? 0)))
+    return false;
+  return card2.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
+}
+function unmet(t, all) {
+  return (t.dependsOn ?? []).filter((id) => {
+    const d = all.get(id);
+    return d?.stage !== "done" || d.version == null || occupied(d.reportedFailures) || occupied(d.phaseIssues) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
+  });
+}
+function fences(data) {
+  return data.flatMap(
+    (t) => Object.values(t.checkStop ?? {}).map(
+      (j) => (j.resources ?? []).filter((r) => !/^slot:|^account:/.test(r))
+    )
+  );
+}
+function workspaceOwners(t, data, root, aliases) {
+  const key8 = pathKey(root, aliases);
+  return data.filter(
+    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path, aliases) === key8) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
+  );
+}
+var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
+function planQueue({ tickets: tickets3, projects, native: native2, now: now2, held, inventory: inventory4, request: request2 }, aliases) {
+  const policy3 = { maxExecutors: 3, agingMinutes: 30, ...projects.policy };
+  const all = new Map(tickets3.map((t) => [t.item, t]));
+  const running = tickets3.flatMap((t) => Object.values(t.jobs ?? {}).map((j) => j.resources ?? []));
+  let slots = policy3.maxExecutors - running.length;
+  const busy3 = [
+    ...running,
+    ...fences(tickets3),
+    ...tickets3.flatMap((t) => t.opsRunning?.resources ? [t.opsRunning.resources] : [])
+  ];
+  const candidates3 = tickets3.filter(
+    (t) => (queued(t) || request2?.[0] === t.item) && !HOLD.has(t.stage) && !CLOSED.has(t.stage) && permits(t, native2.get(t.item)) && !unmet(t, all).length
+  );
+  const waits2 = candidates3.filter((t) => !occupied(t.checkStop) && !occupied(t.recoveryLimit)).flatMap((t) => {
+    const jobs = { ...t.slotWait, ...t.accountWait };
+    if (request2?.[0] === t.item && !Object.hasOwn(jobs, request2[1])) jobs[request2[1]] = request2[2];
+    return Object.entries(jobs).map(([job, w]) => {
+      const age = Math.max(0, now2 - (w.since ?? now2));
+      const rank = Math.max(0, Number(t.priority?.[1] || 0) - Math.floor(age / (60 * policy3.agingMinutes)));
+      return { job, w, t, rank };
+    });
+  }).sort(
+    (a, b) => Number(!!a.w.deferred) - Number(!!b.w.deferred) || a.rank - b.rank || (a.w.since ?? 0) - (b.w.since ?? 0) || a.t.item - b.t.item || compare(a.job, b.job)
+  );
+  const grants = [];
+  for (const { job, w, t } of waits2) {
+    const cost = slotCost(w, t.jobs);
+    if (cost && slots <= 0) continue;
+    const resources = [...w.resources];
+    let account = null;
+    if (w.pool) {
+      const ids = selectAccounts(inventory4.get(w.pool) ?? [], held, busy3, w.accountCount);
+      if (!ids) continue;
+      resources.push(...ids);
+      account = ids.length === 1 ? ids[0] : ids;
+    }
+    if (resources.some((a) => busy3.some((group) => group.some((b) => overlap(a, b))))) continue;
+    busy3.push(resources);
+    slots -= cost;
+    grants.push([{ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat }, account]);
+  }
+  const ready3 = grants.map(([target2]) => target2);
+  const seen = /* @__PURE__ */ new Set();
+  candidates3.sort(
+    (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
+  );
+  for (const step2 of ["integrate", "workspace"])
+    for (const t of candidates3) {
+      const id = t.projectId, root = id && projects.projects?.[id]?.root;
+      if (!id || !root || seen.has(id) || (step2 === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
+        continue;
+      const holders2 = workspaceOwners(t, tickets3, root, aliases);
+      if (holders2.length && (step2 !== "workspace" || t.workspaceWait?.mode !== "read" || holders2.some((o) => o.workspace?.mode === "write")))
+        continue;
+      seen.add(id);
+      ready3.push({ item: t.item, version: t.version, job: step2, step: step2, coordinatorChat: t.coordinatorChat });
+    }
+  return { grants, ready: ready3 };
+}
+
+// scheduler/read-tasks.ts
+function readTasks(db) {
+  const data = new Store(db.db).all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
+  const compare3 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  return data.sort(
+    (a, b) => compare3(a.priority, b.priority) || compare3(a.created, b.created) || a.item - b.item
+  );
+}
+
+// scheduler/assignment.ts
+function assignment(t) {
+  switch (t.stage) {
+    case "test":
+      return t.tester ?? t.repair?.tester ?? "测试工程师";
+    case "fix":
+      return t.repair?.owner ?? null;
+    case "diagnose":
+      return "架构师";
+    case "build":
+      return t.verification?.role ?? null;
+    default:
+      return null;
+  }
+}
+var waits = (t) => ({
+  ...t.slotWait,
+  ...t.accountWait
+});
+
+// scheduler/session-policy.ts
+var import_node_path5 = require("node:path");
+
+// scheduler/registry.ts
+function requireConnection(db) {
+  if (!db) throw new ValueError("需要已关联的调度台账");
+  return db;
+}
+function home(db) {
+  db = requireConnection(db);
+  return Path(db.execute("PRAGMA database_list").fetchone()[2]).parent;
+}
+function config(db, file = "projects") {
+  const path2 = joinPath(home(db), file + ".json");
+  return path2.is_file() ? parse2(path2.read_text()) : {};
+}
+function match(db, name) {
+  if (typeof name !== "string") throw new ValueError("请明确项目或使用登记的完整目录");
+  const norm = (s) => casefold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
+  const candidates3 = config(db).projects ?? {};
+  if (Object.hasOwn(candidates3, name)) return name;
+  const ids = Object.keys(candidates3).filter((id) => {
+    const p = candidates3[id];
+    return [p.name, p.root, ...p.aliases ?? []].some((v) => norm(v) === norm(name));
+  });
+  ensure(ids.length === 1, "请明确项目或使用登记的完整目录");
+  return ids[0];
+}
+function project(db, pid) {
+  const p = config(db).projects;
+  if (!p || !Object.hasOwn(p, pid)) throw new ValueError("未登记该项目");
+  return p[pid];
+}
+function registry(db, pid) {
+  const p = project(db, pid);
+  const runtime = config(db, "environments").environments?.[p.environment];
+  if (!runtime || runtime.mode !== "single") throw new ValueError("未登记单实例环境");
+  ensure(p.personalBranch !== p.integrationBranch, "个人分支和公共分支必须分开");
+  ensure(/^[a-zA-Z0-9_.-]+$/.test(pid) && pid !== "." && pid !== "..", "项目 ID 无效");
+  return { ...p, id: pid, runtime };
+}
+function select(db, pid, name) {
+  const main3 = project(db, pid).environment, key8 = name || main3;
+  const runtime = config(db, "environments").environments?.[key8];
+  if (!runtime || (runtime.projects?.length || key8 !== main3) && !runtime.projects?.includes(pid))
+    throw new ValueError("环境未登记或与项目不符");
+  ensure(runtime.mode === "single" && runtime.services?.length, "环境必须有可协调的服务");
+  return runtime;
+}
+
+// scheduler/session-policy.ts
+var defaults = [70, 85, 92];
+function thresholds(db) {
+  try {
+    const values2 = db && config(db).policy?.contextThresholds;
+    if (Array.isArray(values2) && values2.length === 3 && values2.every((n, i) => Number.isInteger(n) && n > 0 && n <= 100 && (!i || n > values2[i - 1])))
+      return values2;
+  } catch {
+  }
+  return defaults;
+}
+function contextAdvice(kind2, ratio, limits = defaults) {
+  if (ratio === void 0 || !Number.isFinite(ratio) || ratio < 0) return;
+  const percent = Math.floor(ratio * 100 + 1e-8);
+  if (percent < limits[0]) return;
+  const level = percent >= limits[2] ? "critical" : percent >= limits[1] ? "high" : "watch";
+  const advice2 = kind2 === "home" ? "固定当前 Home。只收结论、待决定项与事项入口。压缩后按需读 coord.cjs overview，勿新建或关闭 Home。" : "保留原事项、Run 和回执路由。阶段边界用 next 核对版本、在途和待验项，先留简短交接再继续，不自动分叉。";
+  return { percent, level, rotate: false, advice: advice2 };
+}
+function inferScope(x) {
+  const note = typeof x.note === "string" ? x.note : "";
+  const hashes = new Set(
+    typeof x.baseline === "string" ? [x.baseline] : note.match(/\b(?:[a-f0-9]{64}|[a-f0-9]{40})\b/gi) ?? []
+  );
+  if (hashes.size !== 1) return;
+  const sha = [...hashes][0];
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha)) return;
+  const hints = typeof x.repository === "string" ? [x.repository] : [
+    ...note.match(/https?:\/\/[\w.-]+(?::\d+)?\/[\w.-]+(?:\/[\w.-]+)+/gi) ?? [],
+    ...Array.from(
+      note.matchAll(/(?:^|[\s"'(])([\w.-]+\/[\w.-]+)@(?:[a-f0-9]{64}|[a-f0-9]{40})\b/gi),
+      (m) => m[1]
+    )
+  ];
+  const repos = new Set(
+    hints.map((h) => {
+      const github = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)(?:\/|$)/i.exec(h);
+      return (github?.[1] ?? h.replace(/^https?:\/\//i, "")).replace(/\/$/, "").replace(/\.git$/i, "");
+    })
+  );
+  if (repos.size !== 1) return;
+  const repo = [...repos][0];
+  if (!/^[\w.-]+(?::\d+)?(?:\/[\w.-]+)+$/.test(repo) || repo.length > 95) return;
+  return repo + "@" + sha.toLowerCase();
+}
+function contextLoad(chat) {
+  try {
+    return withDb((0, import_node_path5.join)(orcaProfile(), "agent-session-domain.db"), (db) => {
+      const row = db.one(
+        "SELECT json_extract(payload_json,'$.body.contextUsage.used') AS usage FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) AND json_type(payload_json,'$.body.contextUsage.used')='object' ORDER BY ordinal DESC LIMIT 1",
+        chat
+      );
+      const usage2 = JSON.parse(row?.usage ?? "null");
+      if (usage2?.windowTokens > 0 && Number.isFinite(usage2.usedTokens))
+        return usage2.usedTokens / usage2.windowTokens;
+      if (Number.isFinite(usage2?.percentage)) return usage2.percentage / 100;
+    });
+  } catch {
+  }
+}
+function scopeKey(t) {
+  return t.sessionScope || (t.currentPhase ? "phase:" + t.version : t.projectId ? "project:" + t.projectId : "");
+}
+function chatChoice(t, role2, load3, limits = defaults) {
+  const chat = t.chats?.[role2];
+  const previous = t.chatScopes?.[role2];
+  const scope2 = scopeKey(t);
+  if (!chat) return { chat: "new" };
+  if (t.handoffs?.[role2] || Object.values(waits(t)).some((w) => w.role === role2) || ["fix", "diagnose"].includes(t.stage))
+    return { chat };
+  if (role2 === QA && t.blind && previous?.version !== t.version)
+    return { chat: "new", replacementReason: "独立盲测，隔离上轮测试信息" };
+  if (scope2 && (previous ? previous.key !== scope2 : !!t.currentPhase || !!t.sessionScope) || !scope2 && previous?.key && previous.version !== t.version)
+    return { chat: "new", replacementReason: "项目、基线或独立阶段变化，保留原会话记录" };
+  if (load3 !== void 0 && load3 >= limits[1] / 100 && (previous ? previous.version !== t.version : !!t.currentPhase))
+    return { chat: "new", replacementReason: "上轮上下文已达 " + limits[1] + "%，在版本边界交接" };
+  return {
+    chat,
+    ...load3 !== void 0 && load3 >= limits[0] / 100 ? { contextAdvice: "上下文已达 " + limits[0] + "%，下个独立阶段优先换会话" } : {}
+  };
+}
+function scopeValue(value) {
+  return safeText(value, 160);
+}
+
+// scheduler/overview.ts
+function overview(home2, me) {
+  const path2 = joinPath(home2, "state.sqlite");
+  if (!path2.is_file()) return { open: [], recent: [], missing: true };
+  const db = new Connection(path2, { readOnly: true });
+  try {
+    db.execute("BEGIN");
+    const store = new Store(db.db);
+    const tasks = readTasks(db);
+    const data = tasks.filter(
+      (t) => !me || me.home || t.coordinatorChat === me.id || t.entryChat === me.id || t.parentChat === me.id
+    );
+    const native2 = /* @__PURE__ */ new Map();
+    if (store.has("native"))
+      for (const row of store.all("SELECT id,data FROM native")) native2.set(row.id, JSON.parse(row.data));
+    const policy3 = thresholds(db);
+    const context = me ? contextAdvice(me.home ? "home" : "coordinator", contextLoad(me.id), policy3) : void 0;
+    const views = data.map((t) => {
+      const mirror2 = native2.get(t.item);
+      const jobs = Object.values(t.jobs ?? {});
+      const states = jobs.map((j) => j.notice?.state);
+      const alerts = [];
+      if (t.approval || t.stage === "decision") alerts.push("等待决定");
+      if (states.some((s) => s === "unknown" || s === "notified")) alerts.push("投递待核实");
+      if (states.includes("pending")) alerts.push("待原会话续发");
+      if (jobs.some((j) => !j.ref)) alerts.push("派工绑定待核实");
+      if (jobs.some((j) => j.receipt)) alerts.push("回执待核对");
+      if (nonempty(t.checkStop) || nonempty(t.handoffs) || nonempty(t.recoveryLimit))
+        alerts.push("交接待核实");
+      if (t.stage === "paused" || t.stage === "blocked") alerts.push("保留暂停或阻塞，核实恢复条件");
+      if (t.workspaceWait || nonempty(waits(t))) alerts.push("资源等待");
+      if (mirror2 && (!CLOSED.has(t.stage) && mirror2.chat && t.coordinatorChat && mirror2.chat !== t.coordinatorChat || CLOSED.has(mirror2.status) !== CLOSED.has(t.stage)))
+        alerts.push("核对原生事项");
+      if (t.phaseQueue?.length && t.stage === "done" && !t.externalClosure) alerts.push("仍有未完成阶段");
+      const open3 = !CLOSED.has(t.stage) || jobs.length > 0 || alerts.length > 0;
+      const pendingCleanupVersions = Object.entries(t.qaCleanup ?? {}).filter(([, s]) => s === "pending").map(([v]) => Number(v));
+      return {
+        item: t.item,
+        title: text(t.title, 64),
+        project: text(t.projectId || t.project, 40),
+        stage: t.stage,
+        version: t.version,
+        updated: t.updated,
+        open: open3,
+        alerts,
+        ...pendingCleanupVersions.length ? { pendingCleanupVersions } : {},
+        ...t.coordinatorChat ? { coordinatorChat: t.coordinatorChat } : {},
+        ...open3 ? {
+          run: t.run,
+          rev: t.rev,
+          roles: jobs.map((j) => j.role),
+          remaining: t.phaseQueue?.length ?? 0,
+          ...t.currentPhase ? { phase: text(t.currentPhase, 48) } : {},
+          ...t.approval?.step ? { approval: t.approval.step } : {},
+          next: alerts[0] ?? (jobs.length ? "等待原岗位回执" : "由原协调会话核对 next " + t.item)
+        } : {
+          outcome: t.externalClosure ? "未验收" : t.reportedFailures?.length || t.phaseIssues?.length || nonempty(t.reportGaps) ? "含失败或阻塞" : t.assessment?.result ?? t.stage
+        }
+      };
+    });
+    const limit = config(db).policy?.summaryLimit;
+    const recent = views.filter((v) => !v.open).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""));
+    const open2 = views.filter((v) => v.open);
+    const max = limit && Number.isSafeInteger(limit) && limit > 0 ? limit : 24;
+    const known = new Set(tasks.map((t) => t.intakeId));
+    const pendingCleanup = views.flatMap(
+      (v) => v.pendingCleanupVersions?.length ? [{ item: v.item, versions: v.pendingCleanupVersions }] : []
+    );
+    const starting = store.has("config") ? store.all(
+      "SELECT json_extract(data,'$.title') title, json_extract(data,'$.parentChat') parent,json_extract(data,'$.intakeId') id, json_extract(data,'$.delivery') delivery FROM config WHERE name LIKE 'intake:%' AND json_valid(data)"
+    ).filter((x) => !known.has(x.id) && (!me || me.home || x.parent === me.id)).map((x) => ({
+      title: text(x.title, 64),
+      status: x.delivery === "sent" ? "已投递待建卡" : "先核对投递，勿重发"
+    })) : [];
+    return {
+      open: open2.slice(0, max),
+      openCount: open2.length,
+      more: Math.max(0, open2.length - max),
+      recent: recent.slice(0, 3),
+      starting: starting.slice(0, max),
+      startingCount: starting.length,
+      ...pendingCleanup.length ? { pendingCleanup: pendingCleanup.slice(0, max), pendingCleanupCount: pendingCleanup.length } : {},
+      ...context ? { context } : {},
+      instruction: "固定当前 Home。按原事项和协调会话续办，投递状态不明先核对，勿重发。审批、手动暂停与阶段授权保持原样。超出摘要范围时按原卡核对 routes。"
+    };
+  } finally {
+    db.finish(false);
+  }
+}
+
+// scheduler/coord-host.ts
+var import_node_fs4 = require("node:fs");
+var import_node_path6 = require("node:path");
+
+// scheduler/fields.ts
+function field(input, key8) {
+  return Object.hasOwn(input, key8) ? Reflect.get(input, key8) : void 0;
+}
+function val(input, k, n = 200) {
+  const limit = k === "note" && n === 200 ? 1e3 : n;
+  const v = field(input, k);
+  if (typeof v !== "string" || !v.trim() || [...v.trim()].length > limit)
+    throw new ValueError(k + " 必填，最多 " + limit + " 字");
+  return v.trim();
+}
+function names(input, k) {
+  const list = field(input, k);
+  if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v === "string" && v.trim()))
+    throw new ValueError(k + " 需要非空字符串数组");
+  const values2 = list.map((v) => v.trim());
+  ensure(new Set(values2).size === values2.length, k + " 存在重复项");
+  return values2;
+}
+function key2(k) {
+  const s = casefold(k.trim().replaceAll("\\", "/").replace(/\/+$/, ""));
+  const sep2 = s.indexOf(":"), kind2 = s.slice(0, sep2), part2 = s.slice(sep2 + 1);
+  ensure(sep2 !== -1 && !s.split("/").includes("..") && part2.trim(), "资源须含类型和稳定标识");
+  if (kind2 === "service" || kind2 === "service-read") {
+    const [host, ...tail] = part2.split("/");
+    if (["localhost", "127.0.0.1", "[::1]", "::1"].includes(host))
+      return kind2 + ":localhost/" + tail.join("/");
+  }
+  if (kind2 === "account") {
+    const pair = part2.split("/");
+    ensure(pair.length === 2 && pair.every((s2) => s2.trim()), "请使用认证域和稳定账号代号");
+  }
+  if (kind2 === "file") {
+    const path2 = Path(part2);
+    ensure(path2.is_absolute(), "file 资源请用实际绝对路径，不能用相对名称或临时别名");
+    return "file:" + casefold(path2.resolve().as_posix().replace(/\/+$/, ""));
+  }
+  return s;
+}
+function check_chat(t, role2, input, all, current4) {
+  const chat = UUID(input.replace(/^orca_session_id:/, ""));
+  ensure(
+    !all.some((o) => [o.coordinatorChat, o.parentChat, o.entryChat].includes(chat)),
+    "负责人聊天不能用作专业执行聊天"
+  );
+  ensure(
+    !all.some((o) => o.item !== t.item && o.usedChats?.includes(chat)),
+    "其他需求已使用此聊天，核实收件人，禁止继续派发"
+  );
+  ensure(
+    !all.some(
+      (o) => Object.values(o.jobs).some((j) => j !== current4 && (j.chat === chat || j.target === chat))
+    ),
+    "此聊天仍有在途派工"
+  );
+  ensure(!Object.entries(t.chats ?? {}).some(([k, id]) => k !== role2 && id === chat), "不同角色不能共用聊天");
+  return chat;
+}
+function register_route(t, x, all) {
+  const chat = UUID(val(x, "coordinatorChat"));
+  ensure(
+    !all.some((o) => o.coordinatorChat === chat || o.usedChats?.includes(chat)),
+    "协调聊天已用于其他需求或专业派工"
+  );
+  if (Object.hasOwn(x, "parentChat") || Object.hasOwn(x, "requestRef")) {
+    const parent = UUID(val(x, "parentChat")), ref = val(x, "requestRef");
+    ensure(parent !== chat && !all.some((o) => o.usedChats?.includes(parent)), "无效入口聊天");
+    ensure(!all.some((o) => o.requestRef === ref), "原消息已有归属，不可重复受理");
+    Object.assign(t, { parentChat: parent, requestRef: ref });
+  }
+  if (Object.hasOwn(x, "intakeId")) {
+    const id = val(x, "intakeId");
+    ensure(!all.some((o) => o.intakeId === id), "受理号已经关联其他事项");
+    t.intakeId = id;
+  }
+  t.coordinatorChat = chat;
+  return null;
+}
+
+// scheduler/coord-host.ts
+var HOME = joinPath(Path.home(), ".orca-rd");
+var MANAGER = "研发总负责人";
+var cli = orca;
+function chats(exe, role2) {
+  const listing = cli(exe, "bot", "chats", "--bot", role2);
+  if (!Array.isArray(listing.chats)) throw new ValueError("未能核实岗位聊天");
+  return { bot: listing.bot, chats: listing.chats };
+}
+function identity(exe) {
+  const active2 = chats(exe, MANAGER).chats.filter((c) => !c.closed);
+  const me = active2.filter((c) => c.self);
+  ensure(me.length === 1, "需从本机研发总负责人自己的聊天使用，不能代入其他会话");
+  return [me[0], new Set(active2.map((c) => c.id))];
+}
+function verify_chat(exe, role2, chat, item = null) {
+  const listing = chats(exe, role2);
+  const matches2 = listing.chats.filter((c) => c.id === chat && !c.home && !c.closed);
+  ensure(listing.bot === role2 && matches2.length === 1, "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送");
+  if (item !== null) {
+    const label2 = (matches2[0].title || "").replace(new RegExp("^" + MANAGER + "\\s*[:：]\\s*"), "");
+    const tag = /^(?:执行\s*)?#(\d+)\b/.exec(label2);
+    ensure(tag && Number(tag[1]) === item, "首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发");
+  }
+  return null;
+}
+function preflight(exe, t, ev) {
+  if (ev.op === "reserve") {
+    const role2 = val(ev, "role");
+    if (role2 === "Worker") return null;
+    ensure(SPECIALISTS.has(role2), "仅向团队在用岗位派工，评审和裁决由本单负责人负责");
+    const { bots } = cli(exe, "bot", "list");
+    const name = botName(t, role2);
+    ensure(
+      name !== MANAGER && matchesBinding(bots ?? [], name, t.teamScope?.bots[role2]?.id),
+      "请先核实本机唯一可用的岗位 Bot 及已发布绑定"
+    );
+    const target2 = ev.chat || t.handoffs?.[role2]?.chat || t.chats?.[role2];
+    if (target2 && target2 !== "new") verify_chat(exe, name, UUID(target2.replace(/^orca_session_id:/, "")));
+  } else if (ev.op === "attach") {
+    const key8 = val(ev, "job");
+    const job = t.jobs[key8];
+    ensure(Object.hasOwn(t.jobs, key8) && job && !job.ref, "请先核实派工预留和已登记的回执");
+    if (Object.hasOwn(job, "target")) {
+      ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, "ref")), "需要原始 Bot 派工消息 ID");
+      const chat = UUID(val(ev, "chat").replace(/^orca_session_id:/, ""));
+      verify_chat(exe, botName(t, job.role), chat, job.target === "new" ? t.item : null);
+      return [botName(t, job.role), chat];
+    }
+  }
+  return null;
+}
+function open_tab(exe, role2, chat) {
+  try {
+    cli(exe, "bot", "chats", "open", chat, "--bot", role2);
+    return { role: role2, chat, opened: true };
+  } catch (error) {
+    if (error instanceof Exit) throw error;
+    return {
+      role: role2,
+      chat,
+      opened: false,
+      notice: "派工已登记，标签显示待核实。仅用 bot chats open 恢复显示，禁止重发任务"
+    };
+  }
+}
+function manager_item(exe, t, include_closed = false) {
+  const chat = t.coordinatorChat;
+  if (!chat) throw new ValueError("原生主卡聊天或负责人不符");
+  const args = ["bot", "item", "list", "--bot", MANAGER, "--chat", chat, "--limit", "100"];
+  if (include_closed) args.push("--all");
+  const seen = /* @__PURE__ */ new Set();
+  let owner2, cursor;
+  while (true) {
+    const page = cli(exe, ...args, ...cursor ? ["--cursor", cursor] : []);
+    ensure(
+      page.botName === MANAGER && page.botId && (!owner2 || page.botId === owner2),
+      "未能核实原生主卡负责人"
+    );
+    owner2 = page.botId;
+    const matches2 = page.items?.filter((c) => c.number === t.item) ?? [];
+    if (matches2.length) {
+      const [card2] = matches2;
+      ensure(
+        matches2.length === 1 && card2.owner?.botId === owner2 && card2.chat?.id === chat,
+        "原生主卡聊天或负责人不符"
+      );
+      return card2;
+    }
+    cursor = page.nextCursor || page.cursor;
+    if (!cursor || seen.has(cursor))
+      throw new ValueError("未找到协调聊天的在途主卡或游标重复，交由原协调者核实");
+    seen.add(cursor);
+  }
+}
+function mail(exe, chat, title2, body, kind2 = "handoff") {
+  const folder = tempfile.TemporaryDirectory({ prefix: "rd-message-" });
+  try {
+    const file = (0, import_node_path6.join)(folder.value, "body.txt");
+    (0, import_node_fs4.writeFileSync)(file, body, { mode: 384 });
+    return cli(
+      exe,
+      "orchestration",
+      "send",
+      "--type",
+      kind2,
+      "--to",
+      "bot:" + MANAGER,
+      "--chat",
+      chat,
+      "--subject",
+      title2,
+      "--body-file",
+      file
+    );
+  } finally {
+    folder.finish();
+  }
+}
+function update_batch(exe, card2, out, ev) {
+  const { batch } = out, opts = [];
+  let msg;
+  if (ev.op === "append") {
+    const label2 = out.placement === "current" ? "并入本批" : "排入下一批";
+    const changed2 = names(ev, "criteria").join("、");
+    msg = label2 + " · " + changed2 + "。" + ev.note;
+    ensure(Object.hasOwn(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
+    opts.push("--done-means", (card2.doneMeans || "").trimEnd() + "\n新增验收项 · " + changed2);
+  } else {
+    msg = "上一批已通过，开始第 " + (batch.passed + 1) + " 批。";
+  }
+  msg += "\n本批 · " + batch.criteria.join("、");
+  if (batch.nextBatch.length) msg += "\n下一批 · " + batch.nextBatch.join("、");
+  cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, ...opts, "--comment", msg);
+  return "已更新原卡";
+}
+function update_phase(exe, card2, out) {
+  ensure(Object.hasOwn(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
+  const compact3 = (list) => list.join("、").slice(0, 100);
+  const msg = (out.phase.passed?.length ? compact3(out.phase.passed) : "上一阶段") + " 验收通过。当前阶段 · " + compact3(out.phase.criteria);
+  cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, "--comment", msg);
+  return "已更新阶段进度";
+}
+
+// scheduler/coord-intake.ts
+var import_node_util9 = require("node:util");
+
+// engine/authority.ts
+var LABELS = {
+  requirements: "需求范围",
+  prototype: "交互原型",
+  experience: "需求与原型",
+  architecture: "架构取舍",
+  solution: "技术设计与代码实施计划",
+  change: "增量变更",
+  repair: "新修复方案",
+  operations: "环境更新",
+  workflow: "流程节点确认",
+  choice: "方案选择"
+};
+var scopes = [
+  "technical",
+  "planning",
+  "fix",
+  "testing",
+  "recovery",
+  "local",
+  "prototype",
+  "architecture",
+  "solution",
+  "requirements",
+  "repair"
+];
+var names2 = {
+  technical: ["技术方案选择", "Technical choices"],
+  planning: ["计划与任务调整", "Planning and scheduling"],
+  fix: ["缺陷修复方案", "Fix strategy"],
+  testing: ["测试与补验策略", "Test strategy"],
+  recovery: ["异常恢复处理", "Recovery"],
+  local: ["本机环境更新", "Local services"],
+  prototype: ["交互原型确认", "Prototype review"],
+  architecture: ["重大架构取舍", "Architecture review"],
+  solution: ["技术设计与实施计划", "Solution review"],
+  requirements: ["需求范围确认", "Requirements review"],
+  repair: ["超限返工一次", "One extra repair"]
+};
+var scopeLabel = (s, en = false) => names2[s][en ? 1 : 0];
+var levelLabel = (n, en = false) => (en ? ["L0 · Human decisions", "L1 · Limited autonomy", "L2 · Full autonomy"] : ["L0 · 人工决策", "L1 · 有限自主决策", "L2 · 完全自主决策"])[n];
+var routine = ["technical", "planning", "fix", "testing", "recovery", "local"];
+var developer = ["technical", "fix", "testing", "recovery", "local"];
+var byRole = /* @__PURE__ */ new Map([
+  [LEAD, routine],
+  ["前端工程师", developer],
+  ["后端工程师", developer],
+  ["需求分析师", ["planning", "recovery"]],
+  ["架构师", ["technical", "planning", "fix", "recovery"]],
+  ["代码审查工程师", ["technical", "recovery"]],
+  ["测试工程师", ["testing", "recovery"]],
+  ["实施运维工程师", ["local", "recovery", "technical"]],
+  ["文档工程师", ["planning", "technical", "recovery"]]
+]);
+function permitted(role2, level) {
+  if (level === 0) return [];
+  if (role2 === LEAD && level === 2) return [...scopes];
+  return [...byRole.get(role2) ?? ["planning", "recovery"]];
+}
+function preset(level, role2 = LEAD) {
+  return { level, scopes: permitted(role2, level) };
+}
+function validAuthority(x, role2 = LEAD) {
+  if (!x || typeof x !== "object" || !("level" in x) || !("scopes" in x) || !Array.isArray(x.scopes))
+    return false;
+  if (x.level !== 0 && x.level !== 1 && x.level !== 2) return false;
+  const valid3 = permitted(role2, x.level);
+  return new Set(x.scopes).size === x.scopes.length && x.scopes.every((s) => valid3.includes(s));
+}
+function canDecide(a, category2, risk2, reversible) {
+  return reversible === true && a.scopes.includes(category2) && (a.level === 1 ? risk2 === "low" : a.level === 2 && typeof risk2 === "string" && ["low", "normal", "high"].includes(risk2));
+}
+function effective(policy3, role2 = LEAD) {
+  const stored = policy3?.roles?.[role2];
+  const base = validAuthority(stored, role2) ? stored : preset(0);
+  const override = policy3?.override;
+  if (!override) return base;
+  if (!validAuthority(override)) return preset(0);
+  if (role2 === LEAD) return { level: override.level, scopes: override.scopes };
+  return {
+    level: Math.min(override.level, base.level),
+    scopes: base.scopes.filter((s) => override.scopes.includes(s))
+  };
+}
+function authorityView(policy3, editable) {
+  return {
+    ...effective(policy3),
+    source: policy3?.override?.source ?? (policy3?.team ? "team" : "default"),
+    ...policy3?.team ? { team: policy3.team } : {},
+    revision: policy3?.revision ?? 0,
+    editable
+  };
+}
+
+// scheduler/review-policy.ts
+var FIELDS = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
+function options2(x) {
+  return Object.fromEntries(Object.entries(x).filter(([k]) => FIELDS.includes(k)));
+}
+function policy(x) {
+  if (x.workType === "maintenance") {
+    ensure(
+      !nonempty(x.requiredSteps) && !nonempty(x.reviewSteps) && (x.reviewMode === void 0 || x.reviewMode === "smart") && (x.size === void 0 || x.size === "S") && !x.hasUI,
+      "维护不承接产品审批或功能改动，单独关联原事项"
+    );
+    x = { ...x, size: "S", hasUI: false };
+  }
+  const {
+    size = x.smallBatch ? "S" : "M",
+    hasUI = true,
+    reviewMode: mode = "smart",
+    reviewSteps: chosen = [],
+    requiredSteps: forced = [],
+    reviewReason: reason = ""
+  } = x;
+  ensure(["S", "M", "L", "XL"].includes(size) && typeof hasUI === "boolean", "规模或界面标识无效");
+  ensure(!x.smallBatch || ["S", "M"].includes(size), "大需求不能借小项合办跳过评审");
+  ensure(["smart", "staged", "specified", "auto"].includes(mode), "审批模式无效");
+  for (const list of [chosen, forced])
+    ensure(
+      Array.isArray(list) && list.every(
+        (k) => Object.hasOwn(LABELS, k) && !["change", "repair", "operations", "workflow", "choice"].includes(k)
+      ),
+      "审批节点无效"
+    );
+  ensure(mode !== "specified" || chosen.length, "按需审批需指定节点");
+  if (mode === "auto" || mode === "specified")
+    ensure(String(reason || "").trim(), "核实用户明确选择的审批方式");
+  const normal = hasUI ? ["requirements", "prototype", "solution"] : ["requirements", "solution"];
+  const smart = size === "XL" ? normal : size === "L" ? [hasUI ? "experience" : "requirements", "solution"] : [];
+  const defaults3 = mode === "smart" ? smart : mode === "staged" ? normal : [];
+  const requested = /* @__PURE__ */ new Set([...defaults3, ...chosen, ...forced]);
+  if (requested.has("experience") && (requested.has("requirements") || requested.has("prototype"))) {
+    requested.delete("experience");
+    requested.add("requirements");
+    if (hasUI) requested.add("prototype");
+  }
+  const accepted2 = {};
+  return {
+    size,
+    classified: Object.hasOwn(x, "size"),
+    hasUI,
+    mode,
+    steps: Object.keys(LABELS).filter((k) => requested.has(k)),
+    required: forced,
+    // An explicit request for human review survives a change in autonomy.
+    manual: [.../* @__PURE__ */ new Set([...forced, ...chosen, ...mode === "staged" ? normal : []])],
+    reason,
+    accepted: accepted2
+  };
+}
+
+// scheduler/task-helpers.ts
+var now = () => (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "+00:00");
+var dump = (x) => encodeLedger(x, { ensure_ascii: false, sort_keys: true });
+function save_proof(t, job, completed) {
+  if (job.jointCheck || job.parentRef || job.role !== assignment(t) || t.stage === "build") return null;
+  const target2 = t.stage === "test" ? t : at(t, "repair");
+  const key8 = t.stage + "Ref";
+  Reflect.deleteProperty(target2, key8);
+  if (nonempty(completed)) Reflect.set(target2, key8, at(job, "ref"));
+  return null;
+}
+function reset_check(t) {
+  for (const key8 of ["verification", "inlineProof", "testRef", "runtimeProof", "tester"])
+    Reflect.deleteProperty(t, key8);
+  return null;
+}
+
+// scheduler/review-state.ts
+function pending(t) {
+  const review4 = t.review;
+  return review4?.steps?.find((step2) => !Object.hasOwn(review4.accepted ?? {}, step2)) ?? null;
+}
+function start(t, x, step2, extra2) {
+  ensure(
+    ![t.approval, t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait].some(nonempty),
+    "请先核实实际执行与未决派工"
+  );
+  ensure(Object.hasOwn(LABELS, step2), "审批节点无效");
+  t.approval = {
+    id: uid(),
+    step: step2,
+    version: t.version,
+    prior: t.stage,
+    artifact: val(x, "artifact", 600),
+    summary: val(x, "note", 800),
+    ...extra2
+  };
+  t.stage = "decision";
+  t.next = "待确认 · " + LABELS[step2];
+  return null;
+}
+
+// scheduler/delegation.ts
+var gates = /* @__PURE__ */ new Map([
+  ["prototype", ["prototype"]],
+  ["requirements", ["requirements"]],
+  ["experience", ["requirements", "prototype"]],
+  ["architecture", ["architecture"]],
+  ["solution", ["solution"]],
+  ["repair", ["repair"]]
+]);
+function delegatedStep(t, step2) {
+  if (!step2 || t.approval || !t.run || [t.jobs, waits(t), t.handoffs, t.workspaceWait, t.recoveryLimit, t.checkStop].some(nonempty))
+    return;
+  const grant = effective(t.authority), categories = gates.get(step2);
+  if (!categories || grant.level !== 2 || !categories.every((s) => grant.scopes.includes(s))) return;
+  if (step2 === "repair") {
+    if (t.stage !== "decision" || t.previous !== "escalate" || !t.repair || t.rounds !== 3 || t.extraRepair || t.authority?.repairUsed === t.version)
+      return;
+  } else {
+    const review4 = t.review;
+    if (t.stage !== "plan" || !review4 || pending(t) !== step2 || review4.mode !== "smart" || !review4.manual)
+      return;
+    if ([...review4.manual, ...review4.required ?? []].some(
+      (key8) => key8 === step2 || gates.get(key8)?.some((s) => categories.includes(s))
+    ))
+      return;
+  }
+  return categories[0];
+}
+function authorityHint(t) {
+  const a = effective(t.authority);
+  const step2 = t.stage === "decision" ? "repair" : pending(t) ?? void 0;
+  const delegated = delegatedStep(t, step2);
+  return {
+    level: a.level,
+    scopes: a.scopes,
+    revision: t.authority?.revision ?? 0,
+    source: t.authority?.override?.source ?? (t.authority?.team ? "team" : "default"),
+    ...delegated ? { delegatedStep: step2 } : {}
+  };
+}
+function actorRole(t, x, actor) {
+  if (!actor || !t.coordinatorChat || !t.run || CLOSED.has(t.stage))
+    throw new ValueError("仅本单在途会话可登记决策");
+  if (x.job === void 0 && x.ref === void 0) {
+    ensure(actor === t.coordinatorChat, "请交原需求负责人裁决");
+    return LEAD;
+  }
+  const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
+  if (!job || !job.ref || job.ref !== x.ref || job.chat !== actor || job.parentRef || t.chats?.[job.role] !== actor || actor === t.coordinatorChat || job.role === LEAD || !ROLES.has(job.role))
+    throw new ValueError("仅本单原岗位及派工引用可登记决策");
+  return job.role;
+}
+var shared = ["item", "event", "op", "rev", "version", "job", "ref", "role", "evidence"];
+function recordDecision(db, t, x, actor) {
+  const role2 = actorRole(t, x, actor);
+  const keys = x.op === "decision-result" ? ["decision", "outcome"] : ["category", "step", "reason", "impact", "plan", "risk", "reversible", "artifact"];
+  ensure(
+    Object.keys(x).every((k) => shared.includes(k) || keys.includes(k)) && (!Object.hasOwn(x, "role") || x.role === role2),
+    "仅记录本次决策字段，不能代替审批、运维或交付"
+  );
+  if (x.op === "decision-result") {
+    const decision3 = val(x, "decision");
+    const original = db.one(
+      "select json_extract(data,'$.role') role,json_extract(data,'$.ref') ref from events where item=? and token=? and json_extract(data,'$.op')='resolve-decision' and json_extract(data,'$.version')=?",
+      t.item,
+      decision3,
+      t.version
+    );
+    ensure(
+      original && (role2 === LEAD || original.role === role2 && original.ref === x.ref),
+      "核实原决策、版本和岗位"
+    );
+    ensure(
+      !db.one(
+        "select 1 from events where item=? and json_extract(data,'$.op')='decision-result' and json_extract(data,'$.decision')=?",
+        t.item,
+        decision3
+      ),
+      "本决策已有验证结果"
+    );
+    ensure(["pass", "fail", "rework"].includes(x.outcome), "请核实决策验证结果");
+    return { ...x, role: role2, decision: decision3, evidence: safeText(x.evidence, 500) };
+  }
+  const authority = effective(t.authority, role2);
+  ensure(
+    scopes.includes(x.category) && canDecide(authority, x.category, x.risk, x.reversible),
+    role2 === LEAD ? "超出本单自主决策范围，需用户确认" : "超出岗位授权，交原需求负责人裁决"
+  );
+  const reason = safeText(x.reason, 500), impact = safeText(x.impact, 500), plan5 = safeText(x.plan, 600);
+  if (x.evidence !== void 0) safeText(x.evidence, 500);
+  const kind2 = role2 === LEAD ? "lead" : "auto";
+  if (x.step !== void 0) {
+    const step2 = val(x, "step");
+    ensure(role2 === LEAD && delegatedStep(t, step2) === x.category, "该节点需人工确认或并非当前待审项");
+    ensure(
+      ![t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait, t.changeDraft].some(nonempty),
+      "先核实在途工作及待处理的增量"
+    );
+    const artifact = safeText(x.artifact, 600);
+    if (step2 === "repair") {
+      if (!t.authority) throw new ValueError("无追加授权");
+      t.authority.repairUsed = t.version;
+      t.extraRepair = true;
+      t.stage = "escalate";
+      delete t.previous;
+      t.next = "仅追加一次替代方案，核实失败原因后裁决";
+    } else {
+      const review4 = t.review;
+      if (!review4) throw new ValueError("找不到当前待审材料");
+      review4.accepted[step2] = { artifact, request: x.event, version: t.version, by: "bot" };
+      t.next = pending(t) ? "继续准备下一项设计材料" : "已完成授权内的设计裁决，按计划推进";
+    }
+  } else {
+    ensure(
+      !HOLD.has(t.stage) && !t.approval && !t.recoveryLimit && !t.changeDraft,
+      "先核实原单暂停、待确认或恢复条件"
+    );
+    ensure(
+      (!gates.has(x.category) || x.category === "architecture") && x.artifact === void 0,
+      "审批类决策须绑定当前步骤与材料"
+    );
+  }
+  return { ...x, role: role2, kind: kind2, reason, impact, plan: plan5 };
+}
+function validateGrant(x) {
+  if (!x || x.verified !== true || ![0, 1, 2].includes(x.level))
+    throw new ValueError("仅限已核实的用户明确授权");
+  const authority = { level: x.level, scopes: x.scopes === void 0 ? preset(x.level).scopes : x.scopes };
+  ensure(validAuthority(authority), "请核实授权等级与类别");
+  const replyRef = val(x, "replyRef", 240), note = safeText(x.note, 500);
+  return { ...authority, replyRef, note, verified: true };
+}
+function grantRequest(db, t, x, actor) {
+  ensure(
+    t.coordinatorChat && t.coordinatorChat === actor && !CLOSED.has(t.stage),
+    "仅当前负责人可记录本单用户授权"
+  );
+  ensure(
+    Object.keys(x).every(
+      (k) => ["op", "event", "item", "version", "rev", "level", "scopes", "replyRef", "note", "verified"].includes(
+        k
+      )
+    ),
+    "仅记录用户明确授权，不修改审批或验收范围"
+  );
+  const grant = validateGrant(x);
+  ensureGrantRef(db, grant.replyRef, t);
+  const p = t.authority ??= { revision: 0, roles: {} };
+  p.override = { level: grant.level, scopes: grant.scopes, source: "user" };
+  p.revision++;
+  return { ...x, ...grant, source: "user" };
+}
+function ensureGrantRef(db, ref, t) {
+  ensure(
+    ref !== t?.requestRef && !Object.values(t?.jobs ?? {}).some((j) => j.ref === ref) && !db.one(
+      "SELECT 1 FROM events WHERE json_extract(data,'$.replyRef')=? OR json_extract(data,'$.ref')=? OR json_extract(data,'$.requestRef')=? LIMIT 1",
+      ref,
+      ref,
+      ref
+    ) && !db.one(
+      "SELECT 1 FROM config WHERE (name LIKE 'follow:%' OR name LIKE 'intake:%') AND json_extract(data,'$.sentRef')=? LIMIT 1",
+      ref
+    ),
+    "已使用的回执或派工消息不能作为授权"
+  );
+}
+function consult(t, x) {
+  const { step: step2, risk: risk2, reversible } = x;
+  const category2 = scopes.find((s) => s === x.category);
+  const user = { route: "user", reason: "未授权、缺少必要信息或必须人工确认" };
+  if (CLOSED.has(t.stage) || t.approval || t.recoveryLimit || t.checkStop || HOLD.has(t.stage) && step2 !== "repair")
+    return { route: "hold", reason: "保留当前暂停、审批或停止状态" };
+  if (!category2 || reversible !== true || typeof risk2 !== "string" || !["low", "normal", "high"].includes(risk2))
+    return user;
+  if (step2 !== void 0 || gates.has(category2) && category2 !== "architecture") {
+    if (typeof step2 !== "string" || delegatedStep(t, step2) !== category2) return user;
+    return { route: "lead", action: step2 === "repair" ? "repair-review" : "approve", step: step2 };
+  }
+  if (typeof x.role === "string" && x.role !== LEAD && ROLES.has(x.role) && Object.values(t.jobs).some((j) => j.role === x.role && j.ref && j.chat && !j.parentRef) && canDecide(effective(t.authority, x.role), category2, risk2, reversible))
+    return { route: "role", role: x.role, action: "resolve-decision" };
+  if (canDecide(effective(t.authority), category2, risk2, reversible))
+    return { route: "lead", action: "resolve-decision" };
+  return user;
+}
+function requestChoice(t, x, actor) {
+  ensure(
+    actor && t.coordinatorChat === actor && t.run && !CLOSED.has(t.stage) && !HOLD.has(t.stage) && !t.changeDraft && !t.recoveryLimit,
+    "核实负责人及当前在途状态"
+  );
+  ensure(
+    Object.keys(x).every(
+      (k) => [
+        "item",
+        "event",
+        "op",
+        "version",
+        "rev",
+        "category",
+        "reason",
+        "impact",
+        "plan",
+        "risk",
+        "reversible",
+        "human",
+        "evidence"
+      ].includes(k)
+    ),
+    "普通方案选择不能执行其他操作"
+  );
+  ensure(
+    scopes.includes(x.category) && (!gates.has(x.category) || x.category === "architecture"),
+    "正式审批按当前节点提审"
+  );
+  ensure(
+    typeof x.reversible === "boolean" && ["low", "normal", "high"].includes(x.risk),
+    "标明实际风险与可撤销性"
+  );
+  const note = scopeLabel(x.category) + " · " + safeText(x.reason, 350) + "。影响范围 · " + safeText(x.impact, 300);
+  const artifact = safeText(x.plan, 550);
+  if (x.evidence !== void 0) safeText(x.evidence, 500);
+  start(t, { artifact, note }, "choice");
+  return {
+    ...x,
+    note,
+    artifact,
+    avoidable: !x.human && canDecide(effective(t.authority), x.category, x.risk, x.reversible)
+  };
+}
+
+// scheduler/git-baseline.ts
+var import_node_crypto3 = require("node:crypto");
+function active(t) {
+  return t.strategy?.workType === "maintenance";
+}
+function branch(p, name) {
+  if (typeof name !== "string" || !name || name.startsWith("-") || name.startsWith("refs/") || casefold(name) === casefold(at(p, "integrationBranch"))) {
+    throw new ValueError("仅限已明确指定的本地非公共分支");
+  }
+  return name;
+}
+function fingerprint(path2) {
+  return (0, import_node_crypto3.createHash)("sha256").update(git(path2, "ls-files", "--stage", "-z")).digest("hex");
+}
+function oid(path2, value) {
+  if (typeof value !== "string" || !/^[0-9a-f]{7,64}$/.test(value)) throw new ValueError("提供实际提交哈希");
+  return git(path2, "rev-parse", "--verify", value + "^{commit}");
+}
+function verify_root(root, branch2, common2) {
+  const path2 = Path(root).resolve({ strict: true });
+  ensure(
+    equal(Path(git(path2, "rev-parse", "--show-toplevel")).resolve(), path2) && equal(Path(git(path2, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(), common2),
+    "Git 工作树或项目归属不符"
+  );
+  const actual = git(path2, "branch", "--show-current");
+  ensure(
+    actual === branch2,
+    "当前分支 " + actual + " 与登记 " + branch2 + " 不符。用户已指定当前开发分支时，首次 workspace 传 branch 和 reviewed=true。不要修改项目登记或自动切换。"
+  );
+  git(path2, "check-ref-format", "--branch", branch2);
+  for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
+    const file = git(path2, "rev-parse", "--path-format=absolute", "--git-path", marker);
+    ensure(!Path(file).exists(), "先处理现有 Git 操作");
+  }
+  return git(path2, "rev-parse", "HEAD");
+}
+function setup(t, p, x) {
+  if (!active(t)) return null;
+  ensure(
+    x.mode === "write" && !x.parallel && x.reviewed === true,
+    "维护只在指定主工作区，核实本次授权后传 reviewed=true"
+  );
+  const name = branch(p, x.branch);
+  ensure(name === at(t.strategy, "branch"), "维护分支与入口授权不一致");
+  const operation = at(t.strategy, "operation");
+  ensure(operation === "inspect" || p.autoCommit, "项目不允许自动修改 Git 历史或分支");
+  if (nonempty(t.workspace)) return null;
+  const path2 = Path(at(p, "root")).resolve();
+  const before = verify_root(path2, name, joinPath(path2, ".git").resolve());
+  const baseline2 = { operation, before, index: fingerprint(path2) };
+  if (operation === "history") {
+    const base = oid(path2, x.base);
+    ensure(
+      base !== before && git(path2, "merge-base", base, before) === base,
+      "基线必须是调整范围之前的祖先提交"
+    );
+    const range = base + ".." + before;
+    ensure(!git(path2, "rev-list", "--merges", range), "含合并提交，单独核实范围");
+    const [first] = git(path2, "rev-list", "--reverse", range).split(/\r?\n/);
+    ensure(!git(path2, "branch", "-r", "--contains", first), "范围包含已推送记录，停止重排");
+    baseline2.base = base;
+  } else if (operation === "createBranch") {
+    const dest = branch(p, at(t.strategy, "newBranch"));
+    git(path2, "check-ref-format", "--branch", dest);
+    ensure(!git(path2, "branch", "--list", dest), "目标分支已存在");
+    baseline2.newBranch = dest;
+  }
+  t.maintenance = baseline2;
+  return null;
+}
+
+// engine/config.ts
+var Invalid = class extends Error {
+};
+function requireValid(cond, reason) {
+  if (!cond) throw new Invalid(reason);
+}
+var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
+var slot = (site, user) => digest(site + "\0" + fold(user));
+var identity2 = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
+function cleanUrl(s) {
+  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
+  try {
+    const u = new URL(s);
+    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
+  } catch {
+    return "";
+  }
+}
+function canonical(name) {
+  requireValid(typeof name === "string", "账号池名称无效");
+  if (!name.includes("://")) {
+    const list = name.split("/");
+    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
+    return name;
+  }
+  requireValid(
+    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
+    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
+  );
+  return new URL(name).origin;
+}
+function inventory(doc) {
+  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
+  requireValid(
+    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
+    "请检查 pools 或 authDomain 配置"
+  );
+  for (const [raw, items] of entries(doc.pools)) {
+    const site = canonical(raw), web = site.includes("://"), prefix2 = site.split("/")[0];
+    requireValid(!sites.has(site) && Array.isArray(items), "站点或分组重复，或账号池格式异常");
+    requireValid(web ? !!domain : domain !== prefix2, "请检查资源池的统一认证域");
+    const ids = items.map((pair) => {
+      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
+      if (!web) {
+        requireValid(part.test(pair), "账号代号无效");
+        return "account:" + prefix2 + "/" + pair;
+      }
+      const i = pair.indexOf("/"), user = pair.slice(0, i);
+      requireValid(
+        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
+        "登录资料格式异常，未保存"
+      );
+      return identity2(domain, user);
+    });
+    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
+    sites.set(site, ids);
+  }
+  return sites;
+}
+
+// engine/queue.ts
+function mirror(db, id) {
+  if (!db.has("native")) return;
+  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
+  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+}
+function workspaceAliases(tickets3, roots) {
+  const aliases = /* @__PURE__ */ new Map();
+  const add2 = (p) => {
+    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
+  };
+  for (const root of roots) add2(root);
+  for (const t of tickets3) if (t.workspace?.path && !t.workspace.removed) add2(t.workspace.path);
+  return aliases;
+}
+function queueSnapshot(db, tickets3, request2) {
+  const native2 = /* @__PURE__ */ new Map();
+  let needsPool = !!request2?.[2].pool;
+  for (const t of tickets3) {
+    if (!queued(t) && t.item !== request2?.[0]) continue;
+    const card2 = mirror(db, t.item);
+    if (card2) native2.set(t.item, card2);
+    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
+  }
+  return { native: native2, needsPool };
+}
+function planLocalQueue(input) {
+  const roots = /* @__PURE__ */ new Set();
+  for (const t of input.tickets) {
+    if (!t.projectId || !t.workspaceWait && t.stage !== "integrate") continue;
+    const root = input.projects.projects?.[t.projectId]?.root;
+    if (root) roots.add(root);
+  }
+  return planQueue(input, roots.size ? workspaceAliases(input.tickets, roots) : void 0);
+}
+var pending2 = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
+function notifications(db, before, after, local) {
+  const records = pending2(db), wake2 = [];
+  const keys = new Set(before.map(canonicalJson)), active2 = new Set(after.map(canonicalJson));
+  for (const r of records) {
+    const key8 = canonicalJson(r.target);
+    if (!active2.has(key8)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
+    keys.add(key8);
+  }
+  for (const target2 of after) {
+    const key8 = canonicalJson(target2);
+    if (!target2.coordinatorChat || target2.item === local || keys.has(key8)) continue;
+    keys.add(key8);
+    const id = uid();
+    db.put("wake:" + id, { id, target: target2, status: "pending", since: Date.now() / 1e3 });
+    wake2.push(target2);
+  }
+  return wake2;
+}
+
+// scheduler/projects.ts
+var require2 = ensure;
+function get2(db, key8, fallback = null) {
+  const row = new Store(db.db).one("SELECT data FROM config WHERE name=?", key8);
+  return row ? parse2(row.data) : fallback;
+}
+function put(db, key8, value) {
+  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key8, json.dumps(value, { ensure_ascii: false })]);
+  return null;
+}
+function tickets(db) {
+  return Object.fromEntries(
+    new Store(db.db).all("SELECT id,data FROM tickets").map(({ id, data }) => [id, parse2(data)])
+  );
+}
+function bind(db, chat, key8) {
+  require2(!Object.values(tickets(db)).some((t) => t.coordinatorChat === chat), "需求协调会话不能改为项目入口");
+  const records = new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'");
+  require2(!records.some(
+    (r) => parse2(r.data).coordinatorChat === chat
+  ), "此会话正在受理需求");
+  const projectId = nonempty(key8) ? match(db, key8) : null;
+  put(db, "entry:" + chat, projectId);
+  put(db, "focus:" + chat, null);
+  return { projectId };
+}
+function focus(db, chat, n, source2) {
+  require2(source2 === "user", "只有用户明确指向的消息才改变焦点");
+  const t = tickets(db)[int(n)];
+  require2(t?.projectId, "未绑定项目的历史单须先核实");
+  const fixed = get2(db, "entry:" + chat);
+  require2(fixed === null || fixed === t.projectId, "不能改变项目专属入口的归属");
+  put(db, "focus:" + chat, { item: t.item, version: t.version, projectId: t.projectId });
+  return { focus: n };
+}
+function resolve4(db, chat, x) {
+  const byId = tickets(db), all = Object.values(byId), own2 = all.find((t2) => t2.coordinatorChat === chat);
+  const fixed = get2(db, "entry:" + chat), f = get2(db, "focus:" + chat) ?? {};
+  const choices2 = all.flatMap(
+    (t2) => t2.projectId && (!fixed || t2.projectId === fixed) && !["done", "canceled"].includes(t2.stage) && ([t2.entryChat, t2.coordinatorChat, t2.parentChat].includes(chat) || t2.item === f.item) ? [{ item: t2.item, projectId: t2.projectId, title: t2.title }] : []
+  );
+  const options5 = { clarify: true, choices: choices2 };
+  const intent2 = x.intent === void 0 ? "follow" : x.intent;
+  require2(["follow", "new", "event", "query"].includes(intent2), "意图无效");
+  let pid;
+  try {
+    pid = x.projectId ? match(db, x.projectId) : null;
+  } catch (e) {
+    if (e instanceof Exit) throw e;
+    return options5;
+  }
+  if (pid && fixed && pid !== fixed) return options5;
+  if (intent2 === "event") {
+    const hits = all.filter(
+      (t3) => x.ref && (t3.requestRef === x.ref || t3.run === x.ref || Object.values(t3.jobs).some((j) => j.ref === x.ref))
+    );
+    const t2 = hits[0];
+    if (hits.length !== 1 || x.item && String(t2.item) !== String(x.item) || pid && pid !== t2.projectId || fixed && fixed !== t2.projectId || x.version && x.version !== t2.version)
+      return { ignore: true };
+    return {
+      item: t2.item,
+      projectId: t2.projectId ?? null,
+      coordinatorChat: t2.coordinatorChat ?? null,
+      version: t2.version
+    };
+  }
+  if (intent2 === "new") {
+    const projectId = pid || fixed || f.projectId || own2?.projectId;
+    return projectId ? { projectId } : options5;
+  }
+  let item = x.item ? Number(x.item) : f.item || own2?.item;
+  if (x.item && (!Number.isSafeInteger(item) || String(item) !== String(x.item))) return options5;
+  if (pid && !x.item && (!item || byId[item]?.projectId !== pid))
+    item = own2?.projectId === pid ? own2.item : void 0;
+  if (f.intakeId && !x.item && (!pid || f.projectId === pid))
+    return { pending: f.intakeId, projectId: f.projectId };
+  if (!item) {
+    const matches2 = choices2.filter((c) => {
+      const t2 = byId[c.item];
+      return (!pid || c.projectId === pid) && (t2.parentChat === chat || t2.entryChat === chat);
+    });
+    if (matches2.length !== 1) return options5;
+    item = matches2[0].item;
+  }
+  const t = byId[item];
+  if (!t?.projectId || t.stage === "canceled" && intent2 === "follow" || (pid || fixed) && (pid || fixed) !== t.projectId)
+    return options5;
+  if (!x.item && item === f.item && t.version !== f.version && own2?.item !== item) return options5;
+  return {
+    item: t.item,
+    projectId: t.projectId,
+    stage: t.stage,
+    version: t.version,
+    coordinatorChat: at(t, "coordinatorChat")
+  };
+}
+var digest2 = fileDigest;
+function guides(root) {
+  const skill = Path(entryFile).resolve().parents[1];
+  const team2 = [
+    "rd-orchestrator",
+    "requirement-manager",
+    "quality-gate",
+    "code-review",
+    "progress-report",
+    "task-recovery",
+    "context-manager",
+    "resource-manager"
+  ].map((k) => joinPath(skill.parent, k + "/SKILL.md"));
+  for (const k of [
+    "prototype-design",
+    "architecture-design",
+    "implementation-plan",
+    "approval-manager",
+    "opensource-integration",
+    "environment-diagnosis",
+    "fault-diagnosis",
+    "project-onboarding"
+  ])
+    team2.push(...joinPath(skill.parent, k).rglob("*.md"));
+  team2.push(...joinPath(skill, "references").glob("*.md"), ...joinPath(skill, "scripts").glob("*.cjs"));
+  const files = [joinPath(root, "AGENTS.md"), joinPath(root, "wiki/index.md")];
+  for (const k of [".agents/skills", ".zcode/skills"]) files.push(...joinPath(root, k).glob("*/SKILL.md"));
+  const present = (list) => list.filter((f) => f.is_file()).sort();
+  const sources = present(files);
+  return { team: digest2(present(team2)), project: digest2(sources), files: sources.map(String) };
+}
+function assign(db, t, x, data) {
+  if (t.parentChat)
+    t.entryChat = data.find((a) => a.coordinatorChat === t.parentChat)?.entryChat ?? t.parentChat;
+  else if (t.coordinatorChat) t.entryChat = t.coordinatorChat;
+  if (!x.projectId) return null;
+  const pid = match(db, x.projectId);
+  require2(match(db, x.project) === pid, "项目与项目编号冲突");
+  const p = registry(db, pid), environment = x.environment || p.environment;
+  const runtime = select(db, pid, environment);
+  Object.assign(t, {
+    projectId: pid,
+    environment,
+    project: p.name,
+    policyHash: fingerprint2({ ...p, environment, runtime }),
+    skillVersion: guides(p.root),
+    dataScope: pid + "/item-" + t.item,
+    attemptCount: 0
+  });
+  return null;
+}
+function fingerprint2(p) {
+  return hashlib.sha256(encode(json.dumps(p, { sort_keys: true }))).hexdigest();
+}
+function bound(db, t) {
+  const id = at(t, "projectId");
+  const p = registry(db, id);
+  if (t.environment) Object.assign(p, { environment: t.environment, runtime: select(db, id, t.environment) });
+  require2(at(t, "policyHash") === fingerprint2(p), "项目配置变化，先核实原工作区和分支策略");
+  return p;
+}
+
+// scheduler/delivery-workspace.ts
+function clean(path2) {
+  return !git(path2, "status", "--porcelain=v1", "--untracked-files=normal");
+}
+function primary(p) {
+  const root = Path(p.root).resolve({ strict: true });
+  const common2 = joinPath(root, ".git").resolve({ strict: true });
+  ensure(common2.is_dir(), "主工作区必须是本项目原始仓库");
+  return [root, common2, verify_root(root, p.personalBranch, common2)];
+}
+function inspect(p) {
+  const root = Path(p.root).resolve({ strict: true });
+  const branch2 = git(root, "branch", "--show-current");
+  const commit2 = verify_root(root, branch2, joinPath(root, ".git").resolve());
+  return {
+    projectId: at(p, "id"),
+    root: String(root),
+    branch: branch2,
+    personalBranch: p.personalBranch,
+    commit: commit2,
+    integration: p.integrationBranch,
+    clean: clean(root),
+    environment: p.environment,
+    localTracking: git(
+      root,
+      "rev-parse",
+      "--verify",
+      "refs/remotes/" + at(p, "remote") + "/" + at(p, "integrationBranch")
+    )
+  };
+}
+function file_states(path2, files) {
+  const names3 = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files);
+  const root = expandShortPath(String(path2));
+  const states = {};
+  for (const name of names3.sort()) {
+    const file = joinPath(root, name);
+    ensure(
+      !file.is_symlink() && file.resolve().is_relative_to(root) && !file.is_dir(),
+      "自测仅对工作区内的普通文件生效"
+    );
+    states[name] = file.exists() ? hashlib.sha256(file.read_bytes()).hexdigest() : null;
+  }
+  return states;
+}
+function changed_files(path2, base) {
+  const tracked = git(path2, "diff", "--no-renames", "--name-only", "-z", base, "--");
+  const untracked = git(path2, "ls-files", "--others", "--exclude-standard", "-z");
+  return new Set([...tracked.split("\0"), ...untracked.split("\0")].filter(Boolean));
+}
+function taskChanges(path2, base, w) {
+  const files = changed_files(path2, base);
+  for (const name of Object.keys(w.preserved ?? {})) files.delete(name);
+  return files;
+}
+function private_path(db, t, generation) {
+  const base = joinPath(joinPath(home(db).resolve(), "trees"), at(t, "projectId"));
+  const path2 = joinPath(base, at(t, "item") + "-v" + generation);
+  ensure(equal(path2.resolve(), path2), "团队工作树根路径含重定向");
+  return path2;
+}
+function verify(db, t, strict = false) {
+  const p = bound(db, t);
+  if (!t.workspace || !nonempty(t.workspace) || t.workspace.removed)
+    throw new ValueError("需登记本版本工作区");
+  const w = t.workspace;
+  const path2 = Path(w.path).resolve({ strict: true });
+  const root = Path(p.root).resolve({ strict: true });
+  const expected = at(w, "kind") === "primary" ? root : private_path(db, t, at(w, "generation"));
+  ensure(equal(path2, expected), "工作区路径异常");
+  const head = verify_root(path2, at(w, "branch"), joinPath(root, ".git").resolve());
+  ensure(head === at(w, "head"), "提交基线已变化，先人工核实归属");
+  if (at(w, "mode") === "runtime") {
+    ensure(w.kind === "primary", "网页操作仅绑定主目录作为项目入口");
+    return path2;
+  }
+  const design = strict && t.verification?.kind === "design";
+  const old = w.preserved ?? {};
+  if (design || nonempty(old)) {
+    ensure(equal(file_states(path2, old), old), "用户已有文件发生变化，先核实当前基线");
+    if (design) {
+      const files = taskChanges(path2, head, w);
+      files.delete(at(t.verification, "document"));
+      ensure(!files.size, "纯设计任务不得修改业务代码");
+    } else if (strict || w.mode === "read") {
+      ensure(equal(changed_files(path2, head), new Set(Object.keys(old))), "本单仍有未提交内容或基线变化");
+    }
+  } else if (strict || w.mode === "read") {
+    ensure(clean(path2), "被测代码存在未提交变更，不能冻结版本");
+  }
+  return path2;
+}
+function holders(t, data, root) {
+  return workspaceOwners(t, data, String(root), workspaceAliases(data, [String(root)])).map((o) => o.item);
+}
+function eligible(t) {
+  return !nonempty(t.smallBatch) && (!t.review?.classified || ["L", "XL"].includes(at(t.review, "size")));
+}
+function checkedProject(db, t, x) {
+  const p = bound(db, t);
+  const old = t.workspace;
+  if (x.branch != null) {
+    const branch2 = branch(p, x.branch);
+    ensure(
+      x.reviewed === true && !x.parallel && x.mode !== "runtime" && (!nonempty(old) || old?.removed || at(old, "branch") === branch2),
+      "指定分支须经本次授权，传 reviewed=true，主树分支必须一致"
+    );
+    return { ...p, personalBranch: branch2 };
+  }
+  if (old?.kind === "primary" && old.mode === "read" && x.mode === "write") {
+    ensure(at(old, "branch") === p.personalBranch, "本次写入需明确指定当前分支");
+  }
+  return p;
+}
+function runtimeRoot(p) {
+  const root = Path(p.root).resolve({ strict: true });
+  const branch2 = git(root, "branch", "--show-current");
+  const common2 = joinPath(root, ".git").resolve({ strict: true });
+  ensure(branch2 && common2.is_dir(), "核对本机项目入口和当前分支");
+  return [root, common2, verify_root(root, branch2, common2), branch2];
+}
+function temporaryBranch(p, item, generation) {
+  return at(p, "temporaryBranchPrefix") + "/" + item + "-v" + generation;
+}
+function assign2(db, t, x, data) {
+  ensure(["plan", "build", "fix", "diagnose"].includes(at(t, "stage")), "当前阶段不能切换工作区");
+  const { mode } = x;
+  if (mode !== "read" && mode !== "write" && mode !== "runtime")
+    throw new ValueError("mode 为 read、write 或 runtime");
+  const p = checkedProject(db, t, x);
+  const old = t.workspace;
+  if (old?.mode === "runtime" && mode !== "runtime") {
+    ensure(x.reviewed === true && x.note?.trim(), "范围变为代码任务，需核实新授权和说明原因");
+  }
+  ensure(!x.isolate, "不再按 isolate 创建工作树。仅确需同时编码并分别验证的大需求使用 parallel=true 和 note");
+  if (old && nonempty(old) && !old.removed) {
+    ensure(mode !== "runtime" || old.mode === "runtime", "不得用运行环境模式覆盖代码工作区");
+    if (at(old, "mode") === mode || old.mode === "write") {
+      verify(db, t);
+      delete t.workspaceWait;
+      return null;
+    }
+    if (old.mode === "read") {
+      verify(db, t, true);
+      if (old.kind === "temporary" && mode === "write") {
+        old.mode = "write";
+        return null;
+      }
+    }
+  }
+  const [root, common2, head, current4 = p.personalBranch] = mode === "runtime" ? runtimeRoot(p) : primary(p);
+  const owners = holders(t, data, root);
+  const writers = data.filter((o) => owners.includes(o.item) && o.workspace?.mode === "write");
+  const conflict = mode !== "runtime" && (writers.length > 0 || mode === "write" && owners.length > 0);
+  if (x.parallel === true) {
+    ensure(eligible(t), "明确判为微小或一般的需求共用主树，冲突时排队");
+    ensure(
+      mode === "write" && String(x.note || "").trim(),
+      "只有并行编码、独立验证的大需求可分叉，请说明必要性"
+    );
+  }
+  const fork = x.parallel === true && writers.some(eligible);
+  if (conflict && !fork) {
+    if (old?.mode === "read" && !old.removed) {
+      ensure(t.stage === "plan" && !t.candidate, "已有候选，先核实原版本，重新规划后再升级");
+      delete t.workspace;
+    }
+    t.workspaceWait = { mode, owners };
+    if (x.branch && x.reviewed === true) t.workspaceWait.branch = current4;
+    t.next = "等待主工作区释放，再按最新基线绑定";
+    return null;
+  }
+  setup(t, p, x);
+  if (nonempty(t.workspaceWait)) t.waitingGrant = true;
+  delete t.workspaceWait;
+  let path2 = root;
+  let branch2 = current4;
+  if (fork) {
+    path2 = private_path(db, t, at(t, "version"));
+    branch2 = temporaryBranch(p, t.item, t.version);
+    git(root, "check-ref-format", "--branch", branch2);
+    ensure(!path2.exists() && !path2.is_symlink(), "目标工作树已存在，先核实原操作");
+    path2.parent.mkdir({ parents: true, exist_ok: true });
+    git(root, "worktree", "add", "-b", branch2, path2, head);
+    verify_root(path2, branch2, common2);
+  }
+  const workspace = {
+    path: String(path2),
+    branch: branch2,
+    kind: fork ? "temporary" : "primary",
+    mode,
+    base: head,
+    head,
+    generation: at(t, "version")
+  };
+  t.workspace = workspace;
+  delete t.pausedWorkspace;
+  if (!fork && mode !== "runtime" && !clean(path2)) {
+    ensure(
+      active(t) || !git(path2, "diff", "--cached", "--name-only"),
+      "已有暂存内容不能混入，需核实归属或显式隔离"
+    );
+    workspace.preserved = file_states(path2, changed_files(path2, head));
+  }
+  t.next = "按本单工作区和项目指南执行";
+  return null;
+}
+function capture_code(t, j, path2) {
+  const workspace = at(t, "workspace");
+  const base = at(workspace, "head");
+  const files = taskChanges(path2, base, workspace);
+  const leases = j.resources.filter((k) => k.startsWith("file:"));
+  ensure(
+    files.size && [...files].every((file) => leases.some((k) => overlap(k, key2("file:" + joinPath(path2, file))))),
+    "需核实实际变更仅落在已声明文件内，范围扩大改为独立测试"
+  );
+  return { base, files: file_states(path2, files) };
+}
+function commit(db, t, x) {
+  ensure(
+    ["build", "fix"].includes(at(t, "stage")) && at(at(t, "workspace"), "mode") === "write",
+    "仅开发和修复可提交"
+  );
+  const p = bound(db, t);
+  const path2 = verify(db, t);
+  const j = at(t.jobs, at(x, "job"));
+  ensure(!nonempty(t.checkStop) && !nonempty(t.handoffs), "存在待核实的任务写入");
+  ensure(!j.jointCheck, "联调仅核验，禁止提交");
+  const leases = j.resources.filter((k) => k.startsWith("file:"));
+  const measured = t.verification?.kind === "self" ? j.after?.code : void 0;
+  if (t.verification?.kind === "self") {
+    ensure(
+      measured && equal(j.after, j.before) && equal(file_states(path2, measured.files), measured.files),
+      "先完成同版自测，修改后重新核验"
+    );
+  }
+  const files = names(x, "files");
+  const message3 = val(x, "message", 500);
+  ensure(p.autoCommit && /[一-鿿]/.test(message3), "请核对本项目提交策略及中文说明");
+  ensure(!git(path2, "diff", "--cached", "--name-only"), "已有暂存，请先核实归属");
+  const w = at(t, "workspace");
+  const protectedNames = new Set([...p.protected ?? [], ...Object.keys(w.preserved ?? {})].map(casefold));
+  const targets = files.map((file) => {
+    const target2 = joinPath(path2, file);
+    const item = target2.resolve();
+    ensure(
+      !Path(file).is_absolute() && item.is_relative_to(path2) && !item.is_dir() && !target2.is_symlink() && !Path(file).parts.includes(".."),
+      "只能按工作区相对文件路径提交"
+    );
+    const rel = item.relative_to(path2).as_posix();
+    ensure(
+      !protectedNames.has(casefold(rel)) && !rel.startsWith(".git/") && !rel.startsWith(".env"),
+      "受保护文件不允许自动提交"
+    );
+    const resource = key2("file:" + item);
+    ensure(
+      leases.some((k) => resource === k || resource.startsWith(k + "/")),
+      "文件不在本次开发岗位的写入范围"
+    );
+    ensure(!measured || Object.hasOwn(measured.files, rel), "文件不在本轮自测范围");
+    return ":(literal)" + rel;
+  });
+  git(path2, "add", "--", ...targets);
+  ensure(git(path2, "diff", "--cached", "--name-only"), "没有可提交变更");
+  git(path2, "commit", "--only", "-m", message3, "--", ...targets);
+  w.head = git(path2, "rev-parse", "HEAD");
+  (w.commits ??= []).push(w.head);
+  (j.commits ??= []).push(w.head);
+  return null;
+}
+
+// scheduler/evolution.ts
+var import_node_path7 = require("node:path");
+
+// scheduler/routing-strategy.ts
+var FIELDS2 = ["materials", "workType", "exposure"];
+var DOCUMENTS = ["requirements", "prototype", "sql", "contract", "architecture", "plan", "baseline"];
+var ENTRIES = {
+  scope: "澄清目标与验收范围",
+  gap: "核对已有需求与缺口",
+  prototype: "核对原型和交互",
+  mapping: "核对字段与接口映射",
+  plan: "补齐代码实施计划",
+  implement: "核对现有计划后实施",
+  diagnose: "复现和定位",
+  measure: "测量基线与瓶颈",
+  verify: "直接核实候选并实测",
+  maintenance: "本地 Git 维护，直接派一名开发岗",
+  research: "先做只读方案比较",
+  amend: "只核对原单差异"
+};
+var priorities = [
+  ["plan", "implement"],
+  ["architecture", "plan"],
+  ["contract", "mapping"],
+  ["sql", "mapping"],
+  ["prototype", "prototype"],
+  ["requirements", "gap"]
+];
+function isWorkType(work) {
+  return ["delivery", "diagnose", "measure", "verify", "research", "amend", "maintenance"].includes(work);
+}
+function options3(x) {
+  const fields3 = x.workType === "maintenance" ? [...FIELDS2, "operation", "branch", "newBranch"] : FIELDS2;
+  return Object.fromEntries(Object.entries(x).filter(([key8]) => fields3.includes(key8)));
+}
+function route(x) {
+  const { materials: docs = {}, workType = "delivery", exposure = "normal" } = x;
+  ensure(
+    docs && typeof docs === "object" && !Array.isArray(docs) && Object.keys(docs).every((k) => DOCUMENTS.includes(k)),
+    "材料类型不在支持范围"
+  );
+  const materials = Object.fromEntries(Object.entries(docs).map(([k, v]) => [k, safeText(v, 480)]));
+  if (!isWorkType(workType) || !["low", "normal", "high"].includes(exposure))
+    throw new ValueError("核实工作类型及影响范围");
+  if (workType === "maintenance") {
+    ensure(
+      ["history", "createBranch", "inspect"].includes(x.operation ?? "") && !x.smallBatch && exposure !== "high" && !x.independentRequired,
+      "维护仅支持本地历史整理、从当前 HEAD 新建分支或核查"
+    );
+    return {
+      workType,
+      entry: workType,
+      label: ENTRIES.maintenance,
+      materials: {},
+      exposure,
+      operation: x.operation,
+      branch: safeText(x.branch, 150),
+      ...x.operation === "createBranch" && { newBranch: safeText(x.newBranch, 150) }
+    };
+  }
+  const entry = workType === "delivery" ? priorities.find(([k]) => Object.hasOwn(materials, k))?.[1] ?? "scope" : workType;
+  return { workType, exposure, materials, entry, label: ENTRIES[entry] };
+}
+function preview(x) {
+  const r = route(x);
+  const { size, steps: steps2 } = policy(x);
+  const design = r.workType === "research" && x.documentOnly === true && r.exposure !== "high" && !x.independentRequired && !x.smallBatch && x.risk !== "high";
+  const independent3 = !design && (r.exposure === "high" || ["L", "XL"].includes(size) || !!x.independentRequired);
+  return {
+    ...r,
+    size,
+    steps: steps2,
+    independent: independent3,
+    reuse: Object.keys(r.materials),
+    ...design && { verification: "design", role: "架构师", validation: "source" }
+  };
+}
+function engine(t, role2, config3) {
+  const size = t.review?.size;
+  const deep = ["diagnose", "escalate"].includes(t.stage) || (t.rounds ?? 0) >= 2 || role2 === "架构师" || t.strategy?.workType === "diagnose" || t.strategy?.exposure === "high" || (size === "L" || size === "XL") && t.stage === "plan";
+  const tier = deep ? "deep" : size === "S" || role2 === "文档工程师" ? "light" : "standard";
+  const args = [];
+  const profile = config3.profiles?.[tier];
+  if (role2 === "Worker" && nonempty(profile?.model)) {
+    if (typeof profile?.model !== "string" || !/^[a-zA-Z0-9][\w.:/-]{0,120}$/.test(profile.model))
+      throw new ValueError("核对模型配置");
+    args.push("--model", profile.model);
+    if (profile.effort) {
+      ensure(/^[a-zA-Z0-9_-]{1,30}$/.test(profile.effort), "核对推理级别");
+      args.push("--effort", safeText(profile.effort, 32));
+    }
+  }
+  return { tier, args, source: args.length ? "configured" : "inherit" };
+}
+
+// scheduler/evolution.ts
+var COLUMNS = ["summary", "decisions", "implementation", "risks", "nextSteps", "module"];
+var REF = /(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g;
+var DOC = /[\p{L}\p{N}_.-]{4,}\.(?:md|docx|pdf|html|xlsx)\b/giu;
+var SENSITIVE = /bearer\s+|(?:密码|密钥|口令|password|passwd|cookie|token|authorization|secret|api[_-]?key)\s*[:=：]|sk-[\p{L}\p{N}_-]{12}|:\/\/[^/\s]*@|https?:\/\/\S+\?/iu;
+var IDENTITY = /\b(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:msg|run|ctx)_[\p{L}\p{N}_-]+)\b/iu;
+function clean2(value, size = 400) {
+  const text5 = String(value || "").trim().replace(/\s+/g, " ");
+  if (SENSITIVE.test(text5)) return "敏感字段已省略";
+  return text5.replace(new RegExp(IDENTITY, "giu"), "").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
+}
+function isRecord(input) {
+  return !!input && typeof input === "object" && !Array.isArray(input) && !(input instanceof Set) && !Buffer.isBuffer(input);
+}
+var columns = /* @__PURE__ */ new Set([...COLUMNS, "files"]);
+function extra(x) {
+  const { deliverySummary: data = {} } = x;
+  if (!isRecord(data) || !Object.keys(data).every((k) => columns.has(k)))
+    throw new ValueError("交付摘要字段无效");
+  for (const [key8, value] of Object.entries(data)) {
+    if (key8 === "files") {
+      if (!Array.isArray(value) || value.length > 16) throw new ValueError("只交关键文件");
+      for (const name of value) {
+        const file = safeText(name, 240);
+        ensure(
+          !import_node_path7.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
+          "交付文件请写仓库相对路径"
+        );
+      }
+    } else {
+      const text5 = safeText(value, 480);
+      ensure(!SENSITIVE.test(text5) && !IDENTITY.test(text5), "摘要不写登录信息或会话标识");
+    }
+  }
+  return data;
+}
+function cited(text5) {
+  return [...text5.matchAll(REF)].map((match2) => Number(match2[1]));
+}
+function references(t) {
+  const parents = new Set(t.relatedItem ? [t.relatedItem] : []);
+  for (const text5 of [t.title ?? "", ...Object.values(t.strategy?.materials ?? {})]) {
+    for (const n of cited(text5)) parents.add(n);
+  }
+  return [...parents].filter((n) => Number.isSafeInteger(n) && n > 0 && n < t.item).sort((a, b) => a - b);
+}
+var key3 = (item, version2) => "delivery:" + item + ":" + version2;
+function record(db, t, x, ts, legacy = false) {
+  const version2 = x.version || t.version;
+  const id = key3(t.item, version2);
+  if (!t.projectId || get2(db, id)) return null;
+  const current4 = t.version === version2;
+  const build3 = current4 ? t.build : void 0;
+  const details = legacy ? {} : extra(x);
+  const summary3 = clean2(details.summary || x.evidence || x.note, 480);
+  const conditions = Object.entries(x.observations ?? {}).flatMap(
+    ([k, rec]) => isRecord(rec) ? [clean2(k + " · " + Object.values(rec).join(", "), 230)] : []
+  );
+  const scope2 = current4 ? t.criteria : x.passed;
+  const files = details.files?.length ? details.files : build3?.document ? [build3.document.file] : [...new Set(summary3.match(DOC) ?? [])];
+  const row = {
+    item: t.item,
+    version: version2,
+    projectId: t.projectId,
+    title: clean2(t.title, 150),
+    at: ts,
+    related: references(t),
+    result: x.result || (x.op === "cancel" ? "CANCELED" : "UNVERIFIED"),
+    summary: summary3,
+    conditions,
+    scope: (scope2 ?? []).map((a) => clean2(a, 130)),
+    mode: current4 ? t.mode ?? null : null,
+    verification: current4 ? t.verification?.kind ?? null : null,
+    head: build3?.head ?? null,
+    environment: build3?.environment ?? null,
+    validation: build3?.validation ?? null,
+    candidate: clean2(x.candidate, 96),
+    module: clean2(t.topic, 96),
+    legacy,
+    ...Object.fromEntries(
+      COLUMNS.filter((k) => Object.hasOwn(details, k)).map((k) => [k, clean2(details[k], 480)])
+    ),
+    files: files.map((f) => clean2(f, 240)),
+    ...build3?.document ? { documentHash: build3.document.digest } : {},
+    ...build3?.runtimeDigest ? { runtimeDigest: build3.runtimeDigest } : {}
+  };
+  put(db, id, row);
+  return null;
+}
+function tickets2(db) {
+  return tickets(db);
+}
+function versions(db, item) {
+  return new Store(db.db).all("SELECT data FROM config WHERE name LIKE ?", "delivery:" + int(item) + ":%").map((r) => decodeLedger(r.data)).sort((a, b) => a.version - b.version);
+}
+function brief(db, item) {
+  const latest = versions(db, item).at(-1);
+  if (!latest) return {};
+  const fields3 = [
+    "item",
+    "version",
+    "result",
+    "module",
+    "mode",
+    "head",
+    "environment",
+    "summary",
+    "decisions",
+    "risks",
+    "implementation",
+    "files",
+    "nextSteps"
+  ];
+  return Object.fromEntries(fields3.filter((k) => nonempty(latest[k])).map((k) => [k, latest[k]]));
+}
+function terms(value) {
+  const text5 = casefold(value), words = new Set(text5.match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
+  for (const phrase of text5.match(/[一-鿿]{2,}/g) ?? []) {
+    for (let i = 0; i < phrase.length - 1; i++) words.add(phrase.slice(i, i + 2));
+  }
+  return words;
+}
+function candidates(db, pid, x) {
+  const { title: title2 = "", topic = "", materials = {}, brief: description = "" } = x;
+  const query = [title2, topic, ...Object.values(materials), description].join(" ");
+  const files = new Set((query.match(DOC) ?? []).map(casefold));
+  const ids = new Set(cited(query));
+  const needles = terms(topic || title2), results = [];
+  for (const t of Object.values(tickets2(db))) {
+    if (t.projectId !== pid || x.team && t.teamScope?.team !== x.team) continue;
+    const prior = brief(db, t.item);
+    const linked2 = prior.files?.some((file) => files.has(casefold(import_node_path7.win32.basename(file)))) ?? false;
+    const common2 = [...terms([t.title, t.topic, prior.module].join(" "))].filter((word) => needles.has(word));
+    const same = !!topic && topic === t.topic;
+    const named = ids.has(t.item);
+    if (!same && !linked2 && !named && common2.length < 3 && !common2.some((word) => word.length > 4)) continue;
+    const reason = named ? "明确引用" : linked2 ? "同一交付文件" : same ? "同主题" : "内容相近";
+    const score = 100 * Number(named) + 90 * Number(linked2) + 70 * Number(same) + Math.min(common2.length, 40);
+    results.push({
+      item: t.item,
+      version: t.version,
+      title: clean2(t.title, 130),
+      stage: t.stage,
+      reason,
+      score
+    });
+  }
+  return results.sort((a, b) => b.score - a.score || b.item - a.item);
+}
+function link(db, t, x) {
+  if (Object.hasOwn(x, "topic")) t.topic = safeText(x.topic, 96);
+  if (x.relatedItem) {
+    const other = tickets2(db)[x.relatedItem];
+    ensure(other && other.projectId === t.projectId && other.item < t.item, "只关联本项目既有事项");
+    t.relatedItem = other.item;
+  }
+  if (x.independentRequired) t.independentRequired = true;
+  return null;
+}
+function carry(db, t) {
+  if (!t.projectId) return {};
+  for (const item of [t.item, ...references(t).reverse()]) {
+    if (item !== t.item) {
+      const row = new Store(db.db).one(
+        "SELECT json_extract(data,'$.projectId') AS project FROM tickets WHERE id=?",
+        item
+      );
+      if (row?.project !== t.projectId) continue;
+    }
+    const delivery = brief(db, item);
+    if (delivery.version && (item !== t.item || delivery.version < t.version)) return delivery;
+  }
+  return {};
+}
+function decide(db, pid, x, live, caller) {
+  const { relation, workType } = x;
+  ensure(
+    relation == null || ["continue", "independent", "linked"].includes(relation),
+    "关系须为 continue、independent 或 linked"
+  );
+  let item = x.relatedItem;
+  if (pid === null)
+    ensure(
+      relation === "continue" && Number.isSafeInteger(item) && Number(item) > 0,
+      "非项目续办须明确原事项编号"
+    );
+  if (workType === "maintenance") {
+    if (!item) return null;
+    ensure(pid && tickets2(db)[item]?.projectId === pid, "维护原事项项目不匹配");
+    return { link: item };
+  }
+  if (relation === "independent") return null;
+  if (item == null) {
+    if (!pid) throw new ValueError("请核实原事项");
+    if (x.smallBatch && !relation) return null;
+    const choices2 = candidates(db, pid, x);
+    const exact2 = choices2.filter((c) => c.reason !== "内容相近");
+    if (exact2.length === 1 && relation !== "linked" && (relation === "continue" || (workType === "research" || workType === "amend") && exact2[0].reason !== "同主题"))
+      item = exact2[0].item;
+    else if (choices2.length) return { checkRelated: choices2 };
+    else {
+      ensure(!relation, "未定位原单，请先核实项目与事项");
+      return null;
+    }
+  }
+  const t = tickets2(db)[item];
+  ensure(
+    t && (pid === null ? !t.projectId : !!pid && t.projectId === pid) && (!x.team || !t.teamScope || x.team === t.teamScope.team),
+    "核实关联单及项目和团队"
+  );
+  const { stage, version: version2, coordinatorChat } = t;
+  if (pid === null) {
+    if (stage === "canceled") return { hold: item, stage };
+    if (!coordinatorChat || !live?.has(coordinatorChat)) return { recover: item, stage };
+  }
+  if (relation === "linked" || stage === "canceled" || live && (!coordinatorChat || !live.has(coordinatorChat))) {
+    return !CLOSED.has(stage) && relation !== "linked" ? { recover: item, stage } : { link: item };
+  }
+  if (!relation && x.relatedItem && workType !== "research" && workType !== "amend")
+    return { checkRelated: [{ item, stage, title: t.title }] };
+  if (HOLD.has(stage) || [t.approval, t.checkStop, t.recoveryLimit].some(nonempty))
+    return { hold: item, stage };
+  if (!coordinatorChat) return { checkRelated: [{ item, stage }] };
+  return {
+    continueItem: item,
+    coordinatorChat,
+    version: version2,
+    stage,
+    action: caller === coordinatorChat ? "here" : stage === "done" ? "reopen" : "follow"
+  };
+}
+function reopen(t, x) {
+  if (Object.hasOwn(x, "criteria")) {
+    t.criteria = names(x, "criteria");
+    for (const field3 of ["touches", "sourceImpact", "jointReasons", "assessment", "comparison"])
+      Reflect.deleteProperty(t, field3);
+    t.checks = {};
+  }
+  if (["workType", "materials", "exposure"].some((k) => Object.hasOwn(x, k)))
+    t.strategy = route({ ...options3(t.strategy ?? {}), ...options3(x) });
+  if (t.projectId && (Object.hasOwn(x, "size") || Object.hasOwn(x, "reviewMode"))) {
+    const old = t.review;
+    const { size = old?.size ?? "M", hasUI = old?.hasUI ?? true } = x;
+    const requiredSteps = [.../* @__PURE__ */ new Set([...old?.required ?? [], ...x.requiredSteps ?? []])];
+    t.review = policy({ ...x, size, hasUI, requiredSteps });
+  }
+  if (x.independentRequired) t.independentRequired = true;
+  if (t.mode === "delivery" && !Object.hasOwn(x, "workType") && t.strategy?.workType === "research")
+    t.strategy = route({ ...t.strategy, workType: "delivery" });
+  for (const field3 of ["externalClosure", "build", "lastStep", "waitingGrant"])
+    Reflect.deleteProperty(t, field3);
+  return null;
+}
+
+// scheduler/coord-signal.ts
+var import_node_util2 = require("node:util");
+function signal(exe, target2, ready3) {
+  const { coordinatorChat: chat, item, version: version2, job, step: step2 } = target2;
+  const [me, live] = identity(exe);
+  if (!chat || !live.has(chat) || chat === me.id) throw new ValueError("目标聊天不在线，先核实原事项");
+  const db = transaction(HOME);
+  try {
+    if (!ready3(db).some((dest) => (0, import_node_util2.isDeepStrictEqual)(dest, target2))) return "已变化，无需唤醒";
+  } finally {
+    db.finish(false);
+  }
+  const subject = "#" + item + " ";
+  const prefix2 = "[RD-READY] #" + item + " v" + version2 + " ";
+  if (step2 === "workspace") {
+    mail(
+      exe,
+      chat,
+      subject + "主工作区可重查",
+      prefix2 + "核实 workspaceWait 后按原 mode 重试 workspace，成功后继续，不另开树。"
+    );
+  } else if (step2 === "integrate") {
+    mail(
+      exe,
+      chat,
+      subject + "集成可重查",
+      prefix2 + "核对本单集成队列，仍符合条件才执行 integrate 和回归。无需回复通知者。"
+    );
+  } else {
+    mail(
+      exe,
+      chat,
+      subject + "等待资源可重查",
+      prefix2 + "的 " + job + " 可重查。仅按本会话原单 show 和 coord.cjs mine 核实等待项，按原资源重新 reserve，成功才派工。已在途、已结、暂停或版本变化则忽略。这是资源通知，不建单、不反馈给通知者。"
+    );
+  }
+  return "已通知";
+}
+
+// scheduler/account-source.ts
+function canonical2(name) {
+  try {
+    return canonical(name);
+  } catch (e) {
+    throw new ValueError(e instanceof Invalid ? e.message : "账号池名称无效");
+  }
+}
+function load(db, requested) {
+  const path2 = joinPath(
+    Path(db.execute("PRAGMA database_list").fetchone()[2]).parent,
+    "account-pools.json"
+  );
+  if (!path2.exists()) return [{}, null];
+  try {
+    const doc = readUnique(path2.read_text({ encoding: "utf-8-sig" }));
+    if (!doc || !isKind(doc.pools, "dict")) throw new Invalid("请检查 pools 或 authDomain 配置");
+    const sites = inventory(doc);
+    let selected2 = null;
+    if (requested) {
+      const [site, alias] = requested;
+      const index = sites.get(site)?.indexOf(alias) ?? -1;
+      if (index !== -1 && site.includes("://")) {
+        const key8 = Object.keys(doc.pools).find((k) => canonical(k) === site);
+        const pair = doc.pools[key8][index];
+        const split = pair.indexOf("/");
+        selected2 = { origin: site, user: pair.slice(0, split), password: pair.slice(split + 1) };
+      }
+    }
+    return [Object.fromEntries(sites), selected2];
+  } catch (e) {
+    throw new ValueError(e instanceof Invalid ? e.message : "请核对 account-pools.json 格式和可读性");
+  }
+}
+var inventory2 = (db) => load(db)[0];
+function holds(db) {
+  const records = new Store(db.db).all("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'");
+  return Object.fromEntries(
+    records.map(
+      (row) => [row.name.slice(5), decodeLedger(row.data)]
+    )
+  );
+}
+
+// scheduler/queue-snapshot.ts
+function snapshot(db, tickets3, request2) {
+  const { native: native2, needsPool } = queueSnapshot(new Store(db.db), tickets3, request2);
+  let inventory4 = /* @__PURE__ */ new Map();
+  if (needsPool) {
+    try {
+      inventory4 = new Map(Object.entries(inventory2(db)));
+    } catch (error) {
+      if (!(error instanceof ValueError)) throw error;
+    }
+  }
+  return planLocalQueue({
+    tickets: tickets3,
+    native: native2,
+    request: request2,
+    inventory: inventory4,
+    projects: config(db),
+    held: holds(db),
+    now: time.time()
+  });
+}
+var plan = (db, tickets3, request2) => snapshot(db, tickets3, request2).grants;
+var available = (db, tickets3) => snapshot(db, tickets3).ready;
+
+// scheduler/account_pool.ts
+function clear(db, account, event2) {
+  if (!account.startsWith("account:")) throw new ValueError("需给出原账号资源键");
+  if (!event2 || holds(db)[account]?.event !== event2) throw new ValueError("待核实记录已变更，请重新核实");
+  db.execute("DELETE FROM config WHERE name=?", ["hold:" + account]);
+  return null;
+}
+function busy(data) {
+  const result3 = {};
+  for (const t of data)
+    for (const [job, j] of Object.entries(t.jobs ?? {}))
+      for (const a of j.resources ?? []) {
+        if (a.startsWith("account:")) result3[a] = { item: t.item, job };
+      }
+  return result3;
+}
+function direct(db, resources) {
+  const keys = resources.filter((s) => s.startsWith("account:"));
+  if (!keys.length) return null;
+  const conn = requireConnection(db), blocked = holds(conn), pools = inventory2(conn);
+  const managed = new Set(Object.values(pools).flat());
+  const domains = new Set(
+    Object.entries(pools).filter(([k]) => k.includes("://")).flatMap(([, ids]) => ids.map((a) => a.split("/")[0]))
+  );
+  for (const a of keys) {
+    if (Object.hasOwn(blocked, a)) throw new ValueError("账号待核实，不可直接使用");
+    if (managed.has(a) || domains.has(a.split("/")[0]))
+      throw new ValueError("池内身份请按权限范围使用 accountPool 申请");
+  }
+  return null;
+}
+function allocate(db, data, name) {
+  const conn = requireConnection(db), ids = inventory2(conn)[name];
+  if (!ids?.length) throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
+  const unavailable3 = /* @__PURE__ */ new Set([...Object.keys(busy(data)), ...Object.keys(holds(conn))]);
+  return ids.find((a) => !unavailable3.has(a)) ?? null;
+}
+function release(db, t, job, x) {
+  const keys = job.resources.filter((a) => a.startsWith("account:"));
+  if (!keys.length) return null;
+  const status4 = x.accountStatus === void 0 ? job.ref ? "unknown" : "unused" : x.accountStatus;
+  if (!["unused", "logged-out", "online", "unknown"].includes(status4))
+    throw new ValueError("需说明本次账号退出情况");
+  if (status4 === "online" && (x.completed || !job.ref)) throw new ValueError("登录冲突不能当成交付");
+  if (status4 === "unknown" || status4 === "online") {
+    const store = new Store(requireConnection(db).db);
+    for (const a of keys)
+      store.run(
+        "INSERT OR REPLACE INTO config VALUES(?,?)",
+        "hold:" + a,
+        encodeLedger({ event: at(x, "event"), item: t.item, reason: status4 })
+      );
+  }
+  if (status4 === "online" && job.accountPool)
+    wait(
+      t,
+      x.job.trim(),
+      job.accountPool,
+      job.role,
+      job.resources.filter((a) => !keys.includes(a))
+    );
+  return null;
+}
+function wait(t, job, pool, role2, resources) {
+  ;
+  (t.accountWait ??= {})[job] = { pool, role: role2, resources };
+  t.next = "等待匹配的测试账号，释放或核实后重查";
+  return null;
+}
+function clear_wait(t, job) {
+  if (t.accountWait) delete t.accountWait[job];
+  if (!nonempty(t.accountWait)) delete t.accountWait;
+  return null;
+}
+function ready(db, data) {
+  if (!data.some((t) => nonempty(t.accountWait))) return [];
+  const byId = new Map(data.map((t) => [t.item, t]));
+  return [
+    ...new Set(
+      plan(db, data).filter(([d]) => byId.get(d.item)?.accountWait?.[d.job]).map(([d]) => d.item)
+    )
+  ];
+}
+function status(db, data) {
+  const pools = inventory2(db), pending5 = holds(db), taken = busy(data);
+  const keys = /* @__PURE__ */ new Set([...Object.keys(pending5), ...Object.keys(taken), ...Object.values(pools).flat()]);
+  const accounts = Object.fromEntries(
+    [...keys].sort().map((key8) => [
+      key8,
+      taken[key8] ? { state: "busy", ...taken[key8] } : pending5[key8] ? { state: "verify", hold: pending5[key8] } : { state: "free" }
+    ])
+  );
+  return {
+    pools,
+    accounts,
+    ready: ready(db, data),
+    waiting: data.filter((t) => nonempty(t.accountWait)).map((t) => t.item)
+  };
+}
+
+// scheduler/ledger.ts
+function withLedger(home2, write, work) {
+  const db = ledger(home2, write);
+  let success = false;
+  try {
+    const result3 = work(db);
+    success = true;
+    return result3;
+  } finally {
+    db.finish(success);
+  }
+}
+
+// scheduler/schedule.ts
+var native = (db, n) => mirror(new Store(db.db), n) ?? {};
+var allowed = (db, t) => permits(t, native(db, t.item));
+var prerequisites = (t, data) => unmet(t, new Map(data.map((d) => [d.item, d])));
+function depend(t, x, data) {
+  const targets = at(x, "items");
+  ensure(
+    Array.isArray(targets) && targets.every(Number.isInteger) && !nonempty(t.jobs),
+    "依赖使用事项编号数组，先结束在途工作"
+  );
+  const byId = new Map(data.map((o) => [o.item, o]));
+  const pending5 = [...targets], seen = /* @__PURE__ */ new Set();
+  while (pending5.length) {
+    const id = pending5.pop(), ticket2 = byId.get(id);
+    if (!ticket2 || id === t.item) throw new ValueError("依赖不存在或形成循环");
+    if (!seen.has(id)) {
+      seen.add(id);
+      pending5.push(...ticket2.dependsOn ?? []);
+    }
+  }
+  t.dependsOn = [...new Set(targets)].sort((a, b) => a - b);
+  t.dependencyVersions = Object.fromEntries(targets.map((id) => [String(id), at(byId.get(id), "version")]));
+  return null;
+}
+function policy2(db) {
+  return { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30, ...config(db).policy };
+}
+function request(db, data, t, x, job, role2, resources) {
+  const conn = requireConnection(db), old = waits(t)[job], local = policy2(conn).localHosts ?? [];
+  for (const [i, a] of resources.entries()) {
+    const match2 = /^(service(?:-read)?):([^/]+)\/(.*)$/.exec(a);
+    if (match2 && local.includes(match2[2])) resources[i] = match2[1] + ":localhost/" + match2[3];
+  }
+  const w = {
+    role: role2,
+    resources: [...resources],
+    note: val(x, "note"),
+    since: old?.since ?? time.time()
+  };
+  for (const k of [
+    "jointCheck",
+    "accountCount",
+    "restartCase",
+    "restartFor",
+    "fullRetest",
+    "sharedLogic",
+    "environmentMode",
+    "chat",
+    "replacementReason",
+    "parentRef",
+    "dataMode",
+    "testData",
+    "buildTool",
+    "scope",
+    "include"
+  ])
+    if (Object.hasOwn(x, k)) Reflect.set(w, k, Reflect.get(x, k));
+  if (Object.hasOwn(x, "accountPool")) {
+    const pool = val(x, "accountPool", 350);
+    w.pool = pool;
+    ensure(!resources.some((a) => a.startsWith("account:")), "不能重复指定身份");
+    allocate(conn, data, pool);
+    if (w.accountCount === 2)
+      ensure(
+        new Set(inventory2(conn)[pool]).size >= 2,
+        "该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用"
+      );
+  }
+  const choice2 = plan(conn, data, [t.item, job, w]).find(([d]) => d.item === t.item && d.job === job);
+  if (!choice2) {
+    const queue = w.pool ? "accountWait" : "slotWait";
+    (t[queue] ??= {})[job] = w;
+    const deps = prerequisites(t, data);
+    t.next = deps.length ? "等待前置事项 " + String(deps) : "等待执行名额或共享资源，释放后按原任务续派";
+    return [false, null];
+  }
+  if (nonempty(old)) t.waitingGrant = true;
+  return [true, choice2[1]];
+}
+var pending3 = (db) => pending2(new Store(db.db));
+function notifications2(db, before, after, local = null) {
+  return notifications(new Store(db.db), before, after, local);
+}
+function deliver(home2, exe, dest) {
+  const record7 = withLedger(home2, true, (db) => {
+    const record8 = pending3(db).find((r) => r.status === "pending" && equal(r.target, dest));
+    if (!record8) return;
+    record8.status = "verify";
+    put(db, "wake:" + record8.id, record8);
+    return record8;
+  });
+  if (!record7) return "已由其他事件处理";
+  const answer2 = signal(exe, dest, (db) => available(db, readTasks(db)));
+  withLedger(home2, true, (db) => {
+    const key8 = "wake:" + record7.id;
+    if (get2(db, key8)) put(db, key8, { ...record7, status: "sent" });
+  });
+  return answer2;
+}
+function reconcile(db) {
+  const data = readTasks(db), before = available(db, data);
+  const ttl = policy2(db).offerSeconds;
+  for (const record7 of pending3(db)) {
+    if (record7.status !== "sent" || time.time() - record7.since < ttl) continue;
+    const target2 = record7.target, t = data.find((t2) => t2.item === target2.item);
+    if (!t) continue;
+    const w = waits(t)[target2.job];
+    if (w && !w.deferred) {
+      Object.assign(w, { since: time.time(), deferred: true });
+      db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), t.item]);
+      put(db, "wake:" + record7.id, { ...record7, status: "verify" });
+    }
+  }
+  notifications2(db, before, available(db, data));
+  return pending3(db);
+}
+
+// scheduler/git_maintenance.ts
+var allowed2 = /* @__PURE__ */ new Set([
+  "new",
+  "bind",
+  "plan",
+  "workspace",
+  "guides",
+  "reserve",
+  "attach",
+  "checkpoint",
+  "release",
+  "sync",
+  "note",
+  "cancel",
+  "checked",
+  "pause",
+  "resume",
+  "blocked",
+  "escalation",
+  "priority",
+  "depend",
+  "unqueue"
+]);
+function guard(t, x) {
+  if (!active(t)) return null;
+  ensure(allowed2.has(at(x, "op")), "仅限本地 Git 维护，业务变更按原研发路径受理");
+  if (x.op === "reserve") {
+    const extras = [
+      x.resources,
+      x.buildTool,
+      x.environmentMode,
+      x.dataMode,
+      x.accountPool,
+      x.system,
+      x.parentRef
+    ];
+    ensure(
+      nonempty(t.maintenance) && at(t, "stage") === "plan" && !nonempty(at(t, "jobs")) && Object.keys(waits(t)).every((job) => job === x.job) && ENGINEERS.has(x.role ?? "") && !extras.some(nonempty),
+      "仅派一名开发工程师，不传额外资源，不构建或更新环境"
+    );
+  }
+  if (x.op === "release" && x.completed) {
+    ensure(
+      x.confirmed === true && x.ref && x.job !== void 0 && Object.hasOwn(t.jobs, x.job) && t.jobs[x.job].chat && t.stage === "plan",
+      "核实维护派工和原岗位终态"
+    );
+  }
+  if (x.op === "checked") ensure(!x.completed, "未核实的维护不能补记通过");
+  return null;
+}
+function verify_history(path2, before, after, base) {
+  const range = base + ".." + after;
+  ensure(
+    before !== after && git(path2, "merge-base", after, base) === base && !git(path2, "rev-list", "--merges", range),
+    "需同一基线的新线性提交链"
+  );
+  const tree = git(path2, "rev-parse", after + "^{tree}");
+  ensure(tree === git(path2, "rev-parse", before + "^{tree}"), "最终 Git tree 不一致，停止结单");
+  const commits = git(path2, "rev-list", "--reverse", range).split(/\r?\n/).filter(Boolean);
+  ensure(commits.length, "缺少新提交");
+  return { tree, commits };
+}
+var message = /^msg_[\p{L}\p{N}_-]+$/u;
+function complete(db, t, x, ts) {
+  ensure(allowed(db, t), "原卡已暂停或变更，先核实");
+  const m = at(t, "maintenance");
+  const workspace = at(t, "workspace");
+  const p = bound(db, t);
+  const path2 = Path(at(p, "root")).resolve();
+  const after = verify_root(path2, at(workspace, "branch"), joinPath(path2, ".git").resolve());
+  ensure(
+    x.reviewed === true && after === oid(path2, x.head) && x.receipt,
+    "按开发岗终态核实后传 reviewed=true、head、receipt（原回执消息 ID）"
+  );
+  ensure(fingerprint(path2) === at(m, "index"), "暂存内容改变，先核实");
+  if (at(m, "operation") === "history") {
+    Object.assign(m, verify_history(path2, at(m, "before"), after, at(m, "base")));
+  } else {
+    ensure(after === at(m, "before"), "原分支发生变化");
+    if (m.newBranch) {
+      ensure(
+        git(path2, "rev-parse", "--verify", "refs/heads/" + m.newBranch) === after,
+        "目标本地分支指向不符"
+      );
+    }
+  }
+  workspace.head = after;
+  verify(db, t, true);
+  const tickets3 = tickets(db);
+  ensure(
+    !Object.values(tickets3).some((other) => other.maintenance?.receipt === x.receipt),
+    "此回执已记入另一维护事项"
+  );
+  ensure(message.test(val(x, "receipt")) && at(x, "ref") !== at(x, "receipt"), "需要原岗位回复编号");
+  Object.assign(m, { after, ref: x.ref, receipt: x.receipt });
+  const evidence = val(x, "note", 500);
+  Object.assign(t, {
+    stage: "done",
+    candidate: after,
+    owner: "研发总负责人",
+    next: "维护已核验，关闭原卡",
+    evidence,
+    build: { head: after, validation: "git" },
+    verification: { kind: "maintenance", label: "Git 维护核验" }
+  });
+  record(db, t, { version: at(t, "version"), result: "PASS", candidate: after, evidence }, ts);
+  return null;
+}
+function supersedeDecision(t, x) {
+  const accepted2 = t.review?.accepted;
+  ensure(
+    nonempty(accepted2) && t.version > 1 && !t.candidate && !t.independentRequired && !nonempty(t.review?.required),
+    "仅支持已核实误用审批的历史维护结单，不能为产品需求补记通过"
+  );
+  const reply = val(x, "misappliedReply");
+  const matches2 = t.decisions?.filter((d) => at(d, "version") === t.version && at(d, "replyRef") === reply) ?? [];
+  const [decision3] = matches2;
+  ensure(
+    matches2.length === 1 && accepted2 && Object.keys(accepted2).length === 1 && Object.hasOwn(accepted2, at(decision3, "step")) && at(accepted2[decision3.step], "request") === at(decision3, "id"),
+    "误用授权与历史决策不匹配"
+  );
+  decision3.superseded = "只授权 Git 历史整理，不构成设计审批";
+  if (accepted2) delete accepted2[decision3.step];
+}
+function reconcile2(db, t, x, data, ts) {
+  const card2 = native(db, at(t, "item"));
+  const pending5 = [
+    t.workspace,
+    t.jobs,
+    waits(t),
+    t.approval,
+    t.handoffs,
+    t.checkStop,
+    t.changeDraft,
+    t.repair,
+    t.workspaceWait,
+    t.nextBatch
+  ];
+  ensure(
+    at(t, "stage") === "plan" && !pending5.some(nonempty) && card2.status === "done" && card2.chat === at(t, "coordinatorChat") && at(card2, "title") === at(t, "title") && x.reviewed === true,
+    "仅核对原生已关闭、无在途操作的误重开维护事项"
+  );
+  const p = bound(db, t);
+  const path2 = Path(at(p, "root")).resolve();
+  ensure(!holders(t, data, path2).length, "原项目仍有在途改动");
+  const head = verify_root(path2, branch(p, x.branch), joinPath(path2, ".git").resolve());
+  const before = oid(path2, x.before);
+  const base = oid(path2, x.base);
+  const prior = versions(db, t.item);
+  ensure(
+    head === oid(path2, x.head) && base !== before && git(path2, "merge-base", base, before) === base && prior.some((v) => at(v, "result") === "PASS" && v.head === before && at(v, "version") < t.version),
+    "需核实原验收记录及同一分支的前后提交"
+  );
+  const proof2 = verify_history(path2, before, head, base);
+  ensure(
+    message.test(val(x, "receipt")) && x.ref !== x.receipt && message.test(val(x, "ref")),
+    "需核实原岗位派工与回复"
+  );
+  supersedeDecision(t, x);
+  Object.assign(t, {
+    stage: "done",
+    owner: "研发总负责人",
+    next: "原生维护结单已核对，业务沿用原验收版本",
+    maintenance: {
+      ...proof2,
+      before,
+      after: head,
+      base,
+      ref: x.ref,
+      receipt: x.receipt,
+      operation: "history"
+    },
+    candidate: head,
+    evidence: val(x, "note", 500),
+    nativeVersion: at(card2, "nativeVersion"),
+    synced: at(t, "rev") + 1,
+    verification: { kind: "maintenance", label: "已核对本地 Git 维护" }
+  });
+  return null;
+}
+
+// scheduler/task-card.ts
+var cardStates = {
+  queued: "planned",
+  paused: "planned",
+  blocked: "waiting",
+  decision: "needs-you",
+  done: "done",
+  canceled: "canceled"
+};
+function card(t) {
+  const autoRepair = delegatedStep(t, "repair");
+  let status4 = autoRepair ? "in-progress" : cardStates[t.stage] ?? "in-progress";
+  const people = Object.values(t.jobs).map((j) => j.role).join("、") || t.owner;
+  let phase = t.stage === "done" && nonempty(t.reportedFailures) ? "报告完成，产品未通过" : PHASES[t.stage];
+  if (t.stage === "done" && t.phaseIssues?.length) phase = "分阶段报告含失败或阻塞";
+  if (nonempty(active(t)) && t.stage === "plan") phase = "本地 Git 维护";
+  if (t.externalClosure) phase = "原生结束 · 未判通过";
+  if (t.smallBatch)
+    phase += " · 本批 " + t.criteria.length + " 项 · 后续 " + (t.nextBatch?.length ?? 0) + " 项";
+  if (t.firstHandoff?.receipt) phase += " · 首次协作已核实";
+  else if (["build", "fix", "test", "done"].includes(t.stage) && !t.externalClosure)
+    phase += " · " + (t.verification?.label ?? "独立测试");
+  if ((nonempty(waits(t)) || nonempty(t.workspaceWait)) && !nonempty(t.jobs) && !HOLD.has(t.stage))
+    status4 = "waiting";
+  const summary3 = [t.priority, phase, people, "需求 v" + t.version, "返工 " + t.rounds].join(" · ");
+  return {
+    status: status4,
+    summary: summary3,
+    title: t.title,
+    next: autoRepair ? "负责人核实一次替代修复方案" : t.next,
+    item: t.item
+  };
+}
+function fresh(x, ts) {
+  const criteria = names(x, "criteria");
+  const mode = x.mode === void 0 ? "delivery" : x.mode;
+  ensure(mode === "delivery" || mode === "report", "mode 为 delivery 或 report");
+  const scopeReason = mode === "report" ? val(x, "scopeReason") : "";
+  return {
+    item: at(x, "item"),
+    title: val(x, "title", 120),
+    project: val(x, "project"),
+    priority: x.priority === void 0 ? "P2" : x.priority,
+    mode: mode === "report" ? "report" : "delivery",
+    scopeReason,
+    criteria,
+    stage: "queued",
+    version: 1,
+    rev: 0,
+    owner: "研发总负责人",
+    jobs: {},
+    rounds: 0,
+    causes: {},
+    candidate: "",
+    run: "",
+    evidence: "",
+    next: "需求分析",
+    created: ts,
+    updated: ts,
+    synced: 0,
+    ...x.phaseQueue?.length ? { phaseQueue: x.phaseQueue.map((phase) => ({ ...phase, criteria: [...phase.criteria] })) } : {}
+  };
+}
+
+// scheduler/native-cards.ts
+var ROOT = Path(entryFile).resolve().parents[1];
+var stages = {
+  planned: "queued",
+  "in-progress": "build",
+  "needs-you": "decision",
+  waiting: "blocked",
+  done: "done",
+  canceled: "canceled"
+};
+function native_view(db, data) {
+  const mirrored = new Map(
+    new Store(db.db).all("SELECT id,data FROM native ORDER BY id").map((row) => [Number(row.id), decodeLedger(row.data)])
+  );
+  for (const t of data) {
+    const record7 = mirrored.get(t.item);
+    if (!record7) continue;
+    mirrored.delete(t.item);
+    if (record7.status !== card(t).status || record7.title !== t.title) t.synced = 0;
+  }
+  return [...mirrored.values()].map(({ item, title: title2, status: status4, updated }) => ({
+    item,
+    title: title2,
+    project: "原生事项",
+    stage: stages[status4] ?? "decision",
+    priority: "",
+    status: status4,
+    summary: "仅原生记录 · " + status4,
+    next: "未关联研发验收记录",
+    candidate: "",
+    resources: [],
+    updated,
+    pending: false
+  }));
+}
+function import_native(db, x) {
+  if (!x || typeof x !== "object" || !("items" in x) || !Array.isArray(x.items))
+    throw new ValueError("请传原生事项列表");
+  const owner2 = val(x, "botId");
+  const old = new Store(db.db).one("SELECT data FROM config WHERE name='bot'");
+  ensure(!old || old.data === owner2, "负责人不匹配，请核实本机团队");
+  db.execute("INSERT OR IGNORE INTO config VALUES('bot',?)", [owner2]);
+  for (const row of x.items) {
+    const n = at(row, "number");
+    ensure(isKind(n, "int") && n > 0 && at(at(row, "owner"), "botId") === owner2, "事项归属不匹配");
+    const value = {
+      item: n,
+      title: val(row, "title", 500),
+      status: val(row, "status").replaceAll("_", "-"),
+      chat: row.chat?.id ?? null,
+      updated: iso(Number(at(row, "updatedAt")))
+    };
+    db.execute(
+      "INSERT INTO native VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version",
+      [n, dump(value), int(at(row, "version"))]
+    );
+  }
+  return { read: x.items.length };
+}
+function render(data, path2, other = []) {
+  const template = joinPath(ROOT, "assets/board.html").read_text();
+  const visible = data.map((t) => ({
+    ...card(t),
+    stage: t.stage,
+    priority: t.priority,
+    project: t.project,
+    updated: t.updated,
+    candidate: t.candidate,
+    resources: Object.values(t.jobs).flatMap((j) => j.resources),
+    pending: t.rev !== t.synced
+  }));
+  const payload = dump([...visible, ...other]).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
+  path2.parent.mkdir({ parents: true, exist_ok: true });
+  writeFileAtomic(String(path2), Buffer.from(template.replaceAll("__SNAPSHOT__", () => payload)));
+  return null;
+}
+
+// scheduler/environments.ts
+var POLICY = "read-only / explicit-confirmation";
+function origin(value) {
+  const u = urlsplit(value);
+  ensure(
+    ["https", "http"].includes(u.scheme) && u.hostname && u.username === null && u.password === null,
+    "请输入明确的 HTTP(S) 站点"
+  );
+  return u.scheme + "://" + u.netloc.toLowerCase();
+}
+function copyFields(target2, source2, keys) {
+  for (const k of keys) if (Object.hasOwn(source2, k)) Reflect.set(target2, k, Reflect.get(source2, k));
+}
+function lookup(db, x) {
+  const projectId = match(db, at(x, "projectId")), cfg = config(db, "environments"), main3 = project(db, projectId).environment;
+  const ids = Object.entries(cfg.environments ?? {}).filter(([k, v]) => k === main3 || v.projects?.includes(projectId)).map(([k]) => k);
+  let name = x.environment;
+  const entry = (k) => origin(select(db, projectId, k).entry);
+  if (Object.hasOwn(x, "entry")) {
+    const matched = ids.filter((k) => entry(k) === origin(x.entry));
+    ensure(
+      matched.length === 1 && (!name || name === matched[0]),
+      "入口不唯一或与环境不符，先核对项目及实际运行站点"
+    );
+    name = matched[0];
+  }
+  if (!name)
+    return {
+      projectId,
+      default: main3,
+      choices: ids.map((environment) => ({ environment, entry: entry(environment) }))
+    };
+  const runtime = select(db, projectId, name);
+  const result3 = {
+    projectId,
+    environment: name,
+    entry: origin(runtime.entry),
+    services: runtime.services
+  };
+  if (cfg.upstreams && Object.hasOwn(cfg.upstreams, name)) result3.upstream = cfg.upstreams[name];
+  copyFields(result3, runtime, ["localAI", "nginx", "fallback", "note"]);
+  for (const [key8, source2] of Object.entries(runtime.systems ?? {})) {
+    if (x.system && key8 !== x.system) continue;
+    const sys2 = cfg.systems?.[source2.site];
+    if (!sys2) throw new Error("此环境未登记该系统，核实后再查");
+    const item = { entry: origin(sys2.url) };
+    if (key8 === "jenkins" || key8 === "k8s") {
+      item.policy = POLICY;
+      item.access = sys2.access === void 0 ? "read-only" : sys2.access;
+      item.mutation = sys2.mutation === void 0 ? "ask-each-time" : sys2.mutation;
+      copyFields(item, sys2, ["cluster", "workspace"]);
+      if (key8 === "jenkins") copyFields(item, source2, ["branchParameter", "release"]);
+    }
+    if (sys2.poolRef) item.accountPool = origin(sys2.poolRef);
+    copyFields(item, source2, [
+      "namespace",
+      "group",
+      "dataIds",
+      "jobs",
+      "workloads",
+      "logHint",
+      "note",
+      "webRoot",
+      "routes",
+      "project"
+    ]);
+    (result3.systems ??= {})[key8] = item;
+  }
+  if (x.system) ensure(result3.systems, "此环境未登记该系统，核实后再查");
+  return result3;
+}
+
+// scheduler/efficiency.ts
+var import_node_path8 = require("node:path");
+
+// engine/call-signals.ts
+var read = /(?:^|[\s;|"'&])(?:Get-Content|Select-String|Get-ChildItem|cat|type|more|head|tail|sed\s+-n|rg(?:\.exe)?|git\s+(?:grep|show))\s/i;
+var check = /(?:^|[\s"';&|/\\])(?:(?:jest|vitest|pytest)(?:\.cmd|\.exe)?|playwright(?:\.cmd)?\s+test|(?:npm|pnpm|bun|yarn)(?:\.cmd)?\s+(?:run\s+)?test(?::[\w-]+)?|(?:mvnw?|gradlew?)(?:\.cmd|\.bat)?\s+(?:[^;|\r\n]*\s)?(?:test|verify))(?=$|[\s"';&|])/i;
+var search = /(?:^|[\s;|"'])((?:rg(?:\.exe)?|git\s+grep)\s)/i;
+var install = /\bplaywright(?:\.cmd)?\s+install\b/i;
+var CallSignals = class {
+  digests = /* @__PURE__ */ new Set();
+  totals = {
+    duplicateContent: 0,
+    searchMiss: 0,
+    testExit: 0,
+    unclassified: 0,
+    browserSetup: 0,
+    lookupsBeforeTest: 0,
+    checks: 0,
+    largeReads: 0
+  };
+  record(call) {
+    if (["running", "cancelled", "canceled"].includes(call.state ?? "")) return;
+    const cmd = typeof call.command === "string" ? call.command : "";
+    const failed2 = call.state === "failed" || Number.isInteger(call.code) && call.code !== 0;
+    const test2 = check.test(cmd) && (!read.test(cmd) || /[;\n]|&&/.test(cmd));
+    const lookup3 = !test2 && (call.name === "read" || read.test(cmd));
+    if (test2) this.totals.checks++;
+    if (lookup3 && !this.totals.checks) this.totals.lookupsBeforeTest++;
+    if (install.test(cmd) && (failed2 || (call.ms ?? 0) >= 6e4)) this.totals.browserSetup++;
+    if (failed2) {
+      if (test2) this.totals.testExit++;
+      else if (call.code === 1 && call.bytes === 0 && search.test(cmd)) this.totals.searchMiss++;
+      else this.totals.unclassified++;
+      return;
+    }
+    if (!lookup3) return;
+    if ((call.bytes ?? 0) >= 128 * 1024) this.totals.largeReads++;
+    if (typeof call.digest !== "string" || !call.digest || (call.bytes ?? 0) < 256) return;
+    if (this.digests.has(call.digest)) this.totals.duplicateContent++;
+    this.digests.add(call.digest);
+  }
+  counts() {
+    return { ...this.totals };
+  }
+};
+function suggestions(s, en = false) {
+  const reasons3 = [];
+  if (s.browserSetup)
+    reasons3.push(
+      en ? "Check installed browser versions, paths and test settings before retrying setup." : "浏览器准备耗时或失败，先核实本机兼容版本、可执行路径和现有测试配置。"
+    );
+  if (s.checks && s.lookupsBeforeTest >= 30)
+    reasons3.push(
+      en ? "Try a targeted reproduction earlier to narrow the search." : "首次识别到测试命令前检索较多，可提前构造最小复现，缩小检索范围。"
+    );
+  if (s.duplicateContent >= 3)
+    reasons3.push(
+      en ? "Several reads returned identical content. Check what changed before rereading." : "多次读取相同内容，先核对是否有新变更，仅补差异。"
+    );
+  if (s.largeReads)
+    reasons3.push(
+      en ? "Some reads returned at least 128 KiB. Narrow the scope to relevant files or lines." : "单次检索输出达 128 KiB，可先定位相关文件和片段。"
+    );
+  return reasons3;
+}
+function summarizeSignals(rows, en = false) {
+  const samples = rows.flatMap((r) => r.activity?.signals ? [r.activity.signals] : []);
+  if (!samples.length) return null;
+  const sum = (k) => samples.reduce((n, s) => n + s[k], 0);
+  const measured = samples.filter((s) => s.checks > 0);
+  return {
+    coverage: samples.length,
+    duplicateContent: sum("duplicateContent"),
+    searchMiss: sum("searchMiss"),
+    testExit: sum("testExit"),
+    unclassified: sum("unclassified"),
+    browserSetup: sum("browserSetup"),
+    largeReads: sum("largeReads"),
+    checks: sum("checks"),
+    maxLookupsBeforeTest: measured.length ? Math.max(...measured.map((s) => s.lookupsBeforeTest)) : null,
+    recommendations: [...new Set(samples.flatMap((s) => suggestions(s, en)))]
+  };
+}
+
+// scheduler/efficiency.ts
+var CMD = /^\s*"?(?:[a-z]:[\\/][^"]*?[\\/])?cmd(?:\.exe)?"?\s+(?:\/[dsq]\s+)*\/c\s+(.+)/is;
+var PS = /\$(?:[a-z_][\p{L}\p{N}_]*|\{[^}]+\})|\b(?:Get-Content|Select-Object|ForEach-Object|Get-ChildItem|Select-String|Where-Object|Set-Location|Get-Item|Test-Path|ConvertFrom-Json)\b/iu;
+var BRIDGE = /\b(?:powershell|pwsh)(?:\.exe)?\b/i;
+var TIP = "同一轮出现 cmd 与 PowerShell 混用。由执行者选择合适的原生工具，禁止重复执行可能已写入的动作。";
+var LEVELS = ["ok", "record", "hint", "lead"];
+function mismatch(cmd, code) {
+  if (typeof cmd !== "string" || code !== 1 && code !== 255 && code !== 9009) return false;
+  const command2 = CMD.exec(cmd)?.[1];
+  return !!command2 && !BRIDGE.test(command2) && PS.test(command2);
+}
+function summarize(samples) {
+  const times = samples.filter((t) => typeof t === "number").sort((a, b) => a - b);
+  const batches = [];
+  for (const time3 of times) {
+    const last = batches.at(-1);
+    if (last === void 0 || time3 - last > 2e3) batches.push(time3);
+  }
+  const first = batches.find((v, i) => i >= 2 && v - batches[i - 2] <= 3e5);
+  const repeats = batches.some((v, i) => i > 0 && v - batches[i - 1] <= 3e5);
+  const level = first !== void 0 ? "lead" : repeats ? "hint" : batches.length ? "record" : "ok";
+  return {
+    level,
+    batches: batches.length,
+    errors: samples.length,
+    ...first === void 0 ? {} : { firstAlert: iso(first) }
+  };
+}
+var runner = /(?:^|[\s;&|"'])(?:node(?:\.exe)?(?:\s+|['"]\s+)|(?:npx|pnpm|bun)\s+(?:exec\s+)?playwright\s+test\b)/i;
+var reasons = [
+  [/timeout|timed out|超时/i, "timeout"],
+  [/AssertionError|ERR_ASSERTION|Scenario failed:\s*assertion/i, "assertion"],
+  [/SyntaxError|ReferenceError|TypeError|ParserError|script-error|regex parse error|parse error/i, "script"],
+  [/strict mode violation|selector|not a valid selector/i, "locator"],
+  [/Cannot find module|browser executable|failed to launch/i, "environment"]
+];
+function category(cmd, code, head) {
+  if (mismatch(cmd, code)) return ["interpreter", "interpreter"];
+  if (code === 1 && /(?:^|\W)(?:rg(?:\.exe)?\s|git\s+(?:diff|grep)\s)/i.test(cmd) && !head.trim())
+    return [null, null];
+  const test2 = runner.test(cmd) && !/regex parse error/i.test(head);
+  const kind2 = reasons.find(([pattern]) => pattern.test(head))?.[1] ?? "unclassified";
+  return [test2 ? "test" : kind2, kind2];
+}
+var BUILD = /(?:^|[\s\\/'";&|])(?<tool>mvnw?(?:\.cmd)?|\$(?:maven|mvn)|(?:pnpm|npm|bun|yarn)(?:\.cmd)?|gradlew?(?:\.bat)?|dotnet)[\\'"]*\s+(?<args>[^\r\n;|>]+)/gi;
+var GOAL = /(?:^|\s)(?:clean|test|verify|package|install|compile|build|typecheck)(?:\s|$)/i;
+function build_key(cmd) {
+  if (typeof cmd !== "string") return null;
+  for (const match2 of cmd.matchAll(BUILD)) {
+    if (!match2.groups) continue;
+    let tool = match2.groups.tool.toLowerCase().replace(/\.(?:cmd|bat)$/, "");
+    const args = match2.groups.args.trim().replace(/^['"]+|['"]+$/g, "").replace(/\s+(?:\d|\*|&{1,2})$/, "").replace(/^['" ]+|['" ]+$/g, "");
+    if (!GOAL.test(args)) continue;
+    if (tool.startsWith("$")) {
+      const binding = new RegExp("\\$" + tool.slice(1) + "\\s*=[^;\\r\\n]*\\bmvnw?(?:\\.cmd)?\\b", "i");
+      if (!binding.test(cmd.slice(0, match2.index))) continue;
+      tool = "mvn";
+    }
+    return [tool, args];
+  }
+  return null;
+}
+var COST_TIP = "同一耗时构建或测试在本次派工重复至少三次，合计至少两分钟。核对中间改动和新假设，优先定向检查。保留项目规定的完整验证。";
+function aggregate(rows) {
+  const signals = new CallSignals();
+  const groups = {}, samples = /* @__PURE__ */ new Map(), costly = /* @__PURE__ */ new Map();
+  let calls = 0, failedCalls = 0, knownFailedMs = 0, unknownDuration = 0;
+  for (const [when, cmd, rc, ms, head, state, digest3, bytes, name] of rows) {
+    signals.record({ command: cmd, code: rc, ms, state, digest: digest3, bytes, name });
+    calls++;
+    if (state === "running" || state === "cancelled" || state === "canceled") continue;
+    if (typeof ms === "number" && ms >= 2e4) {
+      const key8 = build_key(cmd);
+      if (key8) {
+        const id = JSON.stringify(key8);
+        const cost = costly.get(id) ?? { count: 0, ms: 0 };
+        cost.count++;
+        cost.ms += ms;
+        costly.set(id, cost);
+      }
+    }
+    if ((rc === 0 || rc === null) && state !== "failed") continue;
+    failedCalls++;
+    if (typeof ms === "number" && ms > 0) knownFailedMs += ms;
+    else unknownDuration++;
+    const [family2, kind2] = category(cmd || "", rc, head || "");
+    if (!family2) continue;
+    groups[kind2] = (groups[kind2] ?? 0) + 1;
+    if (family2 === "unclassified") continue;
+    const times = samples.get(family2) ?? [];
+    times.push(when);
+    samples.set(family2, times);
+  }
+  let top = summarize([]), family = null;
+  for (const [name, times] of samples) {
+    const summary3 = summarize(times);
+    const rank = LEVELS.indexOf(summary3.level) - LEVELS.indexOf(top.level);
+    if (rank > 0 || rank === 0 && summary3.errors > top.errors) {
+      top = summary3;
+      family = name;
+    }
+  }
+  const repeatedBuild = [...costly.values()].filter((c) => c.count >= 3 && c.ms >= 12e4).sort((a, b) => b.count - a.count || b.ms - a.ms)[0];
+  return {
+    ...top,
+    signals: signals.counts(),
+    family,
+    groups,
+    calls,
+    failedCalls,
+    knownFailedMs,
+    unknownDuration,
+    ...repeatedBuild ? { repeatedBuild } : {}
+  };
+}
+function advice(stats) {
+  if (stats.family === void 0 || stats.family === "interpreter") return TIP;
+  if (stats.family === "test")
+    return "同一轮多批测试工具失败。先定位失败组、页面实际状态和首个异常。仅定向复测，保留原断言，最终同版回归。";
+  return "同类异常重复出现。核对首错和实际环境，先验证最小步骤，不重放不确定的写入。";
+}
+var journalQuery = "SELECT json_extract(payload_json,'$.observedAt'), json_extract(payload_json,'$.body.input.command'), json_extract(payload_json,'$.body.exitCode'),json_extract(payload_json,'$.body.durationMs'), substr(json_extract(payload_json,'$.body.output.head'),1,512),json_extract(payload_json,'$.body.state'),json_extract(payload_json,'$.body.output.digest'),json_extract(payload_json,'$.body.output.byteLength'),json_extract(payload_json,'$.body.name') FROM journal_items WHERE session_id=? AND kind='tool-call' AND hidden=0 AND json_valid(payload_json) AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ? ORDER BY 1";
+function milliseconds(stamp) {
+  const time3 = Date.parse(stamp);
+  if (!Number.isFinite(time3)) throw new ValueError("日期格式不正确");
+  return time3;
+}
+function probe(chat, since, until, path2) {
+  if (!chat || !since) return null;
+  try {
+    const lo = milliseconds(since), hi = until ? milliseconds(until) + 999 : 2 ** 62;
+    const filename = path2?.resolve() ?? (0, import_node_path8.join)(orcaProfile(), "agent-session-domain.db");
+    const con = new Connection(filename, { readOnly: true, timeout: 0.12 });
+    try {
+      con.execute("PRAGMA query_only=ON");
+      const rows = con.execute(journalQuery, [chat.replace(/^orca_session_id:/, ""), lo, hi]);
+      return aggregate(rows);
+    } finally {
+      con.finish(false);
+    }
+  } catch (error) {
+    if (error instanceof Exit) throw error;
+    return null;
+  }
+}
+function progress_hint(job, now2) {
+  if (!job.ref || !job.progressAt) return null;
+  const elapsed = (now2?.valueOf() ?? Date.now()) - milliseconds(job.progressAt);
+  const minutes = Math.floor(elapsed / 6e4);
+  if (ENGINEERS.has(job.role) && (job.jointCheck || job.development) && minutes >= 15)
+    return {
+      minutes,
+      advice: "开发或联调十五分钟未更新。核实已有差异、定向结果或具体阻塞，长构建按实际进度判断，无须重派。"
+    };
+  if (job.role === QA && minutes >= 5)
+    return { minutes, advice: "超过五分钟没有新检查点。核实主路径进展和阻塞，不重复派工、不自动中断。" };
+  return null;
+}
+function observe(job) {
+  const stats = probe(job.chat, job.since);
+  if (!stats) return null;
+  let cost = null;
+  if (stats.repeatedBuild && job.development && !job.costHint) {
+    cost = { role: job.role, advice: COST_TIP, ...stats.repeatedBuild };
+    job.costHint = cost;
+  }
+  const insights = suggestions(stats.signals);
+  const newHints = insights.filter((x) => !job.performanceAdvice?.includes(x));
+  if (newHints.length) {
+    job.performanceAdvice = insights;
+    cost ??= { role: job.role, advice: newHints.join(""), signals: stats.signals };
+  }
+  if (!stats.errors) return cost;
+  const prev = job.shellHealth?.level ?? "ok";
+  job.shellHealth = stats;
+  if ((stats.level === "hint" || stats.level === "lead") && stats.level !== prev)
+    return { role: job.role, advice: advice(stats), ...stats };
+  return cost;
+}
+function report(db, t) {
+  const pending5 = /* @__PURE__ */ new Map(), runs = [];
+  const events2 = new Store(db.db).all(
+    "SELECT ts,data FROM events WHERE item=? AND json_extract(data,'$.op') in ('reserve','attach','release') ORDER BY rowid",
+    t.item
+  );
+  for (const { ts, data } of events2) {
+    const { op, job, role: role2, chat, ref } = decodeLedger(data);
+    const current4 = pending5.get(job);
+    if (op === "reserve") pending5.set(job, { role: role2 ?? null, since: ts });
+    else if (current4 && op === "attach") Object.assign(current4, { chat, ref });
+    else if (current4 && op === "release") {
+      pending5.delete(job);
+      if (current4.ref && current4.ref === ref) runs.push({ ...current4, until: ts });
+    }
+  }
+  runs.push(...[...pending5.values()].filter((r) => r.ref));
+  const attempts = runs.map(({ role: role2, since, until, chat }) => ({
+    role: role2,
+    since,
+    ...until ? { until } : {},
+    signal: probe(chat, since, until)
+  }));
+  return {
+    item: t.item,
+    attempts,
+    coverage: attempts.filter((r) => r.signal !== null).length,
+    timing: "按派工统计各类失败。batches 与 errors 对应最高级别一组，knownFailedMs 是有记录的失败调用耗时总和，不是可节省的墙钟时间。"
+  };
+}
+
+// scheduler/queries.ts
+function statistics(data, item, time3) {
+  const all = new Map(data.map((t) => [t.item, t]));
+  return data.filter((t) => item == null || t.item === item).map((t) => {
+    const stop = CLOSED.has(t.stage) ? t.updated : time3;
+    const elapsed = (Date.parse(stop) - Date.parse(t.created)) / 1e3;
+    ensure(Number.isFinite(elapsed), "日期格式不正确");
+    return {
+      item: t.item,
+      projectId: t.projectId ?? null,
+      stage: t.stage,
+      attempts: t.attemptCount ?? 0,
+      rounds: t.rounds,
+      waiting: Object.keys(waits(t)),
+      waitingFor: unmet(t, all),
+      elapsedSeconds: Math.trunc(elapsed)
+    };
+  });
+}
+function lookup2(opt, home2, context) {
+  const db = new Connection(joinPath(home2, "state.sqlite").as_uri() + "?mode=ro", { uri: true });
+  try {
+    if (opt.action === "context") {
+      db.execute("BEGIN");
+      return context(db, val({ ref: opt.arg }, "ref"));
+    }
+    if (opt.action === "efficiency") {
+      ensure(!opt.sandbox, "真实用量诊断不读模拟会话");
+      const t = tickets(db)[int(opt.arg)];
+      ensure(t, "找不到该事项");
+      return report(db, t);
+    }
+    if (opt.action === "deliveries") return versions(db, int(opt.arg));
+    const input = json.loads(
+      opt.inputText ?? sys.stdin.read()
+    );
+    if (opt.action === "related")
+      return candidates(db, match(db, at(input, "projectId")), input);
+    return lookup(db, input);
+  } finally {
+    db.finish(false);
+  }
+}
+function reference(db, ref, missing) {
+  const hits = new Store(db.db).all(
+    "SELECT t.data as ticket,j.key as job FROM tickets AS t,json_each(t.data,'$.jobs') AS j WHERE json_extract(j.value,'$.ref')=? LIMIT 2",
+    ref
+  );
+  ensure(hits.length === 1, missing);
+  return [decodeLedger(hits[0].ticket), hits[0].job];
+}
+
+// scheduler/coord-ledger.ts
+function withLedger2(work) {
+  return withLedger(HOME, true, work);
+}
+function claim(db, id, parentChat, title2) {
+  ensure(/^[\p{L}\p{N}_.-]{1,120}$/u.test(id), "受理号只含文字、数字、点、短横或下划线");
+  const result3 = new Store(db.db).run(
+    "INSERT OR IGNORE INTO config VALUES(?,?)",
+    "intake:" + id,
+    dump({ intakeId: id, parentChat, title: title2, created: now() })
+  );
+  return Number(result3.changes);
+}
+function intake(db, id) {
+  const record7 = get2(db, "intake:" + id);
+  if (!record7) throw new ValueError("未登记受理号");
+  return record7;
+}
+function update(db, record7) {
+  new Store(db.db).run("UPDATE config SET data=? WHERE name=?", dump(record7), "intake:" + record7.intakeId);
+  return null;
+}
+function intakes(db) {
+  return new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'").map((row) => decodeLedger(row.data));
+}
+function routes(db, entry = null) {
+  const data = readTasks(db);
+  const visible = (r) => entry === null || [r.coordinatorChat, r.parentChat, r.entryChat].includes(entry);
+  const bound2 = new Set(data.map((t) => t.intakeId));
+  const fields3 = [
+    "project",
+    "projectId",
+    "entryChat",
+    "dependsOn",
+    "priority",
+    "version",
+    "run",
+    "coordinatorChat",
+    "parentChat",
+    "requestRef",
+    "intakeId",
+    "smallBatch",
+    "workspaceWait"
+  ];
+  return {
+    routes: data.filter((t) => t.coordinatorChat && visible(t)).map((t) => {
+      const route2 = { item: t.item, title: t.title, stage: t.stage };
+      for (const field3 of fields3) if (Object.hasOwn(t, field3)) Object.assign(route2, { [field3]: t[field3] });
+      return {
+        ...route2,
+        ...t.teamScope ? { team: t.teamScope.team } : {},
+        active: Object.keys(t.jobs).length,
+        waiting: Object.keys(waits(t))
+      };
+    }),
+    starting: intakes(db).filter((r) => !bound2.has(r.intakeId) && visible(r)),
+    ready: available(db, data).filter(visible),
+    occupied: data.reduce((count2, t) => count2 + Object.keys(t.jobs).length, 0)
+  };
+}
+function hasProjects(db) {
+  return Object.keys(config(db).projects ?? {}).length > 0;
+}
+function prepare(db, me, x) {
+  const chat = me.id;
+  ensure(!me.home, "Home 只受理和汇总，请用 open 分流");
+  const id = val(x, "intakeId", 120), title2 = val(x, "title", 120), ref = x.requestRef;
+  const old = readTasks(db).find((t) => t.intakeId === id || t.coordinatorChat === chat);
+  if (old) return { duplicate: true, item: old.item, coordinatorChat: old.coordinatorChat };
+  ensure(!get2(db, "entry:" + chat), "项目入口只用 open");
+  if (!ref) claim(db, id, chat, title2);
+  const record7 = intake(db, id);
+  if (record7.sentRef) ensure(ref === record7.sentRef, "原交接消息不符");
+  if (hasProjects(db) && !record7.nonProject && (ref || x.nonProject !== true)) {
+    const pid = match(db, x.projectId || record7.projectId || x.project);
+    ensure(!record7.projectId || record7.projectId === pid, "上游项目与本次不一致");
+    ensure(match(db, x.project) === pid, "项目名不一致");
+    registry(db, pid);
+    record7.projectId = pid;
+  }
+  ensure(record7.title === title2, "请沿用受理标题");
+  if (ref) {
+    ensure(
+      typeof ref === "string" && /^msg_[\p{L}\p{N}_-]+$/u.test(ref) && record7.parentChat !== chat,
+      "需要原始协调消息 ID"
+    );
+    ensure(!record7.requestRef || ref === record7.requestRef, "原消息不一致");
+  } else {
+    ensure(record7.parentChat === chat, "该需求应在单独的接收会话中受理");
+  }
+  ensure(
+    !intakes(db).some(
+      (r) => r.intakeId !== id && (r.coordinatorChat === chat || ref && r.requestRef === ref)
+    ),
+    "另有受理记录，先查 routes"
+  );
+  ensure(!record7.coordinatorChat || record7.coordinatorChat === chat, "已由其他会话接手");
+  if (record7.coordinatorChat && !x.existing) return { duplicate: true, check: record7 };
+  record7.coordinatorChat = chat;
+  if (ref) record7.requestRef = ref;
+  update(db, record7);
+  return record7;
+}
+function transfer(db, me, live, x, card2) {
+  const item = int(x.item), chat = me.id, data = readTasks(db);
+  const ticket2 = data.find((t) => t.item === item);
+  const old = ticket2?.coordinatorChat;
+  if (!ticket2 || !old || old !== x.previous || live.has(old) || x.stopped !== true || me.home)
+    throw new ValueError("原协调者仍可用或未确认停止，请恢复原聊天");
+  ensure(
+    card2.number === item && card2.chat?.id === chat && card2.title === ticket2.title && ["in_progress", "in-progress", "waiting", "planned"].includes(card2.status) && card2.version === x.nativeVersion,
+    "原生卡归属未转移或版本不符，禁止新建替代卡或冒领"
+  );
+  ensure(
+    ticket2.rev === x.rev && ticket2.run === x.run && x.runVerified === true && !CLOSED.has(ticket2.stage) && !get2(db, "entry:" + chat),
+    "Run、协调权或版本不符"
+  );
+  ensure(!data.some((t) => chat === t.coordinatorChat || t.usedChats?.includes(chat)), "需空闲独立会话");
+  ticket2.coordinatorHistory = [...ticket2.coordinatorHistory ?? [], old];
+  if (ticket2.entryChat === old) ticket2.entryChat = chat;
+  ticket2.coordinatorChat = chat;
+  ticket2.rev++;
+  ticket2.updated = now();
+  const store = new Store(db.db);
+  store.run("UPDATE tickets SET data=? WHERE id=?", dump(ticket2), item);
+  store.run(
+    "INSERT INTO events VALUES(?,?,?,?)",
+    val(x, "event"),
+    item,
+    now(),
+    dump({ op: "transfer", previous: old, chat })
+  );
+  import_native(db, { botId: card2.owner?.botId, items: [card2] });
+  return { item, rev: ticket2.rev, review: "核对原 Run、在途和检查点后继续" };
+}
+
+// scheduler/transfer.ts
+var fields = [
+  "root",
+  "baseline",
+  "candidate",
+  "setup",
+  "command",
+  "entry",
+  "changed",
+  "limits",
+  "evidence",
+  "cache"
+];
+function transfer2(value) {
+  if (!isKind(value, "dict") || !value || typeof value !== "object" || !Object.keys(value).length)
+    throw new ValueError("请填写交接字段");
+  const result3 = {};
+  for (const [k, v] of Object.entries(value)) {
+    ensure(
+      fields.some((f) => f === k),
+      "交接只接受 " + fields.join(", ")
+    );
+    checkEncoding(k, v);
+    result3[k] = safeText(v, 500);
+  }
+  return result3;
+}
+function checkEncoding(field3, value) {
+  if (typeof value === "string" && (/\uFFFD|\?{5,}/u.test(value) || (value.match(/\?{3,}/g)?.length ?? 0) >= 2))
+    throw new ValueError(field3 + " 疑似编码损坏，请核对原文，保存为 UTF-8 后使用 --file 重新登记");
+}
+function acceptTransfer(t, j, value) {
+  if (!j.transfer && value === void 0) {
+    if (ENGINEERS.has(j.role) && !j.parentRef && !j.jointCheck && ["build", "fix"].includes(t.stage))
+      delete t.transfer?.[j.role];
+    return;
+  }
+  ensure(
+    ENGINEERS.has(j.role) && ["build", "fix"].includes(t.stage) && j.ref && !j.parentRef && !j.jointCheck,
+    "仅接收本轮开发岗交接"
+  );
+  const details = j.transfer ?? transfer2(value);
+  if (j.transfer && value !== void 0)
+    ensure(
+      Object.entries(transfer2(value)).every(([k, v]) => details[k] === v),
+      "不得改写原开发交接"
+    );
+  (t.transfer ??= {})[j.role] = { version: t.version, scope: j.scope ?? t.criteria, ref: j.ref, details };
+  if (t.sessionScope && details.cache && /@(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(t.sessionScope))
+    t.setupHint = { key: t.sessionScope, version: t.version, cache: details.cache };
+}
+function saveTransfer(t, job, ref, actor, value) {
+  const j = t.jobs[job];
+  ensure(
+    j && j.ref === ref && j.chat && j.chat === actor && t.chats?.[j.role] === actor && ENGINEERS.has(j.role) && !j.jointCheck && !j.parentRef && ["build", "fix"].includes(t.stage),
+    "仅本轮在途开发岗可登记交接"
+  );
+  j.transfer = transfer2(value);
 }
 
 // node_modules/zod/v4/core/util.js
@@ -549,7 +4337,7 @@ function defineBound(proto, key8, fn) {
     }
   });
 }
-function claim(inst, sentinel) {
+function claim2(inst, sentinel) {
   const proto = Object.getPrototypeOf(inst);
   return sentinel in proto ? void 0 : proto;
 }
@@ -595,7 +4383,7 @@ function defineLazyInternal(inst, key8, compute) {
   });
 }
 function installLazyProp(inst, key8, make, enumerable) {
-  const proto = claim(inst, key8);
+  const proto = claim2(inst, key8);
   if (!proto)
     return;
   Object.defineProperty(proto, key8, {
@@ -719,7 +4507,7 @@ var $ZodAsyncError = class extends Error {
 };
 (_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
 var globalConfig = globalThis.__zod_globalConfig;
-function config(newConfig) {
+function config2(newConfig) {
   if (newConfig)
     Object.assign(globalConfig, newConfig);
   return globalConfig;
@@ -779,7 +4567,7 @@ var _parse = (_Err) => {
       throw new $ZodAsyncError();
     }
     if (result3.issues.length) {
-      const e = new (_params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      const e = new (_params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config2())));
       captureStackTrace(e, _params?.callee ?? fn);
       throw e;
     }
@@ -787,7 +4575,7 @@ var _parse = (_Err) => {
   };
   return fn;
 };
-var parse = /* @__PURE__ */ _parse($ZodRealError);
+var parse3 = /* @__PURE__ */ _parse($ZodRealError);
 var _parseAsync = (_Err) => {
   const fn = async (schema, value, _ctx, params) => {
     const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
@@ -795,7 +4583,7 @@ var _parseAsync = (_Err) => {
     if (result3 instanceof Promise)
       result3 = await result3;
     if (result3.issues.length) {
-      const e = new (params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      const e = new (params?.Err ?? _Err)(result3.issues.map((iss) => finalizeIssue(iss, ctx, config2())));
       captureStackTrace(e, params?.callee ?? fn);
       throw e;
     }
@@ -819,7 +4607,7 @@ function failure(Err, issues, ctx) {
     success: false,
     get error() {
       if (!error) {
-        error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config())));
+        error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config2())));
         issues = void 0;
         ctx = void 0;
       }
@@ -1091,7 +4879,7 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
     own(this, "~standard", value);
   }
 });
-var toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value };
+var toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config2())) } : { value: r.value };
 async function validateAsync(inst, value) {
   const ctx = { async: true };
   return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
@@ -1385,14 +5173,14 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     const shape = zod.def.shape;
     const propValues = {};
     for (const key8 in shape) {
-      const field2 = shape[key8]._zod;
-      if (field2.values) {
+      const field3 = shape[key8]._zod;
+      if (field3.values) {
         if (!Object.prototype.hasOwnProperty.call(propValues, key8)) {
           assignProp(propValues, key8, /* @__PURE__ */ new Set());
         }
-        for (const v of field2.values)
+        for (const v of field3.values)
           propValues[key8].add(v);
-        if (field2.optin !== void 0)
+        if (field3.optin !== void 0)
           propValues[key8].add(void 0);
       }
     }
@@ -1477,7 +5265,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
             payload.issues.push({
               code: "invalid_key",
               origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config2())),
               input: key8,
               path: [key8],
               inst
@@ -1557,7 +5345,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
             payload.issues.push({
               code: "invalid_key",
               origin: "record",
-              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config2())),
               input: key8,
               path: [key8],
               inst
@@ -1728,7 +5516,7 @@ var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
     own(this, "with", value);
   },
   parse(data, params) {
-    return parse(this, data, params, { callee: this.parse });
+    return parse3(this, data, params, { callee: this.parse });
   },
   parseAsync(data, params) {
     return parseAsync(this, data, params, { callee: this.parseAsync });
@@ -1779,7 +5567,7 @@ var ZodMiniNumberFormat = /* @__PURE__ */ $constructor("ZodMiniNumberFormat", (i
   $ZodNumberFormat.init(inst, def);
   ZodMiniNumber.init(inst, def);
 });
-function int(params) {
+function int2(params) {
   return _int(ZodMiniNumberFormat, params);
 }
 var ZodMiniBoolean = /* @__PURE__ */ $constructor("ZodMiniBoolean", (inst, def) => {
@@ -1846,7 +5634,7 @@ var ZodMiniRecord = /* @__PURE__ */ $constructor("ZodMiniRecord", (inst, def) =>
   ZodMiniType.init(inst, def);
 });
 // @__NO_SIDE_EFFECTS__
-function record(keyType, valueType, params) {
+function record2(keyType, valueType, params) {
   if (!valueType || !valueType._zod) {
     return new ZodMiniRecord({
       type: "record",
@@ -1886,3607 +5674,13 @@ function optional(innerType) {
   });
 }
 
-// engine/authority.ts
-var LABELS = {
-  requirements: "需求范围",
-  prototype: "交互原型",
-  experience: "需求与原型",
-  architecture: "架构取舍",
-  solution: "技术设计与代码实施计划",
-  change: "增量变更",
-  repair: "新修复方案",
-  operations: "环境更新",
-  workflow: "流程节点确认",
-  choice: "方案选择"
-};
-var scopes = [
-  "technical",
-  "planning",
-  "fix",
-  "testing",
-  "recovery",
-  "local",
-  "prototype",
-  "architecture",
-  "solution",
-  "requirements",
-  "repair"
-];
-var names = {
-  technical: ["技术方案选择", "Technical choices"],
-  planning: ["计划与任务调整", "Planning and scheduling"],
-  fix: ["缺陷修复方案", "Fix strategy"],
-  testing: ["测试与补验策略", "Test strategy"],
-  recovery: ["异常恢复处理", "Recovery"],
-  local: ["本机环境更新", "Local services"],
-  prototype: ["交互原型确认", "Prototype review"],
-  architecture: ["重大架构取舍", "Architecture review"],
-  solution: ["技术设计与实施计划", "Solution review"],
-  requirements: ["需求范围确认", "Requirements review"],
-  repair: ["超限返工一次", "One extra repair"]
-};
-var scopeLabel = (s, en = false) => names[s][en ? 1 : 0];
-var routine = ["technical", "planning", "fix", "testing", "recovery", "local"];
-var developer = ["technical", "fix", "testing", "recovery", "local"];
-var byRole = /* @__PURE__ */ new Map([
-  [LEAD, routine],
-  ["前端工程师", developer],
-  ["后端工程师", developer],
-  ["需求分析师", ["planning", "recovery"]],
-  ["架构师", ["technical", "planning", "fix", "recovery"]],
-  ["代码审查工程师", ["technical", "recovery"]],
-  ["测试工程师", ["testing", "recovery"]],
-  ["实施运维工程师", ["local", "recovery", "technical"]],
-  ["文档工程师", ["planning", "technical", "recovery"]]
-]);
-function permitted(role2, level) {
-  if (level === 0) return [];
-  if (role2 === LEAD && level === 2) return [...scopes];
-  return [...byRole.get(role2) ?? ["planning", "recovery"]];
-}
-function preset(level, role2 = LEAD) {
-  return { level, scopes: permitted(role2, level) };
-}
-function validAuthority(x, role2 = LEAD) {
-  if (!x || typeof x !== "object" || !("level" in x) || !("scopes" in x) || !Array.isArray(x.scopes))
-    return false;
-  if (x.level !== 0 && x.level !== 1 && x.level !== 2) return false;
-  const valid2 = permitted(role2, x.level);
-  return new Set(x.scopes).size === x.scopes.length && x.scopes.every((s) => valid2.includes(s));
-}
-function canDecide(a, category2, risk2, reversible) {
-  return reversible === true && a.scopes.includes(category2) && (a.level === 1 ? risk2 === "low" : a.level === 2 && typeof risk2 === "string" && ["low", "normal", "high"].includes(risk2));
-}
-function effective(policy3, role2 = LEAD) {
-  const stored = policy3?.roles?.[role2];
-  const base = validAuthority(stored, role2) ? stored : preset(0);
-  const override = policy3?.override;
-  if (!override) return base;
-  if (!validAuthority(override)) return preset(0);
-  if (role2 === LEAD) return { level: override.level, scopes: override.scopes };
-  return {
-    level: Math.min(override.level, base.level),
-    scopes: base.scopes.filter((s) => override.scopes.includes(s))
-  };
-}
-
-// scheduler/collections.ts
-var import_node_util = require("node:util");
-var ValueError = class extends Error {
-  constructor(s) {
-    super(s);
-    this.name = "ValueError";
-  }
-};
-var Exit = class extends Error {
-  constructor(status4) {
-    super("exit");
-    this.status = status4;
-  }
-  status;
-};
-var CliError = class extends ValueError {
-  code;
-  constructor(err) {
-    super(
-      String(err?.code || "Orca CLI") + " " + String(err?.message || "请求失败").slice(0, 320) + " 请先核对实际结果，不要重复发送"
-    );
-    this.code = err?.code;
-  }
-};
-function ensure(ok, why) {
-  if (!nonempty(ok)) throw new ValueError(why);
-}
-function safeText(v, n = 300) {
-  ensure(
-    typeof v === "string" && !!v.trim() && [...v].length <= n && !/(?:bearer\s+\S+|(?:password|passwd|cookie|token|authorization|api[_-]?key|密码|口令)\s*[:=：]|https?:\/\/[^/\s]*@|[?&]\S+=|sk-[A-Za-z0-9_-]{12,})/i.test(
-      v
-    ),
-    "请用脱敏短文本或本地材料位置"
-  );
-  return String(v).trim();
-}
-var isKind = (v, k) => k === "dict" ? !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Set) && !Buffer.isBuffer(v) : k === "int" ? Number.isSafeInteger(v) || typeof v === "bigint" : k === "bool" ? typeof v === "boolean" : k === "list" ? Array.isArray(v) : k === "str" ? typeof v === "string" : k === "ValueError" ? v instanceof ValueError : typeof v === k;
-function nonempty(v) {
-  if (!v) return false;
-  if (Array.isArray(v) || Buffer.isBuffer(v)) return v.length !== 0;
-  if (v instanceof Map || v instanceof Set) return v.size > 0;
-  return typeof v !== "object" || v.constructor !== Object || Object.keys(v).length > 0;
-}
-var str = (v) => v instanceof Error ? v.message : v === null ? "None" : v === true ? "True" : v === false ? "False" : String(v);
-var int2 = (n) => {
-  if (typeof n === "string" && !/^[+-]?\d+$/.test(n.trim()) || n == null || !Number.isFinite(Number(n)))
-    throw new ValueError("需要整数");
-  return Math.trunc(Number(n));
-};
-var equal = (a, b) => a === b || (0, import_node_util.isDeepStrictEqual)(a, b);
-function at(v, k) {
-  if (v != null && Object.hasOwn(Object(v), k)) return Reflect.get(Object(v), k);
-  throw new ValueError("缺少字段 " + String(k).slice(0, 80));
-}
-var get = (v, k, d = null) => v != null && Object.hasOwn(Object(v), k) ? Reflect.get(Object(v), k) : d;
-function TopologicalSorter(graph) {
-  return {
-    static_order: () => {
-      const pending5 = new Map(Object.entries(graph)), result3 = [];
-      while (pending5.size) {
-        const ready3 = [...pending5].filter(([, deps]) => deps.every((d) => !pending5.has(d)));
-        if (!ready3.length) throw new ValueError("任务之间存在循环依赖");
-        for (const [key8] of ready3) {
-          pending5.delete(key8);
-          result3.push(key8);
-        }
-      }
-      return result3;
-    }
-  };
-}
-
-// scheduler/inputs.ts
-var text = string2().check(_minLength(1));
-var bool = optional(boolean2());
-var count = optional(literal([1, 2]));
-var fields = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count };
-var outcome = literal(["PASS", "FAIL", "BLOCKED"]);
-var choice = {
-  category: literal(scopes),
-  reason: text,
-  impact: text,
-  plan: text,
-  risk: literal(["low", "normal", "high"]),
-  reversible: literal(true),
-  evidence: optional(text)
-};
-var verification = { decision: text, outcome: literal(["pass", "fail", "rework"]), evidence: text };
-var actions = {
-  decision: strictObject({
-    ...choice,
-    reversible: boolean2(),
-    human: bool,
-    action: literal("decision"),
-    rev: optional(int())
-  }),
-  "resolve-decision": looseObject({ action: literal("resolve-decision"), ...choice }),
-  "decision-result": looseObject({ action: literal("decision-result"), ...verification }),
-  authority: looseObject({
-    action: literal("authority"),
-    level: literal([0, 1, 2]),
-    verified: literal(true),
-    replyRef: text,
-    note: text
-  }),
-  "resume-notice": looseObject({ action: literal("resume-notice"), job: text, ref: text }),
-  dispatch: looseObject({ action: literal("dispatch"), role: text, ...fields }),
-  review: looseObject({
-    action: literal("review"),
-    job: text,
-    ref: text,
-    confirmed: boolean2(),
-    completed: boolean2()
-  }),
-  decide: looseObject({
-    action: literal("decide"),
-    result: outcome,
-    candidate: text,
-    reviewed: boolean2()
-  }),
-  approve: looseObject({ action: literal("approve"), step: text, artifact: text })
-};
-var action = looseObject({ action: text, rev: optional(int()) });
-var common = { item: int().check(_positive()), event: text };
-var event = looseObject({ ...common, op: text });
-var events = {
-  "resolve-decision": looseObject({ ...common, op: literal("resolve-decision"), ...choice }),
-  "decision-result": looseObject({ ...common, op: literal("decision-result"), ...verification }),
-  reserve: looseObject({ ...common, op: literal("reserve"), role: text, job: text, ...fields }),
-  verdict: looseObject({ ...common, op: literal("verdict"), candidate: text, result: outcome }),
-  release: looseObject({
-    ...common,
-    op: literal("release"),
-    job: text,
-    ref: string2(),
-    confirmed: boolean2(),
-    completed: bool
-  })
-};
-var result = looseObject({
-  status: literal(["PASS", "FAIL", "BLOCKED", "UNTESTED"]),
-  via: text,
-  actual: text,
-  evidence: text
-});
-var test = looseObject({
-  results: record(text, result),
-  accountStatus: optional(literal(["logged-out", "unused", "unknown"]))
-});
-var InputError = class extends ValueError {
-  constructor(issues) {
-    super("输入格式不完整，请核对 " + issues.map((i) => i.field).join("、"));
-    this.issues = issues;
-  }
-  issues;
-};
-function checked(schema, value) {
-  const parsed = safeParse(schema, value);
-  if (!parsed.success)
-    throw new InputError(
-      parsed.error.issues.slice(0, 6).map((issue2) => ({
-        field: issue2.path.map(
-          (k) => String(k).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)
-        ).join(".") || "JSON",
-        code: issue2.code
-      }))
-    );
-  return parsed.data;
-}
-function actInput(raw) {
-  const input = checked(action, raw);
-  if (Object.hasOwn(actions, input.action)) checked(actions[input.action], raw);
-  return input;
-}
-function eventInput(raw) {
-  const input = checked(event, raw);
-  if (Object.hasOwn(events, input.op)) checked(events[input.op], raw);
-  return input;
-}
-var testInput = (raw) => checked(test, raw);
-function specialistDecision(op, value) {
-  return op === "resolve-decision" ? { ...checked(strictObject(choice), value), op } : { ...checked(strictObject(verification), value), op };
-}
-
-// host/cli.ts
-var import_node_child_process2 = require("node:child_process");
-var import_node_fs4 = require("node:fs");
-var import_node_os = require("node:os");
-var import_node_path4 = require("node:path");
-
-// host/cli-contract.ts
-var CliShapeError = class extends CliError {
-  constructor(issue2) {
-    super({
-      code: "incompatible_output",
-      message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
-    });
-    this.issue = issue2;
-  }
-  issue;
-};
-var text2 = (value) => typeof value === "string" && !!value.trim();
-var flag = (value) => value === void 0 || typeof value === "boolean";
-function cliIssue(args, result3) {
-  const [command2, sub, action2] = args;
-  if (command2 === "status") {
-    if (typeof result3?.app?.running !== "boolean") return "app.running";
-    if (result3.target && result3.target.kind !== "local") return "target.kind";
-    if (!flag(result3.runtime?.reachable)) return "runtime.reachable";
-  }
-  if (command2 === "bot" && sub === "list") {
-    if (!Array.isArray(result3?.bots)) return "bots";
-    for (const bot of result3.bots) {
-      if (!text2(bot?.id)) return "bots[].id";
-      if (!text2(bot.name)) return "bots[].name";
-      if (!flag(bot.paused)) return "bots[].paused";
-    }
-  }
-  if (command2 === "plugin" && sub === "list") {
-    if (!Array.isArray(result3?.plugins)) return "plugins";
-    for (const plugin of result3.plugins) {
-      if (!text2(plugin?.pluginKey)) return "plugins[].pluginKey";
-      for (const key8 of ["commands", "panels"]) {
-        const entries2 = plugin[key8];
-        if (entries2 != null && (!Array.isArray(entries2) || entries2.some((e) => !text2(e?.id))))
-          return "plugins[]." + key8;
-      }
-    }
-  }
-  if (command2 === "bot" && sub === "chats" && action2 !== "open") {
-    if (!Array.isArray(result3?.chats)) return "chats";
-    for (const chat of result3.chats) {
-      if (!text2(chat?.id)) return "chats[].id";
-      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
-    }
-  }
-  if (command2 === "bot" && sub === "item" && (action2 === "show" || action2 === "list")) {
-    const cards = action2 === "list" ? result3?.items : [result3?.item];
-    if (!Array.isArray(cards)) return "items";
-    for (const card2 of cards) {
-      if (!Number.isSafeInteger(card2?.number)) return "item.number";
-      if (!Number.isSafeInteger(card2.version)) return "item.version";
-      if (!text2(card2.status)) return "item.status";
-    }
-  }
-  if (command2 === "orchestration" && sub === "inbox" && !Array.isArray(result3?.messages)) return "messages";
-}
-
-// host/cli.ts
-var windows = process.platform === "win32";
-var key2 = (file) => windows ? (0, import_node_path4.normalize)(file).toLowerCase() : (0, import_node_path4.normalize)(file);
-var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" });
-var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" });
-function orcaProfile(env2 = process.env) {
-  return env2.ORCA_USER_DATA_PATH ? (0, import_node_path4.resolve)(env2.ORCA_USER_DATA_PATH) : (0, import_node_path4.join)(env2.APPDATA || (0, import_node_path4.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
-}
-function executable(option, env2) {
-  const pinned2 = env2.ORCA_CLI_COMMAND;
-  if (option && pinned2 && key2(option) !== key2(pinned2))
-    throw new CliError({ message: "请使用当前 Orca 实例指定的 CLI。" });
-  let file = option || pinned2;
-  if (!file) {
-    const resources = env2.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
-    if (resources) file = (0, import_node_path4.join)(resources, "bin", windows ? "orca.exe" : "orca");
-    else if (windows && !env2.ORCA_DEV_REPO_ROOT) {
-      const local = env2.LOCALAPPDATA || (0, import_node_path4.join)((0, import_node_os.homedir)(), "AppData", "Local");
-      file = (0, import_node_path4.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
-    }
-  }
-  if (!file || !(0, import_node_path4.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
-  try {
-    if ((0, import_node_fs4.statSync)(file).isFile()) return file;
-  } catch {
-  }
-  throw unavailable();
-}
-function argsFor(args) {
-  const at2 = args.indexOf("--environment");
-  if (at2 >= 0 && (args[at2 + 1] !== "local" || at2 !== args.lastIndexOf("--environment")) || args.some((arg) => /^--(?:environment=|pairing-code(?:=|$))/.test(arg)))
-    throw new CliError({ message: "只能使用当前实例的本机环境。" });
-  return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
-}
-function result2(status4, stdout, parse4, args) {
-  if (status4 === null) throw uncertain();
-  const invalid = () => status4 === 0 && (args[0] === "status" || args[1] === "list") ? new CliShapeError("ok/result") : uncertain();
-  let doc;
-  try {
-    doc = parse4(stdout.replace(/^\uFEFF/, ""));
-  } catch {
-    throw invalid();
-  }
-  if (doc?.ok === false) {
-    const code = doc.error?.code;
-    throw new CliError({
-      code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0
-    });
-  }
-  if (status4 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
-    throw invalid();
-  const issue2 = cliIssue(args, doc.result);
-  if (issue2) throw new CliShapeError(issue2);
-  return doc.result;
-}
-var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
-function runOrcaSync(option, args, parse4) {
-  const file = executable(option, process.env);
-  const argv = argsFor(args);
-  let response;
-  try {
-    response = (0, import_node_child_process2.spawnSync)(file, argv, { ...options, env: process.env, timeout: 45e3 });
-  } catch {
-    throw uncertain();
-  }
-  if (response.error) throw uncertain();
-  return result2(response.status, response.stdout, parse4, args);
-}
-
-// scheduler/runtime.ts
-var import_node_sqlite2 = require("node:sqlite");
-var fs = __toESM(require("node:fs"), 1);
-var path = __toESM(require("node:path"), 1);
-var env = __toESM(require("node:os"), 1);
-var import_node_crypto2 = require("node:crypto");
-var import_node_url = require("node:url");
-var import_node_child_process3 = require("node:child_process");
-
-// scheduler/strings.ts
-var casefold = (v) => [...v].map((c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
-var encode2 = (s, _encoding = "utf8") => Buffer.from(s, "utf8");
-var decode2 = (s, _encoding = "utf8") => s.toString("utf8").replace(/^\uFEFF/, "");
-var html = {
-  escape: (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-};
-function urlsplit(raw) {
-  const m = /^(https?):\/\/([^/?#]*)([^?#]*)/i.exec(raw);
-  if (!m)
-    return { scheme: "", hostname: "", path: "", netloc: "", port: null, username: null, password: null };
-  const u = new URL(raw);
-  return {
-    scheme: m[1].toLowerCase(),
-    hostname: u.hostname,
-    netloc: m[2],
-    path: m[3],
-    port: u.port ? +u.port : null,
-    username: m[2].includes("@") ? u.username : null,
-    password: u.password || null
-  };
-}
-
-// scheduler/runtime.ts
-var entryFile = typeof __filename === "string" ? __filename : process.argv[1];
-var uuid4 = () => ({ hex: (0, import_node_crypto2.randomUUID)().replaceAll("-", "") });
-function UUID(v) {
-  const hex = v.replaceAll("-", "").toLowerCase();
-  ensure(/^[0-9a-f]{32}$/.test(hex), "无效的会话 ID");
-  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/, "$1-$2-$3-$4-$5");
-}
-var sys = {
-  stdin: { read: () => fs.readFileSync(0, "utf8").replace(/^\uFEFF/, ""), bytes: () => fs.readFileSync(0) },
-  exit: (code) => {
-    throw new Exit(code);
-  }
-};
-var print = (text4) => process.stdout.write(text4 + "\n");
-var time2 = { time: () => Date.now() / 1e3 };
-var Instant = class {
-  constructor(ms) {
-    this.ms = ms;
-    ensure(Number.isFinite(ms), "日期格式不正确");
-  }
-  ms;
-  timestamp() {
-    return this.ms / 1e3;
-  }
-  valueOf() {
-    return this.ms;
-  }
-  isoformat(opt) {
-    return new Date(this.ms).toISOString().replace(
-      /\.(\d{3})Z$/,
-      (_, d) => opt?.timespec === "seconds" || d === "000" ? "+00:00" : "." + d + "000+00:00"
-    );
-  }
-};
-var dt = {
-  timezone: { utc: 0 },
-  datetime: {
-    fromtimestamp: (n, _) => new Instant(n * 1e3),
-    fromisoformat: (s) => new Instant(Date.parse(s)),
-    now: (_) => new Instant(Date.now())
-  }
-};
-var hashlib = {
-  sha256: (data) => ({ hexdigest: () => (0, import_node_crypto2.createHash)("sha256").update(data).digest("hex") })
-};
-function fileDigest(paths) {
-  const hash = (0, import_node_crypto2.createHash)("sha256"), block3 = Buffer.alloc(524288);
-  for (const file of paths) {
-    const name = String(file);
-    hash.update(name);
-    const fd = fs.openSync(name, "r");
-    try {
-      let n;
-      while (n = fs.readSync(fd, block3, 0, block3.length, null)) hash.update(block3.subarray(0, n));
-    } finally {
-      fs.closeSync(fd);
-    }
-  }
-  return hash.digest("hex");
-}
-var parse3 = (raw) => decodeLedger(raw);
-var json = { loads: parse3, dumps: encodeLedger };
-function readUnique(raw) {
-  const doc = parse3(raw), stack = [];
-  for (const m of raw.matchAll(/"(?:\\.|[^"\\])*"\s*:?|[{}]/g)) {
-    const token = m[0];
-    if (token === "{") stack.push(/* @__PURE__ */ new Set());
-    else if (token === "}") stack.pop();
-    else if (token.endsWith(":")) {
-      const k = JSON.parse(token.slice(0, -1)), keys = stack.at(-1);
-      ensure(!keys.has(k) && k !== "__proto__", "配置包含重复或无效分组");
-      keys.add(k);
-    }
-  }
-  return doc;
-}
-function canonicalPath(p, strict = false) {
-  const absolute = path.resolve(p);
-  if (strict || fs.existsSync(absolute)) return fs.realpathSync.native(absolute);
-  const up = path.dirname(absolute);
-  return up === absolute ? absolute : path.join(canonicalPath(up), path.basename(absolute));
-}
-var FilePath = class {
-  value;
-  constructor(raw) {
-    if (raw == null) throw new ValueError("路径缺失");
-    this.value = String(raw).replaceAll("/", path.sep);
-  }
-  toString() {
-    return this.value;
-  }
-  toJSON() {
-    return this.value;
-  }
-  valueOf() {
-    return this.value;
-  }
-  get name() {
-    return path.basename(this.value);
-  }
-  get parent() {
-    return Path(path.dirname(this.value));
-  }
-  get anchor() {
-    return path.parse(this.value).root;
-  }
-  get parts() {
-    return [this.anchor, ...this.value.slice(this.anchor.length).split(path.sep)].filter(Boolean);
-  }
-  get parents() {
-    return [this.parent, this.parent.parent];
-  }
-  is_reserved() {
-    return /^(?:CON|NUL|PRN|AUX|COM\d|LPT\d)(?:[.:]|$)/i.test(this.name);
-  }
-  resolve(opt = {}) {
-    return Path(canonicalPath(this.value, !!opt.strict));
-  }
-  as_uri() {
-    return (0, import_node_url.pathToFileURL)(this.value).href;
-  }
-  as_posix() {
-    return this.value.replaceAll("\\", "/");
-  }
-  is_absolute() {
-    return path.isAbsolute(this.value);
-  }
-  exists() {
-    return fs.existsSync(this.value);
-  }
-  is_file() {
-    return fs.statSync(this.value, { throwIfNoEntry: false })?.isFile() || false;
-  }
-  is_dir() {
-    return fs.statSync(this.value, { throwIfNoEntry: false })?.isDirectory() || false;
-  }
-  is_symlink() {
-    return fs.lstatSync(this.value, { throwIfNoEntry: false })?.isSymbolicLink() || false;
-  }
-  is_relative_to(base) {
-    const rel = path.relative(String(base), this.value);
-    return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
-  }
-  relative_to(base) {
-    ensure(this.is_relative_to(base), "路径不属于当前目录");
-    return Path(path.relative(String(base), this.value));
-  }
-  stat() {
-    const s = fs.statSync(this.value);
-    return { st_mtime: s.mtimeMs / 1e3, st_size: s.size };
-  }
-  mkdir(_opt) {
-    fs.mkdirSync(this.value, { recursive: true });
-  }
-  unlink(opt) {
-    if (opt?.missing_ok && !this.exists()) return;
-    fs.unlinkSync(this.value);
-  }
-  read_text(_opt) {
-    return fs.readFileSync(this.value, "utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
-  }
-  read_bytes() {
-    return fs.readFileSync(this.value);
-  }
-  write_text(s, _opt) {
-    fs.writeFileSync(this.value, s, { mode: 384 });
-  }
-  glob(pattern) {
-    return this.is_dir() ? fs.globSync(pattern, { cwd: this.value }).map((s) => joinPath(this, s)) : [];
-  }
-  rglob(pattern) {
-    return this.glob("**/" + pattern);
-  }
-};
-var Path = Object.assign((p) => new FilePath(p), {
-  home: () => new FilePath(env.homedir())
-});
-function joinPath(a, b) {
-  return Path(path.isAbsolute(String(b)) ? String(b) : path.join(String(a), String(b)));
-}
-var tempfile = {
-  TemporaryDirectory: ({ prefix: prefix2 }) => {
-    const name = fs.mkdtempSync(path.join(env.tmpdir(), prefix2));
-    return { value: name, finish: () => fs.rmSync(name, { recursive: true, force: true }) };
-  }
-};
-var Connection = class {
-  db;
-  managed = false;
-  constructor(file, opts = {}) {
-    const url = opts.uri ? new URL(String(file)) : null;
-    const filename = url ? (0, import_node_url.fileURLToPath)(url) : String(file);
-    const mode = url?.searchParams.get("mode");
-    if (mode === "rw" && !fs.existsSync(filename)) throw new ValueError("调度台账不存在");
-    this.db = new import_node_sqlite2.DatabaseSync(filename, { readOnly: opts.readOnly || mode === "ro" });
-    this.db.exec("PRAGMA busy_timeout=" + Math.trunc((opts.timeout ?? 5) * 1e3));
-  }
-  execute(sql, args = []) {
-    const st = this.db.prepare(sql);
-    const params = args.map((a) => typeof a === "boolean" ? Number(a) : a);
-    if (!st.columns().length) {
-      const { changes } = st.run(...params);
-      return { rowcount: Number(changes) };
-    }
-    st.setReturnArrays(true);
-    const rows = st.all(...params);
-    return Object.assign(rows, { fetchone: () => rows[0] ?? null, fetchall: () => rows });
-  }
-  commit() {
-    if (this.db.isTransaction) this.db.exec("COMMIT");
-  }
-  rollback() {
-    if (this.db.isTransaction) this.db.exec("ROLLBACK");
-  }
-  finish(ok) {
-    try {
-      if (this.managed && ok) this.commit();
-      else this.rollback();
-    } finally {
-      this.db.close();
-    }
-  }
-};
-function ledger(home2, write = false) {
-  const f = joinPath(home2, "state.sqlite");
-  ensure(f.is_file(), "找不到调度台账");
-  const db = new Connection(f, { readOnly: !write, timeout: 10 });
-  try {
-    db.execute(write ? "BEGIN IMMEDIATE" : "BEGIN");
-    db.managed = true;
-    return db;
-  } catch (e) {
-    db.finish(false);
-    throw e;
-  }
-}
-var transaction = (home2) => ledger(home2, true);
-function command(exe, args, timeout, environment = process.env) {
-  const r = (0, import_node_child_process3.spawnSync)(exe, args, {
-    encoding: "utf8",
-    timeout,
-    env: environment,
-    windowsHide: true,
-    maxBuffer: 16 * 1024 * 1024
-  });
-  if (r.error) throw new ValueError("本机命令未完成，请先核实执行结果");
-  return r;
-}
-function gitWithStatus(root, args, ok) {
-  const vars = { ...process.env };
-  for (const k of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete vars[k];
-  const r = command(
-    "git",
-    ["--no-optional-locks", "-c", "core.quotepath=false", "-C", String(root), ...args.map(String)],
-    1e5,
-    vars
-  );
-  ensure(
-    r.status !== null && ok.includes(r.status),
-    "Git " + args[0] + " 未完成。核实分支、工作树和实际结果，禁止强制覆盖或重试未知写入"
-  );
-  return r.stdout.replace(/\n+$/, "");
-}
-function git2(root, ...args) {
-  return gitWithStatus(root, args, [0]);
-}
-function orca(exe, ...args) {
-  return runOrcaSync(exe, args.map(String), parse3);
-}
-function processUsing(dir) {
-  if (process.platform !== "win32") return true;
-  const cmd = "$ErrorActionPreference='Stop';$root=$env:RD_CHECK_TREE.Replace('/','\\');$busy=Get-CimInstance Win32_Process | Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/','\\').IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0} | Select-Object -First 1; if($busy){'busy'}else{'free'}";
-  const r = command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], 12e3, {
-    ...process.env,
-    RD_CHECK_TREE: String(dir)
-  });
-  return r.status !== 0 || r.stdout.trim() !== "free";
-}
-function processStamps(pids) {
-  const ids = [...new Set(pids)];
-  const stamps = /* @__PURE__ */ new Map();
-  if (!ids.length) return stamps;
-  ensure(
-    ids.every((pid) => Number.isInteger(pid) && pid > 0 && pid <= 4294967295),
-    "无效 PID"
-  );
-  const code = "Get-Process -Id " + ids.join(",") + " -ErrorAction SilentlyContinue | ForEach-Object { if ($_.StartTime){$_.Id.ToString() + '=' + $_.StartTime.ToUniversalTime().ToFileTimeUtc().ToString()} }";
-  const r = command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", code], 6e3);
-  if (r.status === 0)
-    for (const line of r.stdout.trim().split(/\r?\n/)) {
-      const m = /^(\d+)=(\d+)$/.exec(line);
-      if (m) stamps.set(Number(m[1]), BigInt(m[2]));
-    }
-  return stamps;
-}
-function processStamp(pid) {
-  return processStamps([pid]).get(pid) ?? null;
-}
-
-// scheduler/roles.ts
-var PHASES = {
-  integrate: "待集成",
-  queued: "排队",
-  plan: "方案",
-  build: "开发",
-  test: "验收",
-  fix: "返工",
-  diagnose: "定位",
-  escalate: "负责人裁决",
-  blocked: "阻塞",
-  paused: "暂停",
-  decision: "待决策",
-  done: "完成",
-  canceled: "取消"
-};
-var ENGINEERS = /* @__PURE__ */ new Set(["前端工程师", "后端工程师"]);
-var REVIEWER = "代码审查工程师";
-var QA = "测试工程师";
-var OPS = "实施运维工程师";
-var SPECIALISTS = /* @__PURE__ */ new Set([
-  ...ENGINEERS,
-  QA,
-  REVIEWER,
-  OPS,
-  "需求分析师",
-  "架构师",
-  "文档工程师"
-]);
-
-// engine/queue-policy.ts
-var import_node_path5 = require("node:path");
-
-// engine/resource-policy.ts
-function slotCost(request2, jobs) {
-  const owner2 = request2.restartFor && jobs?.[request2.restartFor];
-  return owner2 && owner2.restartReady && !owner2.restartResult && !owner2.after ? 0 : 1;
-}
-function selectAccounts(pool, held, busy3, count2 = 1) {
-  if (!Number.isInteger(count2) || count2 < 1) return;
-  const selected2 = [];
-  for (const key8 of new Set(pool)) {
-    if (held[key8] || busy3.some((group) => group.includes(key8))) continue;
-    selected2.push(key8);
-    if (selected2.length === count2) return selected2;
-  }
-}
-function overlap(a, b) {
-  if (a.startsWith("service-read:") && b.startsWith("service-read:")) return false;
-  const first = a.replace(/^service-read:/, "service:"), second = b.replace(/^service-read:/, "service:");
-  return first === second || first.startsWith(second + "/") || second.startsWith(first + "/");
-}
-
-// engine/queue-policy.ts
-var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
-var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
-var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
-function pathKey(path2, aliases) {
-  const absolute = (0, import_node_path5.resolve)(aliases?.get(path2) ?? path2);
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
-}
-var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
-function permits(t, card2) {
-  if (!card2 || !occupied(card2)) return true;
-  if (card2.chat && t.coordinatorChat && t.coordinatorChat !== card2.chat) return false;
-  if (!card2.status || card2.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card2.status ?? ""))
-    return false;
-  if (card2.status === "planned" && (t.startedNative || (t.nativeVersion ?? card2.nativeVersion ?? 0) < (card2.nativeVersion ?? 0)))
-    return false;
-  return card2.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
-}
-function unmet(t, all) {
-  return (t.dependsOn ?? []).filter((id) => {
-    const d = all.get(id);
-    return d?.stage !== "done" || d.version == null || occupied(d.reportedFailures) || occupied(d.phaseIssues) || !!d.externalClosure || t.dependencyVersions?.[id] !== d.version;
-  });
-}
-function fences(data) {
-  return data.flatMap(
-    (t) => Object.values(t.checkStop ?? {}).map(
-      (j) => (j.resources ?? []).filter((r) => !/^slot:|^account:/.test(r))
-    )
-  );
-}
-function workspaceOwners(t, data, root, aliases) {
-  const key8 = pathKey(root, aliases);
-  return data.filter(
-    (o) => o.item !== t.item && o.projectId === t.projectId && o.workspace?.mode !== "runtime" && (occupied(o.integrationOwner) || o.workspace?.path && !o.workspace.removed && pathKey(o.workspace.path, aliases) === key8) && (!CLOSED.has(o.stage) || occupied(o.jobs) || occupied(o.checkStop))
-  );
-}
-var queued = (t) => !!(t.slotWait || t.accountWait || t.workspaceWait || t.stage === "integrate");
-function planQueue({ tickets: tickets3, projects, native: native2, now: now2, held, inventory: inventory4, request: request2 }, aliases) {
-  const policy3 = { maxExecutors: 3, agingMinutes: 30, ...projects.policy };
-  const all = new Map(tickets3.map((t) => [t.item, t]));
-  const running = tickets3.flatMap((t) => Object.values(t.jobs ?? {}).map((j) => j.resources ?? []));
-  let slots = policy3.maxExecutors - running.length;
-  const busy3 = [
-    ...running,
-    ...fences(tickets3),
-    ...tickets3.flatMap((t) => t.opsRunning?.resources ? [t.opsRunning.resources] : [])
-  ];
-  const candidates3 = tickets3.filter(
-    (t) => (queued(t) || request2?.[0] === t.item) && !HOLD.has(t.stage) && !CLOSED.has(t.stage) && permits(t, native2.get(t.item)) && !unmet(t, all).length
-  );
-  const waits2 = candidates3.filter((t) => !occupied(t.checkStop) && !occupied(t.recoveryLimit)).flatMap((t) => {
-    const jobs = { ...t.slotWait, ...t.accountWait };
-    if (request2?.[0] === t.item && !Object.hasOwn(jobs, request2[1])) jobs[request2[1]] = request2[2];
-    return Object.entries(jobs).map(([job, w]) => {
-      const age = Math.max(0, now2 - (w.since ?? now2));
-      const rank = Math.max(0, Number(t.priority?.[1] || 0) - Math.floor(age / (60 * policy3.agingMinutes)));
-      return { job, w, t, rank };
-    });
-  }).sort(
-    (a, b) => Number(!!a.w.deferred) - Number(!!b.w.deferred) || a.rank - b.rank || (a.w.since ?? 0) - (b.w.since ?? 0) || a.t.item - b.t.item || compare(a.job, b.job)
-  );
-  const grants = [];
-  for (const { job, w, t } of waits2) {
-    const cost = slotCost(w, t.jobs);
-    if (cost && slots <= 0) continue;
-    const resources = [...w.resources];
-    let account = null;
-    if (w.pool) {
-      const ids = selectAccounts(inventory4.get(w.pool) ?? [], held, busy3, w.accountCount);
-      if (!ids) continue;
-      resources.push(...ids);
-      account = ids.length === 1 ? ids[0] : ids;
-    }
-    if (resources.some((a) => busy3.some((group) => group.some((b) => overlap(a, b))))) continue;
-    busy3.push(resources);
-    slots -= cost;
-    grants.push([{ item: t.item, job, version: t.version, coordinatorChat: t.coordinatorChat }, account]);
-  }
-  const ready3 = grants.map(([target2]) => target2);
-  const seen = /* @__PURE__ */ new Set();
-  candidates3.sort(
-    (a, b) => compare(a.priority, b.priority) || compare(a.created, b.created) || a.item - b.item
-  );
-  for (const step2 of ["integrate", "workspace"])
-    for (const t of candidates3) {
-      const id = t.projectId, root = id && projects.projects?.[id]?.root;
-      if (!id || !root || seen.has(id) || (step2 === "integrate" ? t.stage !== "integrate" : !t.workspaceWait))
-        continue;
-      const holders2 = workspaceOwners(t, tickets3, root, aliases);
-      if (holders2.length && (step2 !== "workspace" || t.workspaceWait?.mode !== "read" || holders2.some((o) => o.workspace?.mode === "write")))
-        continue;
-      seen.add(id);
-      ready3.push({ item: t.item, version: t.version, job: step2, step: step2, coordinatorChat: t.coordinatorChat });
-    }
-  return { grants, ready: ready3 };
-}
-
-// scheduler/coord-host.ts
-var import_node_fs5 = require("node:fs");
-var import_node_path6 = require("node:path");
-
-// scheduler/fields.ts
-function field(input, key8) {
-  return Object.hasOwn(input, key8) ? Reflect.get(input, key8) : void 0;
-}
-function val(input, k, n = 200) {
-  const limit = k === "note" && n === 200 ? 1e3 : n;
-  const v = field(input, k);
-  if (typeof v !== "string" || !v.trim() || [...v.trim()].length > limit)
-    throw new ValueError(k + " 必填，最多 " + limit + " 字");
-  return v.trim();
-}
-function names2(input, k) {
-  const list = field(input, k);
-  if (!Array.isArray(list) || !list.length || !list.every((v) => typeof v === "string" && v.trim()))
-    throw new ValueError(k + " 需要非空字符串数组");
-  const values2 = list.map((v) => v.trim());
-  ensure(new Set(values2).size === values2.length, k + " 存在重复项");
-  return values2;
-}
-function key3(k) {
-  const s = casefold(k.trim().replaceAll("\\", "/").replace(/\/+$/, ""));
-  const sep2 = s.indexOf(":"), kind2 = s.slice(0, sep2), part2 = s.slice(sep2 + 1);
-  ensure(sep2 !== -1 && !s.split("/").includes("..") && part2.trim(), "资源须含类型和稳定标识");
-  if (kind2 === "service" || kind2 === "service-read") {
-    const [host, ...tail] = part2.split("/");
-    if (["localhost", "127.0.0.1", "[::1]", "::1"].includes(host))
-      return kind2 + ":localhost/" + tail.join("/");
-  }
-  if (kind2 === "account") {
-    const pair = part2.split("/");
-    ensure(pair.length === 2 && pair.every((s2) => s2.trim()), "请使用认证域和稳定账号代号");
-  }
-  if (kind2 === "file") {
-    const path2 = Path(part2);
-    ensure(path2.is_absolute(), "file 资源请用实际绝对路径，不能用相对名称或临时别名");
-    return "file:" + casefold(path2.resolve().as_posix().replace(/\/+$/, ""));
-  }
-  return s;
-}
-function check_chat(t, role2, input, all, current4) {
-  const chat = UUID(input.replace(/^orca_session_id:/, ""));
-  ensure(
-    !all.some((o) => [o.coordinatorChat, o.parentChat, o.entryChat].includes(chat)),
-    "负责人聊天不能用作专业执行聊天"
-  );
-  ensure(
-    !all.some((o) => o.item !== t.item && o.usedChats?.includes(chat)),
-    "其他需求已使用此聊天，核实收件人，禁止继续派发"
-  );
-  ensure(
-    !all.some(
-      (o) => Object.values(o.jobs).some((j) => j !== current4 && (j.chat === chat || j.target === chat))
-    ),
-    "此聊天仍有在途派工"
-  );
-  ensure(!Object.entries(t.chats ?? {}).some(([k, id]) => k !== role2 && id === chat), "不同角色不能共用聊天");
-  return chat;
-}
-function register_route(t, x, all) {
-  const chat = UUID(val(x, "coordinatorChat"));
-  ensure(
-    !all.some((o) => o.coordinatorChat === chat || o.usedChats?.includes(chat)),
-    "协调聊天已用于其他需求或专业派工"
-  );
-  if (Object.hasOwn(x, "parentChat") || Object.hasOwn(x, "requestRef")) {
-    const parent = UUID(val(x, "parentChat")), ref = val(x, "requestRef");
-    ensure(parent !== chat && !all.some((o) => o.usedChats?.includes(parent)), "无效入口聊天");
-    ensure(!all.some((o) => o.requestRef === ref), "原消息已有归属，不可重复受理");
-    Object.assign(t, { parentChat: parent, requestRef: ref });
-  }
-  if (Object.hasOwn(x, "intakeId")) {
-    const id = val(x, "intakeId");
-    ensure(!all.some((o) => o.intakeId === id), "受理号已经关联其他事项");
-    t.intakeId = id;
-  }
-  t.coordinatorChat = chat;
-  return null;
-}
-
-// scheduler/coord-host.ts
-var HOME = joinPath(Path.home(), ".orca-rd");
-var MANAGER = "研发总负责人";
-var cli = orca;
-function chats(exe, role2) {
-  const listing = cli(exe, "bot", "chats", "--bot", role2);
-  if (!Array.isArray(listing.chats)) throw new ValueError("未能核实岗位聊天");
-  return { bot: listing.bot, chats: listing.chats };
-}
-function identity(exe) {
-  const active2 = chats(exe, MANAGER).chats.filter((c) => !c.closed);
-  const me = active2.filter((c) => c.self);
-  ensure(me.length === 1, "需从本机研发总负责人自己的聊天使用，不能代入其他会话");
-  return [me[0], new Set(active2.map((c) => c.id))];
-}
-function verify_chat(exe, role2, chat, item = null) {
-  const listing = chats(exe, role2);
-  const matches = listing.chats.filter((c) => c.id === chat && !c.home && !c.closed);
-  ensure(listing.bot === role2 && matches.length === 1, "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送");
-  if (item !== null) {
-    const label = (matches[0].title || "").replace(new RegExp("^" + MANAGER + "\\s*[:：]\\s*"), "");
-    const tag = /^(?:执行\s*)?#(\d+)\b/.exec(label);
-    ensure(tag && Number(tag[1]) === item, "首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发");
-  }
-  return null;
-}
-function preflight(exe, t, ev) {
-  if (ev.op === "reserve") {
-    const role2 = val(ev, "role");
-    if (role2 === "Worker") return null;
-    ensure(SPECIALISTS.has(role2), "仅向团队在用岗位派工，评审和裁决由本单负责人负责");
-    const { bots } = cli(exe, "bot", "list");
-    const name = botName(t, role2);
-    ensure(
-      name !== MANAGER && matchesBinding(bots ?? [], name, t.teamScope?.bots[role2]?.id),
-      "请先核实本机唯一可用的岗位 Bot 及已发布绑定"
-    );
-    const target2 = ev.chat || t.handoffs?.[role2]?.chat || t.chats?.[role2];
-    if (target2 && target2 !== "new") verify_chat(exe, name, UUID(target2.replace(/^orca_session_id:/, "")));
-  } else if (ev.op === "attach") {
-    const key8 = val(ev, "job");
-    const job = t.jobs[key8];
-    ensure(Object.hasOwn(t.jobs, key8) && job && !job.ref, "请先核实派工预留和已登记的回执");
-    if (Object.hasOwn(job, "target")) {
-      ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, "ref")), "需要原始 Bot 派工消息 ID");
-      const chat = UUID(val(ev, "chat").replace(/^orca_session_id:/, ""));
-      verify_chat(exe, botName(t, job.role), chat, job.target === "new" ? t.item : null);
-      return [botName(t, job.role), chat];
-    }
-  }
-  return null;
-}
-function open_tab(exe, role2, chat) {
-  try {
-    cli(exe, "bot", "chats", "open", chat, "--bot", role2);
-    return { role: role2, chat, opened: true };
-  } catch (error) {
-    if (error instanceof Exit) throw error;
-    return {
-      role: role2,
-      chat,
-      opened: false,
-      notice: "派工已登记，标签显示待核实。仅用 bot chats open 恢复显示，禁止重发任务"
-    };
-  }
-}
-function manager_item(exe, t, include_closed = false) {
-  const chat = t.coordinatorChat;
-  if (!chat) throw new ValueError("原生主卡聊天或负责人不符");
-  const args = ["bot", "item", "list", "--bot", MANAGER, "--chat", chat, "--limit", "100"];
-  if (include_closed) args.push("--all");
-  const seen = /* @__PURE__ */ new Set();
-  let owner2, cursor;
-  while (true) {
-    const page = cli(exe, ...args, ...cursor ? ["--cursor", cursor] : []);
-    ensure(
-      page.botName === MANAGER && page.botId && (!owner2 || page.botId === owner2),
-      "未能核实原生主卡负责人"
-    );
-    owner2 = page.botId;
-    const matches = page.items?.filter((c) => c.number === t.item) ?? [];
-    if (matches.length) {
-      const [card2] = matches;
-      ensure(
-        matches.length === 1 && card2.owner?.botId === owner2 && card2.chat?.id === chat,
-        "原生主卡聊天或负责人不符"
-      );
-      return card2;
-    }
-    cursor = page.nextCursor || page.cursor;
-    if (!cursor || seen.has(cursor))
-      throw new ValueError("未找到协调聊天的在途主卡或游标重复，交由原协调者核实");
-    seen.add(cursor);
-  }
-}
-function mail(exe, chat, title, body, kind2 = "handoff") {
-  const folder = tempfile.TemporaryDirectory({ prefix: "rd-message-" });
-  try {
-    const file = (0, import_node_path6.join)(folder.value, "body.txt");
-    (0, import_node_fs5.writeFileSync)(file, body, { mode: 384 });
-    return cli(
-      exe,
-      "orchestration",
-      "send",
-      "--type",
-      kind2,
-      "--to",
-      "bot:" + MANAGER,
-      "--chat",
-      chat,
-      "--subject",
-      title,
-      "--body-file",
-      file
-    );
-  } finally {
-    folder.finish();
-  }
-}
-function update_batch(exe, card2, out, ev) {
-  const { batch } = out, opts = [];
-  let msg;
-  if (ev.op === "append") {
-    const label = out.placement === "current" ? "并入本批" : "排入下一批";
-    const changed2 = names2(ev, "criteria").join("、");
-    msg = label + " · " + changed2 + "。" + ev.note;
-    ensure(Object.hasOwn(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
-    opts.push("--done-means", (card2.doneMeans || "").trimEnd() + "\n新增验收项 · " + changed2);
-  } else {
-    msg = "上一批已通过，开始第 " + (batch.passed + 1) + " 批。";
-  }
-  msg += "\n本批 · " + batch.criteria.join("、");
-  if (batch.nextBatch.length) msg += "\n下一批 · " + batch.nextBatch.join("、");
-  cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, ...opts, "--comment", msg);
-  return "已更新原卡";
-}
-function update_phase(exe, card2, out) {
-  ensure(Object.hasOwn(card2, "doneMeans"), "原生验收条件未读全，请核对原卡");
-  const msg = "本阶段已通过，继续同一事项。\n当前阶段 · " + out.phase.criteria.join("、") + "\n" + out.phase.next;
-  cli(exe, "bot", "item", "set", out.item, "--expected-version", card2.version, "--comment", msg);
-  return "已更新阶段进度";
-}
-
-// scheduler/coord-intake.ts
-var import_node_util9 = require("node:util");
-
-// scheduler/review-policy.ts
-var FIELDS = ["size", "hasUI", "reviewMode", "reviewSteps", "requiredSteps", "reviewReason"];
-function options2(x) {
-  return Object.fromEntries(Object.entries(x).filter(([k]) => FIELDS.includes(k)));
-}
-function policy(x) {
-  if (x.workType === "maintenance") {
-    ensure(
-      !nonempty(x.requiredSteps) && !nonempty(x.reviewSteps) && (x.reviewMode === void 0 || x.reviewMode === "smart") && (x.size === void 0 || x.size === "S") && !x.hasUI,
-      "维护不承接产品审批或功能改动，单独关联原事项"
-    );
-    x = { ...x, size: "S", hasUI: false };
-  }
-  const {
-    size = x.smallBatch ? "S" : "M",
-    hasUI = true,
-    reviewMode: mode = "smart",
-    reviewSteps: chosen = [],
-    requiredSteps: forced = [],
-    reviewReason: reason = ""
-  } = x;
-  ensure(["S", "M", "L", "XL"].includes(size) && typeof hasUI === "boolean", "规模或界面标识无效");
-  ensure(!x.smallBatch || ["S", "M"].includes(size), "大需求不能借小项合办跳过评审");
-  ensure(["smart", "staged", "specified", "auto"].includes(mode), "审批模式无效");
-  for (const list of [chosen, forced])
-    ensure(
-      Array.isArray(list) && list.every(
-        (k) => Object.hasOwn(LABELS, k) && !["change", "repair", "operations", "workflow", "choice"].includes(k)
-      ),
-      "审批节点无效"
-    );
-  ensure(mode !== "specified" || chosen.length, "按需审批需指定节点");
-  if (mode === "auto" || mode === "specified")
-    ensure(String(reason || "").trim(), "核实用户明确选择的审批方式");
-  const normal = hasUI ? ["requirements", "prototype", "solution"] : ["requirements", "solution"];
-  const smart = size === "XL" ? normal : size === "L" ? [hasUI ? "experience" : "requirements", "solution"] : [];
-  const defaults2 = mode === "smart" ? smart : mode === "staged" ? normal : [];
-  const requested = /* @__PURE__ */ new Set([...defaults2, ...chosen, ...forced]);
-  if (requested.has("experience") && (requested.has("requirements") || requested.has("prototype"))) {
-    requested.delete("experience");
-    requested.add("requirements");
-    if (hasUI) requested.add("prototype");
-  }
-  const accepted2 = {};
-  return {
-    size,
-    classified: Object.hasOwn(x, "size"),
-    hasUI,
-    mode,
-    steps: Object.keys(LABELS).filter((k) => requested.has(k)),
-    required: forced,
-    // An explicit request for human review survives a change in autonomy.
-    manual: [.../* @__PURE__ */ new Set([...forced, ...chosen, ...mode === "staged" ? normal : []])],
-    reason,
-    accepted: accepted2
-  };
-}
-
-// scheduler/assignment.ts
-function assignment(t) {
-  switch (t.stage) {
-    case "test":
-      return t.tester ?? t.repair?.tester ?? "测试工程师";
-    case "fix":
-      return t.repair?.owner ?? null;
-    case "diagnose":
-      return "架构师";
-    case "build":
-      return t.verification?.role ?? null;
-    default:
-      return null;
-  }
-}
-var waits = (t) => ({
-  ...t.slotWait,
-  ...t.accountWait
-});
-
-// scheduler/task-helpers.ts
-var now = () => (/* @__PURE__ */ new Date()).toISOString().replace(/\.\d{3}Z$/, "+00:00");
-var dump = (x) => encodeLedger(x, { ensure_ascii: false, sort_keys: true });
-function save_proof(t, job, completed) {
-  if (job.jointCheck || job.parentRef || job.role !== assignment(t) || t.stage === "build") return null;
-  const target2 = t.stage === "test" ? t : at(t, "repair");
-  const key8 = t.stage + "Ref";
-  Reflect.deleteProperty(target2, key8);
-  if (nonempty(completed)) Reflect.set(target2, key8, at(job, "ref"));
-  return null;
-}
-function reset_check(t) {
-  for (const key8 of ["verification", "inlineProof", "testRef", "runtimeProof", "tester"])
-    Reflect.deleteProperty(t, key8);
-  return null;
-}
-
-// scheduler/review-state.ts
-function pending(t) {
-  const review4 = t.review;
-  return review4?.steps?.find((step2) => !Object.hasOwn(review4.accepted ?? {}, step2)) ?? null;
-}
-function start(t, x, step2, extra2) {
-  ensure(
-    ![t.approval, t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait].some(nonempty),
-    "请先核实实际执行与未决派工"
-  );
-  ensure(Object.hasOwn(LABELS, step2), "审批节点无效");
-  t.approval = {
-    id: uid(),
-    step: step2,
-    version: t.version,
-    prior: t.stage,
-    artifact: val(x, "artifact", 600),
-    summary: val(x, "note", 800),
-    ...extra2
-  };
-  t.stage = "decision";
-  t.next = "待确认 · " + LABELS[step2];
-  return null;
-}
-
-// scheduler/delegation.ts
-var gates = /* @__PURE__ */ new Map([
-  ["prototype", ["prototype"]],
-  ["requirements", ["requirements"]],
-  ["experience", ["requirements", "prototype"]],
-  ["architecture", ["architecture"]],
-  ["solution", ["solution"]],
-  ["repair", ["repair"]]
-]);
-function delegatedStep(t, step2) {
-  if (!step2 || t.approval || !t.run || [t.jobs, waits(t), t.handoffs, t.workspaceWait, t.recoveryLimit, t.checkStop].some(nonempty))
-    return;
-  const grant = effective(t.authority), categories = gates.get(step2);
-  if (!categories || grant.level !== 2 || !categories.every((s) => grant.scopes.includes(s))) return;
-  if (step2 === "repair") {
-    if (t.stage !== "decision" || t.previous !== "escalate" || !t.repair || t.rounds !== 3 || t.extraRepair || t.authority?.repairUsed === t.version)
-      return;
-  } else {
-    const review4 = t.review;
-    if (t.stage !== "plan" || !review4 || pending(t) !== step2 || review4.mode !== "smart" || !review4.manual)
-      return;
-    if ([...review4.manual, ...review4.required ?? []].some(
-      (key8) => key8 === step2 || gates.get(key8)?.some((s) => categories.includes(s))
-    ))
-      return;
-  }
-  return categories[0];
-}
-function authorityHint(t) {
-  const a = effective(t.authority);
-  const step2 = t.stage === "decision" ? "repair" : pending(t) ?? void 0;
-  const delegated = delegatedStep(t, step2);
-  return {
-    level: a.level,
-    scopes: a.scopes,
-    revision: t.authority?.revision ?? 0,
-    source: t.authority?.override?.source ?? (t.authority?.team ? "team" : "default"),
-    ...delegated ? { delegatedStep: step2 } : {}
-  };
-}
-function actorRole(t, x, actor) {
-  if (!actor || !t.coordinatorChat || !t.run || CLOSED.has(t.stage))
-    throw new ValueError("仅本单在途会话可登记决策");
-  if (x.job === void 0 && x.ref === void 0) {
-    ensure(actor === t.coordinatorChat, "请交原需求负责人裁决");
-    return LEAD;
-  }
-  const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
-  if (!job || !job.ref || job.ref !== x.ref || job.chat !== actor || job.parentRef || t.chats?.[job.role] !== actor || actor === t.coordinatorChat || job.role === LEAD || !ROLES.has(job.role))
-    throw new ValueError("仅本单原岗位及派工引用可登记决策");
-  return job.role;
-}
-var shared = ["item", "event", "op", "rev", "version", "job", "ref", "role", "evidence"];
-function recordDecision(db, t, x, actor) {
-  const role2 = actorRole(t, x, actor);
-  const keys = x.op === "decision-result" ? ["decision", "outcome"] : ["category", "step", "reason", "impact", "plan", "risk", "reversible", "artifact"];
-  ensure(
-    Object.keys(x).every((k) => shared.includes(k) || keys.includes(k)) && (!Object.hasOwn(x, "role") || x.role === role2),
-    "仅记录本次决策字段，不能代替审批、运维或交付"
-  );
-  if (x.op === "decision-result") {
-    const decision3 = val(x, "decision");
-    const original = db.one(
-      "select json_extract(data,'$.role') role,json_extract(data,'$.ref') ref from events where item=? and token=? and json_extract(data,'$.op')='resolve-decision' and json_extract(data,'$.version')=?",
-      t.item,
-      decision3,
-      t.version
-    );
-    ensure(
-      original && (role2 === LEAD || original.role === role2 && original.ref === x.ref),
-      "核实原决策、版本和岗位"
-    );
-    ensure(
-      !db.one(
-        "select 1 from events where item=? and json_extract(data,'$.op')='decision-result' and json_extract(data,'$.decision')=?",
-        t.item,
-        decision3
-      ),
-      "本决策已有验证结果"
-    );
-    ensure(["pass", "fail", "rework"].includes(x.outcome), "请核实决策验证结果");
-    return { ...x, role: role2, decision: decision3, evidence: safeText(x.evidence, 500) };
-  }
-  const authority = effective(t.authority, role2);
-  ensure(
-    scopes.includes(x.category) && canDecide(authority, x.category, x.risk, x.reversible),
-    role2 === LEAD ? "超出本单自主决策范围，需用户确认" : "超出岗位授权，交原需求负责人裁决"
-  );
-  const reason = safeText(x.reason, 500), impact = safeText(x.impact, 500), plan5 = safeText(x.plan, 600);
-  if (x.evidence !== void 0) safeText(x.evidence, 500);
-  const kind2 = role2 === LEAD ? "lead" : "auto";
-  if (x.step !== void 0) {
-    const step2 = val(x, "step");
-    ensure(role2 === LEAD && delegatedStep(t, step2) === x.category, "该节点需人工确认或并非当前待审项");
-    ensure(
-      ![t.jobs, waits(t), t.checkStop, t.handoffs, t.workspaceWait, t.changeDraft].some(nonempty),
-      "先核实在途工作及待处理的增量"
-    );
-    const artifact = safeText(x.artifact, 600);
-    if (step2 === "repair") {
-      if (!t.authority) throw new ValueError("无追加授权");
-      t.authority.repairUsed = t.version;
-      t.extraRepair = true;
-      t.stage = "escalate";
-      delete t.previous;
-      t.next = "仅追加一次替代方案，核实失败原因后裁决";
-    } else {
-      const review4 = t.review;
-      if (!review4) throw new ValueError("找不到当前待审材料");
-      review4.accepted[step2] = { artifact, request: x.event, version: t.version, by: "bot" };
-      t.next = pending(t) ? "继续准备下一项设计材料" : "已完成授权内的设计裁决，按计划推进";
-    }
-  } else {
-    ensure(
-      !HOLD.has(t.stage) && !t.approval && !t.recoveryLimit && !t.changeDraft,
-      "先核实原单暂停、待确认或恢复条件"
-    );
-    ensure(
-      (!gates.has(x.category) || x.category === "architecture") && x.artifact === void 0,
-      "审批类决策须绑定当前步骤与材料"
-    );
-  }
-  return { ...x, role: role2, kind: kind2, reason, impact, plan: plan5 };
-}
-function validateGrant(x) {
-  if (!x || x.verified !== true || ![0, 1, 2].includes(x.level))
-    throw new ValueError("仅限已核实的用户明确授权");
-  const authority = { level: x.level, scopes: x.scopes === void 0 ? preset(x.level).scopes : x.scopes };
-  ensure(validAuthority(authority), "请核实授权等级与类别");
-  const replyRef = val(x, "replyRef", 240), note = safeText(x.note, 500);
-  return { ...authority, replyRef, note, verified: true };
-}
-function grantRequest(db, t, x, actor) {
-  ensure(
-    t.coordinatorChat && t.coordinatorChat === actor && !CLOSED.has(t.stage),
-    "仅当前负责人可记录本单用户授权"
-  );
-  ensure(
-    Object.keys(x).every(
-      (k) => ["op", "event", "item", "version", "rev", "level", "scopes", "replyRef", "note", "verified"].includes(
-        k
-      )
-    ),
-    "仅记录用户明确授权，不修改审批或验收范围"
-  );
-  const grant = validateGrant(x);
-  ensureGrantRef(db, grant.replyRef, t);
-  const p = t.authority ??= { revision: 0, roles: {} };
-  p.override = { level: grant.level, scopes: grant.scopes, source: "user" };
-  p.revision++;
-  return { ...x, ...grant, source: "user" };
-}
-function ensureGrantRef(db, ref, t) {
-  ensure(
-    ref !== t?.requestRef && !Object.values(t?.jobs ?? {}).some((j) => j.ref === ref) && !db.one(
-      "SELECT 1 FROM events WHERE json_extract(data,'$.replyRef')=? OR json_extract(data,'$.ref')=? OR json_extract(data,'$.requestRef')=? LIMIT 1",
-      ref,
-      ref,
-      ref
-    ) && !db.one(
-      "SELECT 1 FROM config WHERE (name LIKE 'follow:%' OR name LIKE 'intake:%') AND json_extract(data,'$.sentRef')=? LIMIT 1",
-      ref
-    ),
-    "已使用的回执或派工消息不能作为授权"
-  );
-}
-function consult(t, x) {
-  const { step: step2, risk: risk2, reversible } = x;
-  const category2 = scopes.find((s) => s === x.category);
-  const user = { route: "user", reason: "未授权、缺少必要信息或必须人工确认" };
-  if (CLOSED.has(t.stage) || t.approval || t.recoveryLimit || t.checkStop || HOLD.has(t.stage) && step2 !== "repair")
-    return { route: "hold", reason: "保留当前暂停、审批或停止状态" };
-  if (!category2 || reversible !== true || typeof risk2 !== "string" || !["low", "normal", "high"].includes(risk2))
-    return user;
-  if (step2 !== void 0 || gates.has(category2) && category2 !== "architecture") {
-    if (typeof step2 !== "string" || delegatedStep(t, step2) !== category2) return user;
-    return { route: "lead", action: step2 === "repair" ? "repair-review" : "approve", step: step2 };
-  }
-  if (typeof x.role === "string" && x.role !== LEAD && ROLES.has(x.role) && Object.values(t.jobs).some((j) => j.role === x.role && j.ref && j.chat && !j.parentRef) && canDecide(effective(t.authority, x.role), category2, risk2, reversible))
-    return { route: "role", role: x.role, action: "resolve-decision" };
-  if (canDecide(effective(t.authority), category2, risk2, reversible))
-    return { route: "lead", action: "resolve-decision" };
-  return user;
-}
-function requestChoice(t, x, actor) {
-  ensure(
-    actor && t.coordinatorChat === actor && t.run && !CLOSED.has(t.stage) && !HOLD.has(t.stage) && !t.changeDraft && !t.recoveryLimit,
-    "核实负责人及当前在途状态"
-  );
-  ensure(
-    Object.keys(x).every(
-      (k) => [
-        "item",
-        "event",
-        "op",
-        "version",
-        "rev",
-        "category",
-        "reason",
-        "impact",
-        "plan",
-        "risk",
-        "reversible",
-        "human",
-        "evidence"
-      ].includes(k)
-    ),
-    "普通方案选择不能执行其他操作"
-  );
-  ensure(
-    scopes.includes(x.category) && (!gates.has(x.category) || x.category === "architecture"),
-    "正式审批按当前节点提审"
-  );
-  ensure(
-    typeof x.reversible === "boolean" && ["low", "normal", "high"].includes(x.risk),
-    "标明实际风险与可撤销性"
-  );
-  const note = scopeLabel(x.category) + " · " + safeText(x.reason, 350) + "。影响范围 · " + safeText(x.impact, 300);
-  const artifact = safeText(x.plan, 550);
-  if (x.evidence !== void 0) safeText(x.evidence, 500);
-  start(t, { artifact, note }, "choice");
-  return {
-    ...x,
-    note,
-    artifact,
-    avoidable: !x.human && canDecide(effective(t.authority), x.category, x.risk, x.reversible)
-  };
-}
-
-// scheduler/git-baseline.ts
-var import_node_crypto3 = require("node:crypto");
-function active(t) {
-  return t.strategy?.workType === "maintenance";
-}
-function branch(p, name) {
-  if (typeof name !== "string" || !name || name.startsWith("-") || name.startsWith("refs/") || casefold(name) === casefold(at(p, "integrationBranch"))) {
-    throw new ValueError("仅限已明确指定的本地非公共分支");
-  }
-  return name;
-}
-function fingerprint(path2) {
-  return (0, import_node_crypto3.createHash)("sha256").update(git2(path2, "ls-files", "--stage", "-z")).digest("hex");
-}
-function oid(path2, value) {
-  if (typeof value !== "string" || !/^[0-9a-f]{7,64}$/.test(value)) throw new ValueError("提供实际提交哈希");
-  return git2(path2, "rev-parse", "--verify", value + "^{commit}");
-}
-function verify_root(root, branch2, common2) {
-  const path2 = Path(root).resolve({ strict: true });
-  ensure(
-    equal(Path(git2(path2, "rev-parse", "--show-toplevel")).resolve(), path2) && equal(Path(git2(path2, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve(), common2),
-    "Git 工作树或项目归属不符"
-  );
-  const actual = git2(path2, "branch", "--show-current");
-  ensure(
-    actual === branch2,
-    "当前分支 " + actual + " 与登记 " + branch2 + " 不符。用户已指定当前开发分支时，首次 workspace 传 branch 和 reviewed=true。不要修改项目登记或自动切换。"
-  );
-  git2(path2, "check-ref-format", "--branch", branch2);
-  for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
-    const file = git2(path2, "rev-parse", "--path-format=absolute", "--git-path", marker);
-    ensure(!Path(file).exists(), "先处理现有 Git 操作");
-  }
-  return git2(path2, "rev-parse", "HEAD");
-}
-function setup(t, p, x) {
-  if (!active(t)) return null;
-  ensure(
-    x.mode === "write" && !x.parallel && x.reviewed === true,
-    "维护只在指定主工作区，核实本次授权后传 reviewed=true"
-  );
-  const name = branch(p, x.branch);
-  ensure(name === at(t.strategy, "branch"), "维护分支与入口授权不一致");
-  const operation = at(t.strategy, "operation");
-  ensure(operation === "inspect" || p.autoCommit, "项目不允许自动修改 Git 历史或分支");
-  if (nonempty(t.workspace)) return null;
-  const path2 = Path(at(p, "root")).resolve();
-  const before = verify_root(path2, name, joinPath(path2, ".git").resolve());
-  const baseline2 = { operation, before, index: fingerprint(path2) };
-  if (operation === "history") {
-    const base = oid(path2, x.base);
-    ensure(
-      base !== before && git2(path2, "merge-base", base, before) === base,
-      "基线必须是调整范围之前的祖先提交"
-    );
-    const range = base + ".." + before;
-    ensure(!git2(path2, "rev-list", "--merges", range), "含合并提交，单独核实范围");
-    const [first] = git2(path2, "rev-list", "--reverse", range).split(/\r?\n/);
-    ensure(!git2(path2, "branch", "-r", "--contains", first), "范围包含已推送记录，停止重排");
-    baseline2.base = base;
-  } else if (operation === "createBranch") {
-    const dest = branch(p, at(t.strategy, "newBranch"));
-    git2(path2, "check-ref-format", "--branch", dest);
-    ensure(!git2(path2, "branch", "--list", dest), "目标分支已存在");
-    baseline2.newBranch = dest;
-  }
-  t.maintenance = baseline2;
-  return null;
-}
-
-// engine/config.ts
-var Invalid = class extends Error {
-};
-function requireValid(cond, reason) {
-  if (!cond) throw new Invalid(reason);
-}
-var part = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
-var fold = (s) => Array.from(s, (c) => c === "ı" ? c : c === "ẞ" ? "ss" : c.toUpperCase().toLowerCase()).join("");
-var slot = (site, user) => digest(site + "\0" + fold(user));
-var identity2 = (domain, user) => "account:" + domain + "/id-" + slot(domain, user).slice(0, 24);
-function cleanUrl(s) {
-  if (typeof s !== "string" || !/^https?:\/\/[^/?#\\@]+(?:\/[^?#\\]*)?$/i.test(s) || /\s/.test(s)) return "";
-  try {
-    const u = new URL(s);
-    return u.hostname && !u.username && !u.password && u.port !== "0" ? s : "";
-  } catch {
-    return "";
-  }
-}
-function canonical(name) {
-  requireValid(typeof name === "string", "账号池名称无效");
-  if (!name.includes("://")) {
-    const list = name.split("/");
-    requireValid(list.length === 5 && list.every((v) => part.test(v)), "账号池代号无效");
-    return name;
-  }
-  requireValid(
-    cleanUrl(name) && /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/?$/i.test(name),
-    "站点应为 HTTP(S) 根地址，不含登录信息、路径或参数"
-  );
-  return new URL(name).origin;
-}
-function inventory(doc) {
-  const sites = /* @__PURE__ */ new Map(), domain = doc.authDomain;
-  requireValid(
-    Object.keys(doc).every((k) => k === "authDomain" || k === "pools") && (!Object.hasOwn(doc, "authDomain") || typeof domain === "string" && part.test(domain)),
-    "请检查 pools 或 authDomain 配置"
-  );
-  for (const [raw, items] of entries(doc.pools)) {
-    const site = canonical(raw), web = site.includes("://"), prefix2 = site.split("/")[0];
-    requireValid(!sites.has(site) && Array.isArray(items), "站点或分组重复，或账号池格式异常");
-    requireValid(web ? !!domain : domain !== prefix2, "请检查资源池的统一认证域");
-    const ids = items.map((pair) => {
-      requireValid(typeof pair === "string", "登录资料格式异常，未保存");
-      if (!web) {
-        requireValid(part.test(pair), "账号代号无效");
-        return "account:" + prefix2 + "/" + pair;
-      }
-      const i = pair.indexOf("/"), user = pair.slice(0, i);
-      requireValid(
-        i > 0 && i < pair.length - 1 && user.trim() === user && !/[\x00-\x1f]/.test(pair),
-        "登录资料格式异常，未保存"
-      );
-      return identity2(domain, user);
-    });
-    requireValid(new Set(ids).size === ids.length, "同一池中不能重复登记账号");
-    sites.set(site, ids);
-  }
-  return sites;
-}
-
-// engine/queue.ts
-function mirror(db, id) {
-  if (!db.has("native")) return;
-  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
-}
-function workspaceAliases(tickets3, roots) {
-  const aliases = /* @__PURE__ */ new Map();
-  const add = (p) => {
-    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
-  };
-  for (const root of roots) add(root);
-  for (const t of tickets3) if (t.workspace?.path && !t.workspace.removed) add(t.workspace.path);
-  return aliases;
-}
-function queueSnapshot(db, tickets3, request2) {
-  const native2 = /* @__PURE__ */ new Map();
-  let needsPool = !!request2?.[2].pool;
-  for (const t of tickets3) {
-    if (!queued(t) && t.item !== request2?.[0]) continue;
-    const card2 = mirror(db, t.item);
-    if (card2) native2.set(t.item, card2);
-    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
-  }
-  return { native: native2, needsPool };
-}
-function planLocalQueue(input) {
-  const roots = /* @__PURE__ */ new Set();
-  for (const t of input.tickets) {
-    if (!t.projectId || !t.workspaceWait && t.stage !== "integrate") continue;
-    const root = input.projects.projects?.[t.projectId]?.root;
-    if (root) roots.add(root);
-  }
-  return planQueue(input, roots.size ? workspaceAliases(input.tickets, roots) : void 0);
-}
-var pending2 = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
-function notifications(db, before, after, local) {
-  const records = pending2(db), wake2 = [];
-  const keys = new Set(before.map(canonicalJson)), active2 = new Set(after.map(canonicalJson));
-  for (const r of records) {
-    const key8 = canonicalJson(r.target);
-    if (!active2.has(key8)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
-    keys.add(key8);
-  }
-  for (const target2 of after) {
-    const key8 = canonicalJson(target2);
-    if (!target2.coordinatorChat || target2.item === local || keys.has(key8)) continue;
-    keys.add(key8);
-    const id = uid();
-    db.put("wake:" + id, { id, target: target2, status: "pending", since: Date.now() / 1e3 });
-    wake2.push(target2);
-  }
-  return wake2;
-}
-
-// scheduler/registry.ts
-function requireConnection(db) {
-  if (!db) throw new ValueError("需要已关联的调度台账");
-  return db;
-}
-function home(db) {
-  db = requireConnection(db);
-  return Path(db.execute("PRAGMA database_list").fetchone()[2]).parent;
-}
-function config2(db, file = "projects") {
-  const path2 = joinPath(home(db), file + ".json");
-  return path2.is_file() ? parse3(path2.read_text()) : {};
-}
-function match(db, name) {
-  if (typeof name !== "string") throw new ValueError("请明确项目或使用登记的完整目录");
-  const norm = (s) => casefold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
-  const candidates3 = config2(db).projects ?? {};
-  if (Object.hasOwn(candidates3, name)) return name;
-  const ids = Object.keys(candidates3).filter((id) => {
-    const p = candidates3[id];
-    return [p.name, p.root, ...p.aliases ?? []].some((v) => norm(v) === norm(name));
-  });
-  ensure(ids.length === 1, "请明确项目或使用登记的完整目录");
-  return ids[0];
-}
-function project(db, pid) {
-  const p = config2(db).projects;
-  if (!p || !Object.hasOwn(p, pid)) throw new ValueError("未登记该项目");
-  return p[pid];
-}
-function registry(db, pid) {
-  const p = project(db, pid);
-  const runtime = config2(db, "environments").environments?.[p.environment];
-  if (!runtime || runtime.mode !== "single") throw new ValueError("未登记单实例环境");
-  ensure(p.personalBranch !== p.integrationBranch, "个人分支和公共分支必须分开");
-  ensure(/^[a-zA-Z0-9_.-]+$/.test(pid) && pid !== "." && pid !== "..", "项目 ID 无效");
-  return { ...p, id: pid, runtime };
-}
-function select(db, pid, name) {
-  const main3 = project(db, pid).environment, key8 = name || main3;
-  const runtime = config2(db, "environments").environments?.[key8];
-  if (!runtime || (runtime.projects?.length || key8 !== main3) && !runtime.projects?.includes(pid))
-    throw new ValueError("环境未登记或与项目不符");
-  ensure(runtime.mode === "single" && runtime.services?.length, "环境必须有可协调的服务");
-  return runtime;
-}
-
-// scheduler/projects.ts
-var require2 = ensure;
-function get2(db, key8, fallback = null) {
-  const row = new Store(db.db).one("SELECT data FROM config WHERE name=?", key8);
-  return row ? parse3(row.data) : fallback;
-}
-function put(db, key8, value) {
-  db.execute("INSERT OR REPLACE INTO config VALUES(?,?)", [key8, json.dumps(value, { ensure_ascii: false })]);
-  return null;
-}
-function tickets(db) {
-  return Object.fromEntries(
-    new Store(db.db).all("SELECT id,data FROM tickets").map(({ id, data }) => [id, parse3(data)])
-  );
-}
-function bind(db, chat, key8) {
-  require2(!Object.values(tickets(db)).some((t) => t.coordinatorChat === chat), "需求协调会话不能改为项目入口");
-  const records = new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'");
-  require2(!records.some(
-    (r) => parse3(r.data).coordinatorChat === chat
-  ), "此会话正在受理需求");
-  const projectId = nonempty(key8) ? match(db, key8) : null;
-  put(db, "entry:" + chat, projectId);
-  put(db, "focus:" + chat, null);
-  return { projectId };
-}
-function focus(db, chat, n, source2) {
-  require2(source2 === "user", "只有用户明确指向的消息才改变焦点");
-  const t = tickets(db)[int2(n)];
-  require2(t?.projectId, "未绑定项目的历史单须先核实");
-  const fixed = get2(db, "entry:" + chat);
-  require2(fixed === null || fixed === t.projectId, "不能改变项目专属入口的归属");
-  put(db, "focus:" + chat, { item: t.item, version: t.version, projectId: t.projectId });
-  return { focus: n };
-}
-function resolve5(db, chat, x) {
-  const byId = tickets(db), all = Object.values(byId), own2 = all.find((t2) => t2.coordinatorChat === chat);
-  const fixed = get2(db, "entry:" + chat), f = get2(db, "focus:" + chat) ?? {};
-  const choices = all.flatMap(
-    (t2) => t2.projectId && (!fixed || t2.projectId === fixed) && !["done", "canceled"].includes(t2.stage) && ([t2.entryChat, t2.coordinatorChat, t2.parentChat].includes(chat) || t2.item === f.item) ? [{ item: t2.item, projectId: t2.projectId, title: t2.title }] : []
-  );
-  const options5 = { clarify: true, choices };
-  const intent2 = x.intent === void 0 ? "follow" : x.intent;
-  require2(["follow", "new", "event", "query"].includes(intent2), "意图无效");
-  let pid;
-  try {
-    pid = x.projectId ? match(db, x.projectId) : null;
-  } catch (e) {
-    if (e instanceof Exit) throw e;
-    return options5;
-  }
-  if (pid && fixed && pid !== fixed) return options5;
-  if (intent2 === "event") {
-    const hits = all.filter(
-      (t3) => x.ref && (t3.requestRef === x.ref || t3.run === x.ref || Object.values(t3.jobs).some((j) => j.ref === x.ref))
-    );
-    const t2 = hits[0];
-    if (hits.length !== 1 || x.item && String(t2.item) !== String(x.item) || pid && pid !== t2.projectId || fixed && fixed !== t2.projectId || x.version && x.version !== t2.version)
-      return { ignore: true };
-    return {
-      item: t2.item,
-      projectId: t2.projectId ?? null,
-      coordinatorChat: t2.coordinatorChat ?? null,
-      version: t2.version
-    };
-  }
-  if (intent2 === "new") {
-    const projectId = pid || fixed || f.projectId || own2?.projectId;
-    return projectId ? { projectId } : options5;
-  }
-  let item = x.item ? Number(x.item) : f.item || own2?.item;
-  if (x.item && (!Number.isSafeInteger(item) || String(item) !== String(x.item))) return options5;
-  if (pid && !x.item && (!item || byId[item]?.projectId !== pid))
-    item = own2?.projectId === pid ? own2.item : void 0;
-  if (f.intakeId && !x.item && (!pid || f.projectId === pid))
-    return { pending: f.intakeId, projectId: f.projectId };
-  if (!item) {
-    const matches = choices.filter((c) => {
-      const t2 = byId[c.item];
-      return (!pid || c.projectId === pid) && (t2.parentChat === chat || t2.entryChat === chat);
-    });
-    if (matches.length !== 1) return options5;
-    item = matches[0].item;
-  }
-  const t = byId[item];
-  if (!t?.projectId || t.stage === "canceled" && intent2 === "follow" || (pid || fixed) && (pid || fixed) !== t.projectId)
-    return options5;
-  if (!x.item && item === f.item && t.version !== f.version && own2?.item !== item) return options5;
-  return {
-    item: t.item,
-    projectId: t.projectId,
-    stage: t.stage,
-    version: t.version,
-    coordinatorChat: at(t, "coordinatorChat")
-  };
-}
-var digest2 = fileDigest;
-function guides(root) {
-  const skill = Path(entryFile).resolve().parents[1];
-  const team2 = [
-    "rd-orchestrator",
-    "requirement-manager",
-    "quality-gate",
-    "code-review",
-    "progress-report",
-    "task-recovery",
-    "context-manager",
-    "resource-manager"
-  ].map((k) => joinPath(skill.parent, k + "/SKILL.md"));
-  for (const k of [
-    "prototype-design",
-    "architecture-design",
-    "implementation-plan",
-    "approval-manager",
-    "opensource-integration",
-    "environment-diagnosis",
-    "fault-diagnosis",
-    "project-onboarding"
-  ])
-    team2.push(...joinPath(skill.parent, k).rglob("*.md"));
-  team2.push(...joinPath(skill, "references").glob("*.md"), ...joinPath(skill, "scripts").glob("*.cjs"));
-  const files = [joinPath(root, "AGENTS.md"), joinPath(root, "wiki/index.md")];
-  for (const k of [".agents/skills", ".zcode/skills"]) files.push(...joinPath(root, k).glob("*/SKILL.md"));
-  const present = (list) => list.filter((f) => f.is_file()).sort();
-  const sources = present(files);
-  return { team: digest2(present(team2)), project: digest2(sources), files: sources.map(String) };
-}
-function assign(db, t, x, data) {
-  if (t.parentChat)
-    t.entryChat = data.find((a) => a.coordinatorChat === t.parentChat)?.entryChat ?? t.parentChat;
-  else if (t.coordinatorChat) t.entryChat = t.coordinatorChat;
-  if (!x.projectId) return null;
-  const pid = match(db, x.projectId);
-  require2(match(db, x.project) === pid, "项目与项目编号冲突");
-  const p = registry(db, pid), environment = x.environment || p.environment;
-  const runtime = select(db, pid, environment);
-  Object.assign(t, {
-    projectId: pid,
-    environment,
-    project: p.name,
-    policyHash: fingerprint2({ ...p, environment, runtime }),
-    skillVersion: guides(p.root),
-    dataScope: pid + "/item-" + t.item,
-    attemptCount: 0
-  });
-  return null;
-}
-function fingerprint2(p) {
-  return hashlib.sha256(encode2(json.dumps(p, { sort_keys: true }))).hexdigest();
-}
-function bound(db, t) {
-  const id = at(t, "projectId");
-  const p = registry(db, id);
-  if (t.environment) Object.assign(p, { environment: t.environment, runtime: select(db, id, t.environment) });
-  require2(at(t, "policyHash") === fingerprint2(p), "项目配置变化，先核实原工作区和分支策略");
-  return p;
-}
-
-// scheduler/delivery-workspace.ts
-function clean(path2) {
-  return !git2(path2, "status", "--porcelain=v1", "--untracked-files=normal");
-}
-function primary(p) {
-  const root = Path(p.root).resolve({ strict: true });
-  const common2 = joinPath(root, ".git").resolve({ strict: true });
-  ensure(common2.is_dir(), "主工作区必须是本项目原始仓库");
-  return [root, common2, verify_root(root, p.personalBranch, common2)];
-}
-function inspect(p) {
-  const root = Path(p.root).resolve({ strict: true });
-  const branch2 = git2(root, "branch", "--show-current");
-  const commit2 = verify_root(root, branch2, joinPath(root, ".git").resolve());
-  return {
-    projectId: at(p, "id"),
-    root: String(root),
-    branch: branch2,
-    personalBranch: p.personalBranch,
-    commit: commit2,
-    integration: p.integrationBranch,
-    clean: clean(root),
-    environment: p.environment,
-    localTracking: git2(
-      root,
-      "rev-parse",
-      "--verify",
-      "refs/remotes/" + at(p, "remote") + "/" + at(p, "integrationBranch")
-    )
-  };
-}
-function file_states(path2, files) {
-  const names3 = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files);
-  const root = expandShortPath(String(path2));
-  const states = {};
-  for (const name of names3.sort()) {
-    const file = joinPath(root, name);
-    ensure(
-      !file.is_symlink() && file.resolve().is_relative_to(root) && !file.is_dir(),
-      "自测仅对工作区内的普通文件生效"
-    );
-    states[name] = file.exists() ? hashlib.sha256(file.read_bytes()).hexdigest() : null;
-  }
-  return states;
-}
-function changed_files(path2, base) {
-  const tracked = git2(path2, "diff", "--no-renames", "--name-only", "-z", base, "--");
-  const untracked = git2(path2, "ls-files", "--others", "--exclude-standard", "-z");
-  return new Set([...tracked.split("\0"), ...untracked.split("\0")].filter(Boolean));
-}
-function taskChanges(path2, base, w) {
-  const files = changed_files(path2, base);
-  for (const name of Object.keys(w.preserved ?? {})) files.delete(name);
-  return files;
-}
-function private_path(db, t, generation) {
-  const base = joinPath(joinPath(home(db).resolve(), "trees"), at(t, "projectId"));
-  const path2 = joinPath(base, at(t, "item") + "-v" + generation);
-  ensure(equal(path2.resolve(), path2), "团队工作树根路径含重定向");
-  return path2;
-}
-function verify(db, t, strict = false) {
-  const p = bound(db, t);
-  if (!t.workspace || !nonempty(t.workspace) || t.workspace.removed)
-    throw new ValueError("需登记本版本工作区");
-  const w = t.workspace;
-  const path2 = Path(w.path).resolve({ strict: true });
-  const root = Path(p.root).resolve({ strict: true });
-  const expected = at(w, "kind") === "primary" ? root : private_path(db, t, at(w, "generation"));
-  ensure(equal(path2, expected), "工作区路径异常");
-  const head = verify_root(path2, at(w, "branch"), joinPath(root, ".git").resolve());
-  ensure(head === at(w, "head"), "提交基线已变化，先人工核实归属");
-  if (at(w, "mode") === "runtime") {
-    ensure(w.kind === "primary", "网页操作仅绑定主目录作为项目入口");
-    return path2;
-  }
-  const design = strict && t.verification?.kind === "design";
-  const old = w.preserved ?? {};
-  if (design || nonempty(old)) {
-    ensure(equal(file_states(path2, old), old), "用户已有文件发生变化，先核实当前基线");
-    if (design) {
-      const files = taskChanges(path2, head, w);
-      files.delete(at(t.verification, "document"));
-      ensure(!files.size, "纯设计任务不得修改业务代码");
-    } else if (strict || w.mode === "read") {
-      ensure(equal(changed_files(path2, head), new Set(Object.keys(old))), "本单仍有未提交内容或基线变化");
-    }
-  } else if (strict || w.mode === "read") {
-    ensure(clean(path2), "被测代码存在未提交变更，不能冻结版本");
-  }
-  return path2;
-}
-function holders(t, data, root) {
-  return workspaceOwners(t, data, String(root), workspaceAliases(data, [String(root)])).map((o) => o.item);
-}
-function eligible(t) {
-  return !nonempty(t.smallBatch) && (!t.review?.classified || ["L", "XL"].includes(at(t.review, "size")));
-}
-function checkedProject(db, t, x) {
-  const p = bound(db, t);
-  const old = t.workspace;
-  if (x.branch != null) {
-    const branch2 = branch(p, x.branch);
-    ensure(
-      x.reviewed === true && !x.parallel && x.mode !== "runtime" && (!nonempty(old) || old?.removed || at(old, "branch") === branch2),
-      "指定分支须经本次授权，传 reviewed=true，主树分支必须一致"
-    );
-    return { ...p, personalBranch: branch2 };
-  }
-  if (old?.kind === "primary" && old.mode === "read" && x.mode === "write") {
-    ensure(at(old, "branch") === p.personalBranch, "本次写入需明确指定当前分支");
-  }
-  return p;
-}
-function runtimeRoot(p) {
-  const root = Path(p.root).resolve({ strict: true });
-  const branch2 = git2(root, "branch", "--show-current");
-  const common2 = joinPath(root, ".git").resolve({ strict: true });
-  ensure(branch2 && common2.is_dir(), "核对本机项目入口和当前分支");
-  return [root, common2, verify_root(root, branch2, common2), branch2];
-}
-function temporaryBranch(p, item, generation) {
-  return at(p, "temporaryBranchPrefix") + "/" + item + "-v" + generation;
-}
-function assign2(db, t, x, data) {
-  ensure(["plan", "build", "fix", "diagnose"].includes(at(t, "stage")), "当前阶段不能切换工作区");
-  const { mode } = x;
-  if (mode !== "read" && mode !== "write" && mode !== "runtime")
-    throw new ValueError("mode 为 read、write 或 runtime");
-  const p = checkedProject(db, t, x);
-  const old = t.workspace;
-  if (old?.mode === "runtime" && mode !== "runtime") {
-    ensure(x.reviewed === true && x.note?.trim(), "范围变为代码任务，需核实新授权和说明原因");
-  }
-  ensure(!x.isolate, "不再按 isolate 创建工作树。仅确需同时编码并分别验证的大需求使用 parallel=true 和 note");
-  if (old && nonempty(old) && !old.removed) {
-    ensure(mode !== "runtime" || old.mode === "runtime", "不得用运行环境模式覆盖代码工作区");
-    if (at(old, "mode") === mode || old.mode === "write") {
-      verify(db, t);
-      delete t.workspaceWait;
-      return null;
-    }
-    if (old.mode === "read") {
-      verify(db, t, true);
-      if (old.kind === "temporary" && mode === "write") {
-        old.mode = "write";
-        return null;
-      }
-    }
-  }
-  const [root, common2, head, current4 = p.personalBranch] = mode === "runtime" ? runtimeRoot(p) : primary(p);
-  const owners = holders(t, data, root);
-  const writers = data.filter((o) => owners.includes(o.item) && o.workspace?.mode === "write");
-  const conflict = mode !== "runtime" && (writers.length > 0 || mode === "write" && owners.length > 0);
-  if (x.parallel === true) {
-    ensure(eligible(t), "明确判为微小或一般的需求共用主树，冲突时排队");
-    ensure(
-      mode === "write" && String(x.note || "").trim(),
-      "只有并行编码、独立验证的大需求可分叉，请说明必要性"
-    );
-  }
-  const fork = x.parallel === true && writers.some(eligible);
-  if (conflict && !fork) {
-    if (old?.mode === "read" && !old.removed) {
-      ensure(t.stage === "plan" && !t.candidate, "已有候选，先核实原版本，重新规划后再升级");
-      delete t.workspace;
-    }
-    t.workspaceWait = { mode, owners };
-    if (x.branch && x.reviewed === true) t.workspaceWait.branch = current4;
-    t.next = "等待主工作区释放，再按最新基线绑定";
-    return null;
-  }
-  setup(t, p, x);
-  if (nonempty(t.workspaceWait)) t.waitingGrant = true;
-  delete t.workspaceWait;
-  let path2 = root;
-  let branch2 = current4;
-  if (fork) {
-    path2 = private_path(db, t, at(t, "version"));
-    branch2 = temporaryBranch(p, t.item, t.version);
-    git2(root, "check-ref-format", "--branch", branch2);
-    ensure(!path2.exists() && !path2.is_symlink(), "目标工作树已存在，先核实原操作");
-    path2.parent.mkdir({ parents: true, exist_ok: true });
-    git2(root, "worktree", "add", "-b", branch2, path2, head);
-    verify_root(path2, branch2, common2);
-  }
-  const workspace = {
-    path: String(path2),
-    branch: branch2,
-    kind: fork ? "temporary" : "primary",
-    mode,
-    base: head,
-    head,
-    generation: at(t, "version")
-  };
-  t.workspace = workspace;
-  delete t.pausedWorkspace;
-  if (!fork && mode !== "runtime" && !clean(path2)) {
-    ensure(
-      active(t) || !git2(path2, "diff", "--cached", "--name-only"),
-      "已有暂存内容不能混入，需核实归属或显式隔离"
-    );
-    workspace.preserved = file_states(path2, changed_files(path2, head));
-  }
-  t.next = "按本单工作区和项目指南执行";
-  return null;
-}
-function capture_code(t, j, path2) {
-  const workspace = at(t, "workspace");
-  const base = at(workspace, "head");
-  const files = taskChanges(path2, base, workspace);
-  const leases = j.resources.filter((k) => k.startsWith("file:"));
-  ensure(
-    files.size && [...files].every((file) => leases.some((k) => overlap(k, key3("file:" + joinPath(path2, file))))),
-    "需核实实际变更仅落在已声明文件内，范围扩大改为独立测试"
-  );
-  return { base, files: file_states(path2, files) };
-}
-function commit(db, t, x) {
-  ensure(
-    ["build", "fix"].includes(at(t, "stage")) && at(at(t, "workspace"), "mode") === "write",
-    "仅开发和修复可提交"
-  );
-  const p = bound(db, t);
-  const path2 = verify(db, t);
-  const j = at(t.jobs, at(x, "job"));
-  ensure(!nonempty(t.checkStop) && !nonempty(t.handoffs), "存在待核实的任务写入");
-  ensure(!j.jointCheck, "联调仅核验，禁止提交");
-  const leases = j.resources.filter((k) => k.startsWith("file:"));
-  const measured = t.verification?.kind === "self" ? j.after?.code : void 0;
-  if (t.verification?.kind === "self") {
-    ensure(
-      measured && equal(j.after, j.before) && equal(file_states(path2, measured.files), measured.files),
-      "先完成同版自测，修改后重新核验"
-    );
-  }
-  const files = names2(x, "files");
-  const message3 = val(x, "message", 500);
-  ensure(p.autoCommit && /[一-鿿]/.test(message3), "请核对本项目提交策略及中文说明");
-  ensure(!git2(path2, "diff", "--cached", "--name-only"), "已有暂存，请先核实归属");
-  const w = at(t, "workspace");
-  const protectedNames = new Set([...p.protected ?? [], ...Object.keys(w.preserved ?? {})].map(casefold));
-  const targets = files.map((file) => {
-    const target2 = joinPath(path2, file);
-    const item = target2.resolve();
-    ensure(
-      !Path(file).is_absolute() && item.is_relative_to(path2) && !item.is_dir() && !target2.is_symlink() && !Path(file).parts.includes(".."),
-      "只能按工作区相对文件路径提交"
-    );
-    const rel = item.relative_to(path2).as_posix();
-    ensure(
-      !protectedNames.has(casefold(rel)) && !rel.startsWith(".git/") && !rel.startsWith(".env"),
-      "受保护文件不允许自动提交"
-    );
-    const resource = key3("file:" + item);
-    ensure(
-      leases.some((k) => resource === k || resource.startsWith(k + "/")),
-      "文件不在本次开发岗位的写入范围"
-    );
-    ensure(!measured || Object.hasOwn(measured.files, rel), "文件不在本轮自测范围");
-    return ":(literal)" + rel;
-  });
-  git2(path2, "add", "--", ...targets);
-  ensure(git2(path2, "diff", "--cached", "--name-only"), "没有可提交变更");
-  git2(path2, "commit", "--only", "-m", message3, "--", ...targets);
-  w.head = git2(path2, "rev-parse", "HEAD");
-  (w.commits ??= []).push(w.head);
-  (j.commits ??= []).push(w.head);
-  return null;
-}
-
-// scheduler/evolution.ts
-var import_node_path7 = require("node:path");
-
-// scheduler/routing-strategy.ts
-var FIELDS2 = ["materials", "workType", "exposure"];
-var DOCUMENTS = ["requirements", "prototype", "sql", "contract", "architecture", "plan", "baseline"];
-var ENTRIES = {
-  scope: "澄清目标与验收范围",
-  gap: "核对已有需求与缺口",
-  prototype: "核对原型和交互",
-  mapping: "核对字段与接口映射",
-  plan: "补齐代码实施计划",
-  implement: "核对现有计划后实施",
-  diagnose: "复现和定位",
-  measure: "测量基线与瓶颈",
-  verify: "直接核实候选并实测",
-  maintenance: "本地 Git 维护，直接派一名开发岗",
-  research: "先做只读方案比较",
-  amend: "只核对原单差异"
-};
-var priorities = [
-  ["plan", "implement"],
-  ["architecture", "plan"],
-  ["contract", "mapping"],
-  ["sql", "mapping"],
-  ["prototype", "prototype"],
-  ["requirements", "gap"]
-];
-function isWorkType(work) {
-  return ["delivery", "diagnose", "measure", "verify", "research", "amend", "maintenance"].includes(work);
-}
-function options3(x) {
-  const fields3 = x.workType === "maintenance" ? [...FIELDS2, "operation", "branch", "newBranch"] : FIELDS2;
-  return Object.fromEntries(Object.entries(x).filter(([key8]) => fields3.includes(key8)));
-}
-function route(x) {
-  const { materials: docs = {}, workType = "delivery", exposure = "normal" } = x;
-  ensure(
-    docs && typeof docs === "object" && !Array.isArray(docs) && Object.keys(docs).every((k) => DOCUMENTS.includes(k)),
-    "材料类型不在支持范围"
-  );
-  const materials = Object.fromEntries(Object.entries(docs).map(([k, v]) => [k, safeText(v, 480)]));
-  if (!isWorkType(workType) || !["low", "normal", "high"].includes(exposure))
-    throw new ValueError("核实工作类型及影响范围");
-  if (workType === "maintenance") {
-    ensure(
-      ["history", "createBranch", "inspect"].includes(x.operation ?? "") && !x.smallBatch && exposure !== "high" && !x.independentRequired,
-      "维护仅支持本地历史整理、从当前 HEAD 新建分支或核查"
-    );
-    return {
-      workType,
-      entry: workType,
-      label: ENTRIES.maintenance,
-      materials: {},
-      exposure,
-      operation: x.operation,
-      branch: safeText(x.branch, 150),
-      ...x.operation === "createBranch" && { newBranch: safeText(x.newBranch, 150) }
-    };
-  }
-  const entry = workType === "delivery" ? priorities.find(([k]) => Object.hasOwn(materials, k))?.[1] ?? "scope" : workType;
-  return { workType, exposure, materials, entry, label: ENTRIES[entry] };
-}
-function preview(x) {
-  const r = route(x);
-  const { size, steps } = policy(x);
-  const design = r.workType === "research" && x.documentOnly === true && r.exposure !== "high" && !x.independentRequired && !x.smallBatch && x.risk !== "high";
-  const independent3 = !design && (r.exposure === "high" || ["L", "XL"].includes(size) || !!x.independentRequired);
-  return {
-    ...r,
-    size,
-    steps,
-    independent: independent3,
-    reuse: Object.keys(r.materials),
-    ...design && { verification: "design", role: "架构师", validation: "source" }
-  };
-}
-function engine(t, role2, config3) {
-  const size = t.review?.size;
-  const deep = ["diagnose", "escalate"].includes(t.stage) || (t.rounds ?? 0) >= 2 || role2 === "架构师" || t.strategy?.workType === "diagnose" || t.strategy?.exposure === "high" || (size === "L" || size === "XL") && t.stage === "plan";
-  const tier = deep ? "deep" : size === "S" || role2 === "文档工程师" ? "light" : "standard";
-  const args = [];
-  const profile = config3.profiles?.[tier];
-  if (role2 === "Worker" && nonempty(profile?.model)) {
-    if (typeof profile?.model !== "string" || !/^[a-zA-Z0-9][\w.:/-]{0,120}$/.test(profile.model))
-      throw new ValueError("核对模型配置");
-    args.push("--model", profile.model);
-    if (profile.effort) {
-      ensure(/^[a-zA-Z0-9_-]{1,30}$/.test(profile.effort), "核对推理级别");
-      args.push("--effort", safeText(profile.effort, 32));
-    }
-  }
-  return { tier, args, source: args.length ? "configured" : "inherit" };
-}
-
-// scheduler/evolution.ts
-var COLUMNS = ["summary", "decisions", "implementation", "risks", "nextSteps", "module"];
-var REF = /(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g;
-var DOC = /[\p{L}\p{N}_.-]{4,}\.(?:md|docx|pdf|html|xlsx)\b/giu;
-var SENSITIVE = /bearer\s+|(?:密码|密钥|口令|password|passwd|cookie|token|authorization|secret|api[_-]?key)\s*[:=：]|sk-[\p{L}\p{N}_-]{12}|:\/\/[^/\s]*@|https?:\/\/\S+\?/iu;
-var IDENTITY = /\b(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:msg|run|ctx)_[\p{L}\p{N}_-]+)\b/iu;
-function clean2(value, size = 400) {
-  const text4 = String(value || "").trim().replace(/\s+/g, " ");
-  if (SENSITIVE.test(text4)) return "敏感字段已省略";
-  return text4.replace(new RegExp(IDENTITY, "giu"), "").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
-}
-function isRecord(input) {
-  return !!input && typeof input === "object" && !Array.isArray(input) && !(input instanceof Set) && !Buffer.isBuffer(input);
-}
-var columns = /* @__PURE__ */ new Set([...COLUMNS, "files"]);
-function extra(x) {
-  const { deliverySummary: data = {} } = x;
-  if (!isRecord(data) || !Object.keys(data).every((k) => columns.has(k)))
-    throw new ValueError("交付摘要字段无效");
-  for (const [key8, value] of Object.entries(data)) {
-    if (key8 === "files") {
-      if (!Array.isArray(value) || value.length > 16) throw new ValueError("只交关键文件");
-      for (const name of value) {
-        const file = safeText(name, 240);
-        ensure(
-          !import_node_path7.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
-          "交付文件请写仓库相对路径"
-        );
-      }
-    } else {
-      const text4 = safeText(value, 480);
-      ensure(!SENSITIVE.test(text4) && !IDENTITY.test(text4), "摘要不写登录信息或会话标识");
-    }
-  }
-  return data;
-}
-function cited(text4) {
-  return [...text4.matchAll(REF)].map((match2) => Number(match2[1]));
-}
-function references(t) {
-  const parents = new Set(t.relatedItem ? [t.relatedItem] : []);
-  for (const text4 of [t.title ?? "", ...Object.values(t.strategy?.materials ?? {})]) {
-    for (const n of cited(text4)) parents.add(n);
-  }
-  return [...parents].filter((n) => Number.isSafeInteger(n) && n > 0 && n < t.item).sort((a, b) => a - b);
-}
-var key4 = (item, version2) => "delivery:" + item + ":" + version2;
-function record2(db, t, x, ts, legacy = false) {
-  const version2 = x.version || t.version;
-  const id = key4(t.item, version2);
-  if (!t.projectId || get2(db, id)) return null;
-  const current4 = t.version === version2;
-  const build3 = current4 ? t.build : void 0;
-  const details = legacy ? {} : extra(x);
-  const summary3 = clean2(details.summary || x.evidence || x.note, 480);
-  const conditions = Object.entries(x.observations ?? {}).flatMap(
-    ([k, rec]) => isRecord(rec) ? [clean2(k + " · " + Object.values(rec).join(", "), 230)] : []
-  );
-  const scope2 = current4 ? t.criteria : x.passed;
-  const files = details.files?.length ? details.files : build3?.document ? [build3.document.file] : [...new Set(summary3.match(DOC) ?? [])];
-  const row = {
-    item: t.item,
-    version: version2,
-    projectId: t.projectId,
-    title: clean2(t.title, 150),
-    at: ts,
-    related: references(t),
-    result: x.result || (x.op === "cancel" ? "CANCELED" : "UNVERIFIED"),
-    summary: summary3,
-    conditions,
-    scope: (scope2 ?? []).map((a) => clean2(a, 130)),
-    mode: current4 ? t.mode ?? null : null,
-    verification: current4 ? t.verification?.kind ?? null : null,
-    head: build3?.head ?? null,
-    environment: build3?.environment ?? null,
-    validation: build3?.validation ?? null,
-    candidate: clean2(x.candidate, 96),
-    module: clean2(t.topic, 96),
-    legacy,
-    ...Object.fromEntries(
-      COLUMNS.filter((k) => Object.hasOwn(details, k)).map((k) => [k, clean2(details[k], 480)])
-    ),
-    files: files.map((f) => clean2(f, 240)),
-    ...build3?.document ? { documentHash: build3.document.digest } : {},
-    ...build3?.runtimeDigest ? { runtimeDigest: build3.runtimeDigest } : {}
-  };
-  put(db, id, row);
-  return null;
-}
-function tickets2(db) {
-  return tickets(db);
-}
-function versions(db, item) {
-  return new Store(db.db).all("SELECT data FROM config WHERE name LIKE ?", "delivery:" + int2(item) + ":%").map((r) => decodeLedger(r.data)).sort((a, b) => a.version - b.version);
-}
-function brief(db, item) {
-  const latest = versions(db, item).at(-1);
-  if (!latest) return {};
-  const fields3 = [
-    "item",
-    "version",
-    "result",
-    "module",
-    "mode",
-    "head",
-    "environment",
-    "summary",
-    "decisions",
-    "risks",
-    "implementation",
-    "files",
-    "nextSteps"
-  ];
-  return Object.fromEntries(fields3.filter((k) => nonempty(latest[k])).map((k) => [k, latest[k]]));
-}
-function terms(value) {
-  const text4 = casefold(value), words = new Set(text4.match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
-  for (const phrase of text4.match(/[一-鿿]{2,}/g) ?? []) {
-    for (let i = 0; i < phrase.length - 1; i++) words.add(phrase.slice(i, i + 2));
-  }
-  return words;
-}
-function candidates(db, pid, x) {
-  const { title = "", topic = "", materials = {}, brief: description = "" } = x;
-  const query = [title, topic, ...Object.values(materials), description].join(" ");
-  const files = new Set((query.match(DOC) ?? []).map(casefold));
-  const ids = new Set(cited(query));
-  const needles = terms(topic || title), results = [];
-  for (const t of Object.values(tickets2(db))) {
-    if (t.projectId !== pid || x.team && t.teamScope?.team !== x.team) continue;
-    const prior = brief(db, t.item);
-    const linked2 = prior.files?.some((file) => files.has(casefold(import_node_path7.win32.basename(file)))) ?? false;
-    const common2 = [...terms([t.title, t.topic, prior.module].join(" "))].filter((word) => needles.has(word));
-    const same = !!topic && topic === t.topic;
-    const named = ids.has(t.item);
-    if (!same && !linked2 && !named && common2.length < 3 && !common2.some((word) => word.length > 4)) continue;
-    const reason = named ? "明确引用" : linked2 ? "同一交付文件" : same ? "同主题" : "内容相近";
-    const score = 100 * Number(named) + 90 * Number(linked2) + 70 * Number(same) + Math.min(common2.length, 40);
-    results.push({
-      item: t.item,
-      version: t.version,
-      title: clean2(t.title, 130),
-      stage: t.stage,
-      reason,
-      score
-    });
-  }
-  return results.sort((a, b) => b.score - a.score || b.item - a.item);
-}
-function link(db, t, x) {
-  if (Object.hasOwn(x, "topic")) t.topic = safeText(x.topic, 96);
-  if (x.relatedItem) {
-    const other = tickets2(db)[x.relatedItem];
-    ensure(other && other.projectId === t.projectId && other.item < t.item, "只关联本项目既有事项");
-    t.relatedItem = other.item;
-  }
-  if (x.independentRequired) t.independentRequired = true;
-  return null;
-}
-function carry(db, t) {
-  if (!t.projectId) return {};
-  for (const item of [t.item, ...references(t).reverse()]) {
-    if (item !== t.item) {
-      const row = new Store(db.db).one(
-        "SELECT json_extract(data,'$.projectId') AS project FROM tickets WHERE id=?",
-        item
-      );
-      if (row?.project !== t.projectId) continue;
-    }
-    const delivery = brief(db, item);
-    if (delivery.version && (item !== t.item || delivery.version < t.version)) return delivery;
-  }
-  return {};
-}
-function decide(db, pid, x, live, caller) {
-  const { relation, workType } = x;
-  ensure(
-    relation == null || ["continue", "independent", "linked"].includes(relation),
-    "关系须为 continue、independent 或 linked"
-  );
-  let item = x.relatedItem;
-  if (workType === "maintenance") {
-    if (!item) return null;
-    ensure(pid && tickets2(db)[item]?.projectId === pid, "维护原事项项目不匹配");
-    return { link: item };
-  }
-  if (relation === "independent") return null;
-  if (item == null) {
-    if (x.smallBatch && !relation) return null;
-    const choices = candidates(db, pid, x);
-    const exact2 = choices.filter((c) => c.reason !== "内容相近");
-    if (exact2.length === 1 && relation !== "linked" && (relation === "continue" || (workType === "research" || workType === "amend") && exact2[0].reason !== "同主题"))
-      item = exact2[0].item;
-    else if (choices.length) return { checkRelated: choices };
-    else {
-      ensure(!relation, "未定位原单，请先核实项目与事项");
-      return null;
-    }
-  }
-  const t = tickets2(db)[item];
-  ensure(
-    t && t.projectId === pid && pid && (!x.team || !t.teamScope || x.team === t.teamScope.team),
-    "核实关联单及项目和团队"
-  );
-  const { stage, version: version2, coordinatorChat } = t;
-  if (relation === "linked" || stage === "canceled" || live && (!coordinatorChat || !live.has(coordinatorChat))) {
-    return !CLOSED.has(stage) && relation !== "linked" ? { recover: item, stage } : { link: item };
-  }
-  if (!relation && x.relatedItem && workType !== "research" && workType !== "amend")
-    return { checkRelated: [{ item, stage, title: t.title }] };
-  if (HOLD.has(stage) || [t.approval, t.checkStop, t.recoveryLimit].some(nonempty))
-    return { hold: item, stage };
-  if (!coordinatorChat) return { checkRelated: [{ item, stage }] };
-  return {
-    continueItem: item,
-    coordinatorChat,
-    version: version2,
-    stage,
-    action: caller === coordinatorChat ? "here" : stage === "done" ? "reopen" : "follow"
-  };
-}
-function reopen(t, x) {
-  if (Object.hasOwn(x, "criteria")) {
-    t.criteria = names2(x, "criteria");
-    for (const field2 of ["touches", "sourceImpact", "jointReasons", "assessment", "comparison"])
-      Reflect.deleteProperty(t, field2);
-    t.checks = {};
-  }
-  if (["workType", "materials", "exposure"].some((k) => Object.hasOwn(x, k)))
-    t.strategy = route({ ...options3(t.strategy ?? {}), ...options3(x) });
-  if (t.projectId && (Object.hasOwn(x, "size") || Object.hasOwn(x, "reviewMode"))) {
-    const old = t.review;
-    const { size = old?.size ?? "M", hasUI = old?.hasUI ?? true } = x;
-    const requiredSteps = [.../* @__PURE__ */ new Set([...old?.required ?? [], ...x.requiredSteps ?? []])];
-    t.review = policy({ ...x, size, hasUI, requiredSteps });
-  }
-  if (x.independentRequired) t.independentRequired = true;
-  if (t.mode === "delivery" && !Object.hasOwn(x, "workType") && t.strategy?.workType === "research")
-    t.strategy = route({ ...t.strategy, workType: "delivery" });
-  for (const field2 of ["externalClosure", "build", "lastStep", "waitingGrant"])
-    Reflect.deleteProperty(t, field2);
-  return null;
-}
-
-// scheduler/coord-signal.ts
-var import_node_util2 = require("node:util");
-function signal(exe, target2, ready3) {
-  const { coordinatorChat: chat, item, version: version2, job, step: step2 } = target2;
-  const [me, live] = identity(exe);
-  if (!chat || !live.has(chat) || chat === me.id) throw new ValueError("目标聊天不在线，先核实原事项");
-  const db = transaction(HOME);
-  try {
-    if (!ready3(db).some((dest) => (0, import_node_util2.isDeepStrictEqual)(dest, target2))) return "已变化，无需唤醒";
-  } finally {
-    db.finish(false);
-  }
-  const subject = "#" + item + " ";
-  const prefix2 = "[RD-READY] #" + item + " v" + version2 + " ";
-  if (step2 === "workspace") {
-    mail(
-      exe,
-      chat,
-      subject + "主工作区可重查",
-      prefix2 + "核实 workspaceWait 后按原 mode 重试 workspace，成功后继续，不另开树。"
-    );
-  } else if (step2 === "integrate") {
-    mail(
-      exe,
-      chat,
-      subject + "集成可重查",
-      prefix2 + "核对本单集成队列，仍符合条件才执行 integrate 和回归。无需回复通知者。"
-    );
-  } else {
-    mail(
-      exe,
-      chat,
-      subject + "等待资源可重查",
-      prefix2 + "的 " + job + " 可重查。仅按本会话原单 show 和 coord.cjs mine 核实等待项，按原资源重新 reserve，成功才派工。已在途、已结、暂停或版本变化则忽略。这是资源通知，不建单、不反馈给通知者。"
-    );
-  }
-  return "已通知";
-}
-
-// scheduler/account-source.ts
-function canonical2(name) {
-  try {
-    return canonical(name);
-  } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : "账号池名称无效");
-  }
-}
-function load(db, requested) {
-  const path2 = joinPath(
-    Path(db.execute("PRAGMA database_list").fetchone()[2]).parent,
-    "account-pools.json"
-  );
-  if (!path2.exists()) return [{}, null];
-  try {
-    const doc = readUnique(path2.read_text({ encoding: "utf-8-sig" }));
-    if (!doc || !isKind(doc.pools, "dict")) throw new Invalid("请检查 pools 或 authDomain 配置");
-    const sites = inventory(doc);
-    let selected2 = null;
-    if (requested) {
-      const [site, alias] = requested;
-      const index = sites.get(site)?.indexOf(alias) ?? -1;
-      if (index !== -1 && site.includes("://")) {
-        const key8 = Object.keys(doc.pools).find((k) => canonical(k) === site);
-        const pair = doc.pools[key8][index];
-        const split = pair.indexOf("/");
-        selected2 = { origin: site, user: pair.slice(0, split), password: pair.slice(split + 1) };
-      }
-    }
-    return [Object.fromEntries(sites), selected2];
-  } catch (e) {
-    throw new ValueError(e instanceof Invalid ? e.message : "请核对 account-pools.json 格式和可读性");
-  }
-}
-var inventory2 = (db) => load(db)[0];
-function holds(db) {
-  const records = new Store(db.db).all("SELECT name,data FROM config WHERE name GLOB 'hold:account:*'");
-  return Object.fromEntries(
-    records.map(
-      (row) => [row.name.slice(5), decodeLedger(row.data)]
-    )
-  );
-}
-
-// scheduler/queue-snapshot.ts
-function snapshot(db, tickets3, request2) {
-  const { native: native2, needsPool } = queueSnapshot(new Store(db.db), tickets3, request2);
-  let inventory4 = /* @__PURE__ */ new Map();
-  if (needsPool) {
-    try {
-      inventory4 = new Map(Object.entries(inventory2(db)));
-    } catch (error) {
-      if (!(error instanceof ValueError)) throw error;
-    }
-  }
-  return planLocalQueue({
-    tickets: tickets3,
-    native: native2,
-    request: request2,
-    inventory: inventory4,
-    projects: config2(db),
-    held: holds(db),
-    now: time2.time()
-  });
-}
-var plan = (db, tickets3, request2) => snapshot(db, tickets3, request2).grants;
-var available = (db, tickets3) => snapshot(db, tickets3).ready;
-
-// scheduler/account_pool.ts
-function clear(db, account, event2) {
-  if (!account.startsWith("account:")) throw new ValueError("需给出原账号资源键");
-  if (!event2 || holds(db)[account]?.event !== event2) throw new ValueError("待核实记录已变更，请重新核实");
-  db.execute("DELETE FROM config WHERE name=?", ["hold:" + account]);
-  return null;
-}
-function busy(data) {
-  const result3 = {};
-  for (const t of data)
-    for (const [job, j] of Object.entries(t.jobs ?? {}))
-      for (const a of j.resources ?? []) {
-        if (a.startsWith("account:")) result3[a] = { item: t.item, job };
-      }
-  return result3;
-}
-function direct(db, resources) {
-  const keys = resources.filter((s) => s.startsWith("account:"));
-  if (!keys.length) return null;
-  const conn = requireConnection(db), blocked = holds(conn), pools = inventory2(conn);
-  const managed = new Set(Object.values(pools).flat());
-  const domains = new Set(
-    Object.entries(pools).filter(([k]) => k.includes("://")).flatMap(([, ids]) => ids.map((a) => a.split("/")[0]))
-  );
-  for (const a of keys) {
-    if (Object.hasOwn(blocked, a)) throw new ValueError("账号待核实，不可直接使用");
-    if (managed.has(a) || domains.has(a.split("/")[0]))
-      throw new ValueError("池内身份请按权限范围使用 accountPool 申请");
-  }
-  return null;
-}
-function allocate(db, data, name) {
-  const conn = requireConnection(db), ids = inventory2(conn)[name];
-  if (!ids?.length) throw new ValueError("没有该范围的专用账号，请核实配置与权限，不改用其他身份");
-  const unavailable3 = /* @__PURE__ */ new Set([...Object.keys(busy(data)), ...Object.keys(holds(conn))]);
-  return ids.find((a) => !unavailable3.has(a)) ?? null;
-}
-function release(db, t, job, x) {
-  const keys = job.resources.filter((a) => a.startsWith("account:"));
-  if (!keys.length) return null;
-  const status4 = x.accountStatus === void 0 ? job.ref ? "unknown" : "unused" : x.accountStatus;
-  if (!["unused", "logged-out", "online", "unknown"].includes(status4))
-    throw new ValueError("需说明本次账号退出情况");
-  if (status4 === "online" && (x.completed || !job.ref)) throw new ValueError("登录冲突不能当成交付");
-  if (status4 === "unknown" || status4 === "online") {
-    const store = new Store(requireConnection(db).db);
-    for (const a of keys)
-      store.run(
-        "INSERT OR REPLACE INTO config VALUES(?,?)",
-        "hold:" + a,
-        encodeLedger({ event: at(x, "event"), item: t.item, reason: status4 })
-      );
-  }
-  if (status4 === "online" && job.accountPool)
-    wait(
-      t,
-      x.job.trim(),
-      job.accountPool,
-      job.role,
-      job.resources.filter((a) => !keys.includes(a))
-    );
-  return null;
-}
-function wait(t, job, pool, role2, resources) {
-  ;
-  (t.accountWait ??= {})[job] = { pool, role: role2, resources };
-  t.next = "等待匹配的测试账号，释放或核实后重查";
-  return null;
-}
-function clear_wait(t, job) {
-  if (t.accountWait) delete t.accountWait[job];
-  if (!nonempty(t.accountWait)) delete t.accountWait;
-  return null;
-}
-function ready(db, data) {
-  if (!data.some((t) => nonempty(t.accountWait))) return [];
-  const byId = new Map(data.map((t) => [t.item, t]));
-  return [
-    ...new Set(
-      plan(db, data).filter(([d]) => byId.get(d.item)?.accountWait?.[d.job]).map(([d]) => d.item)
-    )
-  ];
-}
-function status(db, data) {
-  const pools = inventory2(db), pending5 = holds(db), taken = busy(data);
-  const keys = /* @__PURE__ */ new Set([...Object.keys(pending5), ...Object.keys(taken), ...Object.values(pools).flat()]);
-  const accounts = Object.fromEntries(
-    [...keys].sort().map((key8) => [
-      key8,
-      taken[key8] ? { state: "busy", ...taken[key8] } : pending5[key8] ? { state: "verify", hold: pending5[key8] } : { state: "free" }
-    ])
-  );
-  return {
-    pools,
-    accounts,
-    ready: ready(db, data),
-    waiting: data.filter((t) => nonempty(t.accountWait)).map((t) => t.item)
-  };
-}
-
-// scheduler/read-tasks.ts
-function readTasks(db) {
-  const data = new Store(db.db).all("SELECT data FROM tickets").map((r) => decodeLedger(r.data));
-  const compare3 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-  return data.sort(
-    (a, b) => compare3(a.priority, b.priority) || compare3(a.created, b.created) || a.item - b.item
-  );
-}
-
-// scheduler/ledger.ts
-function withLedger(home2, write, work) {
-  const db = ledger(home2, write);
-  let success = false;
-  try {
-    const result3 = work(db);
-    success = true;
-    return result3;
-  } finally {
-    db.finish(success);
-  }
-}
-
-// scheduler/schedule.ts
-var native = (db, n) => mirror(new Store(db.db), n) ?? {};
-var allowed = (db, t) => permits(t, native(db, t.item));
-var prerequisites = (t, data) => unmet(t, new Map(data.map((d) => [d.item, d])));
-function depend(t, x, data) {
-  const targets = at(x, "items");
-  ensure(
-    Array.isArray(targets) && targets.every(Number.isInteger) && !nonempty(t.jobs),
-    "依赖使用事项编号数组，先结束在途工作"
-  );
-  const byId = new Map(data.map((o) => [o.item, o]));
-  const pending5 = [...targets], seen = /* @__PURE__ */ new Set();
-  while (pending5.length) {
-    const id = pending5.pop(), ticket2 = byId.get(id);
-    if (!ticket2 || id === t.item) throw new ValueError("依赖不存在或形成循环");
-    if (!seen.has(id)) {
-      seen.add(id);
-      pending5.push(...ticket2.dependsOn ?? []);
-    }
-  }
-  t.dependsOn = [...new Set(targets)].sort((a, b) => a - b);
-  t.dependencyVersions = Object.fromEntries(targets.map((id) => [String(id), at(byId.get(id), "version")]));
-  return null;
-}
-function policy2(db) {
-  return { maxExecutors: 3, offerSeconds: 180, agingMinutes: 30, ...config2(db).policy };
-}
-function request(db, data, t, x, job, role2, resources) {
-  const conn = requireConnection(db), old = waits(t)[job], local = policy2(conn).localHosts ?? [];
-  for (const [i, a] of resources.entries()) {
-    const match2 = /^(service(?:-read)?):([^/]+)\/(.*)$/.exec(a);
-    if (match2 && local.includes(match2[2])) resources[i] = match2[1] + ":localhost/" + match2[3];
-  }
-  const w = {
-    role: role2,
-    resources: [...resources],
-    note: val(x, "note"),
-    since: old?.since ?? time2.time()
-  };
-  for (const k of [
-    "jointCheck",
-    "accountCount",
-    "restartCase",
-    "restartFor",
-    "fullRetest",
-    "sharedLogic",
-    "environmentMode",
-    "chat",
-    "replacementReason",
-    "parentRef",
-    "dataMode",
-    "testData",
-    "buildTool",
-    "scope",
-    "include"
-  ])
-    if (Object.hasOwn(x, k)) Reflect.set(w, k, Reflect.get(x, k));
-  if (Object.hasOwn(x, "accountPool")) {
-    const pool = val(x, "accountPool", 350);
-    w.pool = pool;
-    ensure(!resources.some((a) => a.startsWith("account:")), "不能重复指定身份");
-    allocate(conn, data, pool);
-    if (w.accountCount === 2)
-      ensure(
-        new Set(inventory2(conn)[pool]).size >= 2,
-        "该站点未登记足够的独立测试身份，请保留跨身份缺口，不轮换试用"
-      );
-  }
-  const choice2 = plan(conn, data, [t.item, job, w]).find(([d]) => d.item === t.item && d.job === job);
-  if (!choice2) {
-    const queue = w.pool ? "accountWait" : "slotWait";
-    (t[queue] ??= {})[job] = w;
-    const deps = prerequisites(t, data);
-    t.next = deps.length ? "等待前置事项 " + String(deps) : "等待执行名额或共享资源，释放后按原任务续派";
-    return [false, null];
-  }
-  if (nonempty(old)) t.waitingGrant = true;
-  return [true, choice2[1]];
-}
-var pending3 = (db) => pending2(new Store(db.db));
-function notifications2(db, before, after, local = null) {
-  return notifications(new Store(db.db), before, after, local);
-}
-function deliver(home2, exe, dest) {
-  const record7 = withLedger(home2, true, (db) => {
-    const record8 = pending3(db).find((r) => r.status === "pending" && equal(r.target, dest));
-    if (!record8) return;
-    record8.status = "verify";
-    put(db, "wake:" + record8.id, record8);
-    return record8;
-  });
-  if (!record7) return "已由其他事件处理";
-  const answer2 = signal(exe, dest, (db) => available(db, readTasks(db)));
-  withLedger(home2, true, (db) => {
-    const key8 = "wake:" + record7.id;
-    if (get2(db, key8)) put(db, key8, { ...record7, status: "sent" });
-  });
-  return answer2;
-}
-function reconcile(db) {
-  const data = readTasks(db), before = available(db, data);
-  const ttl = policy2(db).offerSeconds;
-  for (const record7 of pending3(db)) {
-    if (record7.status !== "sent" || time2.time() - record7.since < ttl) continue;
-    const target2 = record7.target, t = data.find((t2) => t2.item === target2.item);
-    if (!t) continue;
-    const w = waits(t)[target2.job];
-    if (w && !w.deferred) {
-      Object.assign(w, { since: time2.time(), deferred: true });
-      db.execute("UPDATE tickets SET data=? WHERE id=?", [dump(t), t.item]);
-      put(db, "wake:" + record7.id, { ...record7, status: "verify" });
-    }
-  }
-  notifications2(db, before, available(db, data));
-  return pending3(db);
-}
-
-// scheduler/git_maintenance.ts
-var allowed2 = /* @__PURE__ */ new Set([
-  "new",
-  "bind",
-  "plan",
-  "workspace",
-  "guides",
-  "reserve",
-  "attach",
-  "checkpoint",
-  "release",
-  "sync",
-  "note",
-  "cancel",
-  "checked",
-  "pause",
-  "resume",
-  "blocked",
-  "escalation",
-  "priority",
-  "depend",
-  "unqueue"
-]);
-function guard(t, x) {
-  if (!active(t)) return null;
-  ensure(allowed2.has(at(x, "op")), "仅限本地 Git 维护，业务变更按原研发路径受理");
-  if (x.op === "reserve") {
-    const extras = [
-      x.resources,
-      x.buildTool,
-      x.environmentMode,
-      x.dataMode,
-      x.accountPool,
-      x.system,
-      x.parentRef
-    ];
-    ensure(
-      nonempty(t.maintenance) && at(t, "stage") === "plan" && !nonempty(at(t, "jobs")) && Object.keys(waits(t)).every((job) => job === x.job) && ENGINEERS.has(x.role ?? "") && !extras.some(nonempty),
-      "仅派一名开发工程师，不传额外资源，不构建或更新环境"
-    );
-  }
-  if (x.op === "release" && x.completed) {
-    ensure(
-      x.confirmed === true && x.ref && x.job !== void 0 && Object.hasOwn(t.jobs, x.job) && t.jobs[x.job].chat && t.stage === "plan",
-      "核实维护派工和原岗位终态"
-    );
-  }
-  if (x.op === "checked") ensure(!x.completed, "未核实的维护不能补记通过");
-  return null;
-}
-function verify_history(path2, before, after, base) {
-  const range = base + ".." + after;
-  ensure(
-    before !== after && git2(path2, "merge-base", after, base) === base && !git2(path2, "rev-list", "--merges", range),
-    "需同一基线的新线性提交链"
-  );
-  const tree = git2(path2, "rev-parse", after + "^{tree}");
-  ensure(tree === git2(path2, "rev-parse", before + "^{tree}"), "最终 Git tree 不一致，停止结单");
-  const commits = git2(path2, "rev-list", "--reverse", range).split(/\r?\n/).filter(Boolean);
-  ensure(commits.length, "缺少新提交");
-  return { tree, commits };
-}
-var message = /^msg_[\p{L}\p{N}_-]+$/u;
-function complete(db, t, x, ts) {
-  ensure(allowed(db, t), "原卡已暂停或变更，先核实");
-  const m = at(t, "maintenance");
-  const workspace = at(t, "workspace");
-  const p = bound(db, t);
-  const path2 = Path(at(p, "root")).resolve();
-  const after = verify_root(path2, at(workspace, "branch"), joinPath(path2, ".git").resolve());
-  ensure(
-    x.reviewed === true && after === oid(path2, x.head) && x.receipt,
-    "按开发岗终态核实后传 reviewed=true、head、receipt（原回执消息 ID）"
-  );
-  ensure(fingerprint(path2) === at(m, "index"), "暂存内容改变，先核实");
-  if (at(m, "operation") === "history") {
-    Object.assign(m, verify_history(path2, at(m, "before"), after, at(m, "base")));
-  } else {
-    ensure(after === at(m, "before"), "原分支发生变化");
-    if (m.newBranch) {
-      ensure(
-        git2(path2, "rev-parse", "--verify", "refs/heads/" + m.newBranch) === after,
-        "目标本地分支指向不符"
-      );
-    }
-  }
-  workspace.head = after;
-  verify(db, t, true);
-  const tickets3 = tickets(db);
-  ensure(
-    !Object.values(tickets3).some((other) => other.maintenance?.receipt === x.receipt),
-    "此回执已记入另一维护事项"
-  );
-  ensure(message.test(val(x, "receipt")) && at(x, "ref") !== at(x, "receipt"), "需要原岗位回复编号");
-  Object.assign(m, { after, ref: x.ref, receipt: x.receipt });
-  const evidence = val(x, "note", 500);
-  Object.assign(t, {
-    stage: "done",
-    candidate: after,
-    owner: "研发总负责人",
-    next: "维护已核验，关闭原卡",
-    evidence,
-    build: { head: after, validation: "git" },
-    verification: { kind: "maintenance", label: "Git 维护核验" }
-  });
-  record2(db, t, { version: at(t, "version"), result: "PASS", candidate: after, evidence }, ts);
-  return null;
-}
-function supersedeDecision(t, x) {
-  const accepted2 = t.review?.accepted;
-  ensure(
-    nonempty(accepted2) && t.version > 1 && !t.candidate && !t.independentRequired && !nonempty(t.review?.required),
-    "仅支持已核实误用审批的历史维护结单，不能为产品需求补记通过"
-  );
-  const reply = val(x, "misappliedReply");
-  const matches = t.decisions?.filter((d) => at(d, "version") === t.version && at(d, "replyRef") === reply) ?? [];
-  const [decision3] = matches;
-  ensure(
-    matches.length === 1 && accepted2 && Object.keys(accepted2).length === 1 && Object.hasOwn(accepted2, at(decision3, "step")) && at(accepted2[decision3.step], "request") === at(decision3, "id"),
-    "误用授权与历史决策不匹配"
-  );
-  decision3.superseded = "只授权 Git 历史整理，不构成设计审批";
-  if (accepted2) delete accepted2[decision3.step];
-}
-function reconcile2(db, t, x, data, ts) {
-  const card2 = native(db, at(t, "item"));
-  const pending5 = [
-    t.workspace,
-    t.jobs,
-    waits(t),
-    t.approval,
-    t.handoffs,
-    t.checkStop,
-    t.changeDraft,
-    t.repair,
-    t.workspaceWait,
-    t.nextBatch
-  ];
-  ensure(
-    at(t, "stage") === "plan" && !pending5.some(nonempty) && card2.status === "done" && card2.chat === at(t, "coordinatorChat") && at(card2, "title") === at(t, "title") && x.reviewed === true,
-    "仅核对原生已关闭、无在途操作的误重开维护事项"
-  );
-  const p = bound(db, t);
-  const path2 = Path(at(p, "root")).resolve();
-  ensure(!holders(t, data, path2).length, "原项目仍有在途改动");
-  const head = verify_root(path2, branch(p, x.branch), joinPath(path2, ".git").resolve());
-  const before = oid(path2, x.before);
-  const base = oid(path2, x.base);
-  const prior = versions(db, t.item);
-  ensure(
-    head === oid(path2, x.head) && base !== before && git2(path2, "merge-base", base, before) === base && prior.some((v) => at(v, "result") === "PASS" && v.head === before && at(v, "version") < t.version),
-    "需核实原验收记录及同一分支的前后提交"
-  );
-  const proof2 = verify_history(path2, before, head, base);
-  ensure(
-    message.test(val(x, "receipt")) && x.ref !== x.receipt && message.test(val(x, "ref")),
-    "需核实原岗位派工与回复"
-  );
-  supersedeDecision(t, x);
-  Object.assign(t, {
-    stage: "done",
-    owner: "研发总负责人",
-    next: "原生维护结单已核对，业务沿用原验收版本",
-    maintenance: {
-      ...proof2,
-      before,
-      after: head,
-      base,
-      ref: x.ref,
-      receipt: x.receipt,
-      operation: "history"
-    },
-    candidate: head,
-    evidence: val(x, "note", 500),
-    nativeVersion: at(card2, "nativeVersion"),
-    synced: at(t, "rev") + 1,
-    verification: { kind: "maintenance", label: "已核对本地 Git 维护" }
-  });
-  return null;
-}
-
-// scheduler/task-card.ts
-var cardStates = {
-  queued: "planned",
-  paused: "planned",
-  blocked: "waiting",
-  decision: "needs-you",
-  done: "done",
-  canceled: "canceled"
-};
-function card(t) {
-  const autoRepair = delegatedStep(t, "repair");
-  let status4 = autoRepair ? "in-progress" : cardStates[t.stage] ?? "in-progress";
-  const people = Object.values(t.jobs).map((j) => j.role).join("、") || t.owner;
-  let phase = t.stage === "done" && nonempty(t.reportedFailures) ? "报告完成，产品未通过" : PHASES[t.stage];
-  if (t.stage === "done" && t.phaseIssues?.length) phase = "分阶段报告含失败或阻塞";
-  if (nonempty(active(t)) && t.stage === "plan") phase = "本地 Git 维护";
-  if (t.externalClosure) phase = "原生结束 · 未判通过";
-  if (t.smallBatch)
-    phase += " · 本批 " + t.criteria.length + " 项 · 后续 " + (t.nextBatch?.length ?? 0) + " 项";
-  if (t.firstHandoff?.receipt) phase += " · 首次协作已核实";
-  else if (["build", "fix", "test", "done"].includes(t.stage) && !t.externalClosure)
-    phase += " · " + (t.verification?.label ?? "独立测试");
-  if ((nonempty(waits(t)) || nonempty(t.workspaceWait)) && !nonempty(t.jobs) && !HOLD.has(t.stage))
-    status4 = "waiting";
-  const summary3 = [t.priority, phase, people, "需求 v" + t.version, "返工 " + t.rounds].join(" · ");
-  return {
-    status: status4,
-    summary: summary3,
-    title: t.title,
-    next: autoRepair ? "负责人核实一次替代修复方案" : t.next,
-    item: t.item
-  };
-}
-function fresh(x, ts) {
-  const criteria = names2(x, "criteria");
-  const mode = x.mode === void 0 ? "delivery" : x.mode;
-  ensure(mode === "delivery" || mode === "report", "mode 为 delivery 或 report");
-  const scopeReason = mode === "report" ? val(x, "scopeReason") : "";
-  return {
-    item: at(x, "item"),
-    title: val(x, "title", 120),
-    project: val(x, "project"),
-    priority: x.priority === void 0 ? "P2" : x.priority,
-    mode: mode === "report" ? "report" : "delivery",
-    scopeReason,
-    criteria,
-    stage: "queued",
-    version: 1,
-    rev: 0,
-    owner: "研发总负责人",
-    jobs: {},
-    rounds: 0,
-    causes: {},
-    candidate: "",
-    run: "",
-    evidence: "",
-    next: "需求分析",
-    created: ts,
-    updated: ts,
-    synced: 0,
-    ...x.phaseQueue?.length ? { phaseQueue: x.phaseQueue.map((phase) => ({ ...phase, criteria: [...phase.criteria] })) } : {}
-  };
-}
-
-// scheduler/native-cards.ts
-var ROOT = Path(entryFile).resolve().parents[1];
-var stages = {
-  planned: "queued",
-  "in-progress": "build",
-  "needs-you": "decision",
-  waiting: "blocked",
-  done: "done",
-  canceled: "canceled"
-};
-function native_view(db, data) {
-  const mirrored = new Map(
-    new Store(db.db).all("SELECT id,data FROM native ORDER BY id").map((row) => [Number(row.id), decodeLedger(row.data)])
-  );
-  for (const t of data) {
-    const record7 = mirrored.get(t.item);
-    if (!record7) continue;
-    mirrored.delete(t.item);
-    if (record7.status !== card(t).status || record7.title !== t.title) t.synced = 0;
-  }
-  return [...mirrored.values()].map(({ item, title, status: status4, updated }) => ({
-    item,
-    title,
-    project: "原生事项",
-    stage: stages[status4] ?? "decision",
-    priority: "",
-    status: status4,
-    summary: "仅原生记录 · " + status4,
-    next: "未关联研发验收记录",
-    candidate: "",
-    resources: [],
-    updated,
-    pending: false
-  }));
-}
-function import_native(db, x) {
-  if (!x || typeof x !== "object" || !("items" in x) || !Array.isArray(x.items))
-    throw new ValueError("请传原生事项列表");
-  const owner2 = val(x, "botId");
-  const old = new Store(db.db).one("SELECT data FROM config WHERE name='bot'");
-  ensure(!old || old.data === owner2, "负责人不匹配，请核实本机团队");
-  db.execute("INSERT OR IGNORE INTO config VALUES('bot',?)", [owner2]);
-  for (const row of x.items) {
-    const n = at(row, "number");
-    ensure(isKind(n, "int") && n > 0 && at(at(row, "owner"), "botId") === owner2, "事项归属不匹配");
-    const value = {
-      item: n,
-      title: val(row, "title", 500),
-      status: val(row, "status").replaceAll("_", "-"),
-      chat: row.chat?.id ?? null,
-      updated: iso(Number(at(row, "updatedAt")))
-    };
-    db.execute(
-      "INSERT INTO native VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version",
-      [n, dump(value), int2(at(row, "version"))]
-    );
-  }
-  return { read: x.items.length };
-}
-function render(data, path2, other = []) {
-  const template = joinPath(ROOT, "assets/board.html").read_text();
-  const visible = data.map((t) => ({
-    ...card(t),
-    stage: t.stage,
-    priority: t.priority,
-    project: t.project,
-    updated: t.updated,
-    candidate: t.candidate,
-    resources: Object.values(t.jobs).flatMap((j) => j.resources),
-    pending: t.rev !== t.synced
-  }));
-  const payload = dump([...visible, ...other]).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
-  path2.parent.mkdir({ parents: true, exist_ok: true });
-  writeFileAtomic(String(path2), Buffer.from(template.replaceAll("__SNAPSHOT__", () => payload)));
-  return null;
-}
-
-// scheduler/environments.ts
-var POLICY = "read-only / explicit-confirmation";
-function origin(value) {
-  const u = urlsplit(value);
-  ensure(
-    ["https", "http"].includes(u.scheme) && u.hostname && u.username === null && u.password === null,
-    "请输入明确的 HTTP(S) 站点"
-  );
-  return u.scheme + "://" + u.netloc.toLowerCase();
-}
-function copyFields(target2, source2, keys) {
-  for (const k of keys) if (Object.hasOwn(source2, k)) Reflect.set(target2, k, Reflect.get(source2, k));
-}
-function lookup(db, x) {
-  const projectId = match(db, at(x, "projectId")), cfg = config2(db, "environments"), main3 = project(db, projectId).environment;
-  const ids = Object.entries(cfg.environments ?? {}).filter(([k, v]) => k === main3 || v.projects?.includes(projectId)).map(([k]) => k);
-  let name = x.environment;
-  const entry = (k) => origin(select(db, projectId, k).entry);
-  if (Object.hasOwn(x, "entry")) {
-    const matched = ids.filter((k) => entry(k) === origin(x.entry));
-    ensure(
-      matched.length === 1 && (!name || name === matched[0]),
-      "入口不唯一或与环境不符，先核对项目及实际运行站点"
-    );
-    name = matched[0];
-  }
-  if (!name)
-    return {
-      projectId,
-      default: main3,
-      choices: ids.map((environment) => ({ environment, entry: entry(environment) }))
-    };
-  const runtime = select(db, projectId, name);
-  const result3 = {
-    projectId,
-    environment: name,
-    entry: origin(runtime.entry),
-    services: runtime.services
-  };
-  if (cfg.upstreams && Object.hasOwn(cfg.upstreams, name)) result3.upstream = cfg.upstreams[name];
-  copyFields(result3, runtime, ["localAI", "nginx", "fallback", "note"]);
-  for (const [key8, source2] of Object.entries(runtime.systems ?? {})) {
-    if (x.system && key8 !== x.system) continue;
-    const sys2 = cfg.systems?.[source2.site];
-    if (!sys2) throw new Error("此环境未登记该系统，核实后再查");
-    const item = { entry: origin(sys2.url) };
-    if (key8 === "jenkins" || key8 === "k8s") {
-      item.policy = POLICY;
-      item.access = sys2.access === void 0 ? "read-only" : sys2.access;
-      item.mutation = sys2.mutation === void 0 ? "ask-each-time" : sys2.mutation;
-      copyFields(item, sys2, ["cluster", "workspace"]);
-      if (key8 === "jenkins") copyFields(item, source2, ["branchParameter", "release"]);
-    }
-    if (sys2.poolRef) item.accountPool = origin(sys2.poolRef);
-    copyFields(item, source2, [
-      "namespace",
-      "group",
-      "dataIds",
-      "jobs",
-      "workloads",
-      "logHint",
-      "note",
-      "webRoot",
-      "routes",
-      "project"
-    ]);
-    (result3.systems ??= {})[key8] = item;
-  }
-  if (x.system) ensure(result3.systems, "此环境未登记该系统，核实后再查");
-  return result3;
-}
-
-// scheduler/efficiency.ts
-var import_node_path8 = require("node:path");
-var CMD = /^\s*"?(?:[a-z]:[\\/][^"]*?[\\/])?cmd(?:\.exe)?"?\s+(?:\/[dsq]\s+)*\/c\s+(.+)/is;
-var PS = /\$(?:[a-z_][\p{L}\p{N}_]*|\{[^}]+\})|\b(?:Get-Content|Select-Object|ForEach-Object|Get-ChildItem|Select-String|Where-Object|Set-Location|Get-Item|Test-Path|ConvertFrom-Json)\b/iu;
-var BRIDGE = /\b(?:powershell|pwsh)(?:\.exe)?\b/i;
-var TIP = "同一轮出现 cmd 与 PowerShell 混用。由执行者选择合适的原生工具，禁止重复执行可能已写入的动作。";
-var LEVELS = ["ok", "record", "hint", "lead"];
-function mismatch(cmd, code) {
-  if (typeof cmd !== "string" || code !== 1 && code !== 255 && code !== 9009) return false;
-  const command2 = CMD.exec(cmd)?.[1];
-  return !!command2 && !BRIDGE.test(command2) && PS.test(command2);
-}
-function summarize(samples) {
-  const times = samples.filter((t) => typeof t === "number").sort((a, b) => a - b);
-  const batches = [];
-  for (const time3 of times) {
-    const last = batches.at(-1);
-    if (last === void 0 || time3 - last > 2e3) batches.push(time3);
-  }
-  const first = batches.find((v, i) => i >= 2 && v - batches[i - 2] <= 3e5);
-  const repeats = batches.some((v, i) => i > 0 && v - batches[i - 1] <= 3e5);
-  const level = first !== void 0 ? "lead" : repeats ? "hint" : batches.length ? "record" : "ok";
-  return {
-    level,
-    batches: batches.length,
-    errors: samples.length,
-    ...first === void 0 ? {} : { firstAlert: iso(first) }
-  };
-}
-var runner = /(?:^|[\s;&|"'])(?:node(?:\.exe)?(?:\s+|['"]\s+)|(?:npx|pnpm|bun)\s+(?:exec\s+)?playwright\s+test\b)/i;
-var reasons = [
-  [/timeout|timed out|超时/i, "timeout"],
-  [/AssertionError|ERR_ASSERTION|Scenario failed:\s*assertion/i, "assertion"],
-  [/SyntaxError|ReferenceError|TypeError|ParserError|script-error|regex parse error|parse error/i, "script"],
-  [/strict mode violation|selector|not a valid selector/i, "locator"],
-  [/Cannot find module|browser executable|failed to launch/i, "environment"]
-];
-function category(cmd, code, head) {
-  if (mismatch(cmd, code)) return ["interpreter", "interpreter"];
-  if (code === 1 && /(?:^|\W)(?:rg(?:\.exe)?\s|git\s+(?:diff|grep)\s)/i.test(cmd) && !head.trim())
-    return [null, null];
-  const test2 = runner.test(cmd) && !/regex parse error/i.test(head);
-  const kind2 = reasons.find(([pattern]) => pattern.test(head))?.[1] ?? "unclassified";
-  return [test2 ? "test" : kind2, kind2];
-}
-var BUILD = /(?:^|[\s\\/'";&|])(?<tool>mvnw?(?:\.cmd)?|\$(?:maven|mvn)|(?:pnpm|npm|bun|yarn)(?:\.cmd)?|gradlew?(?:\.bat)?|dotnet)[\\'"]*\s+(?<args>[^\r\n;|>]+)/gi;
-var GOAL = /(?:^|\s)(?:clean|test|verify|package|install|compile|build|typecheck)(?:\s|$)/i;
-function build_key(cmd) {
-  if (typeof cmd !== "string") return null;
-  for (const match2 of cmd.matchAll(BUILD)) {
-    if (!match2.groups) continue;
-    let tool = match2.groups.tool.toLowerCase().replace(/\.(?:cmd|bat)$/, "");
-    const args = match2.groups.args.trim().replace(/^['"]+|['"]+$/g, "").replace(/\s+(?:\d|\*|&{1,2})$/, "").replace(/^['" ]+|['" ]+$/g, "");
-    if (!GOAL.test(args)) continue;
-    if (tool.startsWith("$")) {
-      const binding = new RegExp("\\$" + tool.slice(1) + "\\s*=[^;\\r\\n]*\\bmvnw?(?:\\.cmd)?\\b", "i");
-      if (!binding.test(cmd.slice(0, match2.index))) continue;
-      tool = "mvn";
-    }
-    return [tool, args];
-  }
-  return null;
-}
-var COST_TIP = "同一耗时构建或测试在本次派工重复至少三次，合计至少两分钟。核对中间改动和新假设，优先定向检查。保留项目规定的完整验证。";
-function aggregate(rows) {
-  const groups = {}, samples = /* @__PURE__ */ new Map(), costly = /* @__PURE__ */ new Map();
-  let calls = 0, failedCalls = 0, knownFailedMs = 0, unknownDuration = 0;
-  for (const [when, cmd, rc, ms, head, state] of rows) {
-    calls++;
-    if (state === "running" || state === "cancelled" || state === "canceled") continue;
-    if (typeof ms === "number" && ms >= 2e4) {
-      const key8 = build_key(cmd);
-      if (key8) {
-        const id = JSON.stringify(key8);
-        const cost = costly.get(id) ?? { count: 0, ms: 0 };
-        cost.count++;
-        cost.ms += ms;
-        costly.set(id, cost);
-      }
-    }
-    if ((rc === 0 || rc === null) && state !== "failed") continue;
-    failedCalls++;
-    if (typeof ms === "number" && ms > 0) knownFailedMs += ms;
-    else unknownDuration++;
-    const [family2, kind2] = category(cmd || "", rc, head || "");
-    if (!family2) continue;
-    groups[kind2] = (groups[kind2] ?? 0) + 1;
-    if (family2 === "unclassified") continue;
-    const times = samples.get(family2) ?? [];
-    times.push(when);
-    samples.set(family2, times);
-  }
-  let top = summarize([]), family = null;
-  for (const [name, times] of samples) {
-    const summary3 = summarize(times);
-    const rank = LEVELS.indexOf(summary3.level) - LEVELS.indexOf(top.level);
-    if (rank > 0 || rank === 0 && summary3.errors > top.errors) {
-      top = summary3;
-      family = name;
-    }
-  }
-  const repeatedBuild = [...costly.values()].filter((c) => c.count >= 3 && c.ms >= 12e4).sort((a, b) => b.count - a.count || b.ms - a.ms)[0];
-  return {
-    ...top,
-    family,
-    groups,
-    calls,
-    failedCalls,
-    knownFailedMs,
-    unknownDuration,
-    ...repeatedBuild ? { repeatedBuild } : {}
-  };
-}
-function advice(stats) {
-  if (stats.family === void 0 || stats.family === "interpreter") return TIP;
-  if (stats.family === "test")
-    return "同一轮多批测试工具失败。先定位失败组、页面实际状态和首个异常。仅定向复测，保留原断言，最终同版回归。";
-  return "同类异常重复出现。核对首错和实际环境，先验证最小步骤，不重放不确定的写入。";
-}
-var journalQuery = "SELECT json_extract(payload_json,'$.observedAt'), CASE WHEN json_extract(payload_json,'$.body.exitCode')!=0 OR json_extract(payload_json,'$.body.state')='failed' OR json_extract(payload_json,'$.body.durationMs')>=20000 THEN json_extract(payload_json,'$.body.input.command') END, json_extract(payload_json,'$.body.exitCode'),json_extract(payload_json,'$.body.durationMs'), substr(json_extract(payload_json,'$.body.output.head'),1,512),json_extract(payload_json,'$.body.state') FROM journal_items WHERE session_id=? AND kind='tool-call' AND hidden=0 AND json_valid(payload_json) AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ?";
-function milliseconds(stamp) {
-  const time3 = Date.parse(stamp);
-  if (!Number.isFinite(time3)) throw new ValueError("日期格式不正确");
-  return time3;
-}
-function probe(chat, since, until, path2) {
-  if (!chat || !since) return null;
-  try {
-    const lo = milliseconds(since), hi = until ? milliseconds(until) + 999 : 2 ** 62;
-    const filename = path2?.resolve() ?? (0, import_node_path8.join)(orcaProfile(), "agent-session-domain.db");
-    const con = new Connection(filename, { readOnly: true, timeout: 0.12 });
-    try {
-      con.execute("PRAGMA query_only=ON");
-      const rows = con.execute(journalQuery, [chat.replace(/^orca_session_id:/, ""), lo, hi]);
-      return aggregate(rows);
-    } finally {
-      con.finish(false);
-    }
-  } catch (error) {
-    if (error instanceof Exit) throw error;
-    return null;
-  }
-}
-function progress_hint(job, now2) {
-  if (!job.ref || !job.progressAt) return null;
-  const elapsed = (now2?.valueOf() ?? Date.now()) - milliseconds(job.progressAt);
-  const minutes = Math.floor(elapsed / 6e4);
-  if (ENGINEERS.has(job.role) && (job.jointCheck || job.development) && minutes >= 15)
-    return {
-      minutes,
-      advice: "开发或联调十五分钟未更新。核实已有差异、定向结果或具体阻塞，长构建按实际进度判断，无须重派。"
-    };
-  if (job.role === QA && minutes >= 5)
-    return { minutes, advice: "超过五分钟没有新检查点。核实主路径进展和阻塞，不重复派工、不自动中断。" };
-  return null;
-}
-function observe(job) {
-  const stats = probe(job.chat, job.since);
-  if (!stats) return null;
-  let cost = null;
-  if (stats.repeatedBuild && job.development && !job.costHint) {
-    cost = { role: job.role, advice: COST_TIP, ...stats.repeatedBuild };
-    job.costHint = cost;
-  }
-  if (!stats.errors) return cost;
-  const prev = job.shellHealth?.level ?? "ok";
-  job.shellHealth = stats;
-  if ((stats.level === "hint" || stats.level === "lead") && stats.level !== prev)
-    return { role: job.role, advice: advice(stats), ...stats };
-  return cost;
-}
-function report(db, t) {
-  const pending5 = /* @__PURE__ */ new Map(), runs = [];
-  const events2 = new Store(db.db).all(
-    "SELECT ts,data FROM events WHERE item=? AND json_extract(data,'$.op') in ('reserve','attach','release') ORDER BY rowid",
-    t.item
-  );
-  for (const { ts, data } of events2) {
-    const { op, job, role: role2, chat, ref } = decodeLedger(data);
-    const current4 = pending5.get(job);
-    if (op === "reserve") pending5.set(job, { role: role2 ?? null, since: ts });
-    else if (current4 && op === "attach") Object.assign(current4, { chat, ref });
-    else if (current4 && op === "release") {
-      pending5.delete(job);
-      if (current4.ref && current4.ref === ref) runs.push({ ...current4, until: ts });
-    }
-  }
-  runs.push(...[...pending5.values()].filter((r) => r.ref));
-  const attempts = runs.map(({ role: role2, since, until, chat }) => ({
-    role: role2,
-    since,
-    ...until ? { until } : {},
-    signal: probe(chat, since, until)
-  }));
-  return {
-    item: t.item,
-    attempts,
-    coverage: attempts.filter((r) => r.signal !== null).length,
-    timing: "按派工统计各类失败。batches 与 errors 对应最高级别一组，knownFailedMs 是有记录的失败调用耗时总和，不是可节省的墙钟时间。"
-  };
-}
-
-// scheduler/queries.ts
-function statistics(data, item, time3) {
-  const all = new Map(data.map((t) => [t.item, t]));
-  return data.filter((t) => item == null || t.item === item).map((t) => {
-    const stop = CLOSED.has(t.stage) ? t.updated : time3;
-    const elapsed = (Date.parse(stop) - Date.parse(t.created)) / 1e3;
-    ensure(Number.isFinite(elapsed), "日期格式不正确");
-    return {
-      item: t.item,
-      projectId: t.projectId ?? null,
-      stage: t.stage,
-      attempts: t.attemptCount ?? 0,
-      rounds: t.rounds,
-      waiting: Object.keys(waits(t)),
-      waitingFor: unmet(t, all),
-      elapsedSeconds: Math.trunc(elapsed)
-    };
-  });
-}
-function lookup2(opt, home2, context) {
-  const db = new Connection(joinPath(home2, "state.sqlite").as_uri() + "?mode=ro", { uri: true });
-  try {
-    if (opt.action === "context") {
-      db.execute("BEGIN");
-      return context(db, val({ ref: opt.arg }, "ref"));
-    }
-    if (opt.action === "efficiency") {
-      ensure(!opt.sandbox, "真实用量诊断不读模拟会话");
-      const t = tickets(db)[int2(opt.arg)];
-      ensure(t, "找不到该事项");
-      return report(db, t);
-    }
-    if (opt.action === "deliveries") return versions(db, int2(opt.arg));
-    const input = json.loads(
-      sys.stdin.read()
-    );
-    if (opt.action === "related")
-      return candidates(db, match(db, at(input, "projectId")), input);
-    return lookup(db, input);
-  } finally {
-    db.finish(false);
-  }
-}
-function reference(db, ref, missing) {
-  const hits = new Store(db.db).all(
-    "SELECT t.data as ticket,j.key as job FROM tickets AS t,json_each(t.data,'$.jobs') AS j WHERE json_extract(j.value,'$.ref')=? LIMIT 2",
-    ref
-  );
-  ensure(hits.length === 1, missing);
-  return [decodeLedger(hits[0].ticket), hits[0].job];
-}
-
-// scheduler/coord-ledger.ts
-function withLedger2(work) {
-  return withLedger(HOME, true, work);
-}
-function claim2(db, id, parentChat, title) {
-  ensure(/^[\p{L}\p{N}_.-]{1,120}$/u.test(id), "受理号只含文字、数字、点、短横或下划线");
-  const result3 = new Store(db.db).run(
-    "INSERT OR IGNORE INTO config VALUES(?,?)",
-    "intake:" + id,
-    dump({ intakeId: id, parentChat, title, created: now() })
-  );
-  return Number(result3.changes);
-}
-function intake(db, id) {
-  const record7 = get2(db, "intake:" + id);
-  if (!record7) throw new ValueError("未登记受理号");
-  return record7;
-}
-function update(db, record7) {
-  new Store(db.db).run("UPDATE config SET data=? WHERE name=?", dump(record7), "intake:" + record7.intakeId);
-  return null;
-}
-function intakes(db) {
-  return new Store(db.db).all("SELECT data FROM config WHERE name LIKE 'intake:%'").map((row) => decodeLedger(row.data));
-}
-function routes(db, entry = null) {
-  const data = readTasks(db);
-  const visible = (r) => entry === null || [r.coordinatorChat, r.parentChat, r.entryChat].includes(entry);
-  const bound2 = new Set(data.map((t) => t.intakeId));
-  const fields3 = [
-    "project",
-    "projectId",
-    "entryChat",
-    "dependsOn",
-    "priority",
-    "version",
-    "run",
-    "coordinatorChat",
-    "parentChat",
-    "requestRef",
-    "intakeId",
-    "smallBatch",
-    "workspaceWait"
-  ];
-  return {
-    routes: data.filter((t) => t.coordinatorChat && visible(t)).map((t) => {
-      const route2 = { item: t.item, title: t.title, stage: t.stage };
-      for (const field2 of fields3) if (Object.hasOwn(t, field2)) Object.assign(route2, { [field2]: t[field2] });
-      return {
-        ...route2,
-        ...t.teamScope ? { team: t.teamScope.team } : {},
-        active: Object.keys(t.jobs).length,
-        waiting: Object.keys(waits(t))
-      };
-    }),
-    starting: intakes(db).filter((r) => !bound2.has(r.intakeId) && visible(r)),
-    ready: available(db, data).filter(visible),
-    occupied: data.reduce((count2, t) => count2 + Object.keys(t.jobs).length, 0)
-  };
-}
-function hasProjects(db) {
-  return Object.keys(config2(db).projects ?? {}).length > 0;
-}
-function prepare2(db, me, x) {
-  const chat = me.id;
-  ensure(!me.home, "Home 只受理和汇总，请用 open 分流");
-  const id = val(x, "intakeId", 120), title = val(x, "title", 120), ref = x.requestRef;
-  const old = readTasks(db).find((t) => t.intakeId === id || t.coordinatorChat === chat);
-  if (old) return { duplicate: true, item: old.item, coordinatorChat: old.coordinatorChat };
-  ensure(!get2(db, "entry:" + chat), "项目入口只用 open");
-  if (!ref) claim2(db, id, chat, title);
-  const record7 = intake(db, id);
-  if (record7.sentRef) ensure(ref === record7.sentRef, "原交接消息不符");
-  if (hasProjects(db) && !record7.nonProject && (ref || x.nonProject !== true)) {
-    const pid = match(db, x.projectId || record7.projectId || x.project);
-    ensure(!record7.projectId || record7.projectId === pid, "上游项目与本次不一致");
-    ensure(match(db, x.project) === pid, "项目名不一致");
-    registry(db, pid);
-    record7.projectId = pid;
-  }
-  ensure(record7.title === title, "请沿用受理标题");
-  if (ref) {
-    ensure(
-      typeof ref === "string" && /^msg_[\p{L}\p{N}_-]+$/u.test(ref) && record7.parentChat !== chat,
-      "需要原始协调消息 ID"
-    );
-    ensure(!record7.requestRef || ref === record7.requestRef, "原消息不一致");
-  } else {
-    ensure(record7.parentChat === chat, "该需求应在单独的接收会话中受理");
-  }
-  ensure(
-    !intakes(db).some(
-      (r) => r.intakeId !== id && (r.coordinatorChat === chat || ref && r.requestRef === ref)
-    ),
-    "另有受理记录，先查 routes"
-  );
-  ensure(!record7.coordinatorChat || record7.coordinatorChat === chat, "已由其他会话接手");
-  if (record7.coordinatorChat && !x.existing) return { duplicate: true, check: record7 };
-  record7.coordinatorChat = chat;
-  if (ref) record7.requestRef = ref;
-  update(db, record7);
-  return record7;
-}
-function transfer(db, me, live, x, card2) {
-  const item = int2(x.item), chat = me.id, data = readTasks(db);
-  const ticket2 = data.find((t) => t.item === item);
-  const old = ticket2?.coordinatorChat;
-  if (!ticket2 || !old || old !== x.previous || live.has(old) || x.stopped !== true || me.home)
-    throw new ValueError("原协调者仍可用或未确认停止，请恢复原聊天");
-  ensure(
-    card2.number === item && card2.chat?.id === chat && card2.title === ticket2.title && ["in_progress", "in-progress", "waiting", "planned"].includes(card2.status) && card2.version === x.nativeVersion,
-    "原生卡归属未转移或版本不符，禁止新建替代卡或冒领"
-  );
-  ensure(
-    ticket2.rev === x.rev && ticket2.run === x.run && x.runVerified === true && !CLOSED.has(ticket2.stage) && !get2(db, "entry:" + chat),
-    "Run、协调权或版本不符"
-  );
-  ensure(!data.some((t) => chat === t.coordinatorChat || t.usedChats?.includes(chat)), "需空闲独立会话");
-  ticket2.coordinatorHistory = [...ticket2.coordinatorHistory ?? [], old];
-  if (ticket2.entryChat === old) ticket2.entryChat = chat;
-  ticket2.coordinatorChat = chat;
-  ticket2.rev++;
-  ticket2.updated = now();
-  const store = new Store(db.db);
-  store.run("UPDATE tickets SET data=? WHERE id=?", dump(ticket2), item);
-  store.run(
-    "INSERT INTO events VALUES(?,?,?,?)",
-    val(x, "event"),
-    item,
-    now(),
-    dump({ op: "transfer", previous: old, chat })
-  );
-  import_native(db, { botId: card2.owner?.botId, items: [card2] });
-  return { item, rev: ticket2.rev, review: "核对原 Run、在途和检查点后继续" };
-}
-
 // scheduler/code-review.ts
 var text3 = string2().check(_minLength(1));
 var finding = strictObject({
   id: text3,
   level: literal(["P0", "P1", "P2", "P3"]),
   file: text3,
-  line: int().check(_positive()),
+  line: int2().check(_positive()),
   problem: text3,
   suggestion: text3,
   evidence: text3
@@ -5506,9 +5700,9 @@ function firstCheck(t) {
   const next2 = (role2) => flow.stages.findIndex(
     (group, i) => i >= flow.current && group.some((node, k) => node.role === role2 && (i !== flow.current || !flow.completed.includes(k)))
   );
-  const review4 = next2(REVIEWER), qa3 = next2(QA);
-  if (review4 < 0 || qa3 < 0 || review4 === qa3) return;
-  return review4 < qa3 ? REVIEWER : QA;
+  const review4 = next2(REVIEWER), qa4 = next2(QA);
+  if (review4 < 0 || qa4 < 0 || review4 === qa4) return;
+  return review4 < qa4 ? REVIEWER : QA;
 }
 function risk(t) {
   if (t.codeReviewRequired) return "负责人明确要求";
@@ -5556,7 +5750,7 @@ function freezeReview(t, policy3 = "risk") {
   ensure(!requiredByLead || policy3 !== "off" && bound2, "已要求代码审查，请先启用并绑定独立代码审查工程师");
   const trigger = policy3 === "all" ? "项目要求全部审查" : risk(t);
   const required3 = policy3 !== "off" && !!trigger && bound2;
-  if (required3 && !prior?.required && w.path && !git2(w.path, "diff", "--name-only", "--no-renames", "-z", start3, w.head, "--")) {
+  if (required3 && !prior?.required && w.path && !git(w.path, "diff", "--name-only", "--no-renames", "-z", start3, w.head, "--")) {
     delete t.codeReview;
     return;
   }
@@ -5624,7 +5818,7 @@ function submitReview(t, x, actor) {
   const path2 = t.workspace?.path;
   if (!path2) throw new ValueError("缺少审查工作区");
   const files = new Set(
-    git2(path2, "diff", "--name-only", "--no-renames", "-z", r.base, r.head, "--").split("\0").filter(Boolean)
+    git(path2, "diff", "--name-only", "--no-renames", "-z", r.base, r.head, "--").split("\0").filter(Boolean)
   );
   const prior = new Map(r.recheck?.map((f) => [f.id, f]));
   const seen = /* @__PURE__ */ new Set();
@@ -5769,10 +5963,10 @@ function checkFirstAction(t, x) {
 function firstReceipt(t, event2, messages) {
   const job = t.jobs[firstJob];
   const id = val(event2, "receipt");
-  const matches = Array.isArray(messages) && messages.filter(
+  const matches2 = Array.isArray(messages) && messages.filter(
     (m) => job?.chat && job.ref && m.id === id && id !== job.ref && m.thread_id === job.ref && m.run_id === t.run && ["answer", "reply"].includes(m.type) && m.from_handle === "orca_session_id:" + job.chat && m.to_handle === "orca_session_id:" + t.coordinatorChat && (m.delivered_at || m.read === 1) && typeof m.body === "string" && m.body.trim()
   );
-  ensure(matches && matches.length === 1, "未核实原岗位本次派工的回复回执，请核对原消息，勿重发");
+  ensure(matches2 && matches2.length === 1, "未核实原岗位本次派工的回复回执，请核对原消息，勿重发");
   return id;
 }
 function completeFirst(t, x, receipt2) {
@@ -5790,7 +5984,7 @@ function completeFirst(t, x, receipt2) {
 // engine/team-scope.ts
 var implicitKey = "podweft:implicit-team";
 var defaultKey = "podweft:default-team";
-var key5 = (team2) => "podweft:bindings:" + team2;
+var key4 = (team2) => "podweft:bindings:" + team2;
 function get3(db, k) {
   return db.one("SELECT data FROM config WHERE name=?", k)?.data;
 }
@@ -5799,7 +5993,7 @@ function defaultTeam(db) {
   return data ? JSON.parse(data) : void 0;
 }
 function status2(db, name) {
-  const data = get3(db, key5(name)), scope2 = data ? JSON.parse(data) : void 0;
+  const data = get3(db, key4(name)), scope2 = data ? JSON.parse(data) : void 0;
   const current4 = defaultTeam(db);
   return {
     revision: scope2?.revision ?? 0,
@@ -5847,59 +6041,6 @@ function applyFailurePolicy(t, event2) {
   }
 }
 
-// scheduler/transfer.ts
-var fields2 = [
-  "root",
-  "baseline",
-  "candidate",
-  "setup",
-  "command",
-  "entry",
-  "changed",
-  "limits",
-  "evidence",
-  "cache"
-];
-function transfer2(value) {
-  if (!isKind(value, "dict") || !value || typeof value !== "object" || !Object.keys(value).length)
-    throw new ValueError("请填写交接字段");
-  const result3 = {};
-  for (const [k, v] of Object.entries(value)) {
-    ensure(
-      fields2.some((f) => f === k),
-      "交接只接受 " + fields2.join(", ")
-    );
-    result3[k] = safeText(v, 500);
-  }
-  return result3;
-}
-function acceptTransfer(t, j, value) {
-  if (!j.transfer && value === void 0) {
-    if (ENGINEERS.has(j.role) && !j.parentRef && !j.jointCheck && ["build", "fix"].includes(t.stage))
-      delete t.transfer?.[j.role];
-    return;
-  }
-  ensure(
-    ENGINEERS.has(j.role) && ["build", "fix"].includes(t.stage) && j.ref && !j.parentRef && !j.jointCheck,
-    "仅接收本轮开发岗交接"
-  );
-  const details = j.transfer ?? transfer2(value);
-  if (j.transfer && value !== void 0)
-    ensure(
-      Object.entries(transfer2(value)).every(([k, v]) => details[k] === v),
-      "不得改写原开发交接"
-    );
-  (t.transfer ??= {})[j.role] = { version: t.version, scope: j.scope ?? t.criteria, ref: j.ref, details };
-}
-function saveTransfer(t, job, ref, actor, value) {
-  const j = t.jobs[job];
-  ensure(
-    j && j.ref === ref && j.chat && j.chat === actor && t.chats?.[j.role] === actor && ENGINEERS.has(j.role) && !j.jointCheck && !j.parentRef && ["build", "fix"].includes(t.stage),
-    "仅本轮在途开发岗可登记交接"
-  );
-  j.transfer = transfer2(value);
-}
-
 // scheduler/phases.ts
 function recordIssue(t, result3) {
   if (!t.currentPhase && !t.phaseQueue?.length) return;
@@ -5914,7 +6055,7 @@ function enqueue(t, queue) {
       p && typeof p === "object" && Object.keys(p).every((k) => k === "criteria" || k === "label"),
       "阶段只传 criteria 和可选 label"
     );
-    const criteria = names2(p, "criteria");
+    const criteria = names(p, "criteria");
     for (const id of criteria) {
       ensure(!ids.has(id), "阶段验收编号重复，请核对已登记的阶段");
       ids.add(id);
@@ -6063,15 +6204,15 @@ function noticeTarget(t, job, kind2, ref) {
   const lead = t.coordinatorChat;
   if (!lead || !t.run || !t.version || t.stage !== "test" || j?.role !== "测试工程师" || !j.chat || j.chat === lead || t.chats?.[j.role] !== j.chat || !j.ref || !/^msg_[\w-]+$/.test(j.ref))
     return;
-  const qa3 = kind2 === "results";
-  if (qa3 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
+  const qa4 = kind2 === "results";
+  if (qa4 ? !j.receipt?.results || j.ref !== ref : !j.restartReady || j.after || j.receipt || j.restartResult?.ref !== ref)
     return;
   return {
     kind: kind2,
     ref,
     question: j.ref,
-    from: qa3 ? j.chat : lead,
-    to: qa3 ? lead : j.chat,
+    from: qa4 ? j.chat : lead,
+    to: qa4 ? lead : j.chat,
     version: t.version,
     run: t.run,
     candidate: t.candidate,
@@ -6290,7 +6431,7 @@ function reset(t, nodes) {
     ensure(!Object.hasOwn(graph, job) && SPECIALISTS.has(row.role), "节点重复或岗位无效");
     const { minutes = 1, after = [] } = row;
     ensure(Array.isArray(after), "前置任务使用数组");
-    const deps = after.length ? names2(row, "after") : [];
+    const deps = after.length ? names(row, "after") : [];
     ensure(Number.isSafeInteger(minutes) && minutes > 0, "耗时估计使用正整数");
     const node = {
       role: row.role,
@@ -6488,7 +6629,7 @@ function suggest(t) {
     note: "确认本轮开发交付齐备、服务就绪，再由原岗联调。缺陷先退原岗，不能冒充独立验收。"
   };
 }
-function prepare3(t, x, prior) {
+function prepare2(t, x, prior) {
   if (Object.hasOwn(x, "sharedLogic")) {
     ensure(
       ROLES2.has(at(x, "role")) && typeof x.sharedLogic === "boolean" && ["build", "fix"].includes(at(t, "stage")),
@@ -6515,7 +6656,7 @@ function prepare3(t, x, prior) {
       "联调复用原岗聊天，技术中断走接管"
     );
     ensure(
-      (x.resources ?? []).every((resource) => /^(data|slot|account):/.test(key3(resource))),
+      (x.resources ?? []).every((resource) => /^(data|slot|account):/.test(key2(resource))),
       "联调不分配文件、构建或契约写入"
     );
   }
@@ -6560,7 +6701,7 @@ function recordRegression(t, role2, rows) {
       isKind(row, "dict") && equal(new Set(Object.keys(row)), fields3) && ["PASS", "FAIL", "BLOCKED"].includes(row.status),
       "逐项填 scenario、expect、actual、status"
     );
-    for (const text4 of [row.scenario, row.expect, row.actual]) safeText(text4, 400);
+    for (const text5 of [row.scenario, row.expect, row.actual]) safeText(text5, 400);
   }
   ensure(new Set(rows.map((row) => row.scenario.trim())).size === rows.length, "各行要代表不同业务意图");
   const regressions = t.regressions ??= {};
@@ -6659,6 +6800,24 @@ var dictionary = (value) => isKind(value, "dict");
 function exact(value, keys) {
   return isKind(value, "dict") && !!value && Object.keys(value).length === keys.length && keys.every((k) => Object.hasOwn(value, k));
 }
+function expandCases(input) {
+  if (!dictionary(input) || !nonempty(input)) throw new ValueError("用例按稳定编号提供");
+  const result3 = /* @__PURE__ */ Object.create(null);
+  for (const [id, value] of Object.entries(input)) {
+    if (!dictionary(value)) throw new ValueError(id + " 需要 ac、via、action、expect");
+    const { required: required3, via, ...fields3 } = value;
+    const mixed = required3 !== void 0 || typeof via === "string" && via.includes("+");
+    const channels = required3 !== void 0 ? required3 : typeof via === "string" ? via.split("+") : [via];
+    if (required3 !== void 0 && via !== void 0 || !Array.isArray(channels) || !channels.length || channels.length !== new Set(channels).size || channels.some((v) => !CHANNELS.has(v)))
+      throw new ValueError(id + " 的 via 或 required 需要不重复的渠道，可选 " + [...CHANNELS].join("、"));
+    for (const channel of channels) {
+      const key8 = mixed ? id + "." + channel : id;
+      ensure(!Object.hasOwn(result3, key8), "用例编号冲突 " + key8);
+      result3[key8] = { ...fields3, via: channel };
+    }
+  }
+  return result3;
+}
 function validateCases(t, cases) {
   if (!dictionary(cases) || !cases || !nonempty(cases)) throw new ValueError("用例按稳定编号提供");
   for (const [key8, c] of Object.entries(cases)) {
@@ -6669,6 +6828,8 @@ function validateCases(t, cases) {
       typeof c.via === "string" && CHANNELS.has(c.via),
       key8 + " 的 via 可选 " + [...CHANNELS].sort().join(", ")
     );
+    checkEncoding(key8 + ".action", c.action);
+    checkEncoding(key8 + ".expect", c.expect);
     safeText(c.action);
     safeText(c.expect);
     if (t.cases && Object.hasOwn(t.cases, key8))
@@ -6677,18 +6838,21 @@ function validateCases(t, cases) {
 }
 function define(t, x) {
   if (!Object.hasOwn(x, "cases")) return null;
-  const cases = x.cases;
+  const cases = expandCases(x.cases);
   validateCases(t, cases);
   t.cases = { ...t.cases, ...cases };
-  if (t.review?.hasUI)
+  if (t.review?.hasUI || t.checks)
     for (const [ac, checks] of Object.entries(t.checks ?? {})) {
       if (!checks.includes("flow")) continue;
       const matching = Object.values(t.cases).filter((c) => c.ac === ac);
-      ensure(!matching.length || matching.some((c) => c.via === "ui"), ac + " 缺少页面操作用例");
+      ensure(
+        !matching.length || matching.some((c) => c.via === "ui"),
+        ac + " 缺少页面操作用例，请为 flow 登记 via=ui 并实际交互"
+      );
     }
   return null;
 }
-function prepare4(t, x) {
+function prepare3(t, x) {
   define(t, x);
   if (!Object.hasOwn(x, "channels")) return null;
   ensure(
@@ -6707,14 +6871,30 @@ function prepare4(t, x) {
 }
 function usage_text(value) {
   if (typeof value !== "string") throw new ValueError("usage 需要脱敏操作说明文本");
+  checkEncoding("usage", value);
   return safeText(value, [...value].length);
+}
+function isolatedReport(t) {
+  return t.stage === "test" && t.mode === "report" && !t.projectId && !t.workspace && !t.verification && !t.build?.caseDesign && t.build?.validation !== "runtime" && !!t.candidate && nonempty(t.cases);
 }
 function validateRows(t, results) {
   if (!results || !dictionary(results) || !nonempty(results) || !Object.keys(results).every((k) => Object.hasOwn(t.cases ?? {}, k)))
-    throw new ValueError("用例编号不属于本轮");
+    throw new ValueError("用例编号不属于本轮。按 context.cases 的编号分别登记，多渠道用例须保留各自后缀");
   for (const [key8, row] of Object.entries(results)) {
-    if (!exact(row, ["via", "status", "actual", "evidence"]) || typeof row.via !== "string" || !CHANNELS.has(row.via) || typeof row.status !== "string" || !["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(row.status))
-      throw new ValueError(key8 + " 需带 via、status、actual、evidence");
+    if (!exact(row, ["via", "status", "actual", "evidence"]))
+      throw new ValueError(key8 + " 仅接受 via、status、actual、evidence 四项");
+    const actual = typeof row.via === "string" ? row.via.split("+") : [];
+    const supported = actual.length === 1 || isolatedReport(t) && new Set(actual).size === actual.length && !actual.includes("mock");
+    ensure(
+      actual.length && supported && actual.every((v) => CHANNELS.has(v)),
+      key8 + " 的 via 无效，预计 " + t.cases?.[key8].via + "，可选 " + [...CHANNELS].join("、") + "。请保留真实验证方式，不要降级"
+    );
+    ensure(
+      typeof row.status === "string" && ["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(row.status),
+      key8 + " 的 status 需要 PASS、FAIL、BLOCKED 或 UNTESTED"
+    );
+    checkEncoding(key8 + ".actual", row.actual);
+    checkEncoding(key8 + ".evidence", row.evidence);
     safeText(row.actual, 500);
     safeText(row.evidence, 500);
   }
@@ -6795,13 +6975,20 @@ function serviceRecord(t, j, component, r) {
 }
 function record5(t, job, x) {
   const j = { ...job, resources: job.resources ?? [] };
+  if (x.temporary !== void 0) {
+    ensure(
+      isolatedReport(t) && j.role === assignment(t) && x.completed && x.results && ["removed", "retained", "pending"].includes(x.temporary),
+      "仅隔离测试回执可登记本轮临时副本状态 removed、retained 或 pending"
+    );
+    (t.qaCleanup ??= {})[t.version] = x.temporary;
+  }
   if (Object.hasOwn(x, "usage")) {
     ensure(
       ENGINEERS.has(j.role) && ["build", "fix"].includes(t.stage) && j.ref && x.completed,
       "操作提示仅随已完成的开发回执传递"
     );
-    const usage = t.usage ??= {};
-    usage[j.role] = { text: usage_text(x.usage), ac: j.scope?.length ? j.scope : t.criteria };
+    const usage2 = t.usage ??= {};
+    usage2[j.role] = { text: usage_text(x.usage), ac: j.scope?.length ? j.scope : t.criteria };
   }
   if (x.results != null) recordCases(t, j, x);
   if (Object.hasOwn(x, "fixture")) fixture(t, j, x);
@@ -6810,13 +6997,13 @@ function record5(t, job, x) {
   record4(t, j, x);
   if (updates == null) {
     ensure(
-      !(j.role === OPS && j.environmentMode === "exclusive" && x.completed),
+      !(j.role === OPS2 && j.environmentMode === "exclusive" && x.completed),
       "实施岗更新或复用后请附 services 回执。若阻塞请按实际停止状态登记"
     );
     return null;
   }
   ensure(
-    (ENGINEERS.has(j.role) || j.role === OPS) && (["build", "fix"].includes(t.stage) || t.stage === "test" && j.restartFor) && (j.environmentMode === "read" || j.environmentMode === "exclusive") && j.ref && x.completed && t.projectId,
+    (ENGINEERS.has(j.role) || j.role === OPS2) && (["build", "fix"].includes(t.stage) || t.stage === "test" && j.restartFor) && (j.environmentMode === "read" || j.environmentMode === "exclusive") && j.ref && x.completed && t.projectId,
     "仅本项目已绑定环境的开发或实施岗可登记已核实的本机运行版本"
   );
   const records = Object.fromEntries(Object.entries(updates).map(([k, r]) => [k, serviceRecord(t, j, k, r)]));
@@ -6848,7 +7035,7 @@ function gaps(t) {
   for (const [key8, c] of Object.entries(t.cases ?? {})) {
     const row = results[key8];
     if (row?.status !== "PASS") missing[key8] = row?.status ?? "缺结果";
-    else if (row.via !== c.via) missing[key8] = "需 " + c.via + "，实测 " + row.via;
+    else if (!row.via.split("+").includes(c.via)) missing[key8] = "需 " + c.via + "，实测 " + row.via;
   }
   return missing;
 }
@@ -6901,7 +7088,7 @@ function validate2(t, p) {
   if (p.cases && !t.verification && t.integration !== "source" && t.build?.validation !== "source")
     requireCoverage(next2);
 }
-function install(t, p) {
+function install2(t, p) {
   if (p.cases) define(t, { cases: p.cases });
 }
 function repairDefinition(t, history) {
@@ -6921,15 +7108,15 @@ function repairDefinition(t, history) {
     "未找到对应版本的原始变更"
   );
   if (!change) throw new Error("未找到对应版本的原始变更");
-  const matches = history.filter(
+  const matches2 = history.filter(
     (e) => e.op === "change" && e.item === t.item && e.version === change.version && e.reviewed === true && e.risk === "low" && !e.required && e.cases && ["origin", "criteria", "affected", "note", "impact"].every(
       (k) => equal(Reflect.get(e, k), Reflect.get(change, k))
     )
   );
-  const last = matches.at(-1);
+  const last = matches2.at(-1);
   if (!last?.cases) throw new Error("变更未核实或同版本有冲突，不能自动恢复");
   ensure(
-    matches.every((e) => equal(e.cases, last.cases)),
+    matches2.every((e) => equal(e.cases, last.cases)),
     "变更未核实或同版本有冲突，不能自动恢复"
   );
   const prior = history.filter(
@@ -7008,7 +7195,7 @@ function recoverCases(db, item, rev, apply3 = false) {
 
 // scheduler/ops_guard.ts
 var import_node_util6 = require("node:util");
-var OPS2 = ["ops-review", "ops-take", "ops-result", "ops-drop"];
+var OPS3 = ["ops-review", "ops-take", "ops-result", "ops-drop"];
 var ACTS = {
   jenkins: { deploy: "构建并部署", rebuild: "重新构建并部署", configure: "修改流水线" },
   k8s: { restart: "重启", deploy: "更新镜像", rollback: "回滚", scale: "调整副本", configure: "修改配置" }
@@ -7156,7 +7343,7 @@ function busy2(t) {
 }
 function locks(db, p) {
   const cfg = select(db, p.projectId, p.targetEnv);
-  return ["env/" + p.targetEnv, ...cfg.services].map((v) => key3("service:" + v));
+  return ["env/" + p.targetEnv, ...cfg.services].map((v) => key2("service:" + v));
 }
 function apply(db, t, x, data) {
   if (x.op === "ops-review") {
@@ -7232,15 +7419,15 @@ function track_scope(t, j) {
 }
 function joint(t) {
   const groups = /* @__PURE__ */ new Map();
-  const add = (key8, ids) => {
+  const add2 = (key8, ids) => {
     const entries2 = groups.get(key8) ?? /* @__PURE__ */ new Set();
     for (const id of ids) entries2.add(id);
     groups.set(key8, entries2);
   };
   if (t.smallBatch) {
-    for (const [ac, areas] of Object.entries(t.touches ?? {})) for (const area of areas) add(area, [ac]);
+    for (const [ac, areas] of Object.entries(t.touches ?? {})) for (const area of areas) add2(area, [ac]);
     for (const [path2, ids] of Object.entries(t.sourceImpact ?? {}))
-      if (ids.length > 1) add("共同文件 · " + path2.split("/").at(-1), ids);
+      if (ids.length > 1) add2("共同文件 · " + path2.split("/").at(-1), ids);
   }
   const shared2 = [...groups].filter(([, ids]) => ids.size > 1).map(([key8, ids]) => [key8, [...ids]]);
   return Object.fromEntries([...shared2, ...(t.jointReasons ?? []).map((k) => [k, [...t.criteria]])]);
@@ -7260,9 +7447,9 @@ function assess(t, x) {
       dictionary2(entries2) && Object.keys(entries2).length > 0 && Object.keys(entries2).every((k) => dimensions.has(k)),
       "验收维度不正确"
     );
-    for (const text4 of Object.values(entries2)) safeText(text4, 500);
+    for (const text5 of Object.values(entries2)) safeText(text5, 500);
   }
-  for (const text4 of Object.values(jointEvidence)) safeText(text4, 500);
+  for (const text5 of Object.values(jointEvidence)) safeText(text5, 500);
   if (result3 === "PASS") {
     const checks = Object.entries(t.checks ?? {});
     for (const [key8, required3] of checks) {
@@ -7395,20 +7582,20 @@ function brief3(t, j) {
     result3.commit = "有提交授权时由本岗在 release 前用 rd.cjs commit <ref> 按功能分批本地提交，限定本岗文件。单岗自测先完成前后观测。";
     result3.local = "本机项目更新无需另问。按派工独占环境后按需启停，回传版本、主路径实测和未验项。联调复用本单原岗。";
   }
-  if (role2 === OPS) {
+  if (role2 === OPS2) {
     result3.goal = j.restartFor ? "仅执行本机重启验证，按 localRestart 核实后重启同一产物，保留原始参数并反馈 services。" : "本机组件先核版本、进程、健康和现有回执，只更新有差异的组件。按 context-manager 回传 services。远程只读。";
     result3.materials = {};
   }
   if (nonempty(t.services)) result3.services = services(t);
-  if (nonempty(t.cases) && role2 !== OPS)
+  if (nonempty(t.cases) && role2 !== OPS2)
     result3.cases = Object.fromEntries(Object.entries(t.cases ?? {}).filter(([, v]) => ids.includes(v.ac)));
   if (j.accountPool)
     result3.loginRule = "仅在内存使用本次已分配身份，禁止输出账号池、登录参数和表单值。无法安全填充则报告阻塞。";
   if (role2 === "测试工程师" && t.stage === "test") {
-    const usage = Object.fromEntries(
+    const usage2 = Object.fromEntries(
       Object.entries(t.usage ?? {}).filter(([, v]) => v.ac.some((k) => ids.includes(k))).map(([k, v]) => [k, v.text])
     );
-    if (nonempty(usage)) result3.usage = usage;
+    if (nonempty(usage2)) result3.usage = usage2;
     else if (nonempty(t.caseSource?.usage)) result3.usage = t.caseSource?.usage;
     result3.goal = "按用例先走真实主路径，回传操作、预期、实际和证据。默认黑盒，阻塞先反馈，源码定位交开发岗。页面必验动作缺证不得报通过。";
   }
@@ -7470,7 +7657,7 @@ function reasons2(t, x) {
   }
   return null;
 }
-function defaults(t, criteria) {
+function defaults2(t, criteria) {
   if (t.checks) {
     for (const ac of criteria) if (!Object.hasOwn(t.checks, ac)) t.checks[ac] = ["result"];
   }
@@ -7497,7 +7684,7 @@ function configure2(t, x, criteria) {
       target2[ac] = [.../* @__PURE__ */ new Set([...prior, ...list.map((k) => safeText(k, 100))])];
     }
   }
-  defaults(t, ids);
+  defaults2(t, ids);
   return null;
 }
 function begin(t, x) {
@@ -7508,7 +7695,7 @@ function begin(t, x) {
   return null;
 }
 function reset2(t, x, nextBatch = false) {
-  for (const field2 of [
+  for (const field3 of [
     "caseReport",
     "casePlan",
     "caseSource",
@@ -7525,7 +7712,7 @@ function reset2(t, x, nextBatch = false) {
     "assessment",
     "comparison"
   ])
-    Reflect.deleteProperty(t, field2);
+    Reflect.deleteProperty(t, field3);
   if (nextBatch) {
     delete t.cases;
     delete t.sourceImpact;
@@ -7557,18 +7744,18 @@ function reset2(t, x, nextBatch = false) {
 function extend2(t, x, queued2) {
   const target2 = queued2 ? t.nextPolicy ??= t.intakeId ? { checks: {} } : {} : t;
   configure2(target2, x, x.criteria);
-  defaults(target2, queued2 ? t.nextBatch ?? [] : t.criteria);
+  defaults2(target2, queued2 ? t.nextBatch ?? [] : t.criteria);
   return null;
 }
 
 // scheduler/review-card.ts
 function ask2(cli2, exe, n, a, version2) {
   ensure(Object.hasOwn(LABELS, a.step), "审批节点无效");
-  const label = LABELS[a.step];
-  const title = "#" + n + " · v" + a.version + " · " + label;
+  const label2 = LABELS[a.step];
+  const title2 = "#" + n + " · v" + a.version + " · " + label2;
   const cancel2 = a.step === "choice" ? "放弃本方案" : a.step === "change" ? "放弃本次变更" : a.step === "operations" ? "本次不更新" : "取消需求";
   const msg = [
-    title,
+    title2,
     a.summary,
     (a.step === "choice" ? "建议 · " : "材料 · ") + a.artifact,
     "审批编号 · " + a.id
@@ -7586,7 +7773,7 @@ function ask2(cli2, exe, n, a, version2) {
     "--comment",
     msg,
     "--ask",
-    "是否同意本次" + label + "?",
+    "是否同意本次" + label2 + "?",
     "--option",
     "同意",
     "--option",
@@ -7713,13 +7900,13 @@ function delta(t, x) {
     t.projectId && ["build", "test", "fix", "plan", "diagnose", "escalate"].includes(t.stage) && ![t.recoveryLimit, t.integrationOwner, t.workspaceWait].some(nonempty),
     "当前不能应用新范围，先记录影响并核实执行现场"
   );
-  const criteria = names2(x, "criteria");
+  const criteria = names(x, "criteria");
   ensure(!criteria.some((k) => t.nextBatch?.includes(k)), "下一批项目不能重复计入");
   const proposal = {
     criteria,
     impact: val(x, "impact", 500),
     note: val(x, "note", 600),
-    affected: names2(x, "affected"),
+    affected: names(x, "affected"),
     origin: val(x, "origin", 240)
   };
   const original = new Set(t.criteria);
@@ -7770,7 +7957,7 @@ function apply_delta(t, p) {
   t.evidence = "";
   t.next = "沿用已有实现，仅补变更与相关回归";
   reset2(t, p);
-  install(t, p);
+  install2(t, p);
   delete t.build;
   delete t.lastStep;
   reset_check(t);
@@ -7890,9 +8077,9 @@ function retry(t) {
 }
 
 // engine/authority-store.ts
-var key6 = "podweft:authority";
+var key5 = "podweft:authority";
 function published(db, team2) {
-  return policyRow(db, key6, team2) ?? { revision: 0, roles: {} };
+  return policyRow(db, key5, team2) ?? { revision: 0, roles: {} };
 }
 function snapshotAuthority(db, team2) {
   const current4 = published(db, team2);
@@ -7903,7 +8090,7 @@ function snapshotAuthority(db, team2) {
 function required2(t) {
   return !!t.build?.caseDesign && !nonempty(t.verification);
 }
-function valid(t) {
+function valid2(t) {
   const plan5 = t.casePlan;
   return nonempty(plan5) && at(plan5, "version") === at(t, "version") && at(plan5, "candidate") === at(t, "candidate") && equal(new Set(Object.keys(at(plan5, "steps"))), new Set(Object.keys(at(t, "cases"))));
 }
@@ -7933,17 +8120,17 @@ var import_node_crypto7 = require("node:crypto");
 
 // scheduler/casebook-catalog.ts
 var import_node_crypto6 = require("node:crypto");
-var import_node_fs6 = require("node:fs");
-function cell(text4) {
-  return html.escape(str(text4)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
+var import_node_fs5 = require("node:fs");
+function cell(text5) {
+  return html.escape(str(text5)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
 }
 function table(row) {
   return "| " + row.map(cell).join(" | ") + " |";
 }
 function slug(value) {
-  const text4 = str(value);
-  const label = text4.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 42) || "case";
-  return label + "-" + (0, import_node_crypto6.createHash)("sha256").update(text4).digest("hex").slice(0, 10);
+  const text5 = str(value);
+  const label2 = text5.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 42) || "case";
+  return label2 + "-" + (0, import_node_crypto6.createHash)("sha256").update(text5).digest("hex").slice(0, 10);
 }
 function directoryName(name) {
   if (typeof name !== "string" || !/^[\p{L}\p{N}_-]{1,64}$/u.test(name) || Path(name).is_reserved()) {
@@ -7959,7 +8146,7 @@ function location(db, t, module2, feature) {
   let folder = joinPath(root, rel);
   ensure(equal(folder.resolve(), folder), "文档路径有重定向，核实项目");
   const ignored = (part2) => gitWithStatus(root, ["check-ignore", "--", joinPath(rel, part2).as_posix()], [0, 1]);
-  if (git2(root, "ls-files", "--", rel.as_posix()) || !ignored("cases.md") || !ignored("runs/example.md")) {
+  if (git(root, "ls-files", "--", rel.as_posix()) || !ignored("cases.md") || !ignored("runs/example.md")) {
     const base = joinPath(joinPath(home(db).resolve(), "projects"), at(t, "projectId"));
     folder = joinPath(base, rel);
   }
@@ -7971,18 +8158,18 @@ function save(path2, old, data) {
   if (old?.equals(data)) return null;
   path2.parent.mkdir();
   const tmp = joinPath(path2.parent, ".rd-" + (0, import_node_crypto6.randomUUID)() + ".tmp");
-  const fd = (0, import_node_fs6.openSync)(String(tmp), "wx", 384);
+  const fd = (0, import_node_fs5.openSync)(String(tmp), "wx", 384);
   try {
     try {
-      (0, import_node_fs6.writeFileSync)(fd, data);
+      (0, import_node_fs5.writeFileSync)(fd, data);
     } finally {
-      (0, import_node_fs6.closeSync)(fd);
+      (0, import_node_fs5.closeSync)(fd);
     }
     if (old === null) {
-      (0, import_node_fs6.linkSync)(String(tmp), String(path2));
+      (0, import_node_fs5.linkSync)(String(tmp), String(path2));
     } else {
       ensure(path2.read_bytes().equals(old), "文档已被其他操作更新，重新核对");
-      (0, import_node_fs6.renameSync)(String(tmp), String(path2));
+      (0, import_node_fs5.renameSync)(String(tmp), String(path2));
     }
   } finally {
     tmp.unlink({ missing_ok: true });
@@ -8008,29 +8195,29 @@ function block(id, c, row) {
 function catalog(path2, t, p) {
   ensure(equal(path2.resolve(), path2), "用例文件路径异常");
   const old = path2.exists() ? path2.read_bytes() : null;
-  let text4 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode2(old);
+  let text5 = old === null ? "# " + at(p, "feature") + " · 可复用测试用例\n\n按功能维护。执行结果按事项和候选版本保存在 runs。\n" : decode(old);
   const cases = at(t, "cases");
   for (const [id, c] of Object.entries(cases)) {
     const [start3, end] = markers(id);
     const section = block(id, c, at(p.steps, id));
-    const left = text4.indexOf(start3), right = text4.indexOf(end);
+    const left = text5.indexOf(start3), right = text5.indexOf(end);
     ensure(
-      left === -1 && right === -1 || left >= 0 && right > left && text4.lastIndexOf(start3) === left && text4.lastIndexOf(end) === right,
+      left === -1 && right === -1 || left >= 0 && right > left && text5.lastIndexOf(start3) === left && text5.lastIndexOf(end) === right,
       "保留已有内容，核实用例标记"
     );
     if (left < 0) {
-      text4 += "\n" + section + "\n";
+      text5 += "\n" + section + "\n";
       continue;
     }
     const stop = right + end.length;
-    if (text4.slice(left, stop).replaceAll("\r\n", "\n") === section) continue;
+    if (text5.slice(left, stop).replaceAll("\r\n", "\n") === section) continue;
     ensure(
       p.changed.includes(id),
       "已有同号用例内容不同，复用原定义、换稳定编号或在 changed 明确列出需更新编号：" + id
     );
-    text4 = text4.slice(0, left) + section + text4.slice(stop);
+    text5 = text5.slice(0, left) + section + text5.slice(stop);
   }
-  return save(path2, old, Buffer.from(text4));
+  return save(path2, old, Buffer.from(text5));
 }
 function reuse_info(t, original, request2) {
   const sameEnv = original.environment === t.environment;
@@ -8078,24 +8265,24 @@ function selected(db, t, request2) {
   ]).fetchone();
   if (!row) throw new ValueError("用例来源须为本项目已有事项");
   const original = json.loads(row[0]);
-  ensure(valid(original), "原事项没有已登记的用例，请按功能目录核实");
+  ensure(valid2(original), "原事项没有已登记的用例，请按功能目录核实");
   const p = at(original, "casePlan");
   const path2 = joinPath(location(db, t, at(p, "module"), at(p, "feature")), "cases.md");
   ensure(equal(path2.resolve(), path2) && path2.is_file(), "原功能用例文档不存在");
-  const text4 = path2.read_text();
+  const text5 = path2.read_text();
   const cases = {};
-  const steps = {};
+  const steps2 = {};
   for (const [id, ac] of Object.entries(select2)) {
     ensure(Object.hasOwn(p.steps, id) && t.criteria.includes(ac), "核对用例编号及本次验收项 " + id);
     const c = at(original.cases, id);
     const step2 = p.steps[id];
-    ensure(text4.includes(block(id, c, step2)), "功能库中的 " + id + " 已变化，按新定义重新设计");
+    ensure(text5.includes(block(id, c, step2)), "功能库中的 " + id + " 已变化，按新定义重新设计");
     cases[id] = { ...c, ac };
-    steps[id] = step2;
+    steps2[id] = step2;
   }
   return {
     cases,
-    source: { fromItem, module: p.module, feature: p.feature, steps, ...reuse_info(t, original, request2) }
+    source: { fromItem, module: p.module, feature: p.feature, steps: steps2, ...reuse_info(t, original, request2) }
   };
 }
 
@@ -8235,36 +8422,36 @@ var priorities2 = ["P0", "P1", "P2", "P3"];
 var kinds = ["主路径", "分支", "边界", "异常", "回归", "状态转换", "交接"];
 var encoding = "Windows PowerShell 管道先设 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)。";
 var stepHelp = "steps 按编号填 priority（" + priorities2.join("/") + "）、kind（" + kinds.join("、") + "）、input（脱敏操作输入）。" + encoding;
-function validateSteps(ids, steps) {
-  if (!isRecord2(steps)) throw new ValueError("steps 需要对象。" + stepHelp);
+function validateSteps(ids, steps2) {
+  if (!isRecord2(steps2)) throw new ValueError("steps 需要对象。" + stepHelp);
   const errors = /* @__PURE__ */ new Map();
-  const add = (msg, key8) => {
+  const add2 = (msg, key8) => {
     const list = errors.get(msg) ?? [];
     list.push(key8.slice(0, 24));
     errors.set(msg, list);
   };
   const allowed4 = new Set(ids);
   let lostEncoding = false;
-  for (const key8 of ids) if (!Object.hasOwn(steps, key8)) add("缺少步骤", key8);
-  for (const [key8, row] of Object.entries(steps)) {
+  for (const key8 of ids) if (!Object.hasOwn(steps2, key8)) add2("缺少步骤", key8);
+  for (const [key8, row] of Object.entries(steps2)) {
     if (!allowed4.has(key8)) {
-      add("多余步骤，请核对编号或 extra", key8);
+      add2("多余步骤，请核对编号或 extra", key8);
       continue;
     }
     if (!isRecord2(row) || Object.keys(row).some((f) => !["priority", "kind", "input"].includes(f))) {
-      add("每项只能有 priority、kind、input 三个字段", key8);
+      add2("每项只能有 priority、kind、input 三个字段", key8);
       continue;
     }
     if (typeof row.priority !== "string" || !priorities2.includes(row.priority))
-      add("priority 可选 " + priorities2.join("/"), key8);
+      add2("priority 可选 " + priorities2.join("/"), key8);
     if (typeof row.kind !== "string" || !kinds.includes(row.kind)) {
       if (typeof row.kind === "string" && /[?�]/.test(row.kind)) lostEncoding = true;
-      add("kind 可选 " + kinds.join("、"), key8);
+      add2("kind 可选 " + kinds.join("、"), key8);
     }
     try {
       safeText(row.input, 2e3);
     } catch {
-      add("input 需要 1 至 2000 字脱敏文本", key8);
+      add2("input 需要 1 至 2000 字脱敏文本", key8);
     }
   }
   if (errors.size) {
@@ -8297,7 +8484,7 @@ function planSpec(t, input) {
   if (Object.hasOwn(spec, "extra")) {
     const extra2 = spec.extra;
     ensure(
-      isRecord2(extra2) && Object.values(extra2).every((c) => isRecord2(c) && c.via !== "mock" && c.via !== "source"),
+      isRecord2(extra2) && Object.values(expandCases(extra2)).every((c) => c.via !== "mock" && c.via !== "source"),
       "独立黑盒新增用例须按实际渠道验证"
     );
     define(t, { cases: extra2 });
@@ -8315,12 +8502,12 @@ function validateCoverage(t, cases) {
     "用例未覆盖全部验收项"
   );
 }
-function validateScope(cases, steps, scope2) {
+function validateScope(cases, steps2, scope2) {
   const seen = /* @__PURE__ */ new Set();
   const covered = /* @__PURE__ */ new Set();
-  for (const [id, row] of Object.entries(steps)) {
+  for (const [id, row] of Object.entries(steps2)) {
     const c = cases[id];
-    const signature3 = JSON.stringify([at(c, "action"), at(c, "expect"), row.input.trim()]);
+    const signature3 = JSON.stringify([at(c, "via"), at(c, "action"), at(c, "expect"), row.input.trim()]);
     ensure(!seen.has(signature3), "重复用例，请区分输入与预期");
     seen.add(signature3);
     covered.add(row.kind);
@@ -8343,9 +8530,9 @@ function submit(db, t, x, actor) {
   const spec = planSpec(t, at(x, "plan"));
   const cases = at(t, "cases");
   validateCoverage(t, cases);
-  const { steps, scope: scope2 = "impact", changed: changed2 = [] } = spec;
-  validateSteps(Object.keys(cases), steps);
-  validateScope(cases, steps, scope2);
+  const { steps: steps2, scope: scope2 = "impact", changed: changed2 = [] } = spec;
+  validateSteps(Object.keys(cases), steps2);
+  validateScope(cases, steps2, scope2);
   if (!Array.isArray(changed2) || !changed2.every((id) => typeof id === "string" && Object.hasOwn(cases, id))) {
     throw new ValueError("changed 只能填写本次确认变更的用例编号");
   }
@@ -8357,7 +8544,7 @@ function submit(db, t, x, actor) {
     changed: changed2,
     preconditions,
     limits,
-    steps,
+    steps: steps2,
     candidate: at(t, "candidate"),
     version: at(t, "version"),
     ref: at(job, "ref")
@@ -8375,12 +8562,15 @@ function submit(db, t, x, actor) {
 }
 function submit_results(t, x, actor) {
   const job = t.jobs[at(x, "job")];
-  if (!required2(t) || !valid(t) || at(t, "stage") !== "test" || job?.role !== QA || !actor || job.chat !== actor || job.ref !== at(x, "ref") || !nonempty(job.after) || !validPair(job)) {
-    throw new ValueError("需原测试岗完成同版本前后观测");
+  const isolated = isolatedReport(t);
+  if (!isolated && (!required2(t) || !valid2(t) || !nonempty(job?.after) || !job || !validPair(job)) || at(t, "stage") !== "test" || job?.role !== QA || !actor || job.chat !== actor || job.ref !== at(x, "ref") || isolated && (t.chats?.[QA] !== actor || job.parentRef || job.restartFor || job.jointCheck || !t.run || !t.coordinatorChat)) {
+    throw new ValueError(isolated ? "请核对本轮原测试岗、会话和派工引用" : "需原测试岗完成同版本前后观测");
   }
   const data = at(x, "receipt");
-  if (!isRecord2(data) || !Object.keys(data).every((k) => ["results", "accountStatus", "fixture"].includes(k)) || !isRecord2(data.results))
-    throw new ValueError("只传 results、账号退出状态和可选 fixture");
+  if (!isRecord2(data) || !Object.keys(data).every(
+    (k) => ["results", "accountStatus", "fixture"].includes(k) || isolated && k === "temporary"
+  ) || !isRecord2(data.results))
+    throw new ValueError("只传 results、账号退出状态和可选 fixture" + (isolated ? "、temporary" : ""));
   const receipt2 = data;
   if (job.account) {
     ensure(
@@ -8391,7 +8581,15 @@ function submit_results(t, x, actor) {
     ensure(!Object.hasOwn(data, "accountStatus"), "未分配账号，无须传退出状态");
   }
   validateResults(t, job, receipt2.results);
-  record5(structuredClone(t), job, { ...receipt2, completed: true });
+  const trial = structuredClone(t);
+  record5(trial, job, { ...receipt2, completed: true });
+  if (isolated) {
+    trial.testRef = job.ref;
+    const missing = gaps(trial);
+    for (const [id, issue2] of Object.entries(missing))
+      if (receipt2.results[id]?.status === "PASS")
+        throw new ValueError(id + " 的 via 不符，" + issue2 + "。保留真实渠道，缺证填 UNTESTED");
+  }
   ensure(!nonempty(job.receipt) || equal(job.receipt, data), "已提交，不能覆盖原回执");
   job.receipt = receipt2;
   job.progressAt = now();
@@ -8407,7 +8605,7 @@ function blocked_report(t) {
   const { assessment, caseReport: report3, runtimeProof: proof2 } = t;
   const ref = report3?.ref;
   ensure(t.strategy?.workType === "verify" || t.mode === "report", "研发交付的阻塞仍需复验，不能仅凭报告关闭");
-  if (!required2(t) || !valid(t) || assessment?.result !== "BLOCKED" || assessment.candidate !== t.candidate || report3?.candidate !== t.candidate || assessment.version !== report3.version || report3.version !== t.version || !ref || ref !== assessment.testRef || proof2?.ref !== ref || proof2.candidate !== t.candidate || !equal(new Set(Object.keys(report3.results ?? {})), new Set(Object.keys(at(t, "cases")))) || !Path(report3.file ?? "").is_file()) {
+  if (!required2(t) || !valid2(t) || assessment?.result !== "BLOCKED" || assessment.candidate !== t.candidate || report3?.candidate !== t.candidate || assessment.version !== report3.version || report3.version !== t.version || !ref || ref !== assessment.testRef || proof2?.ref !== ref || proof2.candidate !== t.candidate || !equal(new Set(Object.keys(report3.results ?? {})), new Set(Object.keys(at(t, "cases")))) || !Path(report3.file ?? "").is_file()) {
     throw new ValueError("仅核对有完整逐项结果、实测版本和报告的阻塞交付");
   }
   const issues = gaps({ ...t, stage: "test", testRef: ref });
@@ -8443,7 +8641,7 @@ function reconcile3(db, t, x, ts) {
   t.scopeReason = val(x, "note");
   t.synced = at(t, "rev") + 1;
   t.nativeVersion = at(rec, "nativeVersion");
-  record2(
+  record(
     db,
     t,
     {
@@ -8487,7 +8685,7 @@ var needsActiveCard = /* @__PURE__ */ new Set([
 ]);
 function checkSource(t, x, actor, observedRef) {
   const { op } = x;
-  if (OPS2.includes(op))
+  if (OPS3.includes(op))
     ensure(t.coordinatorChat && actor === t.coordinatorChat, "只有本单负责人能处理更新");
   if (Object.hasOwn(x, "deliverySummary")) extra(x);
   if (op === "reserve") {
@@ -8626,7 +8824,7 @@ function append_small(t, x) {
     t.smallBatch && t.projectId === x.projectId && t.mode === "delivery" && x.risk === "low" && x.exposure !== "high" && !x.independentRequired && !HOLD.has(t.stage) && !CLOSED.has(t.stage) && !nonempty(t.checkStop) && !nonempty(t.recoveryLimit),
     "仅允许同项目、同授权、同验收边界的小项加入活动批次"
   );
-  const added = names2(x, "criteria");
+  const added = names(x, "criteria");
   const prior = /* @__PURE__ */ new Set([
     ...(t.batches ?? []).flatMap((b) => b.criteria),
     ...t.criteria,
@@ -8704,7 +8902,7 @@ function isolate_test_data(t, x, resources) {
     const prefix2 = "QA" + at(t, "item") + "-V" + at(t, "version") + "-" + uuid4().hex.slice(0, 12);
     data = {
       prefix: prefix2,
-      resource: key3("data:" + at(t, "environment") + "/" + at(t, "projectId") + "/qa/" + prefix2),
+      resource: key2("data:" + at(t, "environment") + "/" + at(t, "projectId") + "/qa/" + prefix2),
       scope: "仅本轮新建对象。名称使用此前缀加唯一后缀，按本轮实际创建的 ID 操作。接管先核对原记录，不重复创建或修改既有数据。"
     };
     const template = !x.jointCheck && t.caseSource?.copyFrom;
@@ -8714,7 +8912,7 @@ function isolate_test_data(t, x, resources) {
     }
     x.testData = data;
   }
-  const allowed4 = /* @__PURE__ */ new Set([key3("data:" + at(t, "dataScope")), at(data, "resource")]);
+  const allowed4 = /* @__PURE__ */ new Set([key2("data:" + at(t, "dataScope")), at(data, "resource")]);
   ensure(
     resources.every((k) => !k.startsWith("data:") || allowed4.has(k)),
     "create 不能同时指定已有数据。已有对象用 dataMode=write 和真实 data 资源"
@@ -8736,10 +8934,10 @@ function withEnvironment(resources, p, mode) {
   ensure(mode === "exclusive" || mode === "read", "环境模式无效");
   const prefix2 = mode === "exclusive" ? "service:" : "service-read:";
   const services2 = ["env/" + at(p, "environment"), ...p.runtime.services];
-  const result3 = resources.concat(services2.map((service) => key3(prefix2 + service)));
+  const result3 = resources.concat(services2.map((service) => key2(prefix2 + service)));
   const gateway = p.runtime.nginx;
-  if (gateway && !result3.includes(key3("service:nginx/" + gateway))) {
-    result3.push(key3("service-read:nginx/" + gateway));
+  if (gateway && !result3.includes(key2("service:nginx/" + gateway))) {
+    result3.push(key2("service-read:nginx/" + gateway));
   }
   return result3;
 }
@@ -8758,16 +8956,16 @@ function resource_keys(db, t, x, resources) {
   }
   if (nonempty(t.maintenance)) {
     ensure(w.mode === "write" && w.kind === "primary", "维护仅使用已绑定的本地主树");
-    return [key3("file:" + path2)];
+    return [key2("file:" + path2)];
   }
   for (const file of files) {
     if (joint3) {
-      ensure(file === key3("file:" + path2), "联调仅锁定本单工作区");
+      ensure(file === key2("file:" + path2), "联调仅锁定本单工作区");
       continue;
     }
     ensure(Path(file.slice(5)).resolve().is_relative_to(path2), "不属于本单工作区");
     ensure(
-      !Object.keys(w.preserved ?? {}).some((name) => overlap(file, key3("file:" + joinPath(path2, name)))),
+      !Object.keys(w.preserved ?? {}).some((name) => overlap(file, key2("file:" + joinPath(path2, name)))),
       "保留已有改动，请缩小写范围或在规划时隔离重叠修改"
     );
   }
@@ -8776,7 +8974,7 @@ function resource_keys(db, t, x, resources) {
   const v = implementation ? t.verification : void 0;
   if (v?.kind === "design") {
     const doc = at(v, "document");
-    const expected = doc ? [key3("file:" + joinPath(path2, doc))] : [];
+    const expected = doc ? [key2("file:" + joinPath(path2, doc))] : [];
     ensure(
       equal(files, expected) && resources.every((k) => k.startsWith("slot:") || k.startsWith("file:")) && !buildTool && !dataMode && !x.accountPool && !env2,
       "只读调研用默认名额，写文档仅登记该文档，不申请业务资源"
@@ -8799,7 +8997,7 @@ function resource_keys(db, t, x, resources) {
   }
   if (dataMode === "write" && (runtime || joint3 || t.stage === "test" && x.role === QA)) {
     ensure(env2 === "exclusive", "网页写入需要 environmentMode=exclusive");
-    const scope2 = key3("data:" + at(t, "dataScope"));
+    const scope2 = key2("data:" + at(t, "dataScope"));
     ensure(
       resources.some((k) => k.startsWith("data:") && !overlap(k, scope2)),
       "事项 dataScope 已自动登记，不能代替目标。独立验收仅新建用 dataMode=create，无需手填标识。修改已有对象用 write 并传 data:服务/真实对象ID"
@@ -8811,8 +9009,8 @@ function resource_keys(db, t, x, resources) {
   if (env2) resources = withEnvironment(resources, p, env2);
   if (dataMode === "write") resources.push("data:" + at(t, "dataScope"));
   if (buildTool === "maven") resources.push("builder:local/maven");
-  if (env2 === "exclusive" && (joint3 || t.stage === "test" || x.role === OPS) && !runtime) {
-    resources.push(key3("file:" + path2));
+  if (env2 === "exclusive" && (joint3 || t.stage === "test" || x.role === OPS2) && !runtime) {
+    resources.push(key2("file:" + path2));
   }
   const aliases = policy2(db).localHosts ?? [];
   resources.forEach((resource, i) => {
@@ -9038,7 +9236,7 @@ var stopFields = [
 ];
 function record_stop(t, key8, j) {
   const stop = { role: j.role, ref: j.ref, resources: j.resources };
-  for (const field2 of stopFields) if (Object.hasOwn(j, field2)) Object.assign(stop, { [field2]: j[field2] });
+  for (const field3 of stopFields) if (Object.hasOwn(j, field3)) Object.assign(stop, { [field3]: j[field3] });
   const stops = t.checkStop ??= {};
   Object.defineProperty(stops, key8, { value: stop, writable: true, enumerable: true, configurable: true });
   return null;
@@ -9094,10 +9292,10 @@ function resume_fields(t, x, role2, job) {
     result3.chat = "new";
     result3.replacementReason = h.reason;
   } else ensure(!Object.hasOwn(result3, "chat"), "Worker 在原 Task 按 Orca 的重试规则续跑");
-  for (const field2 of PLACEMENT_FIELDS) {
-    if (!Object.hasOwn(h, field2)) continue;
-    if (!Object.hasOwn(result3, field2)) Object.assign(result3, { [field2]: h[field2] });
-    ensure((0, import_node_util8.isDeepStrictEqual)(result3[field2], h[field2]), "技术接管必须保留原环境、数据与构建条件");
+  for (const field3 of PLACEMENT_FIELDS) {
+    if (!Object.hasOwn(h, field3)) continue;
+    if (!Object.hasOwn(result3, field3)) Object.assign(result3, { [field3]: h[field3] });
+    ensure((0, import_node_util8.isDeepStrictEqual)(result3[field3], h[field3]), "技术接管必须保留原环境、数据与构建条件");
   }
   if (h.accountPool && !Object.hasOwn(result3, "accountPool")) result3.accountPool = h.accountPool;
   ensure((h.accountPool ?? null) === (result3.accountPool ?? null), "不能更换原账号池");
@@ -9230,9 +9428,9 @@ function inherit(request2, key8, fallback) {
 function inheritRequest(request2, prior) {
   if (!prior) return;
   const options5 = ["accountCount", "restartCase", "restartFor", "fullRetest"];
-  for (const field2 of options5) {
-    if (Object.hasOwn(prior, field2)) {
-      ensure(equal(inherit(request2, field2, prior[field2]), prior[field2]), "不能改动原排队任务的验收范围");
+  for (const field3 of options5) {
+    if (Object.hasOwn(prior, field3)) {
+      ensure(equal(inherit(request2, field3, prior[field3]), prior[field3]), "不能改动原排队任务的验收范围");
     }
   }
 }
@@ -9258,14 +9456,14 @@ function prepareRequest({ t, job, role: role2, db, queued: queued2, handoff }, r
   inheritRequest(request2, prior);
   requireTestOptions(t, request2, role2, db);
   if (prior && nonempty(prior)) {
-    for (const field2 of ["jointCheck", "sharedLogic"]) {
-      if (Object.hasOwn(prior, field2) || Object.hasOwn(request2, field2)) {
-        const required3 = Object.hasOwn(prior, field2) ? prior[field2] : false;
-        ensure(inherit(request2, field2, required3) === required3, "排队或接管不可改变派工类型");
+    for (const field3 of ["jointCheck", "sharedLogic"]) {
+      if (Object.hasOwn(prior, field3) || Object.hasOwn(request2, field3)) {
+        const required3 = Object.hasOwn(prior, field3) ? prior[field3] : false;
+        ensure(inherit(request2, field3, required3) === required3, "排队或接管不可改变派工类型");
       }
     }
   }
-  prepare3(t, request2, prior ?? {});
+  prepare2(t, request2, prior ?? {});
   const creating = request2.dataMode === "create";
   if (creating) {
     ensure(
@@ -9276,9 +9474,9 @@ function prepareRequest({ t, job, role: role2, db, queued: queued2, handoff }, r
   }
   const resolved = { ...resume_fields(t, request2, role2, job) };
   if (queued2) {
-    for (const field2 of ["scope", "include"]) {
-      if (Object.hasOwn(queued2, field2)) {
-        ensure(equal(inherit(resolved, field2, queued2[field2]), queued2[field2]), "请沿用排队时的派工范围");
+    for (const field3 of ["scope", "include"]) {
+      if (Object.hasOwn(queued2, field3)) {
+        ensure(equal(inherit(resolved, field3, queued2[field3]), queued2[field3]), "请沿用排队时的派工范围");
       }
     }
   }
@@ -9288,7 +9486,7 @@ function prepareRequest({ t, job, role: role2, db, queued: queued2, handoff }, r
     ensure(Array.isArray(resolved.include) && resolved.include.every((id) => allowed4.has(id)), "材料类型无效");
   }
   if (queued2) {
-    for (const field2 of [
+    for (const field3 of [
       "environmentMode",
       "dataMode",
       "buildTool",
@@ -9296,7 +9494,7 @@ function prepareRequest({ t, job, role: role2, db, queued: queued2, handoff }, r
       "replacementReason",
       "parentRef"
     ]) {
-      if (Object.hasOwn(queued2, field2)) inherit(resolved, field2, queued2[field2]);
+      if (Object.hasOwn(queued2, field3)) inherit(resolved, field3, queued2[field3]);
     }
   }
   return { resolved, creating };
@@ -9326,7 +9524,7 @@ function routeRequest({ t, role: role2, queued: queued2 }, request2) {
     );
     assign3(t, { ...request2, restartFor });
   }
-  if (role2 === OPS) {
+  if (role2 === OPS2) {
     ensure(
       t.projectId && (["build", "fix", "diagnose"].includes(t.stage) || request2.restartFor) && !nonempty(t.verification) && (request2.environmentMode === "read" || request2.environmentMode === "exclusive") && !request2.accountPool && !request2.dataMode && !nonempty(request2.resources) && !request2.system && (!request2.buildTool || request2.environmentMode === "exclusive"),
       "实施岗仅本机环境，使用 environmentMode=exclusive 或 read，不分配代码、账户、远程或数据写入"
@@ -9336,8 +9534,8 @@ function routeRequest({ t, role: role2, queued: queued2 }, request2) {
 function resourceKeys({ t, job, role: role2, db, queued: queued2, handoff }, request2, creating) {
   let resources;
   if (Object.hasOwn(request2, "resources")) {
-    const requested = names2(request2, "resources");
-    resources = requested.map((id) => key3(id));
+    const requested = names(request2, "resources");
+    resources = requested.map((id) => key2(id));
   } else {
     resources = queued2 ? [...queued2.resources] : ["slot:" + t.item + "/" + job];
   }
@@ -9439,7 +9637,7 @@ function register({ t, rows, db, job, role: role2 }, request2, resources, alloca
     ref: "",
     since: now(),
     instruction: val(request2, "note"),
-    engine: engine(t, role2, role2 === "Worker" ? config2(db, "models") : {})
+    engine: engine(t, role2, role2 === "Worker" ? config(db, "models") : {})
   };
   t.jobs[job] = entry;
   if (request2.restartFor) {
@@ -9454,8 +9652,8 @@ function register({ t, rows, db, job, role: role2 }, request2, resources, alloca
   }
   if (plan5.graph?.ready.includes(job)) entry.graphReady = true;
   const fields3 = PLACEMENT_FIELDS;
-  for (const field2 of fields3) {
-    if (Object.hasOwn(request2, field2)) Object.assign(entry, { [field2]: request2[field2] });
+  for (const field3 of fields3) {
+    if (Object.hasOwn(request2, field3)) Object.assign(entry, { [field3]: request2[field3] });
   }
   entry.checkpoint = {
     at: now(),
@@ -9489,6 +9687,10 @@ function reserve(t, event2, rows, db) {
   const job = val(event2, "job");
   ensure(!Object.hasOwn(t.jobs, job), "已占用任务编号");
   const role2 = val(event2, "role");
+  if (!t.projectId && !t.sessionScope && ENGINEERS.has(role2) && t.stage === "build") {
+    const inferred = inferScope(event2);
+    if (inferred) t.sessionScope = inferred;
+  }
   if (t.coordinatorChat) {
     ensure(SPECIALISTS.has(role2) || role2 === "Worker", "仅向团队在用岗位派工，评审及裁决由本单负责人完成");
   }
@@ -9525,46 +9727,6 @@ function reserve(t, event2, rows, db) {
       t.reviewRisk = true;
   }
   return null;
-}
-
-// scheduler/session-policy.ts
-var import_node_path9 = require("node:path");
-function contextLoad(chat) {
-  try {
-    return withDb((0, import_node_path9.join)(orcaProfile(), "agent-session-domain.db"), (db) => {
-      const row = db.one(
-        "SELECT json_extract(payload_json,'$.body.contextUsage.used') AS usage FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY ordinal DESC LIMIT 1",
-        chat
-      );
-      const usage = JSON.parse(row?.usage ?? "null");
-      if (usage?.windowTokens > 0 && Number.isFinite(usage.usedTokens))
-        return usage.usedTokens / usage.windowTokens;
-      if (Number.isFinite(usage?.percentage)) return usage.percentage / 100;
-    });
-  } catch {
-  }
-}
-function scopeKey(t) {
-  return t.sessionScope || (t.currentPhase ? "phase:" + t.version : t.projectId ? "project:" + t.projectId : "");
-}
-function chatChoice(t, role2, load3) {
-  const chat = t.chats?.[role2];
-  const previous = t.chatScopes?.[role2];
-  const scope2 = scopeKey(t);
-  if (!chat) return { chat: "new" };
-  if (t.handoffs?.[role2] || Object.values(waits(t)).some((w) => w.role === role2) || ["fix", "diagnose"].includes(t.stage))
-    return { chat };
-  if (scope2 && (previous ? previous.key !== scope2 : !!t.currentPhase || !!t.sessionScope))
-    return { chat: "new", replacementReason: "项目、基线或独立阶段变化，保留原会话记录" };
-  if (load3 !== void 0 && load3 >= 0.85 && (previous ? previous.version !== t.version : !!t.currentPhase))
-    return { chat: "new", replacementReason: "上轮上下文已达 85%，在版本边界交接" };
-  return {
-    chat,
-    ...load3 !== void 0 && load3 >= 0.7 ? { contextAdvice: "上下文已超过 70%，下个独立阶段优先换会话" } : {}
-  };
-}
-function scopeValue(value) {
-  return safeText(value, 160);
 }
 
 // scheduler/delivery-evidence.ts
@@ -9607,8 +9769,8 @@ function plan_check(t, x) {
   } else if (kind2 !== "self" || !role2 || !ENGINEERS.has(role2) || w?.mode !== "write" || !["source", "runtime"].includes(validation)) {
     throw new ValueError("代码自测须为单一实现岗位和已绑定代码工作区");
   }
-  const label = kind2 === "runtime-edit" ? "测试工程师修改并实测" : "工程师自测";
-  t.verification = { kind: kind2, label, role: role2, validation, reason: val(x, "note") };
+  const label2 = kind2 === "runtime-edit" ? "测试工程师修改并实测" : "工程师自测";
+  t.verification = { kind: kind2, label: label2, role: role2, validation, reason: val(x, "note") };
   t.owner = role2;
   return null;
 }
@@ -9718,7 +9880,7 @@ function componentProof(obj) {
   if (typeof obj.deployment !== "string" || !obj.deployment.trim()) throw new ValueError("缺运行版本核实依据");
   const record7 = { deployment: obj.deployment.slice(0, 240) };
   if (Object.hasOwn(obj, "pid")) {
-    const pid = int2(obj.pid);
+    const pid = int(obj.pid);
     ensure(0 < pid && pid <= 4294967295, "无效 PID");
     const stamp = processStamp(pid);
     if (!stamp) throw new ValueError("运行进程不可用");
@@ -9785,7 +9947,7 @@ function recordBefore(t, j, current4) {
 }
 function observe2(db, t, x) {
   if (at(t, "stage") === "test" && required2(t)) {
-    ensure(valid(t), "先由测试工程师执行 rd.cjs test-plan <本次消息ID>，登记全量用例再进行实测");
+    ensure(valid2(t), "先由测试工程师执行 rd.cjs test-plan <本次消息ID>，登记全量用例再进行实测");
   }
   const id = x.job ?? "";
   const j = Object.hasOwn(t.jobs, id) ? t.jobs[id] : void 0;
@@ -9821,7 +9983,7 @@ function observe2(db, t, x) {
 }
 
 // scheduler/transition-receipt.ts
-function checked2(t, event2) {
+function checked(t, event2) {
   const key8 = val(event2, "job");
   const stops = t.checkStop;
   ensure(stops && Object.hasOwn(stops, key8), "缺少对应中断记录");
@@ -9957,7 +10119,7 @@ function recordCompleted(t, event2, job) {
     );
   }
   if (t.stage === "test" && job.role === QA && required2(t)) {
-    ensure(valid(t) && nonempty(event2.results), "需已冻结用例和逐项 results，未执行用 UNTESTED");
+    ensure(valid2(t) && nonempty(event2.results), "需已冻结用例和逐项 results，未执行用 UNTESTED");
   }
   if (job.role === REVIEWER) finishReview(t, job);
   record5(t, job, event2);
@@ -9974,6 +10136,8 @@ function release2(t, event2, db) {
   t.next = val(event2, "note");
   const completed = Object.hasOwn(event2, "completed") ? event2.completed : false;
   ensure(typeof completed === "boolean" && (!completed || job.ref), "交付必须有实际派工引用和布尔完成标记");
+  if (job.receipt && t.stage === "test")
+    ensure(completed, "已登记的实测结果须原样接收。未通过或未测按真实结果裁决，不可丢弃回执");
   if (completed) recordCompleted(t, event2, job);
   else record5(t, job, event2);
   release(db, t, job, event2);
@@ -10039,7 +10203,7 @@ function candidate3(t, event2) {
   if (t.stage === "fix" && nonempty(t.repair)) {
     ensure(t.repair?.fixRef, "缺少对应工程师的修复派工回执");
   }
-  prepare4(t, event2);
+  prepare3(t, event2);
   if (t.projectId && !nonempty(t.verification) && (event2.validation === void 0 || event2.validation === "runtime") && (nonempty(t.cases) || t.intakeId)) {
     requireCoverage(t);
   }
@@ -10065,7 +10229,7 @@ function candidate3(t, event2) {
 function requirePassEvidence(t) {
   requireReview(t);
   if (!nonempty(t.verification) && required2(t)) {
-    ensure(valid(t) && t.caseReport?.file, "缺少测试设计或结果文档");
+    ensure(valid2(t) && t.caseReport?.file, "缺少测试设计或结果文档");
   }
   if (nonempty(t.cases)) {
     const covered = new Set(Object.values(t.cases ?? {}).map((c) => c.ac));
@@ -10075,7 +10239,7 @@ function requirePassEvidence(t) {
   ensure(!nonempty(gaps2), "必验场景缺证或验证方式不符 " + dump(gaps2));
 }
 function pass(t, event2) {
-  const passed = names2(event2, "passed");
+  const passed = names(event2, "passed");
   ensure(equal(new Set(passed), new Set(t.criteria)), "用例不全或未匹配");
   ensure(!nonempty(event2.failed) && !nonempty(event2.blocked), "仍有失败或阻塞");
   if (nonempty(t.verification)) {
@@ -10095,6 +10259,8 @@ function pass(t, event2) {
     reopen(t, { criteria: phase.criteria });
     delete t.cases;
     delete t.sessionScope;
+    delete t.testMode;
+    delete t.blind;
     if (t.authority?.override) {
       delete t.authority.override;
       t.authority.revision++;
@@ -10137,7 +10303,7 @@ function block2(t, event2) {
   return null;
 }
 function fail(t, event2) {
-  const failed2 = names2(event2, "failed");
+  const failed2 = names(event2, "failed");
   ensure(
     failed2.every((ac) => t.criteria.includes(ac)),
     "未定义的失败项"
@@ -10226,6 +10392,8 @@ function reopen2(t, event2) {
   reopen(t, event2);
   delete t.currentPhase;
   delete t.sessionScope;
+  delete t.testMode;
+  delete t.blind;
   if (t.phaseQueue?.length) {
     ensure(equal(t.criteria, t.phaseQueue[0].criteria), "上轮仍有排队阶段，请按原队首续办");
     const resumed = t.phaseQueue.shift();
@@ -10324,7 +10492,7 @@ function revise(t, event2) {
   delete t.slotWait;
   if (nonempty(t.accountWait)) {
     t.scopeChange = val(event2, "scopeChange");
-    ensure(!equal(new Set(names2(event2, "criteria")), new Set(t.criteria)), "验收未变，不重置返工");
+    ensure(!equal(new Set(names(event2, "criteria")), new Set(t.criteria)), "验收未变，不重置返工");
   }
   delete t.repair;
   delete t.testRef;
@@ -10334,7 +10502,7 @@ function revise(t, event2) {
   delete t.handoffs;
   delete t.lastStep;
   reset_check(t);
-  const criteria = names2(event2, "criteria");
+  const criteria = names(event2, "criteria");
   const next2 = val(event2, "note");
   t.stage = "plan";
   t.version++;
@@ -10347,7 +10515,19 @@ function revise(t, event2) {
 }
 function build(t, event2, db) {
   ensure(t.stage === "plan", "请先定义方案及验收条件");
-  if (event2.sessionScope !== void 0) t.sessionScope = scopeValue(event2.sessionScope);
+  const scope2 = event2.sessionScope !== void 0 ? scopeValue(event2.sessionScope) : !t.projectId || event2.repository ? inferScope(event2) : void 0;
+  if (scope2) t.sessionScope = scope2;
+  if (event2.blind !== void 0) {
+    ensure(typeof event2.blind === "boolean", "blind 传布尔值");
+    t.blind = event2.blind;
+  }
+  if (event2.testMode !== void 0) {
+    ensure(
+      ["business", "reproduction", "technical"].includes(event2.testMode),
+      "testMode 取 business、reproduction 或 technical"
+    );
+    t.testMode = event2.testMode;
+  }
   ensure(!Object.hasOwn(event2, "copyFrom") || Object.hasOwn(event2, "fromItem"), "复制来源须关联原测试事项");
   if (Object.hasOwn(event2, "fromItem")) {
     const prior = selected(db, t, event2);
@@ -10575,7 +10755,7 @@ function apply2(task, event2, rows, db) {
       return null;
     }
     case "checked":
-      return checked2(task, event2);
+      return checked(task, event2);
     case "depend":
       ensure(["queued", "plan", "build", "blocked"].includes(task.stage), "候选验收后先分析变更再调整依赖");
       depend(task, event2, rows);
@@ -10595,11 +10775,11 @@ function apply2(task, event2, rows, db) {
     case "revise":
       if (task.phaseQueue?.length) {
         const pending5 = new Set(task.phaseQueue.flatMap((p) => p.criteria));
-        ensure(!names2(event2, "criteria").some((id) => pending5.has(id)), "不得把后续阶段重复计入当前阶段");
+        ensure(!names(event2, "criteria").some((id) => pending5.has(id)), "不得把后续阶段重复计入当前阶段");
       }
       if (task.nextBatch?.length) {
         const pending5 = new Set(task.nextBatch);
-        const criteria = names2(event2, "criteria");
+        const criteria = names(event2, "criteria");
         ensure(!criteria.some((id) => pending5.has(id)), "不得把已排入下一批的项重复计入本批");
       }
   }
@@ -10609,21 +10789,21 @@ function apply2(task, event2, rows, db) {
 
 // scheduler/delivery.ts
 function merge2(root, head, target2, item) {
-  if (git2(root, "merge-base", head, target2) !== target2) {
-    git2(root, "merge-tree", "--write-tree", head, target2);
-    ensure(git2(root, "rev-parse", "HEAD") === head && clean(root), "主分支已更新");
-    const additions = git2(root, "diff", "--name-only", "--diff-filter=ACRT", "-z", head, target2);
+  if (git(root, "merge-base", head, target2) !== target2) {
+    git(root, "merge-tree", "--write-tree", head, target2);
+    ensure(git(root, "rev-parse", "HEAD") === head && clean(root), "主分支已更新");
+    const additions = git(root, "diff", "--name-only", "--diff-filter=ACRT", "-z", head, target2);
     for (const rel of additions.split("\0")) {
       if (!rel) continue;
       const file = joinPath(root, rel);
       if (file.exists() || file.is_symlink()) {
-        ensure(git2(root, "ls-files", "--", ":(literal)" + rel), "目标与本地未跟踪或忽略的文件冲突");
+        ensure(git(root, "ls-files", "--", ":(literal)" + rel), "目标与本地未跟踪或忽略的文件冲突");
       }
     }
-    git2(root, "merge", "--no-overwrite-ignore", "--no-edit", "-m", "集成需求 #" + item, target2);
+    git(root, "merge", "--no-overwrite-ignore", "--no-edit", "-m", "集成需求 #" + item, target2);
   }
-  const merged2 = git2(root, "rev-parse", "HEAD");
-  git2(root, "merge-base", "--is-ancestor", target2, merged2);
+  const merged2 = git(root, "rev-parse", "HEAD");
+  git(root, "merge-base", "--is-ancestor", target2, merged2);
   return merged2;
 }
 function integrate(db, t, data) {
@@ -10676,10 +10856,10 @@ function pending_tree(t) {
 }
 function checkTreeUsage(db, t, path2) {
   ensure(
-    !git2(path2, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"),
+    !git(path2, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"),
     "存在被忽略的内容，先核对是否为可回收的本次构建产物"
   );
-  const index = git2(path2, "ls-files", "--stage");
+  const index = git(path2, "ls-files", "--stage");
   ensure(!/^160000 /m.test(index), "含子模块，保留核实");
   ensure(!processUsing(path2), "临时树仍被进程引用或无法确认，保留待查");
   const tickets3 = tickets(db);
@@ -10689,7 +10869,7 @@ function checkTreeUsage(db, t, path2) {
       ensure(!w?.path || w.removed || !equal(Path(w.path).resolve(), path2), "另一事项仍登记该目录");
     }
   }
-  const entries2 = git2(path2, "ls-files", "-v");
+  const entries2 = git(path2, "ls-files", "-v");
   ensure(
     !entries2 || entries2.split(/\r?\n/).every((line) => line.startsWith("H ")),
     "有特殊索引文件，保留核实"
@@ -10710,11 +10890,11 @@ function cleanup(db, t, x) {
   const branch2 = at(w, "branch");
   ensure(!equal(path2, root) && branch2 === temporaryBranch(p, t.item, at(w, "generation")), "非本单临时分支");
   checkTreeUsage(db, t, path2);
-  ensure(git2(root, "merge-base", w.head, head) === w.head, "存在尚未集成的提交，保留工作树");
-  ensure(clean(path2) && git2(path2, "rev-parse", "HEAD") === w.head, "回收前工作树已变化");
-  git2(root, "worktree", "remove", path2);
-  ensure(git2(root, "rev-parse", "refs/heads/" + branch2) === w.head, "分支已变化，保留分支");
-  git2(root, "branch", "-d", "--", branch2);
+  ensure(git(root, "merge-base", w.head, head) === w.head, "存在尚未集成的提交，保留工作树");
+  ensure(clean(path2) && git(path2, "rev-parse", "HEAD") === w.head, "回收前工作树已变化");
+  git(root, "worktree", "remove", path2);
+  ensure(git(root, "rev-parse", "refs/heads/" + branch2) === w.head, "分支已变化，保留分支");
+  git(root, "branch", "-d", "--", branch2);
   w.removed = true;
   return null;
 }
@@ -10731,9 +10911,9 @@ function adopt(db, t, x) {
     at(x, "previous") === at(w, "head") && at(x, "head") === head && clean(path2),
     "工作区未清理或提交变化"
   );
-  git2(path2, "merge-base", "--is-ancestor", w.head, head);
+  git(path2, "merge-base", "--is-ancestor", w.head, head);
   if (p.protected?.length) {
-    ensure(!git2(path2, "diff", "--name-only", w.head, head, "--", ...p.protected), "存在受保护文件变更");
+    ensure(!git(path2, "diff", "--name-only", w.head, head, "--", ...p.protected), "存在受保护文件变更");
   }
   w.head = head;
   return null;
@@ -10799,6 +10979,14 @@ function next_step(t) {
       return { dispatch: { ...job, step: "recover" } };
   }
   const receipt2 = decision(t);
+  if (receipt2 && isolatedReport(t))
+    return {
+      decision: {
+        ...receipt2,
+        action: "review",
+        reason: "原测试结果已登记，确认停止后 review → decide，勿转录、降级或重复执行。"
+      }
+    };
   if (receipt2) return { decision: receipt2 };
   const reviewState = t.codeReview;
   if (step2 === "test" && reviewState?.required && reviewState.candidate === t.candidate) {
@@ -10810,11 +10998,11 @@ function next_step(t) {
     if (!held2.length && ["blocked", "decision"].includes(reviewState.status))
       return { awaiting: "review-decision" };
     if (!first && !t.testRef && t.tester && !held2.some((j) => j.role === t.tester) && held2.some((j) => j.role === REVIEWER))
-      return { dispatch: { role: t.tester, chat: t.chats?.[t.tester] ?? "new", step: step2 } };
+      return { dispatch: { role: t.tester, chat: chatChoice(t, t.tester).chat, step: step2 } };
   }
   if (nonempty(t.jobs) || nonempty(queue)) return {};
-  const check4 = suggest(t);
-  if (check4) return { devCheck: check4 };
+  const check5 = suggest(t);
+  if (check5) return { devCheck: check5 };
   const role2 = assignment(t);
   if (!role2) return {};
   const chat = chatChoice(t, role2).chat;
@@ -10954,7 +11142,7 @@ function mutate(db, x, actor = null, observedRef = null) {
   ensure(Number.isSafeInteger(item) && item > 0, "item 必须是本机正整数事项编号");
   const old = db.execute("SELECT data FROM events WHERE token=?", [token]).fetchone();
   if (old) {
-    const previous = parse3(old[0]);
+    const previous = parse2(old[0]);
     if (op === "escalation" && previous.op === op) previous.rev = x.rev;
     if (op === "request-decision" && previous.op === op) {
       Reflect.deleteProperty(previous, "artifact");
@@ -11114,7 +11302,7 @@ function mutate(db, x, actor = null, observedRef = null) {
         Object.assign(t, { stage: "integrate", next: "进入个人分支集成队列，集成后独立回归" });
       }
       if (["verdict", "cancel"].includes(op) && CLOSED.has(t.stage)) {
-        record2(db, t, x, ts);
+        record(db, t, x, ts);
       }
       if (op === "verdict" && x.result === "PASS") {
         advance_batch(t);
@@ -11215,6 +11403,8 @@ function mutate(db, x, actor = null, observedRef = null) {
     };
   }
   if (op === "release" && observed?.costHint) result3.reviewSignal ??= observed.costHint;
+  if (op === "release" && observed?.performanceAdvice?.length)
+    result3.performanceAdvice = observed.performanceAdvice;
   if (op === "answer" && t.projectId && !CLOSED.has(t.stage) && !nonempty(t.approval)) {
     const current4 = guides(at(registry(db, t.projectId), "root"));
     if (!equal(current4, t.skillVersion)) {
@@ -11258,7 +11448,7 @@ function mutate(db, x, actor = null, observedRef = null) {
     }
   }
   if (op === "verdict" && x.result === "PASS" && t.stage === "plan" && t.phaseQueue) {
-    result3.phase = { criteria: [...t.criteria], next: t.next };
+    result3.phase = { criteria: [...t.criteria], next: t.next, passed: x.passed };
   }
   if (op === "ops-take") {
     result3.permit = {
@@ -11296,7 +11486,7 @@ function mutate(db, x, actor = null, observedRef = null) {
 
 // scheduler/coord-intake.ts
 function resolveNew(db, chat, x) {
-  return resolve5(db, chat, { intent: "new", projectId: x.projectId ?? null });
+  return resolve4(db, chat, { intent: "new", projectId: x.projectId ?? null });
 }
 function intake_options(x) {
   if (Object.hasOwn(x, "topic")) safeText(x.topic, 96);
@@ -11319,42 +11509,56 @@ function planning(x) {
   return { ...options2(x), ...options3(x), ...intake_options(x) };
 }
 function decision2(db, id, x, chat, live) {
-  if (!hasProjects(db)) return null;
-  const target2 = resolveNew(db, chat, x);
+  if (!x.nonProject && !hasProjects(db)) {
+    ensure(x.relation !== "continue", "项目登记不可用，先核实原事项，不新建需求");
+    return null;
+  }
+  const target2 = x.nonProject ? { projectId: null } : resolveNew(db, chat, x);
   if ("clarify" in target2) return target2;
   route(x);
-  if (x.environment) select(db, target2.projectId, x.environment);
+  if (x.environment && target2.projectId) select(db, target2.projectId, x.environment);
   const prior = get2(db, "follow:" + id);
   if (prior) return { duplicate: true, check: prior };
   if (get2(db, "intake:" + id)) return { duplicate: true, check: intake(db, id) };
   const follow = decide(db, target2.projectId, x, live, chat);
   if (!follow || !("continueItem" in follow) || follow.action === "here") return follow;
   if (!live?.has(follow.coordinatorChat)) return { checkRelated: [follow] };
-  if (x.source === "user") focus(db, chat, follow.continueItem, "user");
+  if (x.source === "user" && target2.projectId) focus(db, chat, follow.continueItem, "user");
   put(db, "follow:" + id, { ...follow, delivery: "verify" });
   return follow;
 }
 function start2(exe, me, x, live = null) {
-  const title = val(x, "title", 120), brief4 = val(x, "brief", 6e3), id = val(x, "intakeId", 120);
+  const title2 = val(x, "title", 120), brief4 = val(x, "brief", 6e3), id = val(x, "intakeId", 120);
+  checkEncoding("title", title2);
+  checkEncoding("brief", brief4);
+  ensure(!(x.nonProject && x.projectId), "非项目单不能同时指定 projectId");
   if (x.decisionGrant) validateGrant(x.decisionGrant);
   if (x.workType === "maintenance") ensure(!x.nonProject, "Git 维护须指定已登记项目");
   const selected2 = withLedger2((db) => resolveTeam(new Store(db.db), x.team));
   if (selected2) x = { ...x, team: selected2.team };
-  const follow = x.nonProject ? null : withLedger2((db) => decision2(db, id, x, me.id, live));
+  const follow = x.nonProject && x.relation !== "continue" ? null : withLedger2((db) => decision2(db, id, x, me.id, live));
   if (!follow) return start_new(exe, me, x);
   if ("link" in follow) return start_new(exe, me, { ...x, relatedItem: follow.link });
   if (!("continueItem" in follow) || follow.action === "here") return follow;
-  const fields3 = ["materials", "environment", "workType", "size", "hasUI", "independentRequired"];
+  const fields3 = [
+    "materials",
+    "environment",
+    "workType",
+    "size",
+    "hasUI",
+    "independentRequired",
+    "phaseQueue"
+  ];
   const delta2 = Object.fromEntries(fields3.filter((k) => Object.hasOwn(x, k)).map((k) => [k, x[k]]));
   const note = brief4 + (Object.keys(delta2).length ? "\n本轮参数 " + dump(delta2) : "") + (x.decisionGrant ? "\n本轮用户已明确单项授权，核实原始引用后在原需求 act authority，勿把转派消息当作授权。" + dump(validateGrant(x.decisionGrant)) : "");
-  const body = "[RD-CONTINUE] 原事项 #" + follow.continueItem + " v" + follow.version + "。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执。\n" + note;
-  const receipt2 = mail(exe, follow.coordinatorChat, title, body);
+  const body = "[RD-CONTINUE] 原事项 #" + follow.continueItem + " v" + follow.version + "。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执，只回结论、边界、待决定项与事项入口，明细留在本单。\n" + note;
+  const receipt2 = mail(exe, follow.coordinatorChat, title2, body);
   withLedger2(
     (db) => put(db, "follow:" + id, { ...follow, delivery: "sent", sentRef: receipt2.messageId ?? null })
   );
   return { ...follow, sent: true, receipt: receipt2 };
 }
-function reserve2(db, me, x, id, title) {
+function reserve2(db, me, x, id, title2) {
   const target2 = hasProjects(db) && !x.nonProject ? resolveNew(db, me.id, x) : null;
   if (target2 && "clarify" in target2) return target2;
   const projectId = target2?.projectId;
@@ -11377,10 +11581,10 @@ function reserve2(db, me, x, id, title) {
   if (projectId)
     requireReviewBinding(
       resolveTeam(new Store(db.db), x.team),
-      config2(db).projects?.[projectId]?.codeReview,
+      config(db).projects?.[projectId]?.codeReview,
       x
     );
-  if (!claim2(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) };
+  if (!claim(db, id, me.id, title2)) return { duplicate: true, check: intake(db, id) };
   const record7 = {
     ...intake(db, id),
     ...target2,
@@ -11394,8 +11598,10 @@ function reserve2(db, me, x, id, title) {
   return { record: record7 };
 }
 function message2(record7, x, brief4) {
-  let body = "[RD-COORD] 项目 " + (record7.projectId ?? "非项目") + "。 受理号 " + record7.intakeId + "。你是同一研发总负责人的独立需求协调者。此消息已分流，不再转派给自己。已给项目 ID 时直接按 references/actions.md 的 coord.cjs init 示例登记，不重复 resolve、mine、projects。非项目按 routing.md。仅你维护本单主卡、Run、派工和复验。按 rd-orchestrator/references/actions.md 用 rd.cjs next 和 act dispatch 给真实岗位 Bot 的独立聊天发 question，要求岗位在本聊天用普通文字记录进展和结论，禁止用临时 Worker 顶替。在卡片评论写可见的阶段结论，首句给出实际答案和未完成项。无需向入口重复报接单。用户在此直接提问时正常回答。完成后按原消息 ID 回一条带原生事项链接和具体结果的摘要，重大异常、跨单冲突或必要决策可提前上报。用户目标和边界如下。\n" + brief4;
-  if (x.mode === "report" && x.workType === "verify")
+  let body = "[RD-COORD] 项目 " + (record7.projectId ?? "非项目") + "。 受理号 " + record7.intakeId + "。本聊天协调此单，不再分流。已给项目 ID 则按 references/actions.md 直接 coord.cjs init，非项目按 routing.md。维护原卡和 Run。用 rd.cjs act dispatch 派真实岗位子会话并保留可见结论，勿用 Worker 顶替。相邻步骤用 steps，核实回执，缺证回原岗，不重复跑命令。原卡已有阶段评论不重复写。按原消息回一次结论、边界和事项链接，必要决策或重大阻塞提前报。用户在此提问直接答。用户目标和边界如下。\n" + brief4;
+  if (x.mode === "report" && !record7.projectId)
+    body += "\n非项目隔离报告按实际渠道冻结用例，按授权的当前阶段执行。结构化回执用 review → decide，阶段统计用 rd.cjs summary。";
+  else if (x.mode === "report" && x.workType === "verify")
     body += "\n本单为独立测试报告。直接用 actions.md 的选测快捷方式和 act report 收尾。已指定来源和编号则不要重新编写基础 cases 或重复派单。";
   if (record7.smallBatch) body += "\n同项目小项合办，统一计划、按岗分批提交和整批验收，保留逐项清单。";
   if (x.workType === "maintenance")
@@ -11407,10 +11613,10 @@ function message2(record7, x, brief4) {
   return body;
 }
 function start_new(exe, me, x) {
-  const id = val(x, "intakeId", 120), title = val(x, "title", 120), brief4 = val(x, "brief", 6e3);
-  const result3 = withLedger2((db) => reserve2(db, me, x, id, title));
+  const id = val(x, "intakeId", 120), title2 = val(x, "title", 120), brief4 = val(x, "brief", 6e3);
+  const result3 = withLedger2((db) => reserve2(db, me, x, id, title2));
   if (!("record" in result3) || !result3.record) return result3;
-  const receipt2 = mail(exe, "new", title, message2(result3.record, x, brief4));
+  const receipt2 = mail(exe, "new", title2, message2(result3.record, x, brief4));
   withLedger2((db) => {
     const record7 = intake(db, id);
     record7.delivery = "sent";
@@ -11421,7 +11627,7 @@ function start_new(exe, me, x) {
   return { intakeId: id, sent: true, receipt: receipt2 };
 }
 function plan3(db, me, x, criteria) {
-  const record7 = prepare2(db, me, x);
+  const record7 = prepare(db, me, x);
   if ("duplicate" in record7) return { record: record7, extra: {} };
   const configured = "planning" in record7 ? record7.planning ?? {} : {};
   const options5 = planning(x);
@@ -11445,7 +11651,7 @@ function plan3(db, me, x, criteria) {
   if (extra2.decisionGrant) ensureGrantRef(new Store(db.db), extra2.decisionGrant.replyRef);
   if (extra2.mode === "report") val(extra2, "scopeReason");
   if ("projectId" in record7 && record7.projectId) {
-    requireReviewBinding(scope2, config2(db).projects?.[record7.projectId]?.codeReview, extra2);
+    requireReviewBinding(scope2, config(db).projects?.[record7.projectId]?.codeReview, extra2);
     if (extra2.environment) select(db, record7.projectId, extra2.environment);
     if (extra2.relatedItem)
       ensure(tickets(db)[extra2.relatedItem]?.projectId === record7.projectId, "原单项目不符");
@@ -11462,10 +11668,10 @@ function plan3(db, me, x, criteria) {
     );
   return { record: record7, extra: extra2 };
 }
-function nativeItem(exe, record7, x, project2, done) {
-  if (x.existing) return cli(exe, "bot", "item", "show", int2(x.existing)).item;
+function nativeItem(exe, record7, x, project3, done) {
+  if (x.existing) return cli(exe, "bot", "item", "show", int(x.existing)).item;
   const destination = record7.requestRef ? "最初提出需求的聊天" : "当前聊天";
-  const description = project2 + " · " + record7.title + "\n\n进度和验收结论见本事项评论。最终答复回到" + destination + "。";
+  const description = project3 + " · " + record7.title + "\n\n进度和验收结论见本事项评论。最终答复回到" + destination + "。";
   const result3 = cli(
     exe,
     "bot",
@@ -11483,19 +11689,19 @@ function nativeItem(exe, record7, x, project2, done) {
   return result3.item ?? result3;
 }
 function init(exe, me, x) {
-  const criteria = names2(x, "criteria"), project2 = val(x, "project"), done = val(x, "doneMeans", 3e3);
+  const criteria = names(x, "criteria"), project3 = val(x, "project"), done = val(x, "doneMeans", 3e3);
   const { priority = "P2", mode = "delivery" } = x;
   ensure(["P0", "P1", "P2", "P3"].includes(priority), "无效优先级");
   ensure(["delivery", "report"].includes(mode), "mode 仅支持 delivery 或 report");
   if (mode === "report") val(x, "scopeReason");
   const { record: record7, extra: extra2 } = withLedger2((db) => plan3(db, me, x, criteria));
   if ("duplicate" in record7) return record7;
-  const card2 = nativeItem(exe, record7, x, project2, done);
+  const card2 = nativeItem(exe, record7, x, project3, done);
   ensure(
     card2?.chat?.id === me.id && card2.title === record7.title && card2.status === "planned",
     "请核对原生卡归属和状态，勿重建，核实后用 existing"
   );
-  const { title, projectId, intakeId, parentChat, requestRef } = record7;
+  const { title: title2, projectId, intakeId, parentChat, requestRef } = record7;
   const item = card2.number;
   const { decisionGrant, ...planningFields } = extra2;
   const event2 = {
@@ -11504,8 +11710,8 @@ function init(exe, me, x) {
     event: "intake-" + intakeId,
     intakeId,
     coordinatorChat: me.id,
-    project: project2,
-    title,
+    project: project3,
+    title: title2,
     priority,
     criteria,
     ...planningFields,
@@ -11528,7 +11734,7 @@ function init(exe, me, x) {
     return out2;
   });
   if (!("rev" in created)) return created;
-  const result3 = cli(exe, "orchestration", "run-create", "--objective", "#" + item + " " + title);
+  const result3 = cli(exe, "orchestration", "run-create", "--objective", "#" + item + " " + title2);
   const run2 = result3.run ?? result3;
   const id = typeof run2 === "string" ? run2 : run2.runId || run2.id;
   if (typeof id !== "string" || !id.startsWith("run_")) return { ...created, bindManually: result3 };
@@ -11536,11 +11742,11 @@ function init(exe, me, x) {
     (db) => mutate(db, { op: "bind", item, event: "bind-" + item, version: 1, rev: created.rev, run: id }, me.id)
   );
   const bound2 = { ...out, run: id, coordinatorChat: me.id, strategy: route(extra2) };
-  if (!requestRef || x.existing || me.title !== title) return bound2;
-  const label = ("协作 #" + item + " · " + title).slice(0, 80);
+  if (!requestRef || x.existing || me.title !== title2) return bound2;
+  const label2 = ("协作 #" + item + " · " + title2).slice(0, 80);
   try {
-    cli(exe, "chat", "rename", "--session", me.id, "--name", label);
-    return { ...bound2, chatLabel: label };
+    cli(exe, "chat", "rename", "--session", me.id, "--name", label2);
+    return { ...bound2, chatLabel: label2 };
   } catch (error) {
     if (error instanceof Exit) throw error;
     return { ...bound2, labelNotice: "协作标题未确认，事项已登记，无需重新建卡" };
@@ -11551,9 +11757,9 @@ function init(exe, me, x) {
 var import_node_util11 = require("node:util");
 
 // engine/manual-policy.ts
-var import_node_path10 = require("node:path");
+var import_node_path9 = require("node:path");
 var import_node_util10 = require("node:util");
-var cardPath = (cache) => (0, import_node_path10.join)(cache, "bot-items.sqlite");
+var cardPath = (cache) => (0, import_node_path9.join)(cache, "bot-items.sqlite");
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current3(db, owner2, t) {
@@ -11580,7 +11786,7 @@ function current3(db, owner2, t) {
 function idle(cache, t) {
   const chats2 = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
   return withDb(
-    (0, import_node_path10.join)(cache, "agent-session-domain.db"),
+    (0, import_node_path9.join)(cache, "agent-session-domain.db"),
     (db) => [...chats2].every(
       (c) => !!c && db.one(
         "SELECT json_extract(record_json,'$.lastTurn.state') state FROM agent_session_records WHERE session_id=?",
@@ -11712,7 +11918,7 @@ function baseline(db, t) {
   if (!w?.path || !w.branch || !(0, import_node_util11.isDeepStrictEqual)(Path(w.path).resolve({ strict: true }), root))
     throw new ValueError("workspace");
   const head = verify_root(root, w.branch, joinPath(root, ".git").resolve({ strict: true }));
-  if (head !== w.head || git2(root, "diff", "--cached", "--name-only"))
+  if (head !== w.head || git(root, "diff", "--cached", "--name-only"))
     throw new ValueError("head or index changed");
   const old = w.preserved ?? {};
   const files = changed_files(root, head);
@@ -11725,13 +11931,13 @@ function safe(db, t, root, review4) {
   const [unchanged, stamp] = baseline(db, t);
   return unchanged || review4 === stamp;
 }
-function sync(home2, root = null, only = null, project2 = null, review4 = null, local = null) {
+function sync(home2, root = null, only = null, project3 = null, review4 = null, local = null) {
   const cache = String(root ?? source());
   const empty = { released: [], held: [], wake: [] };
   if (!joinPath(cache, "bot-items.sqlite").is_file() || !joinPath(home2, "state.sqlite").is_file())
     return empty;
   const expected = withLedger(home2, false, (db) => {
-    const tasks = readTasks(db).filter((t) => (!only || only === t.item) && (!project2 || t.projectId === project2));
+    const tasks = readTasks(db).filter((t) => (!only || only === t.item) && (!project3 || t.projectId === project3));
     return candidates2(new Store(db.db), cache, tasks);
   });
   if (!expected.length) return empty;
@@ -11777,7 +11983,7 @@ var exclusiveFields = [
   "after"
 ];
 function readonly(t, j) {
-  return t.workspace?.mode === "read" && !!j.resources?.length && j.resources.every((resource) => resource.startsWith("slot:") || resource.startsWith("service-read:")) && !exclusiveFields.some((field2) => nonempty(j[field2])) && (j.environmentMode == null || j.environmentMode === "read") && (j.dataMode == null || j.dataMode === "read");
+  return t.workspace?.mode === "read" && !!j.resources?.length && j.resources.every((resource) => resource.startsWith("slot:") || resource.startsWith("service-read:")) && !exclusiveFields.some((field3) => nonempty(j[field3])) && (j.environmentMode == null || j.environmentMode === "read") && (j.dataMode == null || j.dataMode === "read");
 }
 function receipt(t, j, mail2) {
   if (!j.ref || !j.chat || !t.coordinatorChat || !t.run) return null;
@@ -11787,8 +11993,8 @@ function receipt(t, j, mail2) {
   );
   if (sent.length !== 1) return null;
   const replies = mail2.filter((m) => m.thread_id === j.ref && m.id !== j.ref);
-  const text4 = botName(t, j.role) + " ended its turn without answering your question, so do it yourself or tell your owner that " + botName(t, j.role) + " couldn't take it.";
-  const markers2 = replies.filter((m) => m.body === text4);
+  const text5 = botName(t, j.role) + " ended its turn without answering your question, so do it yourself or tell your owner that " + botName(t, j.role) + " couldn't take it.";
+  const markers2 = replies.filter((m) => m.body === text5);
   if (markers2.length !== 1 || !markers2[0].delivered_at || replies.some(
     (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || nonempty(m.payload) || !(m.sequence > sent[0].sequence && m.sequence <= markers2[0].sequence)
   ))
@@ -11942,7 +12148,7 @@ function inspect2(home2, exe = null, apply3 = false, only = null, pressure = fal
 function registeredProjects() {
   const db = ledger(HOME);
   try {
-    const configured = config2(db).projects ?? {};
+    const configured = config(db).projects ?? {};
     return Object.keys(configured).map((id) => inspect(registry(db, id)));
   } finally {
     db.finish(false);
@@ -11950,12 +12156,15 @@ function registeredProjects() {
 }
 function mine(db, me) {
   const chat = me.id;
+  const context = contextAdvice(me.home ? "home" : "coordinator", contextLoad(chat), thresholds(db));
   const result3 = routes(db, chat);
-  const limit = policy2(db).summaryLimit ?? 24;
+  const cap = policy2(db).summaryLimit ?? 24;
+  const limit = context && context.level !== "watch" ? Math.min(3, cap) : cap;
   const open2 = result3.routes.filter((r) => !CLOSED.has(r.stage));
   const closed = result3.routes.filter((r) => CLOSED.has(r.stage)).sort((a, b) => b.item - a.item);
   return {
     ...result3,
+    ...context ? { context } : {},
     routes: [...open2, ...closed.slice(0, limit)],
     ...closed.length > limit ? { moreClosed: { count: closed.length - limit, full: "rd.cjs routes" } } : {},
     chat,
@@ -12003,6 +12212,7 @@ function open(exe, me, live, input) {
   if (requests.length > 1) {
     requests = withLedger2((db) => {
       const batch = input.map((x) => {
+        if (x.nonProject) return { ...x, source: "batch" };
         const target2 = resolveNew(db, me.id, x);
         return { ...x, source: "batch", ..."projectId" in target2 ? { projectId: target2.projectId } : {} };
       });
@@ -12019,13 +12229,14 @@ function open(exe, me, live, input) {
     }
   });
 }
-function main({ action: action2, orca: orca2 }) {
+function main({ action: action2, orca: orca2, inputText }) {
   if (action2 === "projects") return registeredProjects();
   const [me, live] = identity(orca2);
+  if (action2 === "overview") return overview(HOME, me);
   if (action2 === "here") return { chat: me.id, home: me.home };
   if (action2 === "mine") return withLedger2((db) => mine(db, me));
   if (action2 === "reconcile") return reconcile5(orca2, me);
-  const input = decodeLedger(sys.stdin.read());
+  const input = decodeLedger(inputText ?? sys.stdin.read());
   if (action2 === "open") return open(orca2, me, live, Array.isArray(input) ? input : [input]);
   if (Array.isArray(input)) throw new ValueError("请传单个操作对象");
   switch (action2) {
@@ -12041,14 +12252,127 @@ function main({ action: action2, orca: orca2 }) {
     case "review":
       return withLedger2((db) => review2(db, me, live, input));
     case "resolve":
-      return withLedger2((db) => resolve5(db, me.id, input));
+      return withLedger2((db) => resolve4(db, me.id, input));
     case "recover": {
-      const { item } = cli(orca2, "bot", "item", "show", int2(input.item));
+      const { item } = cli(orca2, "bot", "item", "show", int(input.item));
       return withLedger2((db) => transfer(db, me, live, input, item));
     }
     default:
       throw new ValueError("请核对协调命令");
   }
+}
+
+// scheduler/inputs.ts
+var text4 = string2().check(_minLength(1));
+var bool = optional(boolean2());
+var count = optional(literal([1, 2]));
+var fields2 = { jointCheck: bool, fullRetest: bool, sharedLogic: bool, accountCount: count };
+var outcome = literal(["PASS", "FAIL", "BLOCKED"]);
+var choice = {
+  category: literal(scopes),
+  reason: text4,
+  impact: text4,
+  plan: text4,
+  risk: literal(["low", "normal", "high"]),
+  reversible: literal(true),
+  evidence: optional(text4)
+};
+var verification = { decision: text4, outcome: literal(["pass", "fail", "rework"]), evidence: text4 };
+var actions = {
+  decision: strictObject({
+    ...choice,
+    reversible: boolean2(),
+    human: bool,
+    action: literal("decision"),
+    rev: optional(int2())
+  }),
+  "resolve-decision": looseObject({ action: literal("resolve-decision"), ...choice }),
+  "decision-result": looseObject({ action: literal("decision-result"), ...verification }),
+  authority: looseObject({
+    action: literal("authority"),
+    level: literal([0, 1, 2]),
+    verified: literal(true),
+    replyRef: text4,
+    note: text4
+  }),
+  "resume-notice": looseObject({ action: literal("resume-notice"), job: text4, ref: text4 }),
+  dispatch: looseObject({ action: literal("dispatch"), role: text4, ...fields2 }),
+  review: looseObject({
+    action: literal("review"),
+    job: text4,
+    ref: text4,
+    confirmed: boolean2(),
+    completed: boolean2()
+  }),
+  decide: looseObject({
+    action: literal("decide"),
+    result: outcome,
+    candidate: text4,
+    reviewed: boolean2()
+  }),
+  approve: looseObject({ action: literal("approve"), step: text4, artifact: text4 })
+};
+var action = looseObject({ action: text4, rev: optional(int2()) });
+var common = { item: int2().check(_positive()), event: text4 };
+var event = looseObject({ ...common, op: text4 });
+var events = {
+  "resolve-decision": looseObject({ ...common, op: literal("resolve-decision"), ...choice }),
+  "decision-result": looseObject({ ...common, op: literal("decision-result"), ...verification }),
+  reserve: looseObject({ ...common, op: literal("reserve"), role: text4, job: text4, ...fields2 }),
+  verdict: looseObject({ ...common, op: literal("verdict"), candidate: text4, result: outcome }),
+  release: looseObject({
+    ...common,
+    op: literal("release"),
+    job: text4,
+    ref: string2(),
+    confirmed: boolean2(),
+    completed: bool
+  })
+};
+var result2 = looseObject({
+  status: literal(["PASS", "FAIL", "BLOCKED", "UNTESTED"]),
+  via: text4,
+  actual: text4,
+  evidence: text4
+});
+var test = looseObject({
+  results: record2(text4, result2),
+  temporary: optional(literal(["removed", "retained", "pending"])),
+  accountStatus: optional(literal(["logged-out", "unused", "unknown"]))
+});
+var InputError = class extends ValueError {
+  constructor(issues) {
+    super("输入格式不完整，请核对 " + issues.map((i) => i.field).join("、"));
+    this.issues = issues;
+  }
+  issues;
+};
+function checked2(schema, value) {
+  const parsed = safeParse(schema, value);
+  if (!parsed.success)
+    throw new InputError(
+      parsed.error.issues.slice(0, 6).map((issue2) => ({
+        field: issue2.path.map(
+          (k) => String(k).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)
+        ).join(".") || "JSON",
+        code: issue2.code
+      }))
+    );
+  return parsed.data;
+}
+function actInput(raw) {
+  const input = checked2(action, raw);
+  if (Object.hasOwn(actions, input.action)) checked2(actions[input.action], raw);
+  return input;
+}
+function eventInput(raw) {
+  const input = checked2(event, raw);
+  if (Object.hasOwn(events, input.op)) checked2(events[input.op], raw);
+  return input;
+}
+var testInput = (raw) => checked2(test, raw);
+function specialistDecision(op, value) {
+  return op === "resolve-decision" ? { ...checked2(strictObject(choice), value), op } : { ...checked2(strictObject(verification), value), op };
 }
 
 // scheduler/command-source.ts
@@ -12064,9 +12388,9 @@ var submission = (op) => [
 ].includes(op);
 function preflightSubmission(db, opt, op) {
   const ref = val({ ref: opt.arg }, "ref");
-  const input = parse3(sys.stdin.read());
+  const input = parse2(opt.inputText ?? sys.stdin.read());
   const keys = Object.keys(input ?? {});
-  const matches = (a, b) => keys.length === 2 && keys.includes(a) && keys.includes(b);
+  const matches2 = (a, b) => keys.length === 2 && keys.includes(a) && keys.includes(b);
   let fields3 = input;
   const recording = op === "resolve-decision" || op === "decision-result";
   if (recording)
@@ -12083,8 +12407,8 @@ function preflightSubmission(db, opt, op) {
     ensure(!opt.sandbox, "代码审查仅由在途审查岗提交");
     fields3 = { report: input };
   } else if (op === "commit")
-    ensure(!opt.sandbox && matches("files", "message"), "开发岗提交仅传 files 和 message");
-  else if (op === "observe") ensure(matches("runtime", "point"), "只接受本轮 runtime 和 point");
+    ensure(!opt.sandbox && matches2("files", "message"), "开发岗提交仅传 files 和 message");
+  else if (op === "observe") ensure(matches2("runtime", "point"), "只接受本轮 runtime 和 point");
   else {
     ensure(
       !opt.sandbox && input && typeof input === "object" && !Array.isArray(input),
@@ -12165,8 +12489,8 @@ var requiresCard = /* @__PURE__ */ new Set([
   "independent"
 ]);
 function preflightEvent(db, opt, home2) {
-  const raw = opt.arg && opt.arg !== "-" ? opt.arg : sys.stdin.read();
-  const ev = eventInput(parse3(raw.replace(/^\uFEFF/, "")));
+  const raw = opt.arg && opt.arg !== "-" ? opt.arg : opt.inputText ?? sys.stdin.read();
+  const ev = eventInput(parse2(raw.replace(/^\uFEFF/, "")));
   const { item, op } = ev;
   ensure(
     !["commit", "test-plan", "test-results", "code-review", "handoff"].includes(op),
@@ -12195,7 +12519,7 @@ function preflightEvent(db, opt, home2) {
     const native2 = at(cli(opt.orca, "bot", "item", "show", item), "item");
     ensure(native2.chat?.id === me.id && native2.number === item, "原生卡已切换归属");
     if (first) {
-      const t = parse3(first.data);
+      const t = parse2(first.data);
       ensure(me.id === t.coordinatorChat && !me.home && t.run, "首次协作仅由原负责人核实回执");
       ensure(
         ["in-progress", "in_progress"].includes(native2.status) && native2.title === t.title,
@@ -12204,7 +12528,7 @@ function preflightEvent(db, opt, home2) {
       const box = cli(opt.orca, "orchestration", "inbox", "--run", t.run, "--full", "--limit", 100);
       sender.firstReceipt = firstReceipt(t, ev, box.messages);
     }
-    if (op === "new" && nonempty(config2(db).projects))
+    if (op === "new" && nonempty(config(db).projects))
       ensure(nonempty(ev.projectId) || ev.nonProject === true, "新项目须经 coord.cjs init 受理");
     sender.live = native2;
   }
@@ -12223,9 +12547,169 @@ function isRegistered(t, posted) {
   return previous?.ref === ref && previous.chat === actor && previous.role === QA && t.stage === "test" && t.chats?.[QA] === actor && t.coordinatorChat === ticket2.coordinatorChat && previous.notice?.kind === "results" && previous.notice.ref === ref && previous.notice.version === t.version && previous.notice.candidate === t.candidate && previous.notice.run === t.run && equal(previous.receipt, fields3.receipt);
 }
 
+// engine/publication.ts
+var import_node_child_process3 = require("node:child_process");
+var import_node_fs6 = require("node:fs");
+var import_node_path10 = require("node:path");
+var role = "代码审查工程师";
+function check3(ok, message3) {
+  if (!ok) throw Error(message3);
+}
+function git2(root, ...args) {
+  const env2 = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  for (const k of ["GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]) delete env2[k];
+  const proc = (0, import_node_child_process3.spawnSync)("git", ["-C", root, ...args], {
+    timeout: 3e4,
+    windowsHide: true,
+    encoding: "utf8",
+    env: env2
+  });
+  check3(proc.status === 0, "Git 未确认完成。请先核实本地和远端状态，勿重复推送");
+  return proc.stdout.trim();
+}
+function ticket(db, item) {
+  const row = db.one("SELECT data FROM tickets WHERE id=?", item);
+  check3(row, "事项不存在");
+  return decodeLedger(row.data);
+}
+function destinationLabel(raw) {
+  const clean3 = raw.split(/[?#]/, 1)[0];
+  if (/^[a-z]+:\/\//i.test(clean3)) {
+    const url = new URL(clean3);
+    return url.host + url.pathname;
+  }
+  const scp = /^(?:[^@/]+@)?([^:/\\]+):([^/\\].*)$/.exec(clean3);
+  if (scp) return scp[1] + "/" + scp[2];
+  return clean3.replaceAll("\\", "/").split("/").slice(-2).join("/");
+}
+var key6 = (item) => "podweft:publication:" + item;
+function prepare4(file, t) {
+  const w = t.workspace, r = t.codeReview;
+  const reviewer = t.teamScope?.bots[role], chat = t.chats?.[role];
+  check3(
+    t.stage === "done" && !t.externalClosure && !t.reportedFailures?.length && t.mode === "delivery" && t.projectId && w?.mode === "write" && t.testRef && r?.required && r.status === "passed" && r.ref && r.ref !== t.testRef && r.evidence && reviewer && chat && chat !== t.coordinatorChat,
+    "仅限已验收且完成独立审查的交付"
+  );
+  check3(
+    t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
+    "审批版本不匹配"
+  );
+  const projects = JSON.parse((0, import_node_fs6.readFileSync)((0, import_node_path10.join)((0, import_node_path10.dirname)(file), "projects.json"), "utf8")).projects;
+  const p = projects[t.projectId];
+  check3(
+    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path10.resolve)(p.root) === (0, import_node_path10.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
+    "仅支持登记的个人开发分支"
+  );
+  const { root, personalBranch: branch2, remote } = p;
+  check3(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(remote) && branch2 && !branch2.startsWith("-"), "推送目标无效");
+  git2(root, "check-ref-format", "refs/heads/" + branch2);
+  check3(
+    git2(root, "branch", "--show-current") === branch2 && git2(root, "rev-parse", "HEAD") === w.head,
+    "本地分支或提交已变化"
+  );
+  const urls = git2(root, "remote", "get-url", "--push", "--all", remote).split(/\r?\n/);
+  check3(
+    urls.length === 1 && urls[0] === git2(root, "remote", "get-url", remote),
+    "请先核对本机远程仓库的读写地址"
+  );
+  const base = git2(root, "rev-parse", "--verify", "refs/remotes/" + remote + "/" + branch2);
+  const head = w.head;
+  check3(base !== head && git2(root, "merge-base", base, head) === base, "没有可推送的快进提交");
+  const commits = git2(root, "rev-list", "--reverse", base + ".." + head).split(/\r?\n/);
+  check3(
+    w.commits?.length && commits.every((c) => w.commits.includes(c)) && !git2(root, "rev-list", "--merges", base + ".." + head),
+    "存在其他事项或未核实的提交，请逐笔核对"
+  );
+  const plan5 = {
+    item: t.item,
+    revision: t.rev,
+    branch: branch2,
+    remote,
+    destination: destinationLabel(urls[0]),
+    base,
+    head,
+    commits,
+    project: String(t.projectId),
+    version: t.version
+  };
+  const stamp = digest(JSON.stringify([plan5, t.rev, r.ref, t.testRef, chat, reviewer.id, urls[0], root]));
+  return { plan: { ...plan5, digest: stamp }, root, chat, reviewer };
+}
+function previewPush(file, item) {
+  const plan5 = prepare4(
+    file,
+    withDb(file, (db) => ticket(db, item))
+  ).plan;
+  const row = withDb(file, (db) => db.one("SELECT data FROM config WHERE name=?", key6(item)));
+  const prior = row && JSON.parse(row.data);
+  return { ...plan5, approved: prior?.state === "approved" && prior.digest === plan5.digest };
+}
+function publicationActor(file, item) {
+  const { reviewer, chat } = prepare4(
+    file,
+    withDb(file, (db) => ticket(db, item))
+  );
+  return { reviewer, chat };
+}
+function executePush(file, item, actor) {
+  const { plan: plan5, chat, root } = prepare4(
+    file,
+    withDb(file, (db) => ticket(db, item))
+  );
+  check3(chat === actor, "仅原审查会话可执行");
+  const ref = "refs/heads/" + plan5.branch;
+  function verify2(db) {
+    const data = db.one("SELECT data FROM config WHERE name=?", key6(item))?.data;
+    const permission = data && JSON.parse(data);
+    check3(
+      permission?.state === "approved" && permission.digest === plan5.digest,
+      "未取得该版本的一次性推送授权"
+    );
+  }
+  withDb(file, verify2);
+  const target2 = () => git2(root, "ls-remote", "--refs", plan5.remote, ref).split(/\s+/)[0];
+  check3(target2() === plan5.base, "远端基线已变化，重新核实提交清单");
+  const latest = previewPush(file, item);
+  check3(latest.digest === plan5.digest, "本地版本已变化");
+  const record7 = (db, state) => db.put(key6(item), { digest: plan5.digest, head: plan5.head, state, at: iso() });
+  withDb(
+    file,
+    (db) => {
+      verify2(db);
+      const current4 = ticket(db, item);
+      check3(
+        current4.stage === "done" && current4.rev === plan5.revision && current4.version === plan5.version && current4.build?.head === plan5.head,
+        "验收状态已变化"
+      );
+      record7(db, "running");
+    },
+    "write"
+  );
+  try {
+    git2(
+      root,
+      "-c",
+      "push.followTags=false",
+      "-c",
+      "remote." + plan5.remote + ".mirror=false",
+      "push",
+      "--no-force",
+      "--recurse-submodules=no",
+      plan5.remote,
+      plan5.head + ":" + ref
+    );
+    check3(target2() === plan5.head, "推送结果未知，请先核实远端");
+  } catch {
+    withDb(file, (db) => record7(db, "unknown"), "write");
+    throw Error("推送未确认，请核实远端，禁止直接重试");
+  }
+  withDb(file, (db) => record7(db, "pushed"), "write");
+  return { state: "pushed", head: plan5.head };
+}
+
 // scheduler/action_errors.ts
 var import_node_crypto8 = require("node:crypto");
-var OPS3 = [
+var OPS4 = [
   "plan",
   "workspace",
   "reserve",
@@ -12240,11 +12724,11 @@ var OPS3 = [
 ];
 var prefix = (t) => "action-errors:" + t.item + ":";
 function key7(t, ev, actor) {
-  if (!t || !actor || t.coordinatorChat !== actor || t.rev !== ev.rev || !ev.op || !OPS3.includes(ev.op))
+  if (!t || !actor || t.coordinatorChat !== actor || t.rev !== ev.rev || !ev.op || !OPS4.includes(ev.op))
     return null;
   return prefix(t) + ev.op;
 }
-function check3(db, t, ev, actor) {
+function check4(db, t, ev, actor) {
   const name = key7(t, ev, actor);
   if (!name || !t) return null;
   const seen = get2(db, name);
@@ -12266,7 +12750,7 @@ function record6(db, name, t, error) {
   return count2 >= 2 ? "连续两次同类失败，停止重试并反馈负责人。不要读内部脚本、改项目配置或代审批。" : null;
 }
 function stopped(db, t) {
-  return OPS3.filter((op) => {
+  return OPS4.filter((op) => {
     const row = get2(db, prefix(t) + op);
     return row?.rev === t.rev && row.count >= 2;
   });
@@ -12274,10 +12758,10 @@ function stopped(db, t) {
 
 // scheduler/actions-ledger.ts
 var homePath = () => joinPath(Path.home(), ".orca-rd");
-function readLedger(home2, read) {
+function readLedger(home2, read2) {
   const db = new Connection(joinPath(home2, "state.sqlite"), { readOnly: true });
   try {
-    return read(db);
+    return read2(db);
   } finally {
     db.finish(false);
   }
@@ -12310,7 +12794,7 @@ function close_tree(db, t) {
   return true;
 }
 function dispatch_context(db, ref) {
-  const project2 = (source2, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(source2, k)).map((k) => [k, Reflect.get(source2, k)]));
+  const project3 = (source2, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(source2, k)).map((k) => [k, Reflect.get(source2, k)]));
   const [t, id] = reference(
     db,
     ref,
@@ -12324,7 +12808,7 @@ function dispatch_context(db, ref) {
   if (nonempty(get(t, "projectId"))) {
     verify(db, t);
   }
-  const out = project2(t, [
+  const out = project3(t, [
     "item",
     "version",
     "run",
@@ -12340,7 +12824,7 @@ function dispatch_context(db, ref) {
   ]);
   if (t.projectId) {
     const { runtime } = bound(db, t);
-    const info = project2(runtime, [
+    const info = project3(runtime, [
       "entry",
       "services",
       "nginx",
@@ -12351,7 +12835,7 @@ function dispatch_context(db, ref) {
       "note"
     ]);
     if (nonempty(runtime.systems)) info.systems = Object.keys(runtime.systems);
-    const upstream = config2(db, "environments").upstreams?.[at(t, "environment")];
+    const upstream = config(db, "environments").upstreams?.[at(t, "environment")];
     if (nonempty(upstream)) info.upstream = upstream;
     out.runtime = info;
   }
@@ -12365,16 +12849,59 @@ function dispatch_context(db, ref) {
   if (nonempty(j.testData)) out.testData = j.testData;
   if (j.chat) out.chat = j.chat;
   compact(t, j, out);
+  const testMode = t.testMode ?? (isolatedReport(t) && Object.values(t.cases ?? {}).some((c) => c.via === "source") ? "reproduction" : "business");
+  if (j.role === QA && t.stage === "test") {
+    out.testMode = testMode;
+    out.testFocus = {
+      business: "以用户操作及真实数据为准，优先主路径、关键分支与相邻回归。安装编译、源码调查和类型检查交原开发岗。",
+      reproduction: "用独立输入复现基线，再对同一候选验证差异。复用已核实的命令和兼容缓存，避免重复安装或全仓检查。",
+      technical: "只验证授权的专项指标、边界及回归。明确环境、输入、测量方法与未测范围。"
+    }[testMode];
+    if (t.blind) {
+      out.blind = true;
+      delete out.usage;
+      delete out.navigation;
+    }
+  }
+  if (t.setupHint && t.setupHint.version < t.version && t.setupHint.key === t.sessionScope && (ENGINEERS.has(j.role) && t.stage === "build" || j.role === QA && !t.blind && !Object.values(t.transfer ?? {}).some((v) => v.details.cache))) {
+    out.cacheHint = {
+      cache: t.setupHint.cache,
+      check: "同事项同范围的工具缓存线索。先核对锁文件、工具版本和可用性。写目录、账号、数据与浏览器配置独立。"
+    };
+  }
+  if (!t.projectId && !t.workspace && t.mode === "report" && t.build?.validation !== "runtime") {
+    out.isolated = true;
+    out.local = "本轮仅限指定隔离目录，不执行 rd.cjs observe、commit 或 workspace。按本次授权在本地保留差异、验证命令与证据。";
+  }
   if (ENGINEERS.has(j.role) && ["build", "fix"].includes(t.stage) && !j.jointCheck && !j.parentRef)
-    out.transferCommand = "将脱敏 JSON 交给 node $rd handoff <本次原消息ID>。按需填写 root 工作目录、baseline 基线、candidate 候选、setup 安装参数及生成步骤、command 验证命令、entry 操作入口、changed 变更定位、limits 限制、cache 可复用工具、evidence 证据位置。每项为短字符串，勿传凭据。已登记后仍须回复原消息。";
+    out.transferCommand = "node $rd handoff <本次原消息ID> --file <UTF-8 JSON 文件>。按需填 root、baseline、candidate、setup、command、entry、changed、limits、cache、evidence。每项短字符串，不传凭据。登记后仍须回复原消息。";
   if (t.transfer && ["test", "fix", "diagnose"].includes(t.stage) && [QA, "前端工程师", "后端工程师", "架构师"].includes(j.role)) {
     const current4 = Object.entries(t.transfer).filter(
       ([, v]) => v.version === t.version && v.scope.some((k) => (j.scope ?? t.criteria).includes(k))
     );
-    if (current4.length) out.handoff = Object.fromEntries(current4.map(([role2, v]) => [role2, v.details]));
+    if (current4.length)
+      out.handoff = Object.fromEntries(
+        current4.map(([role2, v]) => {
+          if (j.role !== QA) return [role2, v.details];
+          const visible = t.blind ? ["root", "candidate", "baseline"] : [
+            "root",
+            "candidate",
+            "baseline",
+            "cache",
+            "entry",
+            "setup",
+            "command",
+            "limits",
+            ...testMode === "business" ? [] : ["changed"]
+          ];
+          return [role2, project3(v.details, visible)];
+        })
+      );
   }
-  if (!t.projectId && t.mode === "report" && t.stage === "test" && j.role === QA && t.cases && Object.keys(t.cases).length && !required2(t) && t.build?.validation !== "runtime") {
-    out.goal = "隔离复验同版结果。优先复用 handoff 中的工作目录、命令和依赖缓存。自行验证边界，UI 题必须真实交互。直接按原消息回复 results，勿执行 observe 或 test-results。";
+  if (j.role === QA && isolatedReport(t)) {
+    out.goal = (t.blind ? "按需求独立准备输入，不读取开发结论。" : "核对同版候选和兼容环境，复用已有入口与工具。") + "独立验证主路径和边界。UI 须真实交互。";
+    out.resultCommand = "按 context.cases 的每个编号独立记录 results，运行 node $rd test-results <本次原消息ID> --file <UTF-8 JSON 文件>。自动关联通知，成功或投递未知均不另发消息。";
+    out.cleanup = "有临时副本才传 temporary。仅回收本岗本轮创建、已确认可丢弃的临时副本，记录 removed。须留证或仍被使用填 retained。归属不明或清理受阻填 pending 并说明原因。不得删除原目录、已有副本或共享缓存。";
   }
   if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
     const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role);
@@ -12396,11 +12923,11 @@ function dispatch_context(db, ref) {
   if (t.stage === "fix" && t.codeReview?.findings?.length) out.reviewFindings = t.codeReview.findings;
   if (j.restartFor) out.localRestart = pinned(t, j);
   if (at(t, "stage") === "test" && equal(at(j, "role"), QA) && nonempty(required2(t))) {
-    if (nonempty(get(t, "caseSource"))) {
+    if (!t.blind && nonempty(get(t, "caseSource"))) {
       out["caseSource"] = at(t, "caseSource");
     }
     if (get(t, "mode") === "report") {
-      out["resultCommand"] = "observe after 和退出清理后，按 ref 用 rd.cjs test-results 提交 results、账号状态和可选 fixture。命令按原消息通知负责人，见 continuation。已发送或结果未知均勿重复回复，勿自行结单。";
+      out["resultCommand"] = "observe after 和退出清理后，按 ref 用 rd.cjs test-results <ref> --file <UTF-8 JSON 文件> 提交 results、账号状态和可选 fixture。命令按原消息通知负责人，见 continuation。已发送或结果未知均勿重复回复，勿自行结单。";
     }
     const pending5 = j.fullRetest ? void 0 : followup(t);
     if (pending5) out.followup = pending5;
@@ -12418,14 +12945,14 @@ function dispatch_context(db, ref) {
     };
   }
   if (nonempty(get(j, "jointCheck")) || at(t, "stage") === "test" && (get(get(t, "build", {}), "validation") === "runtime" || !!t.projectId && t.build?.validation !== "source") && equal(at(j, "role"), QA)) {
-    out["observe"] = "实际操作前后各用 rd.cjs observe <原消息ID>，标准输入 JSON {point:before或after,runtime:{pid:实测服务进程号,deployment:实测版本依据}}。运行工作区 runtime 对象还需实际对象 runtimeDigest，与候选核对。";
+    out["observe"] = "实际操作前后各用 rd.cjs observe <原消息ID>，用 --file 或标准输入提交 JSON {point:before或after,runtime:{pid:实测服务进程号,deployment:实测版本依据}}。运行工作区 runtime 对象还需实际对象 runtimeDigest，与候选核对。";
     if (!nonempty(get(j, "jointCheck")) && nonempty(get(get(t, "build", {}), "runtimeDigest"))) {
       out["runtimeDigest"] = at(at(t, "build"), "runtimeDigest");
     }
   }
-  const baseline2 = carry(db, t);
-  if (nonempty(baseline2) && !equal(at(j, "role"), QA)) {
-    out["priorDelivery"] = baseline2;
+  if (j.role !== QA) {
+    const baseline2 = carry(db, t);
+    if (nonempty(baseline2)) out.priorDelivery = baseline2;
   }
   return out;
 }
@@ -12568,7 +13095,7 @@ function applyRequest(db, opt, home2) {
   const ev = input;
   startWrite(db, sender);
   const current4 = tickets(db)[ev.item];
-  const counter = check3(db, current4, ev, sender.actor);
+  const counter = check4(db, current4, ev, sender.actor);
   let out;
   try {
     out = mutate(db, ev, sender.actor, sender.firstReceipt);
@@ -12591,7 +13118,7 @@ function applyRequest(db, opt, home2) {
 function checkpoint(db, opt) {
   const ref = val({ ref: opt.arg }, "ref");
   const [t, job] = reference(db, ref, "仅允许当前在途派工更新自己的检查点");
-  const fields3 = parse3(sys.stdin.read());
+  const fields3 = parse2(opt.inputText ?? sys.stdin.read());
   ensure(
     fields3 && typeof fields3 === "object" && !Array.isArray(fields3) && Object.keys(fields3).every(
       (k) => ["done", "next", "sideEffects", "evidence", "restartReady"].includes(k)
@@ -12615,11 +13142,11 @@ function inspectLedger(db, opt, board) {
   const store = new Store(db.db);
   switch (opt.action) {
     case "import-native":
-      return import_native(db, parse3(sys.stdin.read()));
+      return import_native(db, parse2(opt.inputText ?? sys.stdin.read()));
     case "accounts":
       return status(db, readTasks(db));
     case "stats":
-      return statistics(readTasks(db), opt.arg ? int2(opt.arg) : null, now());
+      return statistics(readTasks(db), opt.arg ? int(opt.arg) : null, now());
     case "checkpoint":
       return checkpoint(db, opt);
     case "patrol": {
@@ -12637,12 +13164,12 @@ function inspectLedger(db, opt, board) {
     case "routes":
       return routes(db);
     case "history":
-      return store.all("SELECT ts,data FROM events WHERE item=? ORDER BY rowid", int2(opt.arg)).map((row) => ({ time: row.ts, event: parse3(row.data) }));
+      return store.all("SELECT ts,data FROM events WHERE item=? ORDER BY rowid", int(opt.arg)).map((row) => ({ time: row.ts, event: parse2(row.data) }));
     case "show":
     case "handover": {
-      const row = store.one("SELECT data FROM tickets WHERE id=?", int2(opt.arg));
+      const row = store.one("SELECT data FROM tickets WHERE id=?", int(opt.arg));
       if (!row) throw new ValueError("事项未登记");
-      const t = parse3(row.data);
+      const t = parse2(row.data);
       const prior = carry(db, t);
       const out = opt.action === "handover" ? handover(t) : { ...t };
       if (nonempty(prior)) out.priorDelivery = prior;
@@ -12667,8 +13194,8 @@ function inspectLedger(db, opt, board) {
 }
 function execute(opt) {
   if (opt.action === "strategy" || opt.action === "compare") {
-    const req = parse3(
-      sys.stdin.read()
+    const req = parse2(
+      opt.inputText ?? sys.stdin.read()
     );
     print(dump(opt.action === "strategy" ? preview(req) : compare2(req)));
     return null;
@@ -12699,7 +13226,7 @@ function execute(opt) {
     }
     startWrite(db);
     if (opt.action === "account-clear") {
-      const req = parse3(sys.stdin.read());
+      const req = parse2(opt.inputText ?? sys.stdin.read());
       ensure(req?.confirmedOffline === true, "请先核实专用测试账号确已离线");
       const data = readTasks(db), before = available(db, data);
       clear(db, val(req, "account"), val(req, "event"));
@@ -12741,13 +13268,21 @@ function checkDispatch(home2, t, x) {
     "派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界"
   );
   safeText(note, 1e3);
+  checkEncoding("note", note);
   const prior = t.chats?.[role2];
-  let contextAdvice;
+  let contextAdvice2;
   if (prior && !x.restartFor && !t.handoffs?.[role2] && !Object.values(waits(t)).some((w) => w.role === role2) && (x.chat === void 0 || x.chat === prior || x.chat === "new" && !x.replacementReason)) {
-    const choice2 = chatChoice(t, role2, contextLoad(prior));
-    contextAdvice = choice2.contextAdvice ?? choice2.replacementReason;
+    const scope2 = t.sessionScope ?? (!t.projectId && ENGINEERS.has(role2) && t.stage === "build" ? inferScope({ note }) : void 0);
+    const choice2 = chatChoice(
+      { ...t, sessionScope: scope2 },
+      role2,
+      contextLoad(prior),
+      readLedger(home2, thresholds)
+    );
+    contextAdvice2 = choice2.contextAdvice ?? choice2.replacementReason;
     if (choice2.replacementReason)
       Object.assign(x, { chat: "new", replacementReason: choice2.replacementReason });
+    else if (x.chat === "new" && !x.replacementReason) x.chat = choice2.chat;
   }
   ensure(
     !job || !Object.hasOwn(t.jobs, job) || !nonempty(t.jobs[job]),
@@ -12767,9 +13302,9 @@ function checkDispatch(home2, t, x) {
   );
   if (!Object.hasOwn(x, "environmentMode")) {
     if (x.restartFor) x.environmentMode = "exclusive";
-    else if (role2 === OPS) x.environmentMode = "read";
+    else if (role2 === OPS2) x.environmentMode = "read";
   }
-  if (role2 === OPS) {
+  if (role2 === OPS2) {
     ensure(
       ["build", "fix", "diagnose"].includes(t.stage) || x.restartFor,
       "实施岗须先 build。已有运行信息只需复核，不必重派"
@@ -12779,30 +13314,32 @@ function checkDispatch(home2, t, x) {
       "实施岗自动关联本机资源，去掉 resources 和 dataMode，更新时指定 environmentMode=exclusive"
     );
   }
-  return contextAdvice;
+  return contextAdvice2;
 }
 function qa_note(t) {
   if (t.stage !== "test") {
     return "";
   }
-  let msg = "无需查调度脚本、数据库或全量历史。先验业务主路径，工具报错按提示修正一次仍阻塞就反馈。";
+  if (isolatedReport(t))
+    return "按 context.testFocus 实测。每个编号分别填 via、status、actual、evidence，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，实测与证据各限 500 字。不改用例编号和实际渠道，缺证如实标注。按 context.cleanup 处理本轮临时副本。";
+  let msg = "无需查调度脚本、数据库或全量历史。按 context.testFocus 验证，工具报错按提示修正一次仍阻塞就反馈。";
   if (required2(t)) {
     if (t.mode === "report" && t.strategy?.workType === "verify") {
-      msg += "实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。";
+      msg += "实测后先 observe after，注销并回收浏览器，再用 node $rd test-results $ref --file <UTF-8 JSON 文件> 登记一次。传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。";
     }
-    msg += valid(t) ? "同一候选补验复用 context.casePlan。" : "仅按本轮目标和 usage 设计用例。若有 context.caseSource，已选步骤可直接沿用，只补新增编号，见 quality-gate 的用例登记示例。传 module、feature、scope（默认 impact，明确全验 full，补验 retest）、preconditions、limits、steps 后执行 node $rd test-plan <原消息ID>，成功再 observe before。原用例不可删减，独立分支使用 extra 分编号，逐项回传。" + stepHelp;
+    msg += valid2(t) ? "同一候选补验复用 context.casePlan。" : "仅按本轮目标和 usage 设计用例。若有 context.caseSource，已选步骤可直接沿用，只补新增编号，见 quality-gate 的用例登记示例。传 module、feature、scope（默认 impact，明确全验 full，补验 retest）、preconditions、limits、steps 后执行 node $rd test-plan <原消息ID>，成功再 observe before。原用例不可删减，独立分支使用 extra 分编号，逐项回传。" + stepHelp;
   }
   if (t.build?.validation === "runtime") {
     const digest3 = t.build?.runtimeDigest ? ";runtimeDigest=$actualDigest" : "";
-    msg += "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (digest3 ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + "PowerShell 示例，后测改为 after。\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" + digest3 + "}} | ConvertTo-Json -Depth 6 -Compress | node $rd observe $ref\n";
+    msg += "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (digest3 ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" + digest3 + "}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\nnode $rd observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n";
   }
   return msg + '仅按本次原消息关联回复，无需读脚本或登记裁决。按 cases 编号和实际渠道逐项回传 results，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，actual 和 evidence 各限500字，脱敏且不带查询串。如 {"C1":{"via":"ui","status":"PASS","actual":"实际结果","evidence":"可复核证据"}}，按实测填写。';
 }
 function question(t, x, role2, out, subject) {
-  let body = subject + "\n" + (x.note && x.note.length > 150 ? x.note.slice(0, 120) + "…（摘要）" : x.note) + '\n先用本条原消息 ID 执行 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。终态只回复原消息一次，勿查调度源码或用 next 传消息 ID。';
+  let body = subject + "\n" + (x.note && x.note.length > 150 ? x.note.slice(0, 120) + "…（摘要）" : x.note) + '\n先用本条原消息 ID 执行 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。';
   if (role2 === REVIEWER)
     return body + "按 code-review 技能只读核对 context.codeReview 的差异。用 rd.cjs code-review <原消息ID> 提交本轮证据及问题。禁止改代码、提交、操作环境、代验或裁决。";
-  body += "服务有变更或复用时附 services，验收按 cases 回传 results。";
+  body += !t.projectId && !t.workspace && t.mode === "report" && t.build?.validation !== "runtime" ? "隔离任务不执行 rd.cjs observe、commit 或 workspace。" : "服务有变更或复用时附 services，验收按 cases 回传 results。";
   if (active(t)) {
     body += "\n仅限本次授权的本地 Git 维护，按 context.maintenance 使用原生 Git。禁止改代码、推送和重启。保留本地修改，原回执列出新 HEAD、变更和核对结果。";
   }
@@ -12825,6 +13362,8 @@ function question(t, x, role2, out, subject) {
     body += "\n账号仅用当前派工已分配的身份。遵循 resource-manager 登录规范，禁止打印账号池、原始填充返回值或凭据。终态附 accountStatus，确认注销 logged-out、未登录 unused、未知 unknown、在线未执行 online。";
   }
   if (role2 === QA) {
+    if (isolatedReport(t))
+      body += "\n用 context.resultCommand 和 --file 登记逐项 results，由调度器回复原消息一次，勿另发。";
     body += "\n" + qa_note(t);
     const gaps2 = x.fullRetest ? void 0 : followup(t);
     if (gaps2)
@@ -12836,12 +13375,12 @@ function question(t, x, role2, out, subject) {
     if (t.stage === "test") {
       if (gaps2)
         body += "\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。";
-      body += "\n先看 context.handoff、usage 和 caseSource。继承环境、安装参数和定位，核对版本后独立验证，不能沿用开发结论。只读必要文件，检索优先用 git grep 或 rg 限定目录，避免扫描依赖。两次失败换方式仍受阻或五分钟无进展时报告具体障碍。";
+      body += t.blind ? "\n独立盲验，只依据需求、验收口径与候选版本准备输入，不读取开发结论。" : "\n核对 context.handoff、usage 和 caseSource，仅复用兼容的环境和入口，独立验证结论。两次失败或五分钟无进展时报告具体障碍。";
     }
   }
   if (x.restartFor) {
     body += "\n使用 context.localRestart 复核被测本机进程和产物。仅重启该组件，保持启动参数，查业务就绪；不能重新构建、修改配置、操作账号或更新远端。回复原负责人并提交 services、action=restarted 及实际 pid、head、health、state。异常回报，不重复重启。";
-  } else if (role2 === OPS) {
+  } else if (role2 === OPS2) {
     body += '\n按组件回传 services，如 {"frontend":{"action":"observed","version":"实测版本","pid":1234,"state":"ready","health":"实际就绪依据"}}。只读不更新。健康异常写 degraded/down，未知写 unknown，不凭存活结论建议复用。';
   }
   if (t.authority)
@@ -12950,7 +13489,7 @@ function retestReport(t, x, run2) {
 }
 function closeReport(t, x, run2) {
   ensure(
-    t.mode === "report" && valid(t) && t.strategy?.workType === "verify" && !t.verification && !t.smallBatch && !nonempty(joint(t)) && ["test", "done"].includes(t.stage) && !nonempty(t.checkStop) && !t.approval && !nonempty(t.handoffs) && !nonempty(waits(t)),
+    t.mode === "report" && valid2(t) && t.strategy?.workType === "verify" && !t.verification && !t.smallBatch && !nonempty(joint(t)) && ["test", "done"].includes(t.stage) && !nonempty(t.checkStop) && !t.approval && !nonempty(t.handoffs) && !nonempty(waits(t)),
     "仅独立专项报告使用 report，研发任务按原流程核验"
   );
   const { ref } = x;
@@ -13050,7 +13589,7 @@ function jobStatus(t) {
         "reviewReport"
       ];
       const state = {};
-      for (const field2 of fields3) if (Object.hasOwn(j, field2)) Object.assign(state, { [field2]: j[field2] });
+      for (const field3 of fields3) if (Object.hasOwn(j, field3)) Object.assign(state, { [field3]: j[field3] });
       if (nonempty(j.receipt)) state.receipt = j.receipt;
       if (j.transfer) Object.assign(state, { transferReady: Object.keys(j.transfer) });
       const progress2 = progress_hint(j);
@@ -13065,7 +13604,12 @@ function initialHint(t, n, current4) {
     return "保留失败或阻塞记录，若已授权继续仅 reopen 队首，不重复追加队列";
   if (step2 === "done" && t.synced !== t.rev) return "finish";
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction;
-  if (jobs.length) return jobs.some((j) => !j.ref) ? "核实未绑定消息，勿重发" : "收到终态回执后 review";
+  if (jobs.length) {
+    if (jobs.some((j) => !j.ref)) return "核实未绑定消息，勿重发";
+    if (jobs.length === 1 && t.stage === "build" && !t.projectId && !t.verification && t.mode === "report" && jobs[0].role !== QA)
+      return "收到原岗终态后核对候选和证据，齐全时 steps 合并 review → verify → dispatch，勿重复运行开发验证";
+    return "收到终态回执后 review";
+  }
   if (nonempty(waits(t))) return "已有排队，待资源通知";
   if (step2 === "done") return "已结单";
   if (HOLD.has(step2) || CLOSED.has(step2)) return t.next ?? null;
@@ -13102,8 +13646,8 @@ function addContext(t, n, build3) {
   if (nonempty(t.reportGaps)) n.reportGaps = t.reportGaps;
   if (t.stage === "test" && t.mode === "report") n.reportMode = true;
   if (t.caseSource && nonempty(t.caseSource)) {
-    const { fromItem, steps, copyFrom } = t.caseSource;
-    n.selection = { fromItem, cases: Object.keys(steps), copyFrom: copyFrom ?? null };
+    const { fromItem, steps: steps2, copyFrom } = t.caseSource;
+    n.selection = { fromItem, cases: Object.keys(steps2), copyFrom: copyFrom ?? null };
   }
   if (t.casePlan && nonempty(t.casePlan)) n.caseFile = t.casePlan.file;
   if (t.caseReport?.file) n.reportFile = t.caseReport.file;
@@ -13129,7 +13673,7 @@ function addContext(t, n, build3) {
 }
 function coverageHint(t, n, hint, gaps2) {
   const jobs = Object.values(t.jobs);
-  if (jobs.length === 1 && nonempty(jobs[0].receipt) && t.mode === "report")
+  if (jobs.length === 1 && nonempty(jobs[0].receipt) && t.mode === "report" && !isolatedReport(t))
     hint = "核对证据后 act report，传 ref、candidate、result、confirmed=true、reviewed=true、note";
   if (nonempty(gaps2))
     hint = Object.values(gaps2).includes("FAIL") ? "核对实际失败和缺证，仅确认的缺陷进入返工" : "缺少验证条件，补验或 decide BLOCKED，不计返工。条件具备后原单 resume。";
@@ -13145,8 +13689,8 @@ function coverageHint(t, n, hint, gaps2) {
   return hint;
 }
 function assertStatusTicket(t) {
-  for (const field2 of ["item", "stage", "version", "rev", "criteria", "jobs"])
-    if (!Object.hasOwn(t, field2)) throw new ValueError("缺少字段 " + field2);
+  for (const field3 of ["item", "stage", "version", "rev", "criteria", "jobs"])
+    if (!Object.hasOwn(t, field3)) throw new ValueError("缺少字段 " + field3);
 }
 function status3(t) {
   assertStatusTicket(t);
@@ -13218,12 +13762,15 @@ function status3(t) {
       }
     } : {},
     ...t.phaseIssues?.length ? { phaseIssues: t.phaseIssues } : {},
+    ...t.qaCleanup?.[t.version] ? { qaCleanup: t.qaCleanup[t.version] } : {},
     ...t.transfer ? { handoffRoles: Object.keys(t.transfer) } : {},
+    ...t.testMode ? { testMode: t.testMode } : {},
+    ...t.blind ? { blind: true } : {},
     ...t.stage === "done" && !t.phaseQueue?.length ? {
       continueWith: "用户已放行续办时先确认原生卡为进行中，再 act reopen，传 note、criteria，有后续才加 phaseQueue。"
     } : {},
     ...t.stage === "plan" && (!t.projectId || t.workspace?.mode === "write") ? {
-      buildHint: t.workspace?.mode === "write" ? "按验收风险选择自测或独立验收。可用 steps 合并 build/dispatch。" : "无写工作区时不传 integration 或 verification=self。非项目源码题用 cases.via=source，按独立证据验收。"
+      buildHint: t.workspace?.mode === "write" ? "按验收风险选择自测或独立验收。可用 steps 合并 build/dispatch。" : "无写工作区不传 integration 或 verification=self。按实际渠道冻结用例，多渠道传 required 数组。可合并 build → dispatch。"
     } : {},
     jobs,
     candidate: t.candidate ?? null,
@@ -13252,7 +13799,8 @@ function next(home2, exe, t) {
     } catch {
     }
   }
-  const result3 = status3(t);
+  const context = t.coordinatorChat ? contextAdvice("coordinator", contextLoad(t.coordinatorChat), readLedger(home2, thresholds)) : void 0;
+  const result3 = { ...status3(t), ...context ? { context } : {} };
   const { projectId } = t;
   if (!projectId || CLOSED.has(t.stage)) return result3;
   return readLedger(home2, (db) => {
@@ -13270,6 +13818,7 @@ function next(home2, exe, t) {
 // scheduler/actions-validation.ts
 var import_node_util14 = require("node:util");
 function build2(home2, t, x) {
+  if (Object.hasOwn(x, "cases")) x.cases = expandCases(x.cases);
   ensure(t.stage !== "build", "已进入 build，直接派工，不重复 build。");
   if (!t.projectId && (x.integration || x.verification === "self"))
     throw new ValueError(
@@ -13289,6 +13838,8 @@ function build2(home2, t, x) {
 }
 function review3(t, x) {
   const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
+  if (job?.receipt && t.stage === "test")
+    ensure(x.completed === true, "已登记回执，请按完成交付接收，验收结论另行裁决");
   if (job?.receipt && x.completed) {
     for (const [key8, value] of Object.entries(job.receipt)) {
       if (!Object.hasOwn(x, key8))
@@ -13312,10 +13863,12 @@ function observations(t) {
   if (!report3) throw new ValueError("缺少字段 caseReport");
   for (const [key8, c] of Object.entries(t.cases ?? {})) {
     const row = report3.results[key8];
-    const dim = row.via === "ui" ? "flow" : row.via === "api" || row.via === "data" ? "logic" : "result";
     const parts = records[c.ac] ??= {};
-    const text4 = [parts[dim] ?? "", key8, row.actual, row.evidence].join(" ").trim();
-    parts[dim] = [...text4].length > 500 ? "详见本次逐项实测回执 " + report3.ref : text4;
+    for (const channel of row.via.split("+")) {
+      const dim = channel === "ui" ? "flow" : channel === "api" || channel === "data" ? "logic" : "result";
+      const text5 = [parts[dim] ?? "", key8, row.actual, row.evidence].join(" ").trim();
+      parts[dim] = [...text5].length > 500 ? "详见本次逐项实测回执 " + report3.ref : text5;
+    }
   }
   return records;
 }
@@ -13472,7 +14025,7 @@ function isApplied(result3) {
   return !!result3 && typeof result3 === "object" && "rev" in result3 && typeof result3.rev === "number";
 }
 function perform(opt, t, action2, x, execute2) {
-  let contextAdvice;
+  let contextAdvice2;
   const home2 = homePath(), exe = opt.orca ?? null;
   switch (action2) {
     case "workspace":
@@ -13485,7 +14038,7 @@ function perform(opt, t, action2, x, execute2) {
       build2(home2, t, x);
       break;
     case "dispatch":
-      contextAdvice = checkDispatch(home2, t, x);
+      contextAdvice2 = checkDispatch(home2, t, x);
       break;
     case "review":
       review3(t, x);
@@ -13536,6 +14089,7 @@ function perform(opt, t, action2, x, execute2) {
     "cardNotice",
     "cardUpdate",
     "reviewSignal",
+    "performanceAdvice",
     "guideNotice",
     "cleanupNotice",
     "cleaned",
@@ -13560,16 +14114,18 @@ function perform(opt, t, action2, x, execute2) {
   if (out.continuation) result3.continuation = out.continuation;
   if (action2 === "finish" && final.requestRef)
     result3.replyHint = "核实以原 requestRef 关联回复入口一次，勿重复发送";
+  const context = final.coordinatorChat && ["decide", "phase-blocked", "reopen", "finish"].includes(action2) ? contextAdvice("coordinator", contextLoad(final.coordinatorChat), readLedger(home2, thresholds)) : void 0;
   return {
     ...status3(final),
     ...result3,
-    ...contextAdvice ? { contextAdvice } : {},
+    ...context ? { context } : {},
+    ...contextAdvice2 ? { contextAdvice: contextAdvice2 } : {},
     ...out.approval ? { approval: out.approval } : {}
   };
 }
 function step(opt, execute2) {
   return (request2) => {
-    const t = load2(homePath(), int2(opt.arg));
+    const t = load2(homePath(), int(opt.arg));
     const { action: action2, rev, ...fields3 } = request2;
     if (!isAction(action2)) throw new ValueError("请核对本次操作");
     ensure(t.rev === rev, "事项已变化，读 next 核对当前进度");
@@ -13588,8 +14144,8 @@ function chain(opt, t, request2, execute2) {
   const raw = request2.steps;
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 3)
     throw new ValueError("steps 需要两至三个相邻动作");
-  const steps = raw.map((x) => actInput(x));
-  const route2 = steps.map((s) => s.action).join("/");
+  const steps2 = raw.map((x) => actInput(x));
+  const route2 = steps2.map((s) => s.action).join("/");
   ensure(
     [
       "build/dispatch",
@@ -13601,22 +14157,25 @@ function chain(opt, t, request2, execute2) {
     "仅支持 build/dispatch、review/verify[/dispatch]、verify/dispatch 或 review/decide"
   );
   ensure(
-    steps.every((s) => !Object.hasOwn(s, "rev") && !Object.keys(s).some((k) => reserved2.has(k))),
+    steps2.every((s) => !Object.hasOwn(s, "rev") && !Object.keys(s).some((k) => reserved2.has(k))),
     "版本号只传在最外层"
   );
-  if (steps[0].action === "review")
-    ensure(steps[0].completed === true && steps[0].confirmed === true, "先核对原回执");
+  if (steps2[0].action === "review")
+    ensure(steps2[0].completed === true && steps2[0].confirmed === true, "先核对原回执");
   const runStep = step(opt, execute2);
   const completed = [];
+  const observations2 = {};
   let rev = t.rev;
-  for (const s of steps) {
+  for (const s of steps2) {
     try {
       const out = runStep({ ...s, rev });
+      if (out.reviewSignal) observations2.reviewSignal = out.reviewSignal;
+      if (out.performanceAdvice) observations2.performanceAdvice = out.performanceAdvice;
       if (s.action === "dispatch" && (out.queued || out.delivery && "pending" in out.delivery))
-        return { ...out, completed };
+        return { ...out, ...observations2, completed };
       completed.push(s.action);
-      if (s === steps.at(-1) || out.queued || out.cardNotice || out.approval || out.continuation)
-        return { ...out, completed };
+      if (s === steps2.at(-1) || out.queued || out.cardNotice || out.approval || out.continuation)
+        return { ...out, ...observations2, completed };
       ensure(out.rev === rev + 1 && out.version === t.version, "其他操作已更新事项，请核实本次版本");
       rev = out.rev;
     } catch (error) {
@@ -13631,7 +14190,7 @@ function chain(opt, t, request2, execute2) {
 function executeRequest(opt, request2, execute2) {
   ensure(!opt.sandbox, "现场操作由真实协调聊天执行，沙盒用离线模拟");
   const home2 = homePath();
-  const t = load2(home2, int2(opt.arg));
+  const t = load2(home2, int(opt.arg));
   if (opt.action === "next") return next(home2, opt.orca ?? null, t);
   ensure(request2 && typeof request2 === "object" && !Array.isArray(request2), "传一个 JSON 对象");
   const { action: requested, rev = t.rev, ...x } = request2;
@@ -13804,9 +14363,9 @@ function discover(owner2, cards, live) {
 var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
 function send(exe, n, record7) {
   const token = record7.notice;
-  const text4 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
+  const text5 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
   const path2 = (0, import_node_path12.join)((0, import_node_os2.tmpdir)(), "rd-recover-" + token + ".txt");
-  (0, import_node_fs8.writeFileSync)(path2, text4, { flag: "wx", mode: 384 });
+  (0, import_node_fs8.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
     "orchestration",
@@ -14012,7 +14571,1612 @@ function transition(args) {
 }
 
 // scheduler/cli.ts
+var import_node_path18 = require("node:path");
+
+// scheduler/summary-report.ts
+var import_node_path16 = require("node:path");
+var import_node_os4 = require("node:os");
+
+// engine/audit-summary.ts
+function auditSummary(t, grant) {
+  const r = t.codeReview;
+  return {
+    item: t.item,
+    status: r.status,
+    reason: text(r.reason, 100),
+    head: text(r.head, 12),
+    evidence: text(r.evidence, 240),
+    findings: (r.findings ?? []).map((f) => ({
+      level: f.level,
+      file: text(f.file, 140),
+      line: f.line,
+      problem: text(f.problem, 300),
+      evidence: text(f.evidence, 300),
+      suggestion: text(f.suggestion, 300)
+    })),
+    available: t.stage === "done" && !t.externalClosure && !!t.testRef && r.status === "passed" && r.head === t.workspace?.head && r.candidate === t.candidate && t.version === r.version,
+    ...grant && (!grant.head || grant.head === r.head) ? { publication: grant.state, ...grant.state === "approved" ? { stamp: grant.digest } : {} } : {}
+  };
+}
+
+// engine/phase-activity.ts
+var import_node_path13 = require("node:path");
+function directChats(db, t, links, assignments) {
+  const extra2 = /* @__PURE__ */ new Map();
+  if (!t.run || !valid(t.coordinatorChat) || !db.columns("journal_items").has("message_role")) return extra2;
+  const from = "orca_session_id:" + t.coordinatorChat;
+  const sql = `SELECT session_id chat,
+    json_extract(payload_json,'$.observedAt') sent,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') firstLine
+    FROM journal_items WHERE kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.messages[0].runId')=?`;
+  const refused = /* @__PURE__ */ new Set();
+  for (const row of db.all(sql, t.run)) {
+    const { chat } = row;
+    if (!valid(chat) || links.has(chat) || refused.has(chat) || typeof row.firstLine !== "string") continue;
+    const env2 = JSON.parse(row.envelope);
+    const m = env2.messages?.[0];
+    if (env2.message !== "mail-notice" || env2.mailbox !== "orca_session_id:" + chat || env2.messages.length !== 1 || m.from !== from || !m.messageId)
+      continue;
+    if (!Array.isArray(m.content?.subject)) continue;
+    const [a, b] = m.content.subject;
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
+      continue;
+    const parts = row.firstLine.slice(a, b).split(" · ");
+    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
+    if (parts[0] !== "#" + t.item || role2.length !== 1) {
+      extra2.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    if (extra2.has(chat) && extra2.get(chat) !== role2[0]) {
+      extra2.delete(chat);
+      refused.add(chat);
+      continue;
+    }
+    extra2.set(chat, role2[0]);
+    const previous = assignments.get(m.messageId);
+    if (!previous) assignments.set(m.messageId, { chat, start: row.sent });
+    else if (previous.chat !== chat) {
+      for (const id of [previous.chat, chat]) {
+        refused.add(id);
+        extra2.delete(id);
+      }
+    } else if (Number.isSafeInteger(row.sent)) previous.start = Math.min(previous.start ?? row.sent, row.sent);
+  }
+  for (const chat of extra2.keys()) {
+    const mixed = db.one(
+      `SELECT 1 FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user'
+      AND (NOT json_valid(payload_json) OR json_extract(payload_json,'$.body.from.orchestration.messages[0].runId') IS NOT ?
+        OR json_extract(payload_json,'$.body.from.orchestration.messages[0].from') IS NOT ?) LIMIT 1`,
+      chat,
+      t.run,
+      from
+    );
+    if (mixed) extra2.delete(chat);
+  }
+  for (const [ref, a] of assignments) if (!extra2.has(a.chat)) assignments.delete(ref);
+  if (assignments.size)
+    for (const row of db.all(
+      `SELECT json_extract(payload_json,'$.observedAt') atMs,
+    json_extract(payload_json,'$.body.from.orchestration') envelope,
+    json_extract(payload_json,'$.body.blocks[0].text') content
+    FROM journal_items WHERE session_id=? AND kind='message' AND message_role='user' AND json_valid(payload_json)
+    AND json_extract(payload_json,'$.body.from.orchestration.message')='mail-notice'`,
+      t.coordinatorChat
+    )) {
+      const env2 = JSON.parse(row.envelope);
+      if (env2.mailbox !== "run:" + t.run || !Array.isArray(env2.messages) || typeof row.content !== "string")
+        continue;
+      for (const m of env2.messages) {
+        const range = m?.content?.payload;
+        if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
+          continue;
+        try {
+          const payload = JSON.parse(row.content.slice(...range));
+          const a = assignments.get(payload.requestId);
+          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
+            continue;
+          a.end = Math.max(a.end ?? 0, row.atMs);
+        } catch {
+          continue;
+        }
+      }
+    }
+  return extra2;
+}
+function batchName(e) {
+  const heading = /^\s*([A-Z]\d*)\s*(?:阶段|·|Phase\b)/i.exec(e.note ?? "")?.[1];
+  const scope2 = /(?:^|\s)([A-Z]\d*)\s*(?:评测阶段|阶段|phase\b)/i.exec(e.scopeReason ?? "")?.[1];
+  const title2 = /^(?:\[[^\]]+\])*\[([A-Z]\d+)\]/.exec(e.title ?? "")?.[1];
+  return heading || scope2 || title2;
+}
+function boundaries(db, t, events2) {
+  const list = [];
+  const turns = valid(t.coordinatorChat) ? db.all(
+    `SELECT json_extract(payload_json,'$.body.startedAt') start,
+    json_extract(payload_json,'$.body.completedAt') finish FROM journal_items
+    WHERE session_id=? AND kind='turn' AND json_valid(payload_json)`,
+    t.coordinatorChat
+  ) : [];
+  let priorVerdict = 0;
+  const queue = [];
+  for (const [ts, e] of events2) {
+    let time3 = Date.parse(ts);
+    if (!Number.isFinite(time3)) continue;
+    if (e.op === "phases") {
+      queue.push(...e.phaseQueue ?? []);
+      continue;
+    }
+    if (e.op === "phase-blocked") priorVerdict = time3;
+    if (e.op === "verdict") {
+      priorVerdict = time3;
+      if (e.result !== "PASS" || !queue.length) continue;
+      const phase = queue.shift();
+      list.push({
+        time: time3,
+        version: e.version + 1,
+        label: text(phase.label || phase.criteria.join("、"), 60),
+        group: list.at(-1)?.group ?? "v" + (e.version + 1)
+      });
+    }
+    if (e.op !== "new" && e.op !== "reopen") continue;
+    if (e.op === "reopen") {
+      const turn = turns.find((r) => r.start <= time3 + 999 && r.finish >= time3 && r.start > priorVerdict);
+      if (turn) time3 = turn.start;
+    }
+    const resume2 = e.op === "reopen" && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria);
+    if (resume2) queue.shift();
+    if (e.phaseQueue) queue.push(...e.phaseQueue);
+    const version2 = e.op === "new" ? 1 : e.version + 1;
+    list.push({
+      time: time3,
+      version: version2,
+      group: resume2 && list.at(-1)?.group || batchName(e) || "v" + version2,
+      label: text(e.criteria?.join("、") ?? "", 60)
+    });
+  }
+  return list;
+}
+function phaseActivity(p, t, events2, roles, links) {
+  try {
+    return withDb((0, import_node_path13.join)(p.cache, "agent-session-domain.db"), (db) => {
+      const assignments = /* @__PURE__ */ new Map();
+      const extra2 = directChats(db, t, links, assignments);
+      for (const [, event2] of events2) if (event2.op === "attach") assignments.delete(event2.ref);
+      const retained = new Set([...assignments.values()].map((a) => a.chat));
+      for (const chat of extra2.keys()) if (!retained.has(chat)) extra2.delete(chat);
+      const timeline = boundaries(db, t, events2);
+      const buckets = timeline.map(() => /* @__PURE__ */ new Map());
+      const phases = timeline.map(({ label: label2, version: version2 }) => ({ label: label2, version: version2, calls: {} }));
+      const byVersion = new Map(phases.map((p2) => [p2.version, p2]));
+      for (const [, e] of events2) {
+        const row = byVersion.get(e.version);
+        if (!row) continue;
+        if (e.op === "candidate") {
+          delete row.result;
+          delete row.checks;
+          delete row.channels;
+        }
+        if (e.op === "cancel") row.result = "CANCELED";
+        if (e.op === "phase-blocked") row.result = "BLOCKED";
+        if (e.op === "verdict" && ["PASS", "FAIL", "BLOCKED"].includes(e.result)) row.result = e.result;
+        if (e.op === "release" && e.confirmed && e.completed && e.results) {
+          if (["removed", "retained", "pending"].includes(e.temporary)) row.temporary = e.temporary;
+          const counts = {};
+          const observed = /* @__PURE__ */ new Set();
+          for (const result3 of Object.values(e.results)) {
+            const s = result3?.status;
+            if (s && ["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(s)) counts[s] = (counts[s] ?? 0) + 1;
+            if ((s === "PASS" || s === "FAIL") && typeof result3.via === "string") {
+              for (const via of result3.via.split("+"))
+                if (["source", "ui", "api", "data", "manual", "ops", "mock"].includes(via)) observed.add(via);
+            }
+          }
+          if (Object.keys(counts).length) {
+            row.checks = counts;
+            row.channels = [...observed];
+          }
+        }
+      }
+      let partial2 = false;
+      if (phases.length > 1)
+        for (const [chat, role2] of [...roles, ...extra2]) {
+          if ((links.get(chat)?.size ?? 1) !== 1) {
+            partial2 = true;
+            continue;
+          }
+          const rows = db.all(
+            "SELECT json_extract(payload_json,'$.observedAt') atMs FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)",
+            chat
+          );
+          if (!rows.length) partial2 = true;
+          for (const { atMs } of rows) {
+            if (!Number.isSafeInteger(atMs)) {
+              partial2 = true;
+              continue;
+            }
+            const idx = Math.max(
+              0,
+              timeline.findLastIndex((r) => r.time <= atMs)
+            );
+            const counts = phases[idx].calls;
+            buckets[idx].set(chat, (buckets[idx].get(chat) ?? 0) + 1);
+            counts[role2] = (counts[role2] ?? 0) + 1;
+          }
+        }
+      return {
+        extra: extra2,
+        phases: phases.length > 1 ? phases : [],
+        partial: partial2,
+        timeline,
+        buckets,
+        assignments: [...assignments.values()]
+      };
+    });
+  } catch {
+    return void 0;
+  }
+}
+
+// engine/efficiency-scope.ts
+function efficiencyScope(card2, stats, detail, now2, span) {
+  const phases = detail?.phases ?? [];
+  const timeline = detail?.timeline ?? [];
+  const groups = [];
+  if (phases.length)
+    timeline.forEach((point, i) => {
+      if (groups.at(-1)?.label !== point.group)
+        groups.push({ label: point.group, start: point.time, indexes: [] });
+      groups.at(-1).indexes.push(i);
+    });
+  const sent = /* @__PURE__ */ new Map();
+  const failures = [];
+  card2.flow.forEach((e, i) => {
+    if (e.kind === "send") sent.set(i, { chat: e.chat, role: e.role, start: Date.parse(e.ts) });
+    if (e.kind === "verdict" && e.result === "FAIL") failures.push(Date.parse(e.ts));
+    const a = sent.get(e.send);
+    if (a && ["reply", "stopped"].includes(e.kind)) {
+      a.end = Date.parse(e.ts);
+      a.reply = e.kind === "reply";
+    }
+  });
+  const all = [
+    ...sent.values(),
+    ...(detail?.assignments ?? []).map((a) => ({ ...a, start: a.start ?? NaN, direct: true }))
+  ];
+  const end = card2.closed ? card2.updated : now2;
+  const live = !card2.closed && !["paused", "decision", "blocked"].includes(card2.stage);
+  const windows2 = (chat) => stats.get(chat)?.execution?.windows ?? [];
+  function summarize3(group, index = 0) {
+    const start3 = group && index ? group.start : -Infinity;
+    const ceiling = group ? groups[index + 1]?.start ?? Infinity : Infinity;
+    const includes = (time3) => !group || time3 >= start3 && time3 < ceiling;
+    const since = Number.isFinite(start3) ? new Date(start3).toISOString() : card2.created;
+    const until = Number.isFinite(ceiling) ? new Date(ceiling).toISOString() : end;
+    const active2 = live && ceiling === Infinity;
+    const assignments = all.filter((a) => includes(a.start));
+    const calls = /* @__PURE__ */ new Map();
+    if (group && detail)
+      for (const i of group.indexes)
+        for (const [id, n] of detail.buckets[i]) calls.set(id, (calls.get(id) ?? 0) + n);
+    const people = [];
+    const byChat = /* @__PURE__ */ new Map();
+    const key8 = (chat, role2) => chat ?? "role:" + role2;
+    for (const a of assignments) {
+      const k = key8(a.chat, a.role);
+      const list = byChat.get(k) ?? [];
+      list.push(a);
+      byChat.set(k, list);
+    }
+    for (const r of card2.roles) {
+      const id = r.chat;
+      const own2 = byChat.get(key8(id, r.role)) ?? [];
+      const turns = windows2(id);
+      const count2 = turns.filter(([a]) => includes(a)).length;
+      const coordinator = r.role === LEAD;
+      if (group && !own2.length && !calls.has(id) && !count2 && !(coordinator && id === card2.coordinator))
+        continue;
+      const dedicated = !group || !!id && (count2 > 0 || own2.length > 0) && count2 === turns.length && !all.some((a) => a.chat === id && !includes(a.start)) && (calls.get(id) ?? 0) === (r.activity?.tools ?? 0);
+      const measured = own2.filter((a) => a.end != null && Number.isFinite(a.start) && a.end >= a.start);
+      const pending5 = own2.findLast((a) => a.end == null && !a.direct && r.current);
+      const direct2 = own2.some((a) => a.direct);
+      const coordination = coordinator && id ? span([id], stats, since, until, active2) : void 0;
+      const runningSeconds = pending5 && active2 && Number.isFinite(pending5.start) ? secs(new Date(pending5.start).toISOString(), now2) : null;
+      people.push({
+        ...r,
+        coordinator,
+        ...coordination ? { coordination } : {},
+        direct: direct2,
+        attempts: own2.length,
+        current: !!pending5,
+        runningSeconds,
+        measured: measured.length,
+        seconds: measured.reduce((n, a) => n + Math.round((a.end - a.start) / 1e3), 0),
+        ...!dedicated ? {
+          sharedUsage: true,
+          usage: null,
+          activity: calls.has(id) || count2 ? { tools: calls.get(id) ?? 0, turns: count2 || null } : null
+        } : {}
+      });
+    }
+    const chats2 = people.flatMap((r) => r.chat ? [r.chat] : []);
+    const used = people.filter((r) => r.usage);
+    const elapsed = Date.parse(until) - (since ? Date.parse(since) : NaN);
+    const wallSeconds = Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed / 1e3) : null;
+    const timing = span(chats2, stats, since, until, active2);
+    return {
+      roles: people,
+      attempts: assignments.length,
+      replies: assignments.filter((a) => a.reply).length,
+      nativeReplies: assignments.filter((a) => a.direct && a.end != null).length,
+      directCount: assignments.filter((a) => a.direct).length,
+      known: chats2.length,
+      unlinked: assignments.filter((a) => !a.chat).length,
+      tokens: used.length ? used.reduce((n, r) => n + r.usage.total, 0) : null,
+      partial: used.length < chats2.length || used.some((r) => r.usage.partial),
+      timing,
+      wallSeconds,
+      // The gap also contains unobserved work and time between phases.
+      otherSeconds: wallSeconds != null && timing.seconds != null ? Math.max(0, wallSeconds - timing.seconds) : null,
+      fails: failures.filter(includes).length
+    };
+  }
+  return {
+    ...summarize3(),
+    phaseGroups: groups.map((g, i) => ({ label: g.label, indexes: g.indexes, ...summarize3(g, i) }))
+  };
+}
+
+// engine/decision-log.ts
+var choices = /* @__PURE__ */ new Map([
+  ["approve", "同意"],
+  ["revise", "打回修改"],
+  ["hold", "暂缓"],
+  ["cancel", "取消"]
+]);
+var steps = /* @__PURE__ */ new Map([
+  ["ops-review", "operations"],
+  ["repair-review", "repair"],
+  ["change", "change"],
+  ["decision", ""],
+  ["request-decision", "choice"]
+]);
+var field2 = (value) => typeof value === "string" ? value.trim() : "";
+function sameVersion(a, b) {
+  return a == null || b == null || a === b;
+}
+function matches(req, snapshot3) {
+  return req.step === snapshot3.step && (!req.id || req.id === snapshot3.id) && sameVersion(req.entry.version, snapshot3.version) && (!req.artifact || !snapshot3.artifact || req.artifact === snapshot3.artifact) && (!req.summary || !snapshot3.summary || req.summary === snapshot3.summary);
+}
+function decisionReport(t, events2, now2) {
+  const decisionLog = [];
+  const stats = {
+    autonomous: 0,
+    human: 0,
+    waitingSeconds: null,
+    rework: 0,
+    verified: 0,
+    passed: 0,
+    avoidable: null
+  };
+  const seen = /* @__PURE__ */ new Set(), closed = /* @__PURE__ */ new Set(), replies = /* @__PURE__ */ new Set();
+  const bots = /* @__PURE__ */ new Map();
+  const snapshots = /* @__PURE__ */ new Map();
+  if (Array.isArray(t.decisions)) {
+    for (const row of t.decisions) if (row?.replyRef) snapshots.set(row.replyRef, row);
+  }
+  let pending5;
+  let invalidated = false;
+  function wait2(req, end) {
+    const ms = Date.parse(end) - Date.parse(req.entry.at);
+    if (!req.held && ms >= 0) stats.waitingSeconds = (stats.waitingSeconds ?? 0) + Math.trunc(ms / 1e3);
+  }
+  for (const [ts, x] of events2) {
+    const { op, event: event2 } = x;
+    if (x.item != null && x.item !== t.item) continue;
+    if (event2 && seen.has(event2)) continue;
+    if (event2) seen.add(event2);
+    const at2 = Number.isFinite(Date.parse(ts)) ? ts : "";
+    const version2 = Number.isSafeInteger(x.version) && x.version > 0 ? x.version : void 0;
+    const stamp = { at: at2, ...version2 ? { version: version2 } : {} };
+    if (["cancel", "reopen", "revise", "paused", "blocked"].includes(op)) {
+      if (pending5?.id) closed.add(pending5.id);
+      invalidated = true;
+      pending5 = void 0;
+    }
+    if (op === "authority") {
+      const source2 = x.source === "default" ? "恢复默认授权" : x.source === "team" ? "恢复团队授权" : x.source === "user" ? "用户明确授权" : "设置需求授权";
+      const level = [0, 1, 2].includes(x.level) ? " · " + levelLabel(x.level) : "";
+      decisionLog.push({
+        ...stamp,
+        role: "用户",
+        kind: "grant",
+        title: source2 + level,
+        ...Array.isArray(x.scopes) ? { scopes: scopes.filter((k) => x.scopes.includes(k)) } : {},
+        reason: label(x.note, 320)
+      });
+    } else if (op === "resolve-decision") {
+      const role2 = label(field2(x.role), 48);
+      if (!field2(event2) || !role2 || !["auto", "lead"].includes(x.kind)) continue;
+      const entry = {
+        ...stamp,
+        role: role2,
+        kind: x.kind,
+        title: x.step && Object.hasOwn(LABELS, x.step) ? LABELS[x.step] : scopes.includes(x.category) ? scopeLabel(x.category) : "自主决策",
+        reason: label(x.reason, 320),
+        impact: label(x.impact, 320),
+        plan: label(x.plan, 320),
+        evidence: label(x.evidence, 320),
+        outcome: "pending"
+      };
+      bots.set(event2, entry);
+      decisionLog.push(entry);
+      stats.autonomous++;
+    } else if (op === "decision-result") {
+      const entry = bots.get(x.decision);
+      if (!entry || entry.outcome !== "pending" || !sameVersion(version2, entry.version) || !["pass", "fail", "rework"].includes(x.outcome) || !field2(x.evidence))
+        continue;
+      entry.outcome = x.outcome;
+      entry.evidence = [entry.evidence, label(x.evidence, 320)].filter(Boolean).join(" · ");
+      stats.verified++;
+      if (x.outcome === "pass") stats.passed++;
+      if (x.outcome === "rework") stats.rework++;
+    } else if (op === "ruling") {
+      decisionLog.push({
+        ...stamp,
+        role: LEAD,
+        kind: "lead",
+        title: "修复方案裁定",
+        plan: label(x.note, 320)
+      });
+      stats.autonomous++;
+    } else if (op === "review" || steps.has(op)) {
+      const step2 = op === "review" ? x.step : steps.get(op);
+      const title2 = Object.hasOwn(LABELS, step2) ? LABELS[step2] : "请求用户决定";
+      const entry = {
+        ...stamp,
+        kind: "request",
+        role: label(x.role) || LEAD,
+        title: title2,
+        reason: label(x.note, 320),
+        impact: label(x.impact),
+        plan: label(x.change || x.artifact, 240)
+      };
+      const req = {
+        entry,
+        step: step2,
+        id: field2(x.request),
+        artifact: field2(x.artifact),
+        summary: field2(x.note)
+      };
+      if (step2 === "change" && ![...snapshots.values(), t.approval].some((a) => a && matches(req, a)))
+        continue;
+      decisionLog.push(entry);
+      pending5 = req;
+      invalidated = false;
+      if ((op === "decision" || op === "request-decision") && typeof x.avoidable === "boolean")
+        stats.avoidable = (stats.avoidable ?? 0) + Number(x.avoidable);
+    } else if (op === "answer") {
+      const choice2 = choices.get(x.choice);
+      const snapshot3 = snapshots.get(x.replyRef);
+      if (!choice2 || !field2(x.request) || x.verified === false || closed.has(x.request) || replies.has(x.replyRef))
+        continue;
+      if (snapshot3 && (snapshot3.id !== x.request || snapshot3.choice && snapshot3.choice !== x.choice))
+        continue;
+      const req = pending5?.step ? pending5 : void 0;
+      if (req && (req.id && req.id !== x.request || !sameVersion(req.entry.version, version2) || snapshot3 && !matches(req, snapshot3)))
+        continue;
+      if (!req && (invalidated || x.verified !== true && !snapshot3)) continue;
+      if (x.replyRef) replies.add(x.replyRef);
+      const held = x.choice === "hold";
+      if (!held) {
+        closed.add(x.request);
+        stats.human++;
+      }
+      decisionLog.push({
+        ...stamp,
+        kind: "human",
+        role: "用户",
+        title: req ? choice2 + " · " + req.entry.title : choice2,
+        reason: label(x.note, 320),
+        ...x.choice === "revise" ? { outcome: "rework" } : {}
+      });
+      if (req) {
+        wait2(req, at2);
+        req.id = x.request;
+        req.held = held;
+        if (!held) pending5 = void 0;
+      }
+    } else if (op === "resume") {
+      if (field2(x.userDecision)) {
+        decisionLog.push({
+          ...stamp,
+          kind: "human",
+          role: "用户",
+          title: "确认恢复",
+          reason: label(x.userDecision),
+          plan: label(x.note)
+        });
+        stats.human++;
+        if (pending5 && !pending5.step && sameVersion(pending5.entry.version, version2)) wait2(pending5, at2);
+      }
+      pending5 = void 0;
+    }
+  }
+  if (pending5 && t.stage === "decision" && sameVersion(pending5.entry.version, t.version) && (t.approval ? matches(pending5, t.approval) : !pending5.step)) {
+    pending5.entry.outcome = "pending";
+    wait2(pending5, now2);
+  }
+  const time3 = (entry) => entry.at ? Date.parse(entry.at) : -Infinity;
+  decisionLog.sort((a, b) => time3(a) - time3(b));
+  return { decisionLog, decisionStats: stats };
+}
+
+// engine/recovery.ts
+var qa3 = "测试工程师";
+function recoveryTargets(t, card2, mirror2) {
+  const rows = [];
+  const native2 = typeof card2.native === "string" ? card2.native.replaceAll("_", "-") : "";
+  if (card2.closed || CLOSED.has(t.stage) || CLOSED.has(native2) || native2 === "cancelled" || t.externalClosure)
+    return rows;
+  const owner2 = ownership(t);
+  function linked2(chat, role2) {
+    return valid(chat) && owner2.get(chat) === role2 && !t.coordinatorHistory?.includes(chat) ? chat : void 0;
+  }
+  const lead = linked2(t.coordinatorChat, LEAD);
+  const key8 = (code, source2, notice) => digest(
+    canonicalJson([t.item, t.version, t.rev, t.run, t.candidate, t.coordinatorChat, code, source2, notice])
+  );
+  function add2(code, source2 = "", role2 = LEAD, evidence, serviceIssue) {
+    const view = { key: key8(code, source2), code, role: label(role2, 32) || LEAD };
+    if (lead) view.action = "coordinator";
+    if (evidence) view.evidence = label(evidence, 120);
+    if (serviceIssue) view.serviceIssue = serviceIssue;
+    rows.push({ view, chat: lead });
+    return view;
+  }
+  if (native2 === "paused" || t.stage === "paused")
+    add2("paused", "", LEAD, t.stage === "paused" ? t.next : void 0).nativeHold = native2 === "paused";
+  else if (native2 === "planned" && t.startedNative && t.stage !== "queued") add2("planned");
+  else if (any(t.approval) || native2 === "needs-you" || t.stage === "decision")
+    add2(
+      "approval",
+      "",
+      LEAD,
+      t.approval?.summary || (t.stage === "decision" ? t.next : void 0)
+    ).nativeHold = native2 === "needs-you";
+  else if (t.stage === "escalate") add2("ruling", "", LEAD, t.evidence);
+  else if (t.stage === "blocked" || native2 === "waiting" && ![t.workspaceWait, t.slotWait, t.accountWait, t.waitingGrant].some(any))
+    add2("blocked", "", LEAD, t.stage === "blocked" ? t.next : void 0).nativeHold = native2 === "waiting";
+  if (any(t.recoveryLimit)) for (const role2 of Object.keys(t.recoveryLimit)) add2("limit", role2, role2);
+  for (const [id, j] of entries(t.checkStop)) add2("stopped", id, j.role, j.checkpoint?.done);
+  if (rows.length) return rows;
+  if (any(t.workspaceWait)) {
+    const row = add2("workspace");
+    if (Array.isArray(t.workspaceWait.owners))
+      row.owners = t.workspaceWait.owners.filter((id) => Number.isSafeInteger(id) && id > 0);
+  }
+  for (const [role2, j] of entries(t.handoffs))
+    add2("handoff", role2, j.role || role2, j.verified || j.checkpoint?.done);
+  const active2 = card2.stage === "test" && (!native2 || ["working", "in-progress"].includes(native2)) && permits(t, mirror2);
+  for (const [id, j] of Object.entries(t.jobs ?? {})) {
+    const code = jobHealth(t, id, j);
+    if (!code || code === "registered") continue;
+    if (code === "attention" || code === "unbound" || code === "restart") {
+      add2(code, id, j.role, j.attention?.stopReason || j.checkpoint?.done);
+      continue;
+    }
+    if (!active2) continue;
+    const notice = currentNotice(t, id);
+    if (!notice) {
+      if (!j.notice && code === "unknown" && j.restartResult && j.chat === t.chats?.[qa3]) {
+        const chat = linked2(j.chat, qa3);
+        rows.push({ view: { key: key8(code, id), code, role: qa3, kind: "restart", inbox: !!chat }, chat });
+      }
+      continue;
+    }
+    const sender = notice.kind === "restart" ? LEAD : qa3;
+    const recipient = sender === LEAD ? qa3 : LEAD;
+    const view = { key: key8(code, id, notice), code, kind: notice.kind, role: recipient };
+    if (notice.kind === "results") view.summary = summarize2(j);
+    if (code === "pending") {
+      view.role = sender;
+      const chat = linked2(notice.from, sender);
+      if (chat) view.action = "sender";
+      rows.push({ view, chat });
+    } else if (code === "delivered") {
+      if (lead) view.action = "coordinator";
+      rows.push({ view, chat: lead });
+    } else if (code === "unknown" || code === "notified") {
+      const chat = linked2(notice.to, recipient);
+      view.inbox = !!chat;
+      if (notice.messageId || notice.marker) view.action = "verify";
+      rows.push({ view, chat, job: id, run: notice.run });
+    }
+  }
+  for (const [component, r] of entries(t.services)) {
+    if (!r) continue;
+    const state = serviceState(r);
+    const issue2 = r.environment && t.environment && r.environment !== t.environment ? "environment" : r.head && t.workspace?.head && r.head !== t.workspace.head ? "head" : state === "down" || state === "degraded" ? state : void 0;
+    if (issue2) add2("service", component, "实施运维工程师", component, issue2);
+  }
+  return rows;
+}
+
+// engine/ledger.ts
+var import_node_fs10 = require("node:fs");
+var import_node_path15 = require("node:path");
+
+// engine/trace.ts
+function proofFor(t) {
+  const p = t.assessment;
+  return !["plan", "canceled"].includes(t.stage) && t.candidate && p?.candidate === t.candidate && p.version === t.version && (!t.testRef || p.testRef === t.testRef) && !t.externalClosure ? p : void 0;
+}
+function trace(t, records, now2, brief4 = false) {
+  const describe2 = brief4 ? () => "" : label;
+  const timeline = [], flow = [], runs = [];
+  const slots = /* @__PURE__ */ new Map(), byRef = /* @__PURE__ */ new Map(), chats2 = ownership(t);
+  let verdict2 = null, unfinished2 = 0, changes = 0, fails = 0, tester = "测试工程师", latest = null, stage = "plan";
+  let repair = null;
+  function add2(kind2, ts, body) {
+    return flow.push({ kind: kind2, ts, ...body }) - 1;
+  }
+  function attach3(ts, a, ref, id, partial2 = false) {
+    const role2 = a.role, chat = valid(id) ? id : null;
+    if (chat) chats2.set(chat, role2);
+    const task = stage === "test" && role2 === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role2 ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
+    const idx = add2("send", ts, {
+      role: brief4 ? role2 : text(role2, 26),
+      chat,
+      task,
+      note: describe2(a.note, 210),
+      partial: partial2
+    });
+    if (repair && ["修复", "复验"].includes(task)) flow[idx].cause = repair.index;
+    Object.assign(a, { ref, chat, sent: ts, idx });
+    byRef.set(ref, a);
+  }
+  for (const [ts, x] of records) {
+    const { op, job, ref } = x;
+    let name = OPS[op], role2 = "", note = "", info = "";
+    const a = slots.get(job);
+    if (op === "unqueue" && !a?.ref) slots.delete(job);
+    if (op === "reserve") {
+      role2 = x.role || "";
+      if (a) {
+        if (!a.ref && x.note) a.note = x.note;
+        continue;
+      }
+      slots.set(job, { role: role2, at: ts, note: x.note });
+      name = "申请派工";
+    }
+    if (op === "attach") {
+      if (!a || a.ref || !ref || byRef.has(ref)) continue;
+      role2 = a.role;
+      attach3(ts, a, ref, x.chat);
+      info = flow.at(-1).task;
+    }
+    if (op === "release") {
+      if (!a || (a.ref || null) !== (ref || null) || x.confirmed === false || x.chat && a.chat !== x.chat)
+        continue;
+      slots.delete(job);
+      role2 = a.role;
+      info = "未派出";
+      if (ref) {
+        const complete3 = x.completed === true && x.confirmed === true, explicit = x.completed === false;
+        const kind2 = complete3 ? "reply" : explicit ? "stopped" : "unknown";
+        name = { reply: "收到回执", stopped: "未交付", unknown: "结束执行" }[kind2];
+        info = complete3 || explicit ? "" : "未记录交付结论";
+        add2(kind2, ts, { send: a.idx, note: describe2(x.note || x.evidence, 240) });
+        runs.push({
+          role: role2,
+          chat: a.chat,
+          start: a.sent,
+          end: ts,
+          seconds: secs(a.sent, ts),
+          delay: secs(a.at, a.sent),
+          complete: complete3
+        });
+        if (!complete3) unfinished2++;
+        if (!explicit && stage === "test" && role2 === tester) latest = a.idx;
+      }
+    }
+    if (op === "escalation" || op === "checkpoint") {
+      if (!a || ref && a.ref !== ref) continue;
+      role2 = a.role;
+      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: describe2(x.stopReason, 80) });
+      if (op === "checkpoint") {
+        if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role2) timeline.pop();
+        note = describe2(x.done, 100);
+      }
+    }
+    if (["reopen", "revise", "candidate", "integrate", "reconcile-branch"].includes(op)) {
+      verdict2 = null;
+      latest = null;
+      if (op !== "candidate") repair = null;
+    }
+    if (op === "candidate") {
+      stage = "test";
+      tester = x.tester || "测试工程师";
+    } else if (["build", "plan", "reopen", "revise"].includes(op)) stage = op === "build" ? "build" : "plan";
+    if (op === "route" && repair && x.owner) {
+      repair.owner = x.owner;
+      stage = "fix";
+    }
+    if (op === "verdict") {
+      verdict2 = x.result ?? null;
+      info = { PASS: "通过", FAIL: "不通过", BLOCKED: "受阻" }[x.result] || "待核实";
+      const index = add2("verdict", ts, {
+        send: latest,
+        result: verdict2,
+        note: describe2(x.evidence || x.note, 200)
+      });
+      if (verdict2 === "FAIL") {
+        fails++;
+        repair = { index, owner: x.owner };
+        stage = repair.owner ? "fix" : "diagnose";
+      } else if (verdict2 === "PASS") repair = null;
+      latest = null;
+    }
+    if (["change", "append", "revise"].includes(op)) changes++;
+    if ([
+      "candidate",
+      "build",
+      "review",
+      "checked",
+      "escalation",
+      "ruling",
+      "blocked",
+      "decision",
+      "answer",
+      "release",
+      "verdict"
+    ].includes(op))
+      note = describe2(x.stopReason || x.evidence || x.note, 115);
+    if (name) timeline.push({ ts, op, role: text(role2, 26), name, info, note });
+  }
+  for (const j of values(t.jobs)) {
+    if (!j.ref) continue;
+    const ts = j.since || t.updated || now2;
+    if (!byRef.has(j.ref)) attach3(ts, { role: j.role, at: ts }, j.ref, j.chat, true);
+    const send2 = byRef.get(j.ref).idx;
+    if (j.attention && !flow.some((e) => e.kind === "alert" && e.send === send2))
+      add2("alert", j.attention.at || t.updated || now2, { send: send2, note: describe2(j.attention.stopReason, 80) });
+  }
+  const proof2 = proofFor(t);
+  if (t.stage === "plan" || t.currentPhase && t.stage === "build" || any(t.assessment) && !proof2)
+    verdict2 = null;
+  if (any(t.reportedFailures)) verdict2 = "FAIL";
+  if (["done", "canceled"].includes(t.stage)) {
+    for (const a of slots.values())
+      if (a.ref) add2("unknown", t.updated || now2, { send: a.idx, note: "事项已结束，缺少对应回执。" });
+  }
+  const batch = t.stage === "done" && Array.isArray(t.phaseIssues) && t.phaseIssues.length ? t.phaseIssues.some((i) => i.result === "FAIL") ? "FAIL" : "BLOCKED" : null;
+  const outcome2 = t.externalClosure || t.stage === "canceled" ? null : batch ?? proof2?.result ?? verdict2;
+  return { roles: chats2, timeline, runs, outcome: outcome2, unfinished: unfinished2, changes, fails, flow };
+}
+function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
+  const { roles: links, runs, flow, timeline } = h, jobs = values(t.jobs), owners = ownership(t), people = [];
+  const roles = /* @__PURE__ */ new Set([LEAD, ...links.values(), ...jobs.map((j) => j.role), ...runs.map((r) => r.role)]);
+  let covered = 0, tokens = 0, cached2 = 0, partial2 = false;
+  if (!brief4)
+    for (const role2 of roles) {
+      const chats2 = [...links].filter(([, r]) => r === role2).map(([c]) => c);
+      if (role2 === LEAD && !chats2.length && !t.coordinatorChat) continue;
+      for (const chat of chats2.length ? chats2 : [null]) {
+        const m = chat && metrics.get(chat) || {}, u = m.usage;
+        if (u) {
+          covered++;
+          tokens += u.total;
+          cached2 = cached2 != null && u.cached != null ? cached2 + u.cached : null;
+          partial2 ||= u.partial;
+        }
+        const running = jobs.filter((j) => j.role === role2 && (j.chat ?? null) === chat && j.ref);
+        const completed = runs.filter((r) => r.role === role2 && r.chat === chat);
+        people.push({
+          role: text(role2, 26),
+          chat,
+          openable: !!chat && ROLES.has(role2) && owners.get(chat) === role2 && !t.coordinatorHistory?.includes(chat),
+          state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
+          retired: !ROLES.has(role2) && role2 !== "Worker",
+          usage: u ?? null,
+          activity: m.activity ?? null,
+          gap: u ? "" : m.gap || (chat ? "无法读取 Orca 会话记录" : "未关联会话"),
+          attempts: completed.length + running.length,
+          seconds: completed.reduce((s, r) => s + (r.seconds || 0), 0),
+          current: !!running.length,
+          at: running.find((j) => j.since)?.since ?? null
+        });
+      }
+    }
+  const closed = ["done", "canceled"].includes(t.stage), waits2 = [...values(t.slotWait), ...values(t.accountWait)];
+  const proof2 = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
+  if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
+  if (any(t.handoffs)) issues.push("中断已核实，待接管");
+  const cases = (brief4 ? [] : t.criteria || []).map((k) => ({
+    title: label(k, 80),
+    needs: t.checks?.[k] || [],
+    observed: Object.fromEntries(entries(proof2?.observations?.[k]).map(([key8, v]) => [key8, label(v, 100)])),
+    status: proof2?.failed?.includes(k) ? "FAIL" : proof2?.passed?.includes(k) ? "PASS" : ""
+  }));
+  const resources = {};
+  for (const j of jobs)
+    for (const r of j.resources || []) {
+      const key8 = r.split(":")[0];
+      if (["file", "service", "service-read", "account", "data", "build"].includes(key8))
+        resources[key8] = (resources[key8] || 0) + 1;
+    }
+  const joint3 = /* @__PURE__ */ new Map();
+  function area(k, v) {
+    joint3.set(k, /* @__PURE__ */ new Set([...joint3.get(k) || [], ...v]));
+  }
+  if (t.smallBatch) {
+    for (const [ac, areas] of entries(t.touches)) for (const k of areas) area(k, [ac]);
+    for (const [path2, items] of entries(t.sourceImpact))
+      if (items.length > 1) area("共同文件 · " + path2.split("/").at(-1), items);
+  }
+  const reasons3 = [...[...joint3].filter(([, v]) => v.size > 1).map(([k]) => k), ...t.jointReasons || []];
+  const active2 = jobs.filter((j) => j.ref).length;
+  return {
+    item: t.item,
+    title: title(t.title),
+    project: label(t.project),
+    stage: t.stage,
+    created: t.created ?? null,
+    flow,
+    coordinator: t.coordinatorChat ?? null,
+    phase: t.externalClosure ? "已结束·未验收" : STAGES[t.stage] || "原生事项",
+    priority: t.priority || "",
+    version: t.version ?? null,
+    updated: [t.updated || "", timeline.at(-1)?.ts || ""].sort()[1],
+    elapsed: secs(t.created, closed ? t.updated : now2),
+    closed,
+    mode: t.verification?.label || (t.mode === "report" ? "仅报告" : ""),
+    route: t.strategy?.label ?? null,
+    size: t.review?.size ?? null,
+    resources,
+    candidate: any(t.candidate),
+    wait: waits2.length + Number(any(t.workspaceWait)),
+    attention: !!issues.length,
+    issues,
+    approval: label(t.approval?.summary),
+    next: label(t.next, 140),
+    verdict: h.outcome,
+    execution: issues.length ? "待核实" : active2 ? "在途" : jobs.length ? "待派工" : closed ? "已结束" : "无在途岗位",
+    tickets: t.nextBatch?.length || 0,
+    rounds: t.rounds || 0,
+    batch: t.batches?.length || 0,
+    attempts: flow.filter((e) => e.kind === "send").length,
+    fails: h.fails,
+    waitingRoles: waits2.map((w) => text(w.role)),
+    unfinished: h.unfinished,
+    events: timeline.length,
+    changes: h.changes,
+    roles: people,
+    history: timeline.slice(-75).reverse(),
+    cases: cases.slice(0, 50),
+    caseCount: cases.length,
+    joint: Object.fromEntries([
+      ...reasons3.map((k) => [label(k), ""]),
+      ...entries(proof2?.jointEvidence).map(([k, v]) => [label(k), label(v)])
+    ]),
+    evidence: proof2 || !any(t.assessment) && h.outcome ? label(t.evidence, 170) : "",
+    tokens: covered ? tokens : null,
+    cached: covered ? cached2 : null,
+    covered,
+    partial: partial2,
+    known: links.size,
+    unlinked: runs.filter((r) => !r.chat).length,
+    dispatchSeconds: runs.reduce((s, r) => s + (r.delay || 0), 0),
+    active: active2,
+    native: native2.status ?? null,
+    synced: t.rev === t.synced
+  };
+}
+
+// engine/usage.ts
+var import_node_fs9 = require("node:fs");
 var import_node_path14 = require("node:path");
+var import_node_os3 = require("node:os");
+var import_node_zlib = require("node:zlib");
+function saveCache(path2, data) {
+  try {
+    (0, import_node_fs9.mkdirSync)((0, import_node_path14.dirname)(path2), { recursive: true });
+    writeFileAtomic(path2, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+var number2 = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+function* reverseLines(path2) {
+  const fd = (0, import_node_fs9.openSync)(path2, "r");
+  try {
+    let end = (0, import_node_fs9.statSync)(path2).size, tail = Buffer.alloc(0);
+    while (end > 0) {
+      const size = Math.min(end, 65536);
+      end -= size;
+      const chunk = Buffer.alloc(size);
+      if ((0, import_node_fs9.readSync)(fd, chunk, 0, size, end) !== size) return;
+      let finish2 = chunk.length;
+      for (let i = chunk.length - 1; i >= 0; i--)
+        if (chunk[i] === 10) {
+          if (tail.length || chunk.subarray(i + 1, finish2).includes('"token_count"'))
+            yield Buffer.concat([chunk.subarray(i + 1, finish2), tail]);
+          finish2 = i;
+          tail = Buffer.alloc(0);
+        }
+      tail = Buffer.concat([chunk.subarray(0, finish2), tail]);
+    }
+    yield tail;
+  } finally {
+    (0, import_node_fs9.closeSync)(fd);
+  }
+}
+function breakdown(root, file, key8, folder) {
+  if (!file) return {};
+  try {
+    const path2 = (0, import_node_fs9.realpathSync)(file.replace(/^\\\\\?\\/, ""));
+    if (!(0, import_node_path14.basename)(path2).endsWith("-" + key8 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
+      const name = (0, import_node_path14.relative)((0, import_node_path14.join)((0, import_node_fs9.realpathSync)(root), d), path2);
+      return !!name && !(0, import_node_path14.isAbsolute)(name) && !name.startsWith("..");
+    }))
+      return {};
+    const st = (0, import_node_fs9.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
+    const cache = (0, import_node_path14.join)(folder, "logs", digest(path2 + "\0" + key8) + ".json");
+    const old = jsonFile(cache);
+    if (old.stamp === stamp && old.counts) return old.counts;
+    for (const line of reverseLines(path2)) {
+      if (!line.includes('"token_count"')) continue;
+      try {
+        const { type, payload } = JSON.parse(line.toString());
+        if (type !== "event_msg" || payload?.type !== "token_count") continue;
+        const v = payload.info.total_token_usage;
+        const counts = {
+          total: number2(v.total_tokens),
+          inputs: number2(v.input_tokens),
+          cached: number2(v.cached_input_tokens),
+          outputs: number2(v.output_tokens),
+          reasoning: number2(v.reasoning_output_tokens)
+        };
+        if (!counts.total) continue;
+        saveCache(cache, { stamp, counts });
+        return counts;
+      } catch {
+      }
+    }
+  } catch {
+  }
+  return {};
+}
+function provider(home2, keys, folder) {
+  const result3 = /* @__PURE__ */ new Map();
+  if (!keys.length) return result3;
+  const roots = /* @__PURE__ */ new Set();
+  try {
+    for (const r of (0, import_node_fs9.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path14.join)(home2, r));
+  } catch {
+  }
+  const extras = jsonFile((0, import_node_path14.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
+  if (Array.isArray(extras)) {
+    for (const p of extras) if (typeof p === "string" && (0, import_node_path14.isAbsolute)(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
+  }
+  if (home2 === (0, import_node_os3.homedir)() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
+  for (const root of roots) {
+    let names3;
+    try {
+      names3 = (0, import_node_fs9.readdirSync)(root).filter((n) => /^state_.*\.sqlite$/.test(n));
+    } catch {
+      continue;
+    }
+    for (const name of names3)
+      try {
+        const rows = withDb((0, import_node_path14.join)(root, name), (db) => {
+          const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
+          const rows2 = [];
+          for (let i = 0; i < keys.length; i += 500) {
+            const part2 = keys.slice(i, i + 500);
+            rows2.push(
+              ...db.all(
+                "SELECT id,tokens_used," + column + " AS path FROM threads WHERE id IN (" + part2.map(() => "?").join(",") + ")",
+                ...part2
+              )
+            );
+          }
+          return rows2;
+        });
+        for (const r of rows) {
+          const total = number2(r.tokens_used) || 0;
+          let row = breakdown(root, r.path, r.id, folder);
+          if (total > (row.total || 0)) row = { total };
+          if (!row.total) continue;
+          row.source = total === row.total ? "Codex 索引" : "Codex 用量日志";
+          const old = result3.get(r.id);
+          if (!old || row.total > old.total || row.total === old.total && Object.keys(row).length > Object.keys(old).length)
+            result3.set(r.id, row);
+        }
+      } catch {
+      }
+  }
+  return result3;
+}
+function executionWindows(db, chat) {
+  const rows = db.all(
+    "SELECT json_extract(payload_json,'$.body.startedAt') start, json_extract(payload_json,'$.body.completedAt') finish, json_extract(payload_json,'$.body.state') state FROM journal_items WHERE session_id=? AND kind='turn' AND json_valid(payload_json) ORDER BY start",
+    chat
+  );
+  const windows2 = [];
+  for (const [i, { start: start3, finish: finish2, state }] of rows.entries()) {
+    if (!Number.isSafeInteger(start3) || start3 <= 0) continue;
+    if (Number.isSafeInteger(finish2) && finish2 >= start3) windows2.push([start3, finish2]);
+    else if (state === "running" && i === rows.length - 1) windows2.push([start3, null]);
+  }
+  return { windows: windows2, incomplete: windows2.length !== rows.length };
+}
+function activity(db, chat) {
+  const signals = new CallSignals();
+  const seen = /* @__PURE__ */ new Set();
+  let failed2 = 0, reads = 0, repeat = 0;
+  const stats = db.one(
+    "SELECT count(*) n,sum(kind='tool-call') tools,sum(kind='turn') turns,MAX(CASE WHEN kind='turn' AND json_valid(payload_json) THEN json_extract(payload_json,'$.body.contextUsage.used.usedTokens') END) peak FROM journal_items WHERE session_id=? AND kind in ('tool-call','turn')",
+    chat
+  );
+  if (!stats?.n) return;
+  const sql = "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')";
+  for (const { name, state, code, raw, hash, bytes, ms } of db.db.prepare(sql).iterate(chat)) {
+    if (state === "failed" || Number.isInteger(code) && code !== 0) failed2++;
+    let command2 = typeof raw === "string" ? raw : "";
+    try {
+      command2 = JSON.parse(command2)?.command || "";
+    } catch {
+    }
+    signals.record({
+      name,
+      command: command2,
+      code: typeof code === "number" ? code : null,
+      state: typeof state === "string" ? state : null,
+      ms: typeof ms === "number" ? ms : null,
+      bytes: typeof bytes === "number" ? bytes : null,
+      digest: typeof hash === "string" ? hash : null
+    });
+    if (typeof raw !== "string") continue;
+    if (name !== "read" && !(name === "shell" && typeof command2 === "string" && /(?:^|[\s;|"'])(Get-Content|cat|type|more|head|tail|sed\s+-n)\s/i.test(command2)))
+      continue;
+    reads++;
+    const key8 = digest(raw);
+    if (seen.has(key8)) repeat++;
+    seen.add(key8);
+  }
+  return {
+    tools: stats.tools,
+    turns: stats.turns,
+    peak: number2(stats.peak),
+    failed: failed2,
+    reads,
+    repeat,
+    signals: signals.counts()
+  };
+}
+function add(m, k, v) {
+  if (!m.has(k)) m.set(k, /* @__PURE__ */ new Set());
+  m.get(k).add(v);
+}
+var stampPart = (v) => v == null ? "None" : "'" + v + "'";
+function frozenKey(item, range, chat) {
+  return digest("(" + item + ", (" + range.map(stampPart).join(", ") + "), '" + chat + "')");
+}
+function usage(p, links, closed, focus2) {
+  const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
+  const folder = (0, import_node_path14.join)(p.base, "podweft-usage");
+  const filtered = [...links].filter(([, items]) => focus2 === void 0 || items.has(focus2));
+  if (!filtered.length) return { stats, at: null };
+  try {
+    withDb((0, import_node_path14.join)(p.cache, "agent-session-domain.db"), (db) => {
+      const cols = db.columns("journal_items"), hasRecords = db.has("agent_session_records");
+      for (const { chat, k } of db.all(
+        "SELECT DISTINCT session_id chat,codex_thread_id k FROM journal_items WHERE codex_thread_id IS NOT NULL"
+      )) {
+        if (!k) continue;
+        add(owners, k, chat);
+        if (links.has(chat)) add(ids, chat, k);
+      }
+      for (const [chat, items] of filtered) {
+        const s = { gap: "该会话没有可读取的 Orca 运行记录" };
+        if (items.size !== 1) s.gap = "同一会话关联多个需求，暂不归属";
+        else {
+          if (cols.has("kind") && cols.has("payload_json")) {
+            s.activity = activity(db, chat);
+            if (focus2 !== void 0) s.execution = executionWindows(db, chat);
+            if (s.activity) s.gap = "已有活动记录，缺少 Codex 线程关联";
+          }
+          if (ids.has(chat)) s.gap = "已关联线程，Orca 用量缓存不可用";
+        }
+        if (hasRecords) {
+          const r = db.one(
+            "SELECT json_extract(record_json,'$.lastTurn.state') state,json_extract(record_json,'$.lastTurn.outcome') outcome FROM agent_session_records WHERE session_id=?",
+            chat
+          );
+          if (r)
+            s.state = { success: "上一轮已结束", failure: "上一轮失败", cancellation: "上一轮已取消" }[r.outcome] || (["running", "active"].includes(r.state) ? "执行中" : "已关联");
+        }
+        stats.set(chat, s);
+      }
+    });
+  } catch {
+    stats.clear();
+    ids.clear();
+    owners.clear();
+  }
+  const now2 = iso(), byHash = new Map([...owners].map(([k, v]) => [digest(k), v]));
+  const wanted = /* @__PURE__ */ new Map(), frozen = /* @__PURE__ */ new Map(), paths = /* @__PURE__ */ new Map();
+  for (const [chat, items] of filtered) {
+    if (items.size !== 1) continue;
+    const [item] = items, keys = [...ids.get(chat) || []];
+    const range = closed.get(item);
+    if (range) {
+      const path2 = (0, import_node_path14.join)(folder, "closed", frozenKey(item, range, chat) + ".json");
+      paths.set(chat, path2);
+      const old = jsonFile(path2);
+      if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
+        const s = byHash.get(h);
+        return !s || s.size === 1 && s.has(chat);
+      })) {
+        frozen.set(chat, old);
+        if (!keys.length || keys.length === old.keys.length && keys.every((k) => old.keys.includes(digest(k))) && focus2 === void 0 && !old.usage.partial && old.usage.inputs != null)
+          continue;
+      }
+    }
+    if (keys.length) wanted.set(chat, keys);
+  }
+  const unique = new Set([...wanted.values()].flat().filter((k) => owners.get(k)?.size === 1));
+  const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
+  if (unique.size)
+    try {
+      const raw = (0, import_node_fs9.readFileSync)((0, import_node_path14.join)(p.cache, "orca-codex-usage.json"));
+      for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? (0, import_node_zlib.gunzipSync)(raw) : raw).toString()).sessions)
+        if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
+    } catch {
+    }
+  for (const [chat, keys] of wanted) {
+    const rows = [], s = stats.get(chat);
+    for (const key8 of keys) {
+      if (!unique.has(key8)) continue;
+      const v = cache.get(key8) || {};
+      const fallback = {
+        total: number2(v.totalTokens),
+        cached: number2(v.totalCachedInputTokens),
+        inputs: number2(v.totalInputTokens),
+        outputs: number2(v.totalOutputTokens),
+        reasoning: number2(v.totalReasoningOutputTokens),
+        source: "Orca 缓存"
+      };
+      let row = indexed.get(key8) || fallback;
+      if ((fallback.total || 0) > (row.total || 0)) row = fallback;
+      if (!row.total) continue;
+      if (row.total === fallback.total) for (const k in fallback) row[k] ??= fallback[k];
+      rows.push(row);
+    }
+    if (!rows.length) {
+      s.gap = keys.some((k) => !unique.has(k)) ? "线程跨会话复用，无法单独归属" : "已有线程关联，本地用量来源未收录这个线程";
+      continue;
+    }
+    const u = {
+      partial: rows.length !== keys.length,
+      sources: [...new Set(rows.map((r) => r.source))].sort()
+    };
+    for (const k of ["total", "inputs", "outputs", "cached", "reasoning"])
+      u[k] = rows.every((r) => r[k] != null) ? rows.reduce((n, r) => n + r[k], 0) : null;
+    s.usage = u;
+    const path2 = paths.get(chat);
+    if (path2) {
+      const old = frozen.get(chat);
+      if (old && old.usage.total > u.total) continue;
+      if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) && JSON.stringify(old.activity) === JSON.stringify(s.activity))
+        continue;
+      const record7 = {
+        version: 2,
+        keys: keys.map(digest).sort(),
+        usage: u,
+        activity: s.activity ?? null,
+        at: now2
+      };
+      if (saveCache(path2, record7)) frozen.set(chat, record7);
+      else frozen.delete(chat);
+    }
+  }
+  for (const [chat, r] of frozen) {
+    const live = stats.get(chat);
+    const activity2 = live?.activity && (!r.activity || live.activity.tools >= r.activity.tools) ? live.activity : r.activity;
+    stats.set(chat, { ...live, usage: { ...r.usage, snapshot: r.at }, activity: activity2 });
+  }
+  return { stats, at: [...stats.values()].some((s) => s.usage) ? now2 : null };
+}
+
+// engine/ledger.ts
+function progression(tickets3, events2, summaries, n) {
+  const current4 = tickets3.get(n), pid = current4.projectId;
+  const team2 = new Map([...tickets3].filter(([k, t]) => t.projectId === pid && (pid || k === n)));
+  const versions2 = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
+  for (const id of team2.keys()) {
+    versions2.set(id, /* @__PURE__ */ new Map());
+    parents.set(id, /* @__PURE__ */ new Set());
+    children.set(id, /* @__PURE__ */ new Set());
+  }
+  function connect(id, k) {
+    if (team2.has(k) && k < id) {
+      parents.get(id).add(k);
+      children.get(k).add(id);
+    }
+  }
+  for (const r of summaries) {
+    if (!team2.has(r.item) || r.projectId !== pid) continue;
+    versions2.get(r.item).set(r.version, r);
+    for (const k of r.related || []) connect(r.item, k);
+  }
+  for (const [id, t] of team2) {
+    if (t.relatedItem) connect(id, t.relatedItem);
+    for (const s of [t.title, ...values(t.strategy?.materials)])
+      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) connect(id, +m[1]);
+    const rows = versions2.get(id);
+    for (const [at2, x] of events2.get(id) || []) {
+      const v = x.version || 1;
+      if (rows.has(v)) continue;
+      if (x.op === "verdict" && x.result === "PASS") rows.set(v, { result: "PASS", summary: x.evidence, at: at2 });
+      else if (x.op === "cancel" || x.externalClosure)
+        rows.set(v, { result: x.op === "cancel" ? "CANCELED" : "UNVERIFIED", summary: x.note, at: at2 });
+    }
+  }
+  function info(id, relation) {
+    const t = team2.get(id);
+    return {
+      item: id,
+      relation,
+      title: label(t.title, 115),
+      versions: versions2.get(id).size,
+      at: t.created || t.updated
+    };
+  }
+  function walk(edges, kind2) {
+    const found = /* @__PURE__ */ new Set(), stack = [n];
+    while (stack.length)
+      for (const k of edges.get(stack.pop()))
+        if (!found.has(k)) {
+          found.add(k);
+          stack.push(k);
+        }
+    return [...found].sort((a, b) => a - b).map((k) => info(k, kind2));
+  }
+  const reasons3 = /* @__PURE__ */ new Map();
+  for (const [, x] of events2.get(n) || [])
+    if (["reopen", "revise", "change", "answer"].includes(x.op) && x.version)
+      reasons3.set(x.version + 1, label(x.impact || x.note || x.summary, 180));
+  const details = versions2.get(n), latest = current4.version || 1;
+  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons3.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version2) => {
+    const d = details.get(version2) || {}, row = {
+      version: version2,
+      at: d.at ?? null,
+      result: d.result ?? null,
+      reason: reasons3.get(version2) ?? null,
+      design: d.verification === "design",
+      current: version2 === current4.version
+    };
+    for (const k of [
+      "summary",
+      "decisions",
+      "implementation",
+      "risks",
+      "nextSteps",
+      "module",
+      "environment"
+    ])
+      if (d[k]) {
+        let v = String(d[k]);
+        if (d.candidate?.length >= 5) v = v.replaceAll(d.candidate, "");
+        row[k] = label(v.replace(/（SHA256 [a-fA-F0-9…. ]+）|^候选\s*=\s*/g, ""), 470);
+      }
+    for (const k of ["files", "scope", "conditions"])
+      row[k] = (d[k] || []).map((v) => label(v, 180)).filter(Boolean);
+    return row;
+  });
+  return {
+    links: [...walk(parents, "前序"), info(n, "本事项"), ...walk(children, "后续")],
+    versions: history
+  };
+}
+function activeSpan(chats2, stats, created, until, live) {
+  const floor = created ? Date.parse(created) : NaN;
+  const limit = Date.parse(until);
+  const spans = [];
+  let partial2 = false;
+  for (const chat of chats2) {
+    const data = stats.get(chat)?.execution;
+    if (!data?.windows.length || data.incomplete) partial2 = true;
+    for (const [a, b] of data?.windows ?? []) {
+      if (b == null && !live) {
+        partial2 = true;
+        continue;
+      }
+      const start3 = Math.max(a, floor), end = Math.min(b ?? limit, limit);
+      if (start3 < end) spans.push([start3, end]);
+    }
+  }
+  let right = -Infinity, ms = 0;
+  for (const [start3, end] of spans.sort((a, b) => a[0] - b[0])) {
+    ms += Math.max(0, end - Math.max(start3, right));
+    right = Math.max(right, end);
+  }
+  return { seconds: spans.length ? Math.round(ms / 1e3) : null, partial: partial2 };
+}
+function reflect(p, cards, owner2, versions2) {
+  if (!owner2 || !cards.length) return;
+  try {
+    const states = withDb((0, import_node_path15.join)(p.cache, "bot-items.sqlite"), (db) => {
+      const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
+      return new Map(
+        db.all(
+          "SELECT number,status,version," + closed + " ended,updated_at FROM items WHERE owner_bot_id=?",
+          owner2
+        ).map((r) => [r.number, r])
+      );
+    });
+    for (const c of cards) {
+      const v = versions2.get(c.item), r = states.get(c.item);
+      if (v == null || !r || r.version < v) continue;
+      const status4 = String(r.status).replaceAll("_", "-").replace(/^cancelled$/, "canceled");
+      const terminal = ["done", "canceled"].includes(status4);
+      const reopen3 = r.version > v && c.closed && ["working", "in-progress", "planned", "needs-you", "waiting"].includes(status4);
+      c.native = status4;
+      if (!c.closed && ["needs-you", "paused", "waiting"].includes(status4)) {
+        c.stage = NATIVE[status4];
+        c.phase = STAGES[c.stage];
+        c.execution = c.phase;
+        c.attention = true;
+        if (!c.approval && status4 !== "waiting") c.next = "";
+        continue;
+      }
+      if (!terminal && !reopen3) continue;
+      c.stage = terminal ? status4 : NATIVE[status4] || "native";
+      if (status4 === "canceled" || reopen3) c.verdict = null;
+      if (c.phase !== "已结束·未验收" || !terminal) c.phase = STAGES[c.stage] || "进行中";
+      c.closed = terminal;
+      c.next = "";
+      c.execution = c.phase;
+      const stamp = terminal ? r.ended || r.updated_at : r.updated_at;
+      if (typeof stamp === "number" && stamp > 0 && stamp < 2534023008e5) {
+        c.updated = iso(stamp);
+        c.elapsed = secs(c.created || void 0, terminal ? c.updated : iso());
+      }
+    }
+  } catch {
+  }
+}
+var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval".split(
+  " "
+);
+function readCards(p, op, item, capture) {
+  if (!(0, import_node_fs10.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  const now2 = iso(), single = op === "run", brief4 = op === "list", tickets3 = /* @__PURE__ */ new Map(), versions2 = /* @__PURE__ */ new Map(), native2 = /* @__PURE__ */ new Map(), events2 = /* @__PURE__ */ new Map();
+  const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
+  const { owner: owner2, summaries } = withDb(p.db, (db) => {
+    for (const r of db.all("SELECT id,data FROM tickets" + filter, ...params))
+      tickets3.set(r.id, JSON.parse(r.data));
+    const nativeTable = db.has("native");
+    const column = nativeTable && db.all("PRAGMA table_info(native)").some((r) => r.name === "version") ? "version" : "NULL";
+    if (nativeTable)
+      for (const r of db.all("SELECT id,data," + column + " version FROM native" + filter, ...params)) {
+        const d = JSON.parse(r.data);
+        native2.set(r.id, d);
+        versions2.set(r.id, r.version);
+        if (!tickets3.has(r.id))
+          tickets3.set(r.id, {
+            item: r.id,
+            stage: NATIVE[d.status] || "native",
+            title: d.title,
+            updated: d.updated,
+            project: "仅原生记录"
+          });
+      }
+    for (const r of db.all(
+      "SELECT item,ts,data FROM events" + (single ? " WHERE item=?" : "") + " ORDER BY rowid",
+      ...params
+    )) {
+      if (!tickets3.has(r.item)) continue;
+      if (!events2.has(r.item)) events2.set(r.item, []);
+      events2.get(r.item).push([r.ts, JSON.parse(r.data)]);
+    }
+    const hasConfig = db.has("config");
+    return {
+      owner: hasConfig && db.one("SELECT data FROM config WHERE name='bot'")?.data,
+      summaries: op === "detail" && hasConfig ? db.all("SELECT data FROM config WHERE name LIKE 'delivery:%'").map((r) => JSON.parse(r.data)) : []
+    };
+  });
+  const links = /* @__PURE__ */ new Map(), closed = /* @__PURE__ */ new Map(), traces = /* @__PURE__ */ new Map();
+  for (const [id, t2] of tickets3) {
+    const h = trace(t2, events2.get(id) || [], now2, brief4 || item != null && item !== id);
+    traces.set(id, h);
+    for (const c of h.roles.keys()) {
+      if (!links.has(c)) links.set(c, /* @__PURE__ */ new Set());
+      links.get(c).add(id);
+    }
+    if (t2.stage === "done" || t2.stage === "canceled") closed.set(id, [t2.created, t2.updated]);
+  }
+  const details = op === "detail" && item != null && tickets3.has(item) ? phaseActivity(p, tickets3.get(item), events2.get(item) ?? [], traces.get(item).roles, links) : void 0;
+  if (details && item != null)
+    for (const [chat, role2] of details.extra) {
+      links.set(chat, /* @__PURE__ */ new Set([item]));
+      traces.get(item).roles.set(chat, role2);
+    }
+  const { stats, at: at2 } = brief4 || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item);
+  if (op === "snapshot") return { covered: [...stats.values()].filter((s) => s.usage).length };
+  const cards = [];
+  for (const [id, t2] of tickets3)
+    if (item == null || item === id)
+      cards.push(project2(t2, traces.get(id), stats, now2, native2.get(id), brief4));
+  reflect(p, cards, owner2, versions2);
+  if (brief4) {
+    cards.sort(
+      (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || "").localeCompare(a.updated || "")
+    );
+    return {
+      cards: cards.map((c) => {
+        const raw = tickets3.get(c.item);
+        return {
+          ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
+          ...!c.closed && (recoveryTargets(raw, c, native2.get(c.item)).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
+          ...raw.teamScope ? { team: raw.teamScope.team } : {},
+          authority: authorityView(raw.authority, !c.closed && !!raw.version),
+          ...raw.version ? { version: raw.version } : {}
+        };
+      }),
+      asOf: now2
+    };
+  }
+  if (!cards.length) return null;
+  const card2 = cards[0];
+  const t = tickets3.get(card2.item);
+  Object.assign(
+    card2,
+    {
+      ...t.teamScope ? { team: t.teamScope.team } : {},
+      authority: authorityView(t.authority, !card2.closed && !!t.version)
+    },
+    decisionReport(
+      card2.closed && t.stage === "decision" ? { ...t, stage: card2.stage } : t,
+      events2.get(card2.item) ?? [],
+      now2
+    )
+  );
+  const targets = recoveryTargets(t, card2, native2.get(card2.item));
+  capture?.(targets);
+  const recovery = targets.map((target2) => target2.view);
+  if (recovery.length) Object.assign(card2, { recovery });
+  const has = (code) => recovery.some((row) => row.code === code);
+  const pending5 = has("pending") ? pendingNotice(t) : void 0;
+  const status4 = card2.closed ? [] : health(t).filter((row) => ["registered", "reviewed"].includes(row.code) || has(row.code));
+  if (status4.length) Object.assign(card2, { health: status4 });
+  if (pending5) {
+    const { action: action2, job, role: role2 } = pending5;
+    Object.assign(card2, { pendingNotice: { action: action2, job, role: role2 } });
+  }
+  if (t.codeReview) {
+    const grant = withDb(
+      p.db,
+      (db) => db.one("SELECT data FROM config WHERE name=?", "podweft:publication:" + t.item)?.data
+    );
+    Object.assign(card2, { audit: auditSummary(t, grant ? JSON.parse(grant) : void 0) });
+  }
+  const flow = workflowNext(t.workflow);
+  if (flow)
+    Object.assign(card2, {
+      workflow: {
+        team: flow.team,
+        name: flow.name,
+        revision: flow.revision,
+        step: flow.step,
+        ...flow.failure ? { failure: flow.failure } : {}
+      }
+    });
+  if (single) return card2;
+  return {
+    ...card2,
+    ...efficiencyScope(card2, stats, details, now2, activeSpan),
+    pendingCleanupVersions: Object.entries(t.qaCleanup ?? {}).filter(([, s]) => s === "pending").map(([v]) => Number(v)).filter(Number.isSafeInteger),
+    usageAt: at2,
+    evolution: progression(tickets3, events2, summaries, item),
+    ...details ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size } : {}
+  };
+}
+
+// scheduler/summary-report.ts
+function compact2(scope2) {
+  const roles = /* @__PURE__ */ new Map();
+  const linked2 = scope2.roles.filter((r) => typeof r.role === "string");
+  for (const r of linked2) {
+    const list = roles.get(r.role) ?? [];
+    list.push(r);
+    roles.set(r.role, list);
+  }
+  const sum = (rows, value) => {
+    const known = rows.map(value).filter((n) => typeof n === "number" && Number.isFinite(n));
+    return known.length ? known.reduce((s, n) => s + n, 0) : null;
+  };
+  const group = (rows) => ({
+    calls: sum(rows, (r) => r.activity?.tools),
+    nonzeroOrFailed: sum(rows, (r) => r.activity?.failed),
+    tokens: sum(rows, (r) => r.usage?.total),
+    cachedInput: sum(rows, (r) => r.usage?.cached),
+    output: sum(rows, (r) => r.usage?.outputs),
+    coverage: rows.filter((r) => r.usage).length,
+    chats: rows.length
+  });
+  return {
+    attempts: scope2.attempts,
+    directCount: scope2.directCount,
+    replies: scope2.replies,
+    nativeReplies: scope2.nativeReplies,
+    activeSeconds: scope2.timing?.seconds ?? null,
+    wallSeconds: scope2.wallSeconds,
+    otherSeconds: scope2.otherSeconds,
+    partial: !!(scope2.partial || scope2.timing?.partial || scope2.unlinked),
+    ...group(linked2),
+    unlinked: scope2.unlinked,
+    cost: null,
+    roles: Object.fromEntries(
+      [...roles].map(([role2, rows]) => [
+        role2,
+        {
+          ...group(rows),
+          signals: summarizeSignals(rows),
+          ...role2 === LEAD ? { coordinationSeconds: sum(rows, (r) => r.coordination?.seconds) } : {
+            assignments: sum(rows, (r) => r.attempts),
+            finishedSeconds: sum(rows, (r) => r.measured ? r.seconds : null)
+          }
+        }
+      ])
+    )
+  };
+}
+function summaryReport(sandbox, item, phase) {
+  const paths = locations(sandbox ? (0, import_node_path16.dirname)(String(sandbox)) : (0, import_node_os4.homedir)());
+  if (sandbox) {
+    paths.base = String(sandbox);
+    paths.db = (0, import_node_path16.join)(paths.base, "state.sqlite");
+    paths.cache = (0, import_node_path16.join)(paths.home, "Orca");
+  } else paths.cache = orcaProfile();
+  const detail = readCards(paths, "detail", item);
+  if (!detail || !("phaseGroups" in detail)) throw new ValueError("未找到原事项");
+  const matches2 = detail.phaseGroups.filter((g) => g.label === phase);
+  if (phase) ensure(matches2.length === 1, "阶段不存在或有重名，请核实原事项阶段");
+  const scope2 = matches2[0] ?? detail;
+  const activity2 = matches2[0]?.indexes.map((i) => detail.phaseActivity?.[i]);
+  return {
+    item,
+    scope: phase ?? "all",
+    stage: detail.stage,
+    totals: compact2(scope2),
+    ...phase ? { activity: activity2 } : {
+      verdict: detail.verdict,
+      stages: detail.phaseGroups.map((g) => ({
+        label: g.label,
+        calls: compact2(g).calls,
+        attempts: g.attempts,
+        activeSeconds: g.timing.seconds,
+        tokens: g.tokens,
+        partial: g.partial
+      }))
+    },
+    pendingCleanupVersions: detail.pendingCleanupVersions.filter(
+      (v) => !activity2 || activity2.some((r) => r?.version === v)
+    ),
+    ...detail.phasePartial ? { phasePartial: true } : {},
+    note: "耗时为秒。活跃时间合并并行区间，otherSeconds 含等待和未观测时段，派工耗时含等待。缺项为 null，跨阶段会话不分摊 Token 和诊断。checks 仅指最后一次逐项回执，裁决看 result。非零退出含预期失败，费用不估算。" + (scope2.directCount ? "原生直派回复不等于验收。" : "")
+  };
+}
+
+// scheduler/cli.ts
 function options4(args) {
   const fields3 = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
@@ -14021,11 +16185,21 @@ function options4(args) {
     else if (key8 === "--precheck" || key8 === "--apply") fields3[key8.slice(2)] = true;
     else {
       ensure(
-        ["--orca", "--sandbox", "--item", "--notice", "--message", "--outcome", "--proof", "--rev"].includes(
-          key8
-        ) && args[i + 1],
+        [
+          "--phase",
+          "--file",
+          "--orca",
+          "--sandbox",
+          "--item",
+          "--notice",
+          "--message",
+          "--outcome",
+          "--proof",
+          "--rev"
+        ].includes(key8) && args[i + 1],
         "请检查命令参数"
       );
+      if (key8 === "--file") ensure(!fields3.file, "只允许一个 --file");
       fields3[key8.slice(2)] = args[++i];
     }
   }
@@ -14039,15 +16213,44 @@ function options4(args) {
     sandbox: fields3.sandbox ? Path(fields3.sandbox).resolve() : null
   };
 }
+function loadInput(name, opt) {
+  if (!opt.file) return;
+  const action2 = opt.action;
+  const accepting = name === "coord" ? ["init", "open", "project", "focus", "resolve", "review", "recover"].includes(action2) : name === "rd" && (submission(action2) || [
+    "act",
+    "apply",
+    "checkpoint",
+    "strategy",
+    "compare",
+    "import-native",
+    "account-clear",
+    "related",
+    "environment"
+  ].includes(action2));
+  ensure(accepting, "该命令不接收 --file");
+  if (action2 === "apply") ensure(!opt.arg || opt.arg === "-", "请在 --file 和内联 JSON 中选择一种");
+  try {
+    opt.inputText = new TextDecoder("utf-8", { fatal: true }).decode((0, import_node_fs11.readFileSync)(opt.file));
+  } catch {
+    throw new Error("无法读取 --file，请检查文件路径及 UTF-8 编码");
+  }
+  ensure(!opt.inputText.includes("\0"), "--file 需要 UTF-8 JSON 文件");
+  json.loads(opt.inputText);
+}
 function team(opt) {
   ensure(!opt.apply || opt.action === "restore-cases", "--apply 仅用于恢复定义");
-  const valid2 = "publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handoff handover patrol restore-cases".split(
+  if (opt.action === "overview") return overview(opt.sandbox ?? HOME);
+  if (opt.action === "summary") {
+    ensure(/^[1-9]\d*$/.test(opt.arg ?? "") && Number.isSafeInteger(Number(opt.arg)), "需要原事项编号");
+    return summaryReport(opt.sandbox, Number(opt.arg), opt.phase);
+  }
+  const valid3 = "overview summary publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handoff handover patrol restore-cases".split(
     " "
   );
-  ensure(valid2.includes(opt.action), "未知命令，可用 " + valid2.join(", "));
+  ensure(valid3.includes(opt.action), "未知命令，可用 " + valid3.join(", "));
   if (opt.action === "publish") {
     ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ""), "仅限原审查会话按指定事项执行");
-    const item = Number(opt.arg), file = (0, import_node_path13.join)(String(HOME), "state.sqlite");
+    const item = Number(opt.arg), file = (0, import_node_path17.join)(String(HOME), "state.sqlite");
     const { reviewer, chat } = publicationActor(file, item);
     const roster = cli(opt.orca, "bot", "list");
     ensure(matchesBinding(roster.bots, reviewer.name, reviewer.id), "核实独立审查岗位身份");
@@ -14079,13 +16282,17 @@ function team(opt) {
   }
   if (["next", "act"].includes(opt.action)) {
     ensure(/^[1-9]\d*$/.test(opt.arg || ""), "需要原事项编号");
-    return run(opt, opt.action === "act" ? actInput(json.loads(sys.stdin.read())) : {}, execute);
+    return run(
+      opt,
+      opt.action === "act" ? actInput(json.loads(opt.inputText ?? sys.stdin.read())) : {},
+      execute
+    );
   }
   return execute(opt);
 }
 function router(opt) {
   ensure(
-    !opt.sandbox && "open init here mine project resolve focus recover reconcile projects review".split(" ").includes(opt.action),
+    !opt.sandbox && "open init here mine overview project resolve focus recover reconcile projects review".split(" ").includes(opt.action),
     "请核对协调命令"
   );
   return main(opt);
@@ -14107,9 +16314,11 @@ function recover2(opt) {
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
-function main2(name = (0, import_node_path14.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+function main2(name = (0, import_node_path18.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
   try {
     const opt = options4(argv);
+    if (opt.phase) ensure(name === "rd" && opt.action === "summary", "--phase 仅用于 summary");
+    loadInput(name, opt);
     const out = name === "coord" ? router(opt) : name === "recover_all" ? recover2(opt) : team(opt);
     if (out != null) console.log(dump(out));
     if (name === "coord" && Array.isArray(out) && out.some((x) => x?.error)) process.exitCode = 2;

@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { CallSignals, suggestions, type SignalCounts } from '../engine/call-signals'
 import { orcaProfile } from '../host/cli'
 import { decodeLedger } from '../engine/codec'
 import { iso, Store } from '../engine/store'
@@ -21,7 +22,15 @@ interface Summary {
   firstAlert?: string
 }
 type Invocation = readonly [when: number | null, cmd: string | null, code: number | null]
-type ToolCall = readonly [...Invocation, ms: number | null, head: string | null, state: string | null]
+type ToolCall = readonly [
+  ...Invocation,
+  ms: number | null,
+  head: string | null,
+  state: string | null,
+  digest?: string | null,
+  bytes?: number | null,
+  name?: string,
+]
 type Kind = 'interpreter' | 'timeout' | 'assertion' | 'script' | 'locator' | 'environment' | 'unclassified'
 type Family = Kind | 'test'
 
@@ -102,6 +111,7 @@ interface Cost {
   ms: number
 }
 interface Stats extends Summary {
+  signals: SignalCounts
   family: Family | null
   groups: Partial<Record<Kind, number>>
   calls: number
@@ -111,6 +121,7 @@ interface Stats extends Summary {
   repeatedBuild?: Cost
 }
 export function aggregate(rows: Iterable<ToolCall>): Stats {
+  const signals = new CallSignals()
   const groups: Stats['groups'] = {},
     samples = new Map<Family, (number | null)[]>(),
     costly = new Map<string, Cost>()
@@ -118,7 +129,8 @@ export function aggregate(rows: Iterable<ToolCall>): Stats {
     failedCalls = 0,
     knownFailedMs = 0,
     unknownDuration = 0
-  for (const [when, cmd, rc, ms, head, state] of rows) {
+  for (const [when, cmd, rc, ms, head, state, digest, bytes, name] of rows) {
+    signals.record({ command: cmd, code: rc, ms, state, digest, bytes, name })
     calls++
     if (state === 'running' || state === 'cancelled' || state === 'canceled') continue
     if (typeof ms === 'number' && ms >= 20000) {
@@ -158,6 +170,7 @@ export function aggregate(rows: Iterable<ToolCall>): Stats {
     .sort((a, b) => b.count - a.count || b.ms - a.ms)[0]
   return {
     ...top,
+    signals: signals.counts(),
     family,
     groups,
     calls,
@@ -177,12 +190,12 @@ export function advice(stats: { family?: string | null }) {
 
 const journalQuery =
   "SELECT json_extract(payload_json,'$.observedAt')," +
-  " CASE WHEN json_extract(payload_json,'$.body.exitCode')!=0 OR json_extract(payload_json,'$.body.state')='failed' OR json_extract(payload_json,'$.body.durationMs')>=20000" +
-  " THEN json_extract(payload_json,'$.body.input.command') END," +
+  " json_extract(payload_json,'$.body.input.command')," +
   " json_extract(payload_json,'$.body.exitCode'),json_extract(payload_json,'$.body.durationMs')," +
   " substr(json_extract(payload_json,'$.body.output.head'),1,512),json_extract(payload_json,'$.body.state')" +
+  ",json_extract(payload_json,'$.body.output.digest'),json_extract(payload_json,'$.body.output.byteLength'),json_extract(payload_json,'$.body.name')" +
   " FROM journal_items WHERE session_id=? AND kind='tool-call' AND hidden=0 AND json_valid(payload_json)" +
-  " AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ?"
+  " AND json_extract(payload_json,'$.observedAt') BETWEEN ? AND ? ORDER BY 1"
 function milliseconds(stamp: string) {
   const time = Date.parse(stamp)
   if (!Number.isFinite(time)) throw new ValueError('日期格式不正确')
@@ -222,6 +235,7 @@ interface Job {
   jointCheck?: boolean
   development?: boolean
   costHint?: Cost & { role: string; advice: string }
+  performanceAdvice?: string[]
   shellHealth?: Stats
 }
 export function progress_hint(job: Job, now?: { valueOf(): number } | null) {
@@ -246,6 +260,12 @@ export function observe(job: Job) {
   if (stats.repeatedBuild && job.development && !job.costHint) {
     cost = { role: job.role, advice: COST_TIP, ...stats.repeatedBuild }
     job.costHint = cost
+  }
+  const insights = suggestions(stats.signals)
+  const newHints = insights.filter((x) => !job.performanceAdvice?.includes(x))
+  if (newHints.length) {
+    job.performanceAdvice = insights
+    cost ??= { role: job.role, advice: newHints.join(''), signals: stats.signals }
   }
   if (!stats.errors) return cost
   const prev = job.shellHealth?.level ?? 'ok'

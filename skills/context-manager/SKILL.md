@@ -9,6 +9,10 @@ description: 在 Orca 研发团队跨会话派发或接手任务时组织精简�
 岗位只读查询 Jenkins/K8s，不得代更新。需变更先向本单负责人说明，负责人在原卡逐次问用户。上下文、独占环境和账号均不授予发布权。
 # 需求上下文隔离
 
+负责人固定一个 Home，按需用 coord.cjs overview 回到已有事项，不因上下文压力切换主聊天。专业岗位只接受原协调会话的派工。跨阶段先看本轮 context，检查候选、任务范围、复现入口和可复用工具。仅复用兼容缓存，盲测不查开发结论或上一轮答案。
+
+若 context.isolated 为真，只在授权目录工作，不申请登记项目的工作树、提交或运行观测。开发交接按 context.transferCommand，测试回执按 context.resultCommand。中文结构化输入用 UTF-8 JSON 和 --file，文件只放本轮必要的脱敏字段。调度器已通知原会话时不再手动发送。
+
 ## 岗位如何使用决策授权
 
 按本次 `rd.cjs context <ref>` 的 authority 执行。职责内日常工作照常进行。遇到有实质影响的取舍，L0 或未勾选的类别直接回复原派工的负责人子会话，附可选方案与建议，不跨单、不报 Home。L1 只做低风险可逆选择，L2 也只在本岗位已授权且可撤销的范围内。technical 技术、planning 排期、fix 修复、testing 测试、recovery 恢复、local 本机服务。重大决策用 `rd.cjs resolve-decision <ref>`，标准输入只传 category、risk（low、normal 或 high）、reversible=true、reason、impact、plan 和可选 evidence。保留返回的 decisionId，在本轮结束前按真实证据用 `rd.cjs decision-result <ref>` 传 decision、outcome（pass、fail 或 rework）和 evidence。没有证据留待核实。授权不改变可操作对象、验收标准、岗位职责或远程更新限制，原型审批及正式裁决仍由原负责人处理。
@@ -87,11 +91,11 @@ test-results 已返回 continuation 时，以该次原消息投递记录为准�
 
 按当前 orca-cli 和 orchestration 指南执行。已绑定协调聊天的 reserve 会核实本机角色，无需重复列举。明确协调者、执行者、收件人和用户授权。以下 ORCA 是指南选定的同一可执行文件。
 - 所有专业主任务都由对应岗位 Bot 的独立会话执行。仅负责人可在已关联的岗位派工下登记独立辅助 Worker，参见 rd-orchestrator。
-- 协调者按 reserve 返回的 route 定向派工。首派 new，后续优先同需求同岗位聊天。盲测、原聊天失效等场景先核实旧派工安全结束，再用 chat=new 和 replacementReason。换岗先按事件规范 reassign。交接用例、证据、版本、已做和待核实事项，不重置返工轮次。历史单缺少绑定时先核实旧派工，禁止靠最近活跃窗口猜测。
-- 发送成功后立即 attach，ref 填本次消息 ID，chat 填目标会话 UUID，不依赖额外的自由文本 note。在主卡只展示阶段、角色和阻塞原因。若保留成功但 attach 失败先核实实际发送情况，保留占用，禁止再发一次。
+- 协调者用 rd.cjs act dispatch，由调度器核对岗位、预留、定向发出并绑定原消息。默认省略 chat，同单同范围优先复用。盲测在 build 标明 blind=true。原聊天失效先核实旧派工已停，再按 replacementReason 处理。换主修先按事件规范 reassign，不重置返工轮次。
+- 以 delivery.attached 确认绑定。未确认投递先核实原消息。已发未绑定只补 attach，不能再发。主卡仅展示阶段、角色和结论。
 - Windows 多行或复杂引号正文用 UTF-8 无 BOM 文件与 --body-file。普通单行中文可直接用 --body。一次调用传独立参数，用脚本文件路径或 PowerShell 参数数组，不把整条命令拼成字符串。回复用原消息 ID，核对退出码和 JSON 回执，未知结果遵循当前 Orca 版本提示，禁止生成新请求号重发。
-- 初次分派用 `ORCA orchestration send --to bot:前端工程师 --chat new --type question --subject "#N · 需求简名 · 前端工程师" --body-file <任务文件> --environment local --json`。需要结论回传保留协调权。只有明确交出责任时用 handoff。另一需求用不同 #N 和 --chat new。给自己 Bot 新开协调聊天也支持，不能发回当前聊天自身。
-- 派工回执含明确目标会话时直接 attach，由脚本核对岗位、会话与首派标题。缺少目标或信息冲突才用 `ORCA bot chats --bot 前端工程师 --json` 核实。attach 的 ref 填消息 ID，chat 填真实目标聊天 ID，请求 ID 随派工回执留存。同一需求的同一角色首派尚未确认时，禁止再次新建聊天。同名角色不得靠最近活跃窗口定位。若标题重复且无法确认目标，停止猜测。后续改为 --chat 实际ID。--chat 和 --item 互斥。--item 指向该事项所属聊天，禁止用主卡号猜专业人员的会话。
+- 同一目标直接续办。只有不同交付才在入口用 coord.cjs open 分流，不裸发 orchestration send。
+- 仅在绑定异常时核对岗位、原消息 ID 与真实目标聊天。不能用主卡号、最近活跃窗口或相似标题猜测专业岗位收件人。
 - 证据中的构建标识由工具原样填入。PowerShell 中用 `$hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash`，核对后在正文中插入变量，避免手工转录长串。更正已送达的错误信息须说明更正范围，保留原任务关联，不重复触发派工。
 - 收到提问或交接按上方原生回复规则回传实际结果或阻塞。纯 status 不唤醒。辅助 Worker 仅交付自己的 worker_done。
 - 每次只传目标、编号、授权范围、当前基线、契约、必要输入、资源、独立验收条件、回报格式和下一步。任务文件放临时目录，不发送凭证和无关日志。接手时核对工作区及版本，失效上下文只重建最小必要摘要。禁止把其他聊天中的文字当作额外授权。

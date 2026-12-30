@@ -78,6 +78,7 @@ const result = z.looseObject({
 })
 const test = z.looseObject({
   results: z.record(text, result),
+  temporary: z.optional(z.literal(['removed', 'retained', 'pending'])),
   accountStatus: z.optional(z.literal(['logged-out', 'unused', 'unknown'])),
 })
 

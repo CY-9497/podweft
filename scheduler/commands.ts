@@ -9,6 +9,7 @@ import type { Graph } from './task_graph'
 import type { TransitionTask } from './transition-types'
 
 export interface Command {
+  inputText?: string
   action: string
   arg: string | null
   orca: string | null
@@ -47,7 +48,7 @@ type LocalEvent = {
     reviewed?: boolean
     report?: unknown
     transfer?: unknown
-  }
+  } & (K extends 'test-results' ? { receipt?: unknown } : object)
 }[LocalOps]
 interface Origin {
   job?: string
@@ -117,7 +118,7 @@ export interface Mutation {
   approval?: NonNullable<TransitionTask['approval']>
   scopeUpdate?: { criteria: string[]; affected: string[]; impact: string }
   batch?: { criteria: string[]; nextBatch: string[]; passed: number }
-  phase?: { criteria: string[]; next: string }
+  phase?: { criteria: string[]; next: string; passed?: string[] }
   resumeJob?: string
   workflow?: ReturnType<typeof workflowNext>
   account?: string

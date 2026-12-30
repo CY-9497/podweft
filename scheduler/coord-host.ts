@@ -214,11 +214,14 @@ export function update_batch(
 export function update_phase(
   exe: Executable,
   card: Pick<Card, 'version' | 'doneMeans'>,
-  out: { item: number; phase: { criteria: string[]; next: string } },
+  out: { item: number; phase: { criteria: string[]; next: string; passed?: string[] } },
 ) {
   ensure(Object.hasOwn(card, 'doneMeans'), '原生验收条件未读全，请核对原卡')
+  const compact = (list: string[]) => list.join('、').slice(0, 100)
   const msg =
-    '本阶段已通过，继续同一事项。\n当前阶段 · ' + out.phase.criteria.join('、') + '\n' + out.phase.next
+    (out.phase.passed?.length ? compact(out.phase.passed) : '上一阶段') +
+    ' 验收通过。当前阶段 · ' +
+    compact(out.phase.criteria)
   cli(exe, 'bot', 'item', 'set', out.item, '--expected-version', card.version, '--comment', msg)
   return '已更新阶段进度'
 }

@@ -8,6 +8,13 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Added · 新增
 
+- Recover a compact list of open requests in the existing lead chat. Reuse specialist chats and compatible tool cache hints for the same repository and baseline.
+  负责人可在原主聊天按需查看待办摘要。同一事项、仓库和基线可复用岗位会话及工具缓存线索。
+- Submit UTF-8 handoffs and test results from files. Track required checks separately and preserve original QA receipts in isolated reports.
+  交接和测试回执支持 UTF-8 文件。多渠道用例分项留证，隔离报告保留原测试岗回执。
+- Compare adjacent phases in Efficiency and inspect call patterns alongside measured activity and attributable token counts.
+  效能分析可对照相邻阶段的调用、派工与活跃时间，并按可归属的会话显示检索和测试准备建议。
+
 - Compare bundled scheduler files with installed copies, reset individual files and queue an update until active handoffs finish.
   在能力中心逐行对比调度器文件，单独恢复文件，或等在途交接结束后再同步。
 - Continue an existing request through a queue of approved stages. Developers can pass reproduction steps to QA, and related work can reuse the same specialist chat.

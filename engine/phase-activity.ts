@@ -7,6 +7,10 @@ export interface PhaseActivity {
   label: string
   version: number
   calls: Record<string, number>
+  result?: 'PASS' | 'FAIL' | 'BLOCKED' | 'CANCELED'
+  checks?: Record<string, number>
+  channels?: string[]
+  temporary?: 'removed' | 'pending' | 'retained'
 }
 interface Boundary {
   time: number
@@ -216,6 +220,35 @@ export function phaseActivity(
       const timeline = boundaries(db, t, events)
       const buckets = timeline.map(() => new Map<string, number>())
       const phases: PhaseActivity[] = timeline.map(({ label, version }) => ({ label, version, calls: {} }))
+      const byVersion = new Map(phases.map((p) => [p.version, p]))
+      for (const [, e] of events) {
+        const row = byVersion.get(e.version)
+        if (!row) continue
+        if (e.op === 'candidate') {
+          delete row.result
+          delete row.checks
+          delete row.channels
+        }
+        if (e.op === 'cancel') row.result = 'CANCELED'
+        if (e.op === 'phase-blocked') row.result = 'BLOCKED'
+        if (e.op === 'verdict' && ['PASS', 'FAIL', 'BLOCKED'].includes(e.result)) row.result = e.result
+        if (e.op === 'release' && e.confirmed && e.completed && e.results) {
+          if (['removed', 'retained', 'pending'].includes(e.temporary)) row.temporary = e.temporary
+          const counts: Record<string, number> = {}
+          const observed = new Set<string>()
+          for (const result of Object.values<{ status?: string; via?: string }>(e.results)) {
+            const s = result?.status
+            if (s && ['PASS', 'FAIL', 'BLOCKED', 'UNTESTED'].includes(s)) counts[s] = (counts[s] ?? 0) + 1
+            if ((s === 'PASS' || s === 'FAIL') && typeof result.via === 'string')
+              for (const via of result.via.split('+'))
+                if (['source', 'ui', 'api', 'data', 'manual', 'ops', 'mock'].includes(via)) observed.add(via)
+          }
+          if (Object.keys(counts).length) {
+            row.checks = counts
+            row.channels = [...observed]
+          }
+        }
+      }
       let partial = false
       if (phases.length > 1)
         for (const [chat, role] of [...roles, ...extra]) {

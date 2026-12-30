@@ -12,7 +12,9 @@ import { safe } from './routing_policy'
 import { ENGINEERS, QA, OPS, SPECIALISTS, REVIEWER } from './roles'
 import { tempfile, type FilePath } from './runtime'
 import { readLedger } from './actions-ledger'
-import { chatChoice, contextLoad } from './session-policy'
+import { chatChoice, contextLoad, inferScope, thresholds } from './session-policy'
+import { isolatedReport } from './handoff'
+import { checkEncoding } from './transfer'
 import { waits } from './assignment'
 import type { ActionTask, Applied, Apply, Fields } from './actions-types'
 
@@ -28,6 +30,7 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
     '派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界',
   )
   safe(note, 1000)
+  checkEncoding('note', note)
   const prior = t.chats?.[role]
   let contextAdvice: string | undefined
   if (
@@ -37,10 +40,19 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
     !Object.values(waits(t)).some((w) => w.role === role) &&
     (x.chat === undefined || x.chat === prior || (x.chat === 'new' && !x.replacementReason))
   ) {
-    const choice = chatChoice(t, role, contextLoad(prior))
+    const scope =
+      t.sessionScope ??
+      (!t.projectId && ENGINEERS.has(role) && t.stage === 'build' ? inferScope({ note }) : undefined)
+    const choice = chatChoice(
+      { ...t, sessionScope: scope },
+      role,
+      contextLoad(prior),
+      readLedger(home, thresholds),
+    )
     contextAdvice = choice.contextAdvice ?? choice.replacementReason
     if (choice.replacementReason)
       Object.assign(x, { chat: 'new', replacementReason: choice.replacementReason })
+    else if (x.chat === 'new' && !x.replacementReason) x.chat = choice.chat
   }
   ensure(
     !job || !Object.hasOwn(t.jobs, job) || !nonempty(t.jobs[job]),
@@ -78,11 +90,14 @@ export function qa_note(t: ActionTask) {
   if (t.stage !== 'test') {
     return ''
   }
-  let msg = '无需查调度脚本、数据库或全量历史。先验业务主路径，工具报错按提示修正一次仍阻塞就反馈。'
+  if (isolatedReport(t))
+    return '按 context.testFocus 实测。每个编号分别填 via、status、actual、evidence，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，实测与证据各限 500 字。不改用例编号和实际渠道，缺证如实标注。按 context.cleanup 处理本轮临时副本。'
+  let msg =
+    '无需查调度脚本、数据库或全量历史。按 context.testFocus 验证，工具报错按提示修正一次仍阻塞就反馈。'
   if (casebook.required(t)) {
     if (t.mode === 'report' && t.strategy?.workType === 'verify') {
       msg +=
-        '实测后先 observe after，注销并回收浏览器，再用 $receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref 登记一次。receipt 传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。'
+        '实测后先 observe after，注销并回收浏览器，再用 node $rd test-results $ref --file <UTF-8 JSON 文件> 登记一次。传 results、登录过则附 accountStatus、保留测试对象时附 fixture={name,method:copy或new,retained:布尔,note}。test-results 已关联通知原负责人时不要再次回复，投递状态未知只核实原消息。'
     }
     msg += casebook.valid(t)
       ? '同一候选补验复用 context.casePlan。'
@@ -94,9 +109,9 @@ export function qa_note(t: ActionTask) {
     msg +=
       '运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。' +
       (digest ? '每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。' : '') +
-      "PowerShell 示例，后测改为 after。\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" +
+      "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" +
       digest +
-      '}} | ConvertTo-Json -Depth 6 -Compress | node $rd observe $ref\n'
+      '}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\nnode $rd observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n'
   }
   return (
     msg +
@@ -109,13 +124,16 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
     subject +
     '\n' +
     (x.note && x.note.length > 150 ? x.note.slice(0, 120) + '…（摘要）' : x.note) +
-    '\n先用本条原消息 ID 执行 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。终态只回复原消息一次，勿查调度源码或用 next 传消息 ID。'
+    '\n先用本条原消息 ID 执行 node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。'
   if (role === REVIEWER)
     return (
       body +
       '按 code-review 技能只读核对 context.codeReview 的差异。用 rd.cjs code-review <原消息ID> 提交本轮证据及问题。禁止改代码、提交、操作环境、代验或裁决。'
     )
-  body += '服务有变更或复用时附 services，验收按 cases 回传 results。'
+  body +=
+    !t.projectId && !t.workspace && t.mode === 'report' && t.build?.validation !== 'runtime'
+      ? '隔离任务不执行 rd.cjs observe、commit 或 workspace。'
+      : '服务有变更或复用时附 services，验收按 cases 回传 results。'
   if (maintenance.active(t)) {
     body +=
       '\n仅限本次授权的本地 Git 维护，按 context.maintenance 使用原生 Git。禁止改代码、推送和重启。保留本地修改，原回执列出新 HEAD、变更和核对结果。'
@@ -146,6 +164,8 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
       '\n账号仅用当前派工已分配的身份。遵循 resource-manager 登录规范，禁止打印账号池、原始填充返回值或凭据。终态附 accountStatus，确认注销 logged-out、未登录 unused、未知 unknown、在线未执行 online。'
   }
   if (role === QA) {
+    if (isolatedReport(t))
+      body += '\n用 context.resultCommand 和 --file 登记逐项 results，由调度器回复原消息一次，勿另发。'
     body += '\n' + qa_note(t)
     const gaps = x.fullRetest ? undefined : followup(t)
     if (gaps)
@@ -164,8 +184,9 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
       if (gaps)
         body +=
           '\n完成后先 observe after、注销清理，再用 node $rd test-results $ref 登记缺项及 accountStatus。仍不可观测的项目写 BLOCKED，给出明确原因。'
-      body +=
-        '\n先看 context.handoff、usage 和 caseSource。继承环境、安装参数和定位，核对版本后独立验证，不能沿用开发结论。只读必要文件，检索优先用 git grep 或 rg 限定目录，避免扫描依赖。两次失败换方式仍受阻或五分钟无进展时报告具体障碍。'
+      body += t.blind
+        ? '\n独立盲验，只依据需求、验收口径与候选版本准备输入，不读取开发结论。'
+        : '\n核对 context.handoff、usage 和 caseSource，仅复用兼容的环境和入口，独立验证结论。两次失败或五分钟无进展时报告具体障碍。'
     }
   }
   if (x.restartFor) {

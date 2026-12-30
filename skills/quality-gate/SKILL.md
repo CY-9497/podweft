@@ -7,24 +7,36 @@ description: 在 Orca 研发团队冻结验收用例、核对候选版本和实�
 
 原岗联调只证明主路径具备送测条件。独立验收只使用本轮实际版本、测试岗亲自执行的用例和业务证据。可复用操作说明，不能照录开发结果。小改按已选原岗自测标明非独立。纯测试直接按范围执行。
 
+## 先核对本次验证方式
+
+按 context.testFocus 选路径。business 从可见业务结果出发，reproduction 用独立输入对比基线与候选，technical 只核对明确的专项指标。blind=true 时不查开发答案。入口、版本或环境有缺口先向原派工者说明，避免重复安装、全仓检索或代做工程师的自测。
+
+context.isolated 为真时，只在授权目录按本轮 cases 验证，不走登记项目的 workspace、commit、observe 或 test-plan。多渠道编号独立记录，不把 source 改称 ui。只有原单渠道额外取得真实证据时，可在隔离回执保留 source+ui 等组合。按 context.cleanup 处理本轮临时副本，受阻保留并填 temporary=pending。按 context.resultCommand 经原消息登记结果一次。
+
 ## 接手历史用例和测试对象
 
-先看本轮 context 的 caseSource、testData 和 usage，来源步骤只是操作参考，不延续旧证据和授权。caseSource 有已选步骤时直接提交 `@{scope='retest';preconditions=$setup;limits=$scope} | ConvertTo-Json -Depth 8 -Compress | node $rd test-plan $ref`。不传重复的 steps，不改用例库。不必查旧项目脚本或旧报告全集。
+先看本轮 context 的 caseSource、testData 和 usage，来源步骤只是操作参考，不延续旧证据和授权。caseSource 有已选步骤时，按 test-plan 传 scope=retest、preconditions 和 limits，不传重复的 steps，不改用例库。不必查旧项目脚本或旧报告全集。
 
 若有 testData.copyFrom，先在本次授权身份和页面确认原对象唯一、同环境、配置匹配。仅使用系统的复制或另存为新对象功能，使用本次前缀命名，核对新旧标识不同、引用无共享写入副作用，确认后才允许操作本轮副本。不可在原件上运行、写入、启停、发布或删除。来源不可见、无法安全隔离或测试对象要求从零搭建时，说明原因并在原授权内独立新建。禁止更换账号寻找旧对象。若测试目标本身为复制功能，复制失败当作真实失败反馈，不能用新建代替。复用的配置应先回读一次，确认适用才执行。
 
-副本就绪、第一条关键结果、阻塞时更新 checkpoint。报告记录复用方式、准备耗时、实际操作结果和未覆盖项。已分配账户正常退出并回收浏览器，实测前后完成 observe。若 context 有 resultCommand，由原测试岗登记一次结构化回执，负责人不再逐项转抄。示例如下，使用本轮真实记录。
+副本就绪、第一条关键结果、阻塞时更新 checkpoint。报告记录复用方式、准备耗时、实际操作结果和未覆盖项。已分配账户正常退出并回收浏览器。项目运行验收按 context.observe 完成本次前后观测。若有 resultCommand，由原测试岗登记一次结构化回执。下例仅用于有账号和测试对象的项目，按真实记录取舍字段。
 
 ```powershell
 $receipt=@{results=$results;accountStatus=$actualStatus;fixture=@{name=$actualName;method='copy';retained=$true;note=$summary}}
-$receipt | ConvertTo-Json -Depth 10 -Compress | node $rd test-results $ref
+$file = New-TemporaryFile
+try {
+  $receipt | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $file.FullName -Encoding utf8
+  node $rd test-results $ref --file $file.FullName
+} finally {
+  Remove-Item -LiteralPath $file.FullName
+}
 ```
 
 results 逐项含 via、status、actual、evidence，缺条件标 BLOCKED。如实写退出状态，未分配账户时省略 accountStatus。fixture 只登记确认由本轮创建的可复用对象，独立新建填 new，无此对象省略 fixture。若 test-results 返回 continuation，系统已按原问题处理通知。notified 或 delivered 无需另发回复，unknown 先核对原会话，stale 核对原派工，绝不重派或重复执行。仅旧版未返回 continuation 时，按原问题回复一次结论和证据摘要。在途任务不得提前宣布结束。
 
 ## 独立黑盒验收先设计用例
 
-负责人冻结本次业务目标、验收项和基础 cases。测试工程师按用户目标、业务约定和已确认设计独立推导预期，用 usage 理解操作和前置条件。不要照抄开发者自测作为期望。无 usage 时先依据可用业务材料，留出真正未知的部分。先登记本候选用例，再执行 observe before 和业务测试。已冻结的同一候选补验直接沿用，换候选确认影响范围和预期后重新登记。技术研究、原型自检、本地 Git 维护和无独立验收的开发自测不增加此流程。
+负责人冻结本次业务目标、验收项和基础 cases。测试工程师按用户目标、业务约定和已确认设计独立推导预期。先明确操作与前置条件。仅当 context.casePlan.required 为真时登记本候选用例，运行验收先 observe before 再实测。已冻结的同一候选补验直接沿用，换候选后重新核对。技术研究、原型自检、本地 Git 维护和无独立验收的开发自测不增加此流程。
 
 ### 如何确定覆盖面
 
@@ -62,7 +74,7 @@ $plan=@{
 $plan | ConvertTo-Json -Compress -Depth 10 | node $rd test-plan $ref
 ```
 
-ref 为原派工消息 ID。返回 file、cases 和 rev 后直接执行，不另建审批或等负责人重发。功能用例按 docs/<module>/testing/<feature>/cases.md 维护，用功能内稳定编号。已有同号定义不同先核对授权，确实改变预期才传 changed 数组，其他用例不动。报告落在功能目录 runs/<事项>/<版本与候选>/，每次实际派工独立保留。若 Git 会跟踪则使用 ~/.orca-rd/projects/<项目ID>/docs 下同结构。只读当前选中的用例，不读历史报告全集。原生回执交负责人传 review.results，调度器生成独立报告。补验时原失败留在原事件和报告复验摘要中。
+ref 为原派工消息 ID。返回 file、cases 和 rev 后直接执行，不另建审批或等负责人重发。功能用例按 docs/<module>/testing/<feature>/cases.md 维护，用功能内稳定编号。已有同号定义不同先核对授权，确实改变预期才传 changed 数组。报告落在功能目录 runs/<事项>/<版本与候选>/，每次实际派工独立保留。若 Git 会跟踪则使用 ~/.orca-rd/projects/<项目ID>/docs 下同结构。只读当前选中的用例。有结构化回执时负责人沿用原件，未登记时才按原消息传 review.results。补验时原失败留在原事件和报告复验摘要中。
 
 ### 设计依据
 

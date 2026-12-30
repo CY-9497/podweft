@@ -5,6 +5,8 @@ import { expect, it } from 'vitest'
 import { sandbox, sample, insert } from './fixture'
 import { withDb } from '../engine/store'
 import { readCards } from '../engine/ledger'
+import { summaryReport } from '../scheduler/summary-report'
+import { Path } from '../scheduler/runtime'
 import { unmet } from '../engine/queue-policy'
 
 it('keeps coordination, active assignments and unassigned chats distinct', () => {
@@ -97,6 +99,16 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
             criteria: ['second'],
             note: 'B 阶段开始',
             phaseQueue: [{ criteria: ['third'] }],
+          },
+        ],
+        [
+          6500,
+          {
+            op: 'release',
+            version: 2,
+            confirmed: true,
+            completed: true,
+            results: { A: { status: 'PASS', via: 'source+ui' }, B: { status: 'UNTESTED', via: 'data' } },
           },
         ],
         [7000, { op: 'verdict', version: 2, result: 'PASS' }],
@@ -208,7 +220,14 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
     directChats: 1,
     phaseActivity: [
       { version: 1, label: 'first', calls: { 研发总负责人: 1, 前端工程师: 1 } },
-      { version: 2, label: 'second', calls: { 研发总负责人: 1 } },
+      {
+        version: 2,
+        label: 'second',
+        result: 'PASS',
+        checks: { PASS: 1, UNTESTED: 1 },
+        channels: ['source', 'ui'],
+        calls: { 研发总负责人: 1 },
+      },
       { version: 3, label: 'third', calls: { 研发总负责人: 1 } },
     ],
     attempts: 1,
@@ -218,9 +237,43 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
     ]),
     phaseGroups: [
       { label: 'A1', attempts: 1, nativeReplies: 1, replies: 0, tokens: 200, partial: true },
-      { label: 'B', attempts: 0, timing: { seconds: 3 }, tokens: null, partial: true },
+      {
+        label: 'B',
+        attempts: 0,
+        timing: { seconds: 3 },
+        wallSeconds: 4,
+        otherSeconds: 1,
+        tokens: null,
+        partial: true,
+      },
     ],
   })
   expect(JSON.stringify(detail)).not.toContain(other)
   expect(JSON.stringify(detail)).not.toContain(mixed)
+  const all = summaryReport(Path(p.base), 1)
+  expect(all).toMatchObject({
+    totals: { attempts: 1, directCount: 1, nativeReplies: 1, calls: 4, tokens: 700 },
+    stages: [
+      { label: 'A1', tokens: 200 },
+      { label: 'B', tokens: null },
+    ],
+  })
+  const report = summaryReport(Path(p.base), 1, 'B')
+  expect(report).toMatchObject({
+    scope: 'B',
+    totals: {
+      activeSeconds: 3,
+      wallSeconds: 4,
+      otherSeconds: 1,
+      calls: 2,
+      tokens: null,
+      coverage: 0,
+      partial: true,
+      roles: { 研发总负责人: { calls: 2, tokens: null, coordinationSeconds: 3 } },
+    },
+    activity: [{ version: 2, channels: ['source', 'ui'], checks: { UNTESTED: 1 } }, { version: 3 }],
+  })
+  for (const id of [lead, dev, other, mixed]) expect(JSON.stringify(report)).not.toContain(id)
+  expect(() => summaryReport(Path(p.base), 1, 'unknown')).toThrow(/阶段不存在/)
+  expect(() => summaryReport(Path(p.base), 33)).toThrow(/未找到原事项/)
 })

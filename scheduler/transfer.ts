@@ -28,9 +28,17 @@ export function transfer(value: unknown): Transfer {
       fields.some((f) => f === k),
       '交接只接受 ' + fields.join(', '),
     )
+    checkEncoding(k, v)
     result[k as keyof Transfer] = safeText(v, 500)
   }
   return result
+}
+export function checkEncoding(field: string, value: unknown) {
+  if (
+    typeof value === 'string' &&
+    (/\uFFFD|\?{5,}/u.test(value) || (value.match(/\?{3,}/g)?.length ?? 0) >= 2)
+  )
+    throw new ValueError(field + ' 疑似编码损坏，请核对原文，保存为 UTF-8 后使用 --file 重新登记')
 }
 
 export function acceptTransfer(t: TransitionTask, j: DispatchJob, value?: unknown) {
@@ -50,6 +58,10 @@ export function acceptTransfer(t: TransitionTask, j: DispatchJob, value?: unknow
       '不得改写原开发交接',
     )
   ;(t.transfer ??= {})[j.role] = { version: t.version, scope: j.scope ?? t.criteria, ref: j.ref, details }
+  // Carry at most one tool cache hint on this ticket, never the old
+  // working copy, candidate, test results or installation commands.
+  if (t.sessionScope && details.cache && /@(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(t.sessionScope))
+    t.setupHint = { key: t.sessionScope, version: t.version, cache: details.cache }
 }
 export function saveTransfer(
   t: TransitionTask,

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { serviceState } from '../engine/health'
 import { ENGINEERS, OPS } from './roles'
+import { checkEncoding } from './transfer'
 import { assignment } from './assignment'
 import { now } from './task-helpers'
 import { ensure, Exit, isKind, nonempty, safeText, ValueError } from './collections'
@@ -32,6 +33,32 @@ function exact(value: unknown, keys: string[]): value is Record<string, unknown>
     keys.every((k) => Object.hasOwn(value, k))
   )
 }
+// Expand only at intake. Every frozen channel gets a stable ID and its own
+// evidence, without changing the existing case/report file format.
+export function expandCases(input: unknown): Cases {
+  if (!dictionary(input) || !nonempty(input)) throw new ValueError('用例按稳定编号提供')
+  const result: Cases = Object.create(null)
+  for (const [id, value] of Object.entries(input)) {
+    if (!dictionary(value)) throw new ValueError(id + ' 需要 ac、via、action、expect')
+    const { required, via, ...fields } = value
+    const mixed = required !== undefined || (typeof via === 'string' && via.includes('+'))
+    const channels = required !== undefined ? required : typeof via === 'string' ? via.split('+') : [via]
+    if (
+      (required !== undefined && via !== undefined) ||
+      !Array.isArray(channels) ||
+      !channels.length ||
+      channels.length !== new Set(channels).size ||
+      channels.some((v) => !CHANNELS.has(v))
+    )
+      throw new ValueError(id + ' 的 via 或 required 需要不重复的渠道，可选 ' + [...CHANNELS].join('、'))
+    for (const channel of channels) {
+      const key = mixed ? id + '.' + channel : id
+      ensure(!Object.hasOwn(result, key), '用例编号冲突 ' + key)
+      result[key] = { ...fields, via: channel } as Case
+    }
+  }
+  return result
+}
 function validateCases(t: Plan, cases: unknown): asserts cases is Cases {
   if (!dictionary(cases) || !cases || !nonempty(cases)) throw new ValueError('用例按稳定编号提供')
   for (const [key, c] of Object.entries<unknown>(cases)) {
@@ -46,6 +73,8 @@ function validateCases(t: Plan, cases: unknown): asserts cases is Cases {
       typeof c.via === 'string' && CHANNELS.has(c.via),
       key + ' 的 via 可选 ' + [...CHANNELS].sort().join(', '),
     )
+    checkEncoding(key + '.action', c.action)
+    checkEncoding(key + '.expect', c.expect)
     safeText(c.action)
     safeText(c.expect)
     if (t.cases && Object.hasOwn(t.cases, key))
@@ -54,14 +83,17 @@ function validateCases(t: Plan, cases: unknown): asserts cases is Cases {
 }
 export function define(t: Plan, x: Proposal) {
   if (!Object.hasOwn(x, 'cases')) return null
-  const cases = x.cases
+  const cases = expandCases(x.cases)
   validateCases(t, cases)
   t.cases = { ...t.cases, ...cases }
-  if (t.review?.hasUI)
+  if (t.review?.hasUI || t.checks)
     for (const [ac, checks] of Object.entries(t.checks ?? {})) {
       if (!checks.includes('flow')) continue
       const matching = Object.values(t.cases).filter((c) => c.ac === ac)
-      ensure(!matching.length || matching.some((c) => c.via === 'ui'), ac + ' 缺少页面操作用例')
+      ensure(
+        !matching.length || matching.some((c) => c.via === 'ui'),
+        ac + ' 缺少页面操作用例，请为 flow 登记 via=ui 并实际交互',
+      )
     }
   return null
 }
@@ -91,6 +123,7 @@ export function prepare(
 
 export function usage_text(value: unknown) {
   if (typeof value !== 'string') throw new ValueError('usage 需要脱敏操作说明文本')
+  checkEncoding('usage', value)
   return safeText(value, [...value].length)
 }
 
@@ -114,6 +147,24 @@ type Task = TransitionTask & {
   usage?: Record<string, { text: string; ac: string[] }>
   caseReport?: { retested?: Record<string, Outcome>; fixture?: Receipt['fixture'] }
 }
+export function isolatedReport(
+  t: Pick<
+    TransitionTask,
+    'mode' | 'projectId' | 'verification' | 'workspace' | 'build' | 'cases' | 'candidate' | 'stage'
+  >,
+) {
+  return (
+    t.stage === 'test' &&
+    t.mode === 'report' &&
+    !t.projectId &&
+    !t.workspace &&
+    !t.verification &&
+    !t.build?.caseDesign &&
+    t.build?.validation !== 'runtime' &&
+    !!t.candidate &&
+    nonempty(t.cases)
+  )
+}
 function validateRows(t: Task, results: unknown): asserts results is Results {
   if (
     !results ||
@@ -121,16 +172,29 @@ function validateRows(t: Task, results: unknown): asserts results is Results {
     !nonempty(results) ||
     !Object.keys(results).every((k) => Object.hasOwn(t.cases ?? {}, k))
   )
-    throw new ValueError('用例编号不属于本轮')
+    throw new ValueError('用例编号不属于本轮。按 context.cases 的编号分别登记，多渠道用例须保留各自后缀')
   for (const [key, row] of Object.entries<unknown>(results)) {
-    if (
-      !exact(row, ['via', 'status', 'actual', 'evidence']) ||
-      typeof row.via !== 'string' ||
-      !CHANNELS.has(row.via) ||
-      typeof row.status !== 'string' ||
-      !['PASS', 'FAIL', 'BLOCKED', 'UNTESTED'].includes(row.status)
+    if (!exact(row, ['via', 'status', 'actual', 'evidence']))
+      throw new ValueError(key + ' 仅接受 via、status、actual、evidence 四项')
+    const actual = typeof row.via === 'string' ? row.via.split('+') : []
+    const supported =
+      actual.length === 1 ||
+      (isolatedReport(t) && new Set(actual).size === actual.length && !actual.includes('mock'))
+    ensure(
+      actual.length && supported && actual.every((v) => CHANNELS.has(v)),
+      key +
+        ' 的 via 无效，预计 ' +
+        t.cases?.[key].via +
+        '，可选 ' +
+        [...CHANNELS].join('、') +
+        '。请保留真实验证方式，不要降级',
     )
-      throw new ValueError(key + ' 需带 via、status、actual、evidence')
+    ensure(
+      typeof row.status === 'string' && ['PASS', 'FAIL', 'BLOCKED', 'UNTESTED'].includes(row.status),
+      key + ' 的 status 需要 PASS、FAIL、BLOCKED 或 UNTESTED',
+    )
+    checkEncoding(key + '.actual', row.actual)
+    checkEncoding(key + '.evidence', row.evidence)
     safeText(row.actual, 500)
     safeText(row.evidence, 500)
   }
@@ -232,6 +296,17 @@ function serviceRecord(t: Task, j: DispatchJob, component: string, r: Service): 
 type Job = Omit<DispatchJob, 'resources'> & { resources?: string[] }
 export function record(t: Task, job: Job, x: Input) {
   const j: DispatchJob = { ...job, resources: job.resources ?? [] }
+  if (x.temporary !== undefined) {
+    ensure(
+      isolatedReport(t) &&
+        j.role === assignment(t) &&
+        x.completed &&
+        x.results &&
+        ['removed', 'retained', 'pending'].includes(x.temporary),
+      '仅隔离测试回执可登记本轮临时副本状态 removed、retained 或 pending',
+    )
+    ;(t.qaCleanup ??= {})[t.version] = x.temporary
+  }
   if (Object.hasOwn(x, 'usage')) {
     ensure(
       ENGINEERS.has(j.role) && ['build', 'fix'].includes(t.stage) && j.ref && x.completed,
@@ -302,7 +377,7 @@ export function gaps(
   for (const [key, c] of Object.entries(t.cases ?? {})) {
     const row = results[key]
     if (row?.status !== 'PASS') missing[key] = row?.status ?? '缺结果'
-    else if (row.via !== c.via) missing[key] = '需 ' + c.via + '，实测 ' + row.via
+    else if (!row.via.split('+').includes(c.via)) missing[key] = '需 ' + c.via + '，实测 ' + row.via
   }
   return missing
 }

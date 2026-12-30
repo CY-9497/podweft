@@ -23,6 +23,7 @@ import { render as refreshPanel } from './app'
 import { Model } from './model'
 import type { RunCard, RunRole, ActivityCount, UsageCount } from './ui/contracts'
 import { decisionAnalysis, recordPageKey } from './ui/decision-log'
+import { summarizeSignals } from '../engine/call-signals'
 const fmt = (s?: number | null) =>
   s != null && Number.isFinite(s) ? s.toLocaleString('zh-CN') : msg('未采集')
 const stop = () => {
@@ -352,11 +353,11 @@ function metrics(): VNodeChild {
   if (language !== 'en') {
     if (failure?.failed)
       tips.push([
-        '工具失败 · ' + failure.role,
+        '非零退出或失败 · ' + failure.role,
         failure.failed +
           ' / ' +
           failure.tools +
-          ' 次调用报告失败（' +
+          ' 次调用返回非零或失败（' +
           pct(failure.failed, failure.tools) +
           '）。先核对退出码和命令环境，搜索无匹配等情况也可能返回非零。',
       ])
@@ -406,7 +407,7 @@ function metrics(): VNodeChild {
       ])
     if (failure?.failed)
       tips.push([
-        'Tool failures · ' + tr(failure.role),
+        'Nonzero exits or failures · ' + tr(failure.role),
         failure.failed +
           ' of ' +
           failure.tools +
@@ -434,6 +435,13 @@ function metrics(): VNodeChild {
       ])
     if (!tips.length) tips.push(['Insufficient history', 'Select a request with recorded replies.'])
   }
+  const signals = summarizeSignals(indexed, language === 'en')
+  if (signals?.recommendations.length) {
+    tips.push([
+      ui('检索与测试准备', 'Search and test setup'),
+      signals.recommendations.join(language === 'en' ? ' ' : ''),
+    ])
+  }
   const suffix = group ? s.item + '_' + selected : String(s.item)
   const list = part(roles, 'metrics' + suffix, 10)
   const phases = original.phaseActivity ?? []
@@ -447,6 +455,25 @@ function metrics(): VNodeChild {
       : msg('未采集')
   const names = [ui('全部阶段', 'All phases'), ...stages.map((g) => g.label)]
   const aggregate = (group ? [group] : stages.slice(-5)).map((g) => g.label + '  ' + phaseTotal(g))
+  const prior = stages[selected - 2]
+  const comparison =
+    group && prior
+      ? h(
+          'small',
+          { class: 'phaseComparison' },
+          [
+            ui('与上一阶段对照', 'Previous → current'),
+            prior.label + ' → ' + group.label,
+            ui('派工 ', 'Assignments ') + prior.attempts + ' → ' + group.attempts,
+            ui('调用 ', 'Calls ') + phaseTotal(prior) + ' → ' + phaseTotal(group),
+            ui('活跃 ', 'Active ') +
+              duration(prior.timing?.seconds) +
+              ' → ' +
+              duration(group.timing?.seconds),
+            ui('各阶段任务量和难度不同。', 'Scope and complexity may differ.'),
+          ].join(' · '),
+        )
+      : null
   const choose = (i: number) => {
     positions.set(selectionKey, i)
     refreshPanel()
@@ -561,6 +588,7 @@ function metrics(): VNodeChild {
   return h('div', { class: 'stack' }, [
     filter,
     summary,
+    comparison,
     rows.length || s.directCount
       ? h('section', { class: 'box pad stack' }, [
           rows.length
@@ -583,9 +611,16 @@ function metrics(): VNodeChild {
                     progress((totalCalls(row) * 100) / maximum),
                     h(
                       'small',
-                      Object.entries(row.calls)
-                        .map(([role, n]) => tr(role) + ' ' + fmt(n))
-                        .join(' · '),
+                      [
+                        ...Object.entries(row.calls).map(([role, n]) => tr(role) + ' ' + fmt(n)),
+                        ...(row.channels?.length
+                          ? [ui('回执渠道 ', 'Reported via ') + row.channels.join(' + ')]
+                          : []),
+                        ...(row.temporary === 'pending'
+                          ? [ui('临时副本待清理', 'Temporary copy pending cleanup')]
+                          : []),
+                        ...(row.result ? [row.result] : []),
+                      ].join(' · '),
                     ),
                   ]),
                 ),
@@ -622,6 +657,42 @@ function metrics(): VNodeChild {
         h('h2', msg('执行观察与建议')),
         B(msg('查看协作图'), 'open:' + s.item, 'tiny', 'run'),
       ]),
+      s.wallSeconds != null && s.otherSeconds != null
+        ? h(
+            'small',
+            ui(
+              '自然跨度 ' + duration(s.wallSeconds) + '，其中等待或未观测 ' + duration(s.otherSeconds) + '。',
+              'Elapsed ' +
+                duration(s.wallSeconds) +
+                ' including ' +
+                duration(s.otherSeconds) +
+                ' waiting or unobserved.',
+            ),
+          )
+        : null,
+      signals
+        ? h(
+            'small',
+            { class: 'callSignals' },
+            [
+              ui('可分析会话 ', 'Analyzed chats ') + signals.coverage + ' / ' + count,
+              ui('相同内容 ', 'Identical outputs ') + signals.duplicateContent,
+              ui('检索无匹配 ', 'Search misses ') + signals.searchMiss,
+              ui('测试非零或失败 ', 'Nonzero or failed checks ') + signals.testExit,
+              ui('其他异常退出 ', 'Other failed calls ') + signals.unclassified,
+              ...(signals.maxLookupsBeforeTest != null
+                ? [
+                    ui('首次识别测试前检索最多 ', 'Most reads before a detected check ') +
+                      signals.maxLookupsBeforeTest,
+                  ]
+                : []),
+              ui(
+                '仅按可识别命令和输出归类，测试可能包含预期失败。',
+                'Based on identifiable commands and outputs. Some checks are expected to fail.',
+              ),
+            ].join(' · '),
+          )
+        : null,
       h(
         'div',
         { class: 'grid' },

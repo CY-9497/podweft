@@ -209,7 +209,7 @@ function applyRequest(db: Connection, opt: Command, home: FilePath) {
 function checkpoint(db: Connection, opt: Command) {
   const ref = val({ ref: opt.arg }, 'ref')
   const [t, job] = reference(db, ref, '仅允许当前在途派工更新自己的检查点')
-  const fields = parse<Record<string, unknown>>(sys.stdin.read())
+  const fields = parse<Record<string, unknown>>(opt.inputText ?? sys.stdin.read())
   ensure(
     fields &&
       typeof fields === 'object' &&
@@ -236,7 +236,7 @@ function inspectLedger(db: Connection, opt: Command, board: FilePath) {
   const store = new Store(db.db)
   switch (opt.action) {
     case 'import-native':
-      return import_native(db, parse(sys.stdin.read()))
+      return import_native(db, parse(opt.inputText ?? sys.stdin.read()))
     case 'accounts':
       return accounts.status(db, rows(db))
     case 'stats':
@@ -301,7 +301,7 @@ export function execute(opt: Command): unknown
 export function execute(opt: Command) {
   if (opt.action === 'strategy' || opt.action === 'compare') {
     const req = parse<Parameters<typeof policy.preview>[0] & Parameters<typeof policy.compare>[0]>(
-      sys.stdin.read(),
+      opt.inputText ?? sys.stdin.read(),
     )
     print(dump(opt.action === 'strategy' ? policy.preview(req) : policy.compare(req)))
     return null
@@ -332,7 +332,7 @@ export function execute(opt: Command) {
     }
     startWrite(db)
     if (opt.action === 'account-clear') {
-      const req = parse<{ confirmedOffline?: boolean }>(sys.stdin.read())
+      const req = parse<{ confirmedOffline?: boolean }>(opt.inputText ?? sys.stdin.read())
       ensure(req?.confirmedOffline === true, '请先核实专用测试账号确已离线')
       const data = rows(db),
         before = schedule.available(db, data)

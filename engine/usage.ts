@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { join, relative, isAbsolute, basename, dirname } from 'node:path'
 import { homedir } from 'node:os'
+import { CallSignals } from './call-signals'
 import { gunzipSync } from 'node:zlib'
 import { type Row, type Store, type Paths, withDb, digest, iso, jsonFile, writeFileAtomic } from './store'
 
@@ -161,6 +162,7 @@ function executionWindows(db: Store, chat: string) {
 }
 
 function activity(db: Store, chat: string) {
+  const signals = new CallSignals()
   const seen = new Set<string>()
   let failed = 0,
     reads = 0,
@@ -171,14 +173,23 @@ function activity(db: Store, chat: string) {
   )
   if (!stats?.n) return
   const sql =
-    "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json)"
-  for (const { name, state, code, raw } of db.db.prepare(sql).iterate(chat)) {
+    "SELECT json_extract(payload_json,'$.body.name') name,json_extract(payload_json,'$.body.state') state,json_extract(payload_json,'$.body.exitCode') code,json_extract(payload_json,'$.body.input') raw,json_extract(payload_json,'$.body.output.digest') hash,json_extract(payload_json,'$.body.output.byteLength') bytes,json_extract(payload_json,'$.body.durationMs') ms FROM journal_items WHERE session_id=? AND kind='tool-call' AND json_valid(payload_json) ORDER BY json_extract(payload_json,'$.observedAt')"
+  for (const { name, state, code, raw, hash, bytes, ms } of db.db.prepare(sql).iterate(chat)) {
     if (state === 'failed' || (Number.isInteger(code) && code !== 0)) failed++
-    if (typeof raw !== 'string') continue
-    let command = raw
+    let command = typeof raw === 'string' ? raw : ''
     try {
-      command = JSON.parse(raw)?.command || ''
+      command = JSON.parse(command)?.command || ''
     } catch {}
+    signals.record({
+      name,
+      command,
+      code: typeof code === 'number' ? code : null,
+      state: typeof state === 'string' ? state : null,
+      ms: typeof ms === 'number' ? ms : null,
+      bytes: typeof bytes === 'number' ? bytes : null,
+      digest: typeof hash === 'string' ? hash : null,
+    })
+    if (typeof raw !== 'string') continue
     if (
       name !== 'read' &&
       !(
@@ -193,7 +204,15 @@ function activity(db: Store, chat: string) {
     if (seen.has(key)) repeat++
     seen.add(key)
   }
-  return { tools: stats.tools, turns: stats.turns, peak: number(stats.peak), failed, reads, repeat }
+  return {
+    tools: stats.tools,
+    turns: stats.turns,
+    peak: number(stats.peak),
+    failed,
+    reads,
+    repeat,
+    signals: signals.counts(),
+  }
 }
 function add(m: Map<string, Set<string>>, k: string, v: string) {
   if (!m.has(k)) m.set(k, new Set())

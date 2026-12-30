@@ -50,7 +50,7 @@ export interface Posted extends Sender {
 }
 export function preflightSubmission(db: Connection, opt: Command, op: Submission): Posted {
   const ref = val({ ref: opt.arg }, 'ref')
-  const input = parse<Record<string, unknown>>(sys.stdin.read())
+  const input = parse<Record<string, unknown>>(opt.inputText ?? sys.stdin.read())
   const keys = Object.keys(input ?? {})
   const matches = (a: string, b: string) => keys.length === 2 && keys.includes(a) && keys.includes(b)
   let fields = input
@@ -161,7 +161,7 @@ const requiresCard = new Set([
 ])
 // Never keep BEGIN IMMEDIATE open while asking the host for chat or item state.
 export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
-  const raw = opt.arg && opt.arg !== '-' ? opt.arg : sys.stdin.read()
+  const raw = opt.arg && opt.arg !== '-' ? opt.arg : (opt.inputText ?? sys.stdin.read())
   const ev = eventInput(parse(raw.replace(/^\uFEFF/, '')))
   const { item, op } = ev
   ensure(

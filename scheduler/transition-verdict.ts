@@ -87,6 +87,8 @@ function pass(t: TransitionTask, event: Verdict): null {
     evolution.reopen(t, { criteria: phase.criteria })
     delete t.cases
     delete t.sessionScope
+    delete t.testMode
+    delete t.blind
     if (t.authority?.override) {
       delete t.authority.override
       t.authority.revision++

@@ -196,6 +196,96 @@ it('continues the original report through two isolated phases with actual receip
   expect(assigned.size).toBe(5)
   expect(send).toHaveBeenCalledTimes(8)
 })
+it('reuses the developer after an inferred first baseline, with a fresh blind QA chat', () => {
+  const { read, execute, send, p } = scenario({
+    mode: 'report',
+    intakeId: 'existing',
+    phaseQueue: [{ criteria: ['B'] }],
+    currentPhase: 'A',
+  })
+  const sha = 'c'.repeat(40)
+  const qaChat = randomUUID()
+  const assign = (id: string, job: string, name: string) => {
+    let title = ''
+    send
+      .mockImplementationOnce((_exe, ...args) => {
+        expect(args[args.indexOf('--chat') + 1]).toBe('new')
+        title = String(args[args.indexOf('--subject') + 1])
+        return { messageId: 'msg_' + job }
+      })
+      .mockImplementationOnce(() => ({ bot: name, chats: [{ id, title }] }))
+  }
+  const go = (...steps: object[]) => run(opt, { action: 'steps', steps, rev: read().rev }, execute)
+  const cases = (ac: string) => ({ check: { ac, action: 'check', expect: 'works', via: 'source' } })
+  const review = (job: string) => ({
+    action: 'review',
+    job,
+    ref: 'msg_' + job,
+    confirmed: true,
+    completed: true,
+    note: 'receipt',
+  })
+  assign(chat, 'dev', role)
+  go(
+    { action: 'build', cases: cases('A'), note: 'develop' },
+    { ...request, job: 'dev', note: 'https://github.com/org/app/issues/1 ' + sha },
+  )
+  expect(read().chatScopes[role]).toMatchObject({ key: 'org/app@' + sha })
+  assign(qaChat, 'qa', qa)
+  go(
+    { ...review('dev'), transfer: { cache: 'compatible tools', candidate: 'v1' } },
+    { action: 'verify', candidate: 'v1', note: 'ready' },
+    { action: 'dispatch', job: 'qa', role: qa, note: 'independent' },
+  )
+  go(
+    {
+      ...review('qa'),
+      results: { check: { status: 'PASS', via: 'source', actual: 'works', evidence: 'proof' } },
+    },
+    {
+      action: 'decide',
+      reviewed: true,
+      result: 'PASS',
+      candidate: 'v1',
+      evidence: 'confirmed',
+      note: 'pass',
+    },
+  )
+  send.mockImplementationOnce((_exe, ...args) => {
+    expect(args[args.indexOf('--chat') + 1]).toBe(chat)
+    return { messageId: 'msg_dev2' }
+  })
+  expect(
+    go(
+      {
+        action: 'build',
+        repository: 'org/app',
+        baseline: sha,
+        blind: true,
+        cases: cases('B'),
+        note: 'develop',
+      },
+      { ...request, job: 'dev2' },
+    ),
+  ).toMatchObject({ delivery: { attached: true, chat } })
+  const db = transaction(Path(p.base))
+  try {
+    expect(dispatch_context(db, 'msg_dev2')).toMatchObject({ cacheHint: { cache: 'compatible tools' } })
+  } finally {
+    db.finish(false)
+  }
+  const newQa = randomUUID()
+  assign(newQa, 'qa2', qa)
+  expect(
+    go(
+      review('dev2'),
+      { action: 'verify', candidate: 'v2', note: 'ready' },
+      { action: 'dispatch', role: qa, job: 'qa2', note: 'independent' },
+    ),
+  ).toMatchObject({ delivery: { attached: true, chat: newQa } })
+  expect(read().coordinatorChat).toBe(lead)
+  expect(send).toHaveBeenCalledTimes(7)
+})
 it('reserves before one question, verifies a new chat by title and persists the attach event', () => {
   const { read, send, execute, p } = scenario()
   let subject = '',

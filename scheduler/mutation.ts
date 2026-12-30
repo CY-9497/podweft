@@ -365,6 +365,8 @@ export function mutate(
     }
   }
   if (op === 'release' && observed?.costHint) result.reviewSignal ??= observed.costHint
+  if (op === 'release' && observed?.performanceAdvice?.length)
+    result.performanceAdvice = observed.performanceAdvice
   if (op === 'answer' && t.projectId && !CLOSED.has(t.stage) && !nonempty(t.approval)) {
     const current = projects.guides(at(projects.registry(db, t.projectId), 'root'))
     if (!equal(current, t.skillVersion)) {
@@ -411,7 +413,7 @@ export function mutate(
     }
   }
   if (op === 'verdict' && x.result === 'PASS' && t.stage === 'plan' && t.phaseQueue) {
-    result.phase = { criteria: [...t.criteria], next: t.next }
+    result.phase = { criteria: [...t.criteria], next: t.next, passed: x.passed }
   }
   if (op === 'ops-take') {
     result.permit = {

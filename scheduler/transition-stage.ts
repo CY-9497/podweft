@@ -1,7 +1,7 @@
 import { decideReview } from './code-review'
 import { enqueue, recordIssue } from './phases'
 import { gaps } from './handoff'
-import { scopeValue } from './session-policy'
+import { scopeValue, inferScope } from './session-policy'
 import { assignment, waits } from './assignment'
 import { engineer, route_failure } from './failure'
 import { HOLD } from '../engine/queue-policy'
@@ -72,6 +72,8 @@ export function reopen(t: TransitionTask, event: TransitionEvent<'reopen'>): nul
   evolution.reopen(t, event)
   delete t.currentPhase
   delete t.sessionScope
+  delete t.testMode
+  delete t.blind
   if (t.phaseQueue?.length) {
     ensure(equal(t.criteria, t.phaseQueue[0].criteria), '上轮仍有排队阶段，请按原队首续办')
     const resumed = t.phaseQueue.shift()!
@@ -204,7 +206,24 @@ function revise(t: TransitionTask, event: TransitionEvent<'revise'>): null {
 
 function build(t: TransitionTask, event: TransitionEvent<'build'>, db: Connection | null): null {
   ensure(t.stage === 'plan', '请先定义方案及验收条件')
-  if (event.sessionScope !== undefined) t.sessionScope = scopeValue(event.sessionScope)
+  const scope =
+    event.sessionScope !== undefined
+      ? scopeValue(event.sessionScope)
+      : !t.projectId || event.repository
+        ? inferScope(event)
+        : undefined
+  if (scope) t.sessionScope = scope
+  if (event.blind !== undefined) {
+    ensure(typeof event.blind === 'boolean', 'blind 传布尔值')
+    t.blind = event.blind
+  }
+  if (event.testMode !== undefined) {
+    ensure(
+      ['business', 'reproduction', 'technical'].includes(event.testMode),
+      'testMode 取 business、reproduction 或 technical',
+    )
+    t.testMode = event.testMode
+  }
   ensure(!Object.hasOwn(event, 'copyFrom') || Object.hasOwn(event, 'fromItem'), '复制来源须关联原测试事项')
   if (Object.hasOwn(event, 'fromItem')) {
     const prior: { cases: NonNullable<TransitionTask['cases']>; source: TransitionTask['caseSource'] } =

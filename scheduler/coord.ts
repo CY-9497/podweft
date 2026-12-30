@@ -1,6 +1,8 @@
 import { decodeLedger } from '../engine/codec'
 import type { Destination } from '../engine/model'
 import { CLOSED } from '../engine/queue-policy'
+import { overview } from './overview'
+import { contextAdvice, contextLoad, thresholds } from './session-policy'
 import { ensure, Exit, int, ValueError } from './collections'
 import type { Command } from './commands'
 import { HOME, cli, identity, type Chat, type Executable } from './coord-host'
@@ -48,12 +50,15 @@ function registeredProjects() {
 
 function mine(db: Connection, me: Chat) {
   const chat = me.id
+  const context = contextAdvice(me.home ? 'home' : 'coordinator', contextLoad(chat), thresholds(db))
   const result = routes(db, chat)
-  const limit: number = schedule.policy(db).summaryLimit ?? 24
+  const cap = schedule.policy(db).summaryLimit ?? 24
+  const limit = context && context.level !== 'watch' ? Math.min(3, cap) : cap
   const open = result.routes.filter((r) => !CLOSED.has(r.stage))
   const closed = result.routes.filter((r) => CLOSED.has(r.stage)).sort((a, b) => b.item - a.item)
   return {
     ...result,
+    ...(context ? { context } : {}),
     routes: [...open, ...closed.slice(0, limit)],
     ...(closed.length > limit ? { moreClosed: { count: closed.length - limit, full: 'rd.cjs routes' } } : {}),
     chat,
@@ -125,6 +130,7 @@ function open(exe: Executable, me: Chat, live: ReadonlySet<string>, input: Intak
   if (requests.length > 1) {
     requests = withLedger((db) => {
       const batch = input.map((x) => {
+        if (x.nonProject) return { ...x, source: 'batch' }
         const target = resolveNew(db, me.id, x)
         return { ...x, source: 'batch', ...('projectId' in target ? { projectId: target.projectId } : {}) }
       })
@@ -142,13 +148,14 @@ function open(exe: Executable, me: Chat, live: ReadonlySet<string>, input: Intak
   })
 }
 
-export function main({ action, orca }: Pick<Command, 'action' | 'orca'>) {
+export function main({ action, orca, inputText }: Pick<Command, 'action' | 'orca' | 'inputText'>) {
   if (action === 'projects') return registeredProjects()
   const [me, live] = identity(orca)
+  if (action === 'overview') return overview(HOME, me)
   if (action === 'here') return { chat: me.id, home: me.home }
   if (action === 'mine') return withLedger((db) => mine(db, me))
   if (action === 'reconcile') return reconcile(orca, me)
-  const input = decodeLedger<Input | Input[]>(sys.stdin.read())
+  const input = decodeLedger<Input | Input[]>(inputText ?? sys.stdin.read())
   if (action === 'open') return open(orca, me, live, Array.isArray(input) ? input : [input])
   if (Array.isArray(input)) throw new ValueError('请传单个操作对象')
   switch (action) {

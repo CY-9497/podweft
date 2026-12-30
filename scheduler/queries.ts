@@ -53,7 +53,7 @@ export function lookup(
     }
     if (opt.action === 'deliveries') return evolution.versions(db, int(opt.arg))
     const input = json.loads<{ projectId: string } & Parameters<typeof evolution.candidates>[2]>(
-      sys.stdin.read(),
+      opt.inputText ?? sys.stdin.read(),
     )
     if (opt.action === 'related')
       return evolution.candidates(db, projects.match(db, at(input, 'projectId')), input)

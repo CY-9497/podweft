@@ -8,6 +8,9 @@ import { delegatedStep } from './delegation'
 import { intent } from './approval'
 import { pending_tree } from './delivery'
 import { suggest, unfinished } from './devcheck'
+import { assignment, waits } from './assignment'
+import { chatChoice } from './session-policy'
+import { isolatedReport } from './handoff'
 
 type Task = TransitionTask & { opsRunning?: { request: string }; opsGrant?: { request: string } }
 type Step =
@@ -18,8 +21,6 @@ type Step =
   | { decision: NonNullable<ReturnType<typeof decision>> }
   | Record<string, never>
 
-import { assignment, waits } from './assignment'
-import { chatChoice } from './session-policy'
 export { assignment, waits }
 // Precedence is intentional. A manual hold, an unconfirmed stop or an existing
 // assignment takes priority over suggestions. No CLI, files or wall clock here.
@@ -48,6 +49,14 @@ export function next_step(t: Task): Step {
       return { dispatch: { ...job, step: 'recover' } }
   }
   const receipt = decision(t)
+  if (receipt && isolatedReport(t))
+    return {
+      decision: {
+        ...receipt,
+        action: 'review',
+        reason: '原测试结果已登记，确认停止后 review → decide，勿转录、降级或重复执行。',
+      },
+    }
   if (receipt) return { decision: receipt }
   const reviewState = t.codeReview
   if (step === 'test' && reviewState?.required && reviewState.candidate === t.candidate) {
@@ -65,7 +74,7 @@ export function next_step(t: Task): Step {
       !held.some((j) => j.role === t.tester) &&
       held.some((j) => j.role === REVIEWER)
     )
-      return { dispatch: { role: t.tester, chat: t.chats?.[t.tester] ?? 'new', step } }
+      return { dispatch: { role: t.tester, chat: chatChoice(t, t.tester).chat, step } }
   }
   if (nonempty(t.jobs) || nonempty(queue)) return {}
   const check = suggest(t)

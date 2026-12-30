@@ -39,6 +39,7 @@ type Projects = {
     agingMinutes?: number
     localHosts?: string[]
     summaryLimit?: number
+    contextThresholds?: number[]
     offerSeconds?: number
   }
 }

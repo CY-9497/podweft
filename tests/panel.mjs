@@ -570,6 +570,7 @@ try {
   await go(7)
   await el('.metricsRow').first().waitFor()
   await page.getByText('各阶段工具调用', { exact: true }).waitFor()
+  assert.match(await el('.callSignals').innerText(), /检索无匹配/)
   assert.equal(await el('.phaseBreakdown[open]').count(), 0)
   assert.match(await el('.phaseTotals').innerText(), /v1\s+1\s+·\s+v2\s+2/)
   assert.match(
@@ -582,6 +583,7 @@ try {
   await el('.phaseTabs button').last().click()
   assert.equal(await el('.phaseLine').count(), 1)
   assert.equal(await el('.phaseTabs [aria-pressed=true]').innerText(), 'v2')
+  assert.match(await el('.phaseComparison').innerText(), /v1 → v2.*调用 1 → 2/)
   assert.match(await el('.stats').innerText(), /工具调用\s*2/)
   await el('.phaseTabs button').first().click()
   assert.equal(await el('.phaseLine').count(), 2)
@@ -616,6 +618,7 @@ try {
   assert.equal(await el('.intro h1').textContent(), '测试任务 1')
   assert.equal(await subtitle.textContent(), 'Example · Efficiency')
   await page.getByText('Tool calls by phase', { exact: true }).waitFor()
+  assert.match(await el('.callSignals').innerText(), /Search misses/)
   const teamButton = el('header [data-a="teams"]')
   assert.equal(await teamButton.getAttribute('title'), await teamButton.innerText())
   await page.reload()
