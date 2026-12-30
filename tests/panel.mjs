@@ -52,7 +52,18 @@ try {
       }
     },
   )
-  const request = (key, value) => handlers.get(key)(value)
+  let denseGraph = false
+  const request = async (key, value) => {
+    const data = await handlers.get(key)(value)
+    if (key !== 'pw.run' || !denseGraph) return data
+    const flow = []
+    for (let i = 0; i < 32; i++) {
+      const send = flow.length
+      flow.push({ kind: 'send', chat: 'chat-' + i, role: '前端工程师', ts: data.created })
+      if (i !== 15) flow.push({ kind: 'reply', send, ts: data.updated })
+    }
+    return { ...data, flow }
+  }
   browser = await chromium.launch({ headless: true })
   page = await browser.newPage({ viewport: { width: 420, height: 800 } })
   page.setDefaultTimeout(4500)
@@ -157,6 +168,42 @@ try {
   assert.match(await el('.handoffStatus').innerText(), /已处理回执/)
   assert.match(await el('.member .turn').innerText(), /12/)
   assert.equal(await el('svg.paths .route').count(), 2)
+  denseGraph = true
+  await click('refresh')
+  await el('.member').nth(31).waitFor({ state: 'attached' })
+  const checkArrows = async () => {
+    const result = await el('svg.paths .route').evaluateAll((paths) => {
+      let deviation = 0
+      const starts = []
+      for (const path of paths) {
+        const inbound = path.hasAttribute('marker-start')
+        const tip = inbound ? 0 : path.getTotalLength()
+        if (inbound) starts.push(path.getPointAtLength(0).y)
+        const tail = tip + (inbound ? 12 : -12)
+        deviation = Math.max(
+          deviation,
+          Math.abs(path.getPointAtLength(tip).y - path.getPointAtLength(tail).y),
+        )
+      }
+      const marker = paths[0].ownerSVGElement.querySelector(
+        paths[0].getAttribute('marker-start').slice(4, -1),
+      )
+      return { deviation, starts, height: marker.markerHeight.baseVal.value }
+    })
+    assert.equal(result.starts.length, 31)
+    assert.ok(result.deviation < 0.05, 'arrow shaft deviates by ' + result.deviation + 'px')
+    assert.ok(result.starts.every((y, i) => !i || y - result.starts[i - 1] > result.height))
+  }
+  await checkArrows()
+  await click('minus')
+  await checkArrows()
+  await click('plus')
+  await click('plus')
+  await checkArrows()
+  await click('minus')
+  denseGraph = false
+  await click('refresh')
+  await page.waitForFunction(() => document.querySelectorAll('.member').length === 1)
   const rail = el('#range')
   await rail.press('Home')
   assert.equal(await rail.inputValue(), '0')
