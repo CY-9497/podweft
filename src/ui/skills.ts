@@ -1,3 +1,4 @@
+import { labels, LabelEditor, labelFilter } from './labels'
 import { ui, tr, msg } from './i18n'
 import { h, defineComponent, Fragment, type PropType } from 'vue'
 import { skillGuide, skillLabel } from './guides'
@@ -16,7 +17,15 @@ export type SkillsState = Pick<
   | 'mountStatus'
   | 'botList'
   | 'diagnostics'
-> & { teamId?: string; roles: Role[]; language: string; affected: string; reset: import('vue').VNodeChild }
+> & {
+  editTags: (value: string) => void
+  selectTag: (value: string) => void
+  teamId?: string
+  roles: Role[]
+  language: string
+  affected: string
+  reset: import('vue').VNodeChild
+}
 const button = (a: string, label: string, cls = '') => h('button', { 'data-a': a, class: cls }, tr(label))
 const badge = (label: string, cls = '') =>
   h('span', { class: 'chip ' + cls }, [h('i', { class: 'light' }), tr(label)])
@@ -123,7 +132,11 @@ function library(s: SkillsState) {
           class: skill.id === item?.id ? 'pick' : 'ghost',
         },
         [
-          h('span', [skillLabel(skill), h('small', [skill.id, ...(skill.tags ?? []).map(tr)].join(' · '))]),
+          h('span', [
+            skillLabel(skill),
+            skillLabel(skill) === skill.id ? null : h('small', skill.id),
+            labels(skill.tags, true),
+          ]),
           skill.custom ? badge('自定义') : null,
         ],
       ),
@@ -184,15 +197,12 @@ function library(s: SkillsState) {
             ),
           ])
         : null,
-      h('label', { class: 'field' }, [
-        ui('Skill 标签', 'Skill tags'),
-        h('input', {
-          id: 'skillTags',
-          value: s.skillTags,
-          maxlength: 160,
-          placeholder: msg('用逗号分隔标签'),
-        }),
-      ]),
+      h(LabelEditor, {
+        id: 'skillTags',
+        label: ui('Skill 标签', 'Skill tags'),
+        value: s.skillTags,
+        change: s.editTags,
+      }),
       h('textarea', {
         id: 'skillText',
         'aria-label': msg('Skill 内容'),
@@ -287,15 +297,13 @@ export const Skills = defineComponent({
           ]),
         ]),
         h('div', { class: 'bar pad15 line' }, [
-          h(
-            'select',
-            { id: 'skillTagFilter', 'aria-label': ui('Skill 标签', 'Skill tags'), value: s.skillTagFilter },
-            [
-              h('option', { value: '' }, ui('全部标签', 'All tags')),
-              ...[...new Set(s.allSkills.flatMap((skill) => skill.tags ?? []))].map((tag) =>
-                h('option', { value: tag }, tr(tag)),
-              ),
-            ],
+          labelFilter(
+            'skillTagFilter',
+            ui('Skill 标签', 'Skill tags'),
+            ui('全部标签', 'All labels'),
+            s.allSkills.flatMap((skill) => skill.tags ?? []),
+            s.skillTagFilter,
+            s.selectTag,
           ),
           h('small', ui('标签用于筛选，矩阵决定岗位能力', 'Tags filter Skills. The matrix assigns them.')),
         ]),

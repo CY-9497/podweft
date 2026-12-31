@@ -1,0 +1,217 @@
+.pwLabels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pwLabel.tone0 {
+  --ink: #09603b;
+  --tint: #c9f3d9;
+  --night: #72e3a6;
+}
+.pwLabel.tone6 {
+  --ink: #994600;
+  --tint: #ffdfb5;
+  --night: #ffbb70;
+}
+.pwLabel.tone2 {
+  --ink: #9e215b;
+  --tint: #ffd9ec;
+  --night: #ff9aca;
+}
+.pwLabel.tone3 {
+  --ink: #074fa3;
+  --tint: #cfe8ff;
+  --night: #81c1ff;
+}
+.pwLabel.tone4 {
+  --ink: #755000;
+  --tint: #ffedab;
+  --night: #f2d580;
+}
+.pwLabel.tone5 {
+  --ink: #006267;
+  --tint: #bff0ec;
+  --night: #74e1de;
+}
+.pwLabel.tone1 {
+  --ink: #6f2bb1;
+  --tint: #ebdbff;
+  --night: #cfacff;
+}
+.pwLabel.tone7 {
+  --ink: #a52224;
+  --tint: #ffdbd7;
+  --night: #ffa9a4;
+}
+.pwLabel.labelAll {
+  --ink: var(--fg);
+  --tint: var(--base);
+  --night: var(--fg);
+}
+.pwLabels .pwLabel,
+.workflowStatus [role='status'] .pwLabels .pwLabel {
+  --labelText: var(--ink);
+  --labelBg: var(--tint);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, var(--labelText) 17%, transparent);
+  border-radius: 999px;
+  padding: 1px 8px;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--labelText);
+  background-color: var(--labelBg);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+body.dark .pwLabels .pwLabel,
+body.dark .workflowStatus [role='status'] .pwLabels .pwLabel {
+  --labelText: var(--night);
+  --labelBg: color-mix(in srgb, var(--night) 14%, var(--panel));
+  border-color: color-mix(in srgb, var(--night) 36%, transparent);
+}
+.pwLabels.labelFilter {
+  gap: 7px;
+  max-height: 98px;
+  overflow: auto;
+  padding: 3px;
+  scrollbar-width: thin;
+}
+.pwLabels.labelFilter .pwLabel {
+  padding: 3px 10px;
+  transition-property: border-color, box-shadow;
+}
+.pwLabels.labelFilter button.pwLabel:hover:not(:disabled) {
+  border-color: currentColor;
+  background-color: var(--labelBg);
+  color: var(--labelText);
+}
+.pwLabels.labelFilter button[aria-pressed='true'] {
+  border-color: var(--labelText);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--labelText) 18%, transparent);
+}
+.pwLabel svg {
+  flex: none;
+}
+.pwLabelField {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.controls:has(.pwLabelField) {
+  min-width: 0;
+  max-width: 100%;
+}
+.controls .pwLabelField {
+  flex: 1 1 100%;
+}
+.labelEditor {
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background-color: var(--panel);
+}
+.labelEditor:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--wash);
+}
+.labelEditor .pwLabel {
+  padding-right: 4px;
+}
+.labelEditor .pwLabel .labelRemove {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+.labelEditor .pwLabel .labelRemove:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+}
+.pwLabels.labelEditor input {
+  flex: 1 1 135px;
+  border: 0;
+  box-shadow: none;
+  font-size: 13px;
+  padding: 2px;
+  max-width: 100%;
+  outline: none;
+  color: var(--fg);
+}
+.labelEditor input::placeholder {
+  color: var(--muted);
+}
+.skillmenu .pwLabels {
+  margin-top: 5px;
+  gap: 4px;
+}
+.skillmenu .pwLabel {
+  padding: 0 6px;
+  font-size: 11px;
+}
+.labelOverflow {
+  font-size: 11px;
+  color: var(--muted);
+}
+.skillmenu button[data-a^='skill:'] {
+  overflow-wrap: anywhere;
+}
+.teamOption {
+  justify-content: flex-start;
+  min-width: 0;
+  flex-wrap: wrap;
+  text-align: left;
+}
+.teamOptionName {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.teamOption small {
+  margin-left: auto;
+}
+.workflowStatus .tagRule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+.workflowStatus .controls {
+  min-width: 0;
+  max-width: 100%;
+}
+.workflowStatus .controls:has(#flowTag) {
+  flex: 1 1 260px;
+  gap: 8px;
+}
+#flowTag {
+  flex-basis: 100%;
+}
+.skillmenu button[data-a='newSkill'] {
+  align-self: center;
+  justify-content: center;
+  min-height: 32px;
+}
+@media (max-width: 820px) {
+  .skillmenu button[data-a^='skill:'] {
+    max-width: min(230px, 95%);
+  }
+}

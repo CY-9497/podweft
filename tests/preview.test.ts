@@ -31,7 +31,12 @@ it('writes one self-contained preview page without local paths or external files
     expect(data.setupPreview.readiness.node).toBe('v22.16.0 (demo)')
     expect(data.setupPreview.readiness.nodeReady).toBe(true)
     expect(html).toContain('window.orca=')
-    expect(html.match(/<style>/g)?.length).toBe(7)
+    const sidebar = readFileSync(join(root, 'src', 'sidebar.html'), 'utf8')
+    const sheets = [...sidebar.matchAll(/<link rel="stylesheet" href="\.\/([^"]+)" \/>/g)]
+    expect(sheets.length).toBeGreaterThan(0)
+    expect(html.match(/<style>/g)?.length).toBe(sheets.length)
+    for (const [, file] of sheets)
+      expect(html).toContain(readFileSync(join(root, 'src', file), 'utf8').trimEnd())
     expect(html).not.toMatch(/<base\b|<link\b|<script[^>]*\bsrc=|file:\/\//i)
     expect(html).not.toMatch(/href="\.\/|src="\.\//)
     for (const local of [root, process.cwd(), homedir(), tmpdir()])

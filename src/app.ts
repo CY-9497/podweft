@@ -1,3 +1,4 @@
+import { LabelEditor, labels, parseTags } from './ui/labels'
 import { valid as bundledSkill } from '../engine/skill-contract'
 import { bindingMessage } from './ui/organization'
 import { tr, language, setLanguage, ui, msg, type MessageKey } from './ui/i18n'
@@ -170,6 +171,12 @@ function render() {
           capTab: state.capTab,
           capabilityQuery: state.capabilityQuery,
           skillTags: state.skillTags,
+          editTags: (value: string) => {
+            if (state.skillTags === value) return
+            state.skillTags = value
+            render()
+          },
+          selectTag: selectSkillTag,
           skillTagFilter: state.skillTagFilter,
           teamId: currentTeam().teamId,
           skillDetail: state.skillDetail,
@@ -858,15 +865,15 @@ async function click(e: MouseEvent) {
             'Tags organize teams. Published bindings control assignments.',
           ),
         ),
-        ...teams.map((name, i) =>
-          B(
-            [tr(name), ...(templates[i].tags ?? [])].join(' · ') +
-              (!state.allTeams && state.team === i ? msg(' · 当前') : ''),
-            'team:' + i,
-            !state.allTeams && state.team === i ? 'pick' : '',
-            'tree',
-          ),
-        ),
+        ...teams.map((name, i) => {
+          const current = !state.allTeams && state.team === i
+          return h('button', { 'data-a': 'team:' + i, class: ['teamOption', { pick: current }] }, [
+            I('tree'),
+            h('span', { class: 'teamOptionName' }, tr(name)),
+            labels(templates[i].tags, true),
+            current ? h('small', msg(' · 当前')) : null,
+          ])
+        }),
         h('form', { class: 'stack', id: 'duplicate' }, [
           h('input', { required: true, maxlength: 38, name: 'name', placeholder: msg('新团队名称') }),
           h('button', msg('复制当前团队')),
@@ -892,21 +899,36 @@ async function click(e: MouseEvent) {
           ),
         ),
       ])
-    case 'editTeamTags':
+    case 'editTeamTags': {
+      const team = currentTeam()
+      let tags = team.tags?.join(', ') ?? ''
       return dialog(msg('团队标签') + ' · ' + selectedTeam(), [
-        h('input', {
+        h(LabelEditor, {
           id: 'teamTags',
-          maxlength: 160,
-          value: currentTeam().tags?.join(', '),
-          placeholder: msg('用逗号分隔标签'),
+          label: msg('团队标签'),
+          value: tags,
+          change: (value: string) => {
+            tags = value
+          },
         }),
-        B(msg('保存修改'), 'saveTeamTags', 'primary'),
+        h(
+          'button',
+          {
+            class: 'primary',
+            'data-a': 'saveTeamTags',
+            onClick: async (e: Event) => {
+              e.stopPropagation()
+              if (team !== currentTeam()) return
+              team.tags = parseTags(tags)
+              modal.close()
+              await persist()
+              render()
+            },
+          },
+          msg('保存修改'),
+        ),
       ])
-    case 'saveTeamTags':
-      currentTeam().tags = parseTags($<HTMLInputElement>('#teamTags').value)
-      modal.close()
-      await persist()
-      break
+    }
     case 'editTeam':
       if (!isPage(+arg)) return
       state.page = +arg as typeof state.page
@@ -1234,7 +1256,6 @@ document.addEventListener('input', (e) => {
     render()
     return
   }
-  if (el.id === 'skillTags') state.skillTags = el.value
   if (el.id === 'skillText') state.skillDraft = el.value
   if (el.id === 'pickSearch') {
     state.pickQuery = el.value
@@ -1256,20 +1277,6 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target
   if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return
-  if (el.id === 'skillTagFilter') {
-    if (dirtySkill()) {
-      el.value = state.skillTagFilter
-      toast(msg('请先保存或放弃编辑'))
-      return
-    }
-    state.skillTagFilter = el.value
-    if (state.capTab === 2 && el.value && !state.skillDetail?.tags?.includes(el.value)) {
-      const i = state.allSkills.findIndex((skill) => skill.tags?.includes(el.value))
-      if (i >= 0) void loadSkill(i)
-    }
-    render()
-    return
-  }
   if (el.id === 'filterTeam') {
     state.filterTeam = el.value
     state.filterProject = ''
@@ -1435,13 +1442,15 @@ init().catch(async (err) => {
   $('#app').replaceChildren()
   renderVue(h('div', { role: 'alert' }, msg('Podweft 加载失败，请检查 Orca 插件权限和本机依赖。')), $('#app'))
 })
-export const parseTags = (value: string) =>
-  [
-    ...new Set(
-      value
-        .split(/[,，]/)
-        .map((s) => s.trim().slice(0, 32))
-        .filter(Boolean),
-    ),
-  ].slice(0, 12)
+function selectSkillTag(value: string) {
+  if (dirtySkill()) return toast(msg('请先保存或放弃编辑'))
+  if (state.skillTagFilter === value) value = ''
+  state.skillTagFilter = value
+  ++state.readSeq
+  if (state.capTab === 2 && value && !state.skillDetail?.tags?.includes(value)) {
+    const i = state.allSkills.findIndex((skill) => skill.tags?.includes(value))
+    if (i >= 0) void loadSkill(i).catch(handleError)
+  }
+  render()
+}
 export { switchWorkspace, render, persist, refresh, handleError, upgradeTeam, getBots, getCatalog }

@@ -25,7 +25,8 @@ import {
   teams,
   templates,
 } from './shared'
-import { render, persist, refresh, parseTags, getCatalog } from './app'
+import { parseTags } from './ui/labels'
+import { render, persist, refresh, getCatalog } from './app'
 import { skillLabel } from './ui/guides'
 const field = (s: string, c: VNode) => h('label', { class: 'field' }, [tr(s), c])
 const descriptions = [
@@ -504,7 +505,7 @@ async function editSkill(op: 'save' | 'reset' | 'apply') {
     if (state.skillTags === submittedTags) state.skillTags = s.tags?.join(', ') ?? ''
   }
   await getCatalog(true)
-  if (state.skillTagFilter && !state.allSkills.some((s) => s.tags?.includes(state.skillTagFilter)))
+  if (state.skillTagFilter && !state.skillDetail?.tags?.includes(state.skillTagFilter))
     state.skillTagFilter = ''
   if (local) state.diagnostics = await ask('diagnostics').catch(() => null)
   render()

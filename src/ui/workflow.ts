@@ -5,6 +5,7 @@ import {
   type WorkflowScope,
 } from '../../engine/workflow-policy'
 import { activeRule, modeText, scopeText, ruleText } from './workflow-labels'
+import { labels as labelList, labelFilter, LabelEditor } from './labels'
 import { roleKey } from '../../engine/role-binding'
 import { configErrorText } from '../../engine/config-errors'
 import { ui, tr, msg } from './i18n'
@@ -66,16 +67,22 @@ function workflowStatus(s: WorkflowState) {
           ),
         ),
         h('span', ui('默认 · ', 'Default · ') + (policy?.active?.name ?? ui('未设置', 'Unset'))),
-        ...Object.entries(policy?.tagged ?? {}).map(([tag, rule]) => h('span', tag + ' · ' + rule.name)),
+        ...Object.entries(policy?.tagged ?? {}).map(([tag, rule]) =>
+          h('div', { class: 'tagRule' }, [labelList([tag]), rule.name]),
+        ),
         policy?.error ? h('p', { role: 'alert' }, configErrorText(policy, s.language)) : null,
       ]),
       s.editing
         ? null
         : controls([
-            h('select', { id: 'flowTag', value: s.tag, onChange: input(s.selectTag) }, [
-              h('option', { value: '' }, ui('默认流程', 'Default workflow')),
-              ...labels.map((tag) => h('option', { value: tag }, tag)),
-            ]),
+            labelFilter(
+              'flowTag',
+              msg('流程标签'),
+              ui('默认流程', 'Default workflow'),
+              labels,
+              s.tag,
+              s.selectTag,
+            ),
             button(
               msg('启用当前流程'),
               'activateFlow',
@@ -198,16 +205,13 @@ function header(s: WorkflowState) {
         tr(editing ? '编辑中' : preset ? '默认模板' : '自定义'),
       ]),
       editing
-        ? h('input', {
+        ? h(LabelEditor, {
             id: 'flowTags',
-            maxlength: 160,
-            placeholder: msg('流程标签') + ' · ' + msg('用逗号分隔标签'),
-            value: current.tags?.join(', '),
-            onChange: input(s.editTags),
+            label: msg('流程标签'),
+            value: current.tags?.join(', ') ?? '',
+            change: s.editTags,
           })
-        : current.tags?.length
-          ? h('span', { class: 'chip' }, current.tags.join(' · '))
-          : null,
+        : labelList(current.tags),
       h('small', current.steps.length + msg(' 个阶段')),
     ]),
     editing
