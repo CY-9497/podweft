@@ -25,10 +25,9 @@
     "statusBarItems": [
       {
         "id": "podweft",
-        "text": "Podweft",
+        "text": "Ⓟ Podweft",
         "command": "podweft.open",
-        "tooltip": "在右侧面板打开 Podweft 任务看板",
-        "icon": "branch"
+        "tooltip": "在右侧面板打开 Podweft 任务看板"
       }
     ],
     "panels": [

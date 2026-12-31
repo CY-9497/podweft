@@ -26,6 +26,10 @@ it('exports only the required plugin files to a fresh directory and keeps existi
       ]),
     )
     const manifest = JSON.parse(readFileSync(join(target, 'orca-plugin.json'), 'utf8'))
+    const button = manifest.contributes.statusBarItems[0]
+    expect(button.text).toBe('Ⓟ Podweft')
+    expect(button.command).toBe('podweft.open')
+    expect(button.icon).toBeUndefined()
     expect(manifest.contributes.panels[0].icon.path).toMatch(/^M/)
     expect(files).toContain(manifest.icon)
     const icon = readFileSync(join(target, manifest.icon))
