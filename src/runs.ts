@@ -1,5 +1,6 @@
 import { tr, language, ui, msg } from './ui/i18n'
 import { Fragment, h, render, type VNodeChild } from 'vue'
+import { diagnoseEmptyBoard } from './ui/empty-board'
 import { pager } from './ui/board'
 import { state } from './ui/state'
 import {
@@ -64,19 +65,56 @@ function emptyBoard(): VNodeChild {
       h('div', { class: 'controls' }, [B(msg('创建空台账'), 'initialize', 'primary')]),
     ])
   }
-  if (!state.data.length && !state.loadNotice) {
-    return h('section', { class: 'box pad stack' }, [
-      h('h2', msg('台账已就绪')),
-      h(
-        'p',
-        msg(
-          '继续安装检查，查看首次任务的发送与登记状态。负责人登记后，实际派工和回执会出现在看板与运行工作台。',
-        ),
-      ),
-      h('div', { class: 'controls' }, [wizard, B(msg('配置资源'), 'go:6'), B(msg('绑定岗位'), 'go:3')]),
-    ])
+  if (state.data.length || state.loadNotice || state.schema) return null
+  const r = state.boardSetup?.readiness ?? null
+  const available = new Set(state.boardSetup?.available)
+  const kind = diagnoseEmptyBoard(
+    r,
+    state.cfg?.roles.filter((role) => available.has(role.bot)) ?? [],
+    state.team,
+  )
+  const titles = {
+    unknown: msg('安装状态待核实'),
+    env: msg('环境未就绪'),
+    roles: msg('岗位配置未完成'),
+    tasks: msg('没有任务'),
   }
-  return null
+  const prompts = {
+    unknown: ui(
+      '暂时无法读取安装信息。请打开安装检查或刷新看板。',
+      'Setup information is unavailable. Open setup or refresh the board.',
+    ),
+    env: ui('请在安装检查中处理以下项目。', 'Resolve these items in setup.'),
+    roles: ui(
+      '检查负责人和至少一名专业岗位的 Bot 绑定、Skill 挂载与团队发布状态。',
+      'Check Bot assignments, linked Skills and team publication for the lead and at least one specialist.',
+    ),
+    tasks: ui(
+      '台账中还没有需求。可在负责人主聊天提交需求，或在安装检查中体验首次协作。',
+      'The ledger is empty. Send a request to the lead or try your first task in setup.',
+    ),
+  }
+  const issues = r
+    ? [
+        r.ledger !== 'ready' && msg('本机台账'),
+        !r.cli && 'Orca CLI',
+        !r.nodeReady && 'Node.js ≥ 22.16',
+        r.parity.skill !== 'match' && 'rd-orchestrator',
+        r.parity.scripts !== 'match' && msg('配套脚本'),
+      ].filter((issue): issue is string => !!issue)
+    : []
+  return h('section', { class: 'box pad stack', 'data-empty': kind }, [
+    h('h2', titles[kind]),
+    h('p', prompts[kind]),
+    issues.length
+      ? h(
+          'div',
+          { class: 'controls' },
+          issues.map((issue) => chip(issue, 'warn')),
+        )
+      : null,
+    h('div', { class: 'controls' }, [wizard, B(msg('绑定岗位'), 'go:3'), B(msg('配置资源'), 'go:6')]),
+  ])
 }
 
 function play() {
@@ -118,6 +156,11 @@ function replay() {
     live: !!c.active && !c.closed,
     fullAxis: state.fullAxis,
     phase: c.phase,
+    stage: c.stage,
+    closed: !!c.closed,
+    verdict: c.verdict ?? null,
+    externalClosure: !!c.externalClosure,
+    updated: c.updated,
     title: c.title,
     language,
     history: c.history,

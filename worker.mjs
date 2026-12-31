@@ -3989,12 +3989,14 @@ function busy(tickets) {
   return used;
 }
 function bytes(p) {
+  let base;
   return Object.fromEntries(
     names2.map((k) => {
       const f = join5(p.base, k + ".json"), st = lstatSync(f, { throwIfNoEntry: false });
       if (!st) return [k, null];
+      base ??= realpathSync2.native(p.base);
       requireValid(
-        st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync2(f)) === realpathSync2(p.base),
+        st.isFile() && !st.isSymbolicLink() && dirname3(realpathSync2.native(f)) === base,
         "config_redirect"
       );
       return [k, readFileSync3(f)];
@@ -4362,6 +4364,7 @@ function project(t, h, metrics, now, native = {}, brief = false) {
     title: title(t.title),
     project: label(t.project),
     stage: t.stage,
+    externalClosure: !!t.externalClosure,
     created: t.created ?? null,
     flow,
     coordinator: t.coordinatorChat ?? null,
@@ -6378,9 +6381,12 @@ function reflect(p, cards, owner, versions) {
         continue;
       }
       if (!terminal && !reopen) continue;
+      const unrecorded = terminal && !["done", "canceled"].includes(c.stage);
       c.stage = terminal ? status2 : NATIVE[status2] || "native";
-      if (status2 === "canceled" || reopen) c.verdict = null;
-      if (c.phase !== "已结束·未验收" || !terminal) c.phase = STAGES[c.stage] || "进行中";
+      if (status2 === "canceled" || reopen || unrecorded) c.verdict = null;
+      if (unrecorded || reopen) c.externalClosure = unrecorded;
+      if (c.phase !== "已结束·未验收" || !terminal)
+        c.phase = unrecorded ? "已结束·未验收" : STAGES[c.stage] || "进行中";
       c.closed = terminal;
       c.next = "";
       c.execution = c.phase;
@@ -6393,7 +6399,7 @@ function reflect(p, cards, owner, versions) {
   } catch {
   }
 }
-var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval".split(
+var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval externalClosure".split(
   " "
 );
 function readCards(p, op, item2, capture) {

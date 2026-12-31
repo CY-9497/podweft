@@ -21,6 +21,11 @@ export interface ReplayState extends RunStatus, RecordState {
   full: boolean
   more: boolean
   phase: string
+  stage: string
+  closed: boolean
+  verdict: string | null
+  externalClosure?: boolean
+  updated: string
   title: string
   language: string
   logType: number
@@ -199,6 +204,7 @@ function receipts(s: ReplayState) {
       h('h2', [msg('全部交付记录'), h('small', ' · ' + rows.length)]),
       h('small', msg('最新在前 · 点击记录查看会话与交付')),
     ]),
+    deliveryState(s),
     rows.length
       ? div(
           'deliveryHead',
@@ -212,6 +218,43 @@ function receipts(s: ReplayState) {
       ? pager(view, recordPageKey(s.item, s.view), rows.length)
       : div('emptyrow', msg('暂无交付记录')),
   ])
+}
+// Closed items must read differently when they were accepted and when the
+// user only closed the native card. Never show a manual closure as a pass.
+function deliveryState(s: ReplayState) {
+  if (!s.closed) return null
+  const accepted = !s.externalClosure && s.stage === 'done' && s.verdict === 'PASS'
+  if (!accepted && !s.externalClosure) {
+    if (s.stage === 'canceled') return null
+    return h(
+      'div',
+      { class: 'deliveryState', role: 'status' },
+      msg(s.verdict === 'FAIL' ? '验收未通过' : s.verdict === 'BLOCKED' ? '验收受阻' : '无验收记录'),
+    )
+  }
+  const canceled = s.stage === 'canceled'
+  return h(
+    'div',
+    {
+      class: 'deliveryState ' + (accepted ? 'ok' : 'warn'),
+      role: 'status',
+      'data-delivery': accepted ? 'accepted' : canceled ? 'canceled' : 'manual',
+    },
+    [
+      h('span', { class: 'chip ' + (accepted ? 'ok' : 'warn') }, [
+        h('i', { class: 'light' }),
+        accepted ? msg('已验收通过') : msg('未验收'),
+      ]),
+      h(
+        'small',
+        accepted
+          ? msg('验收结论为通过，可对照下方验收裁决与回执。')
+          : (canceled ? msg('手动取消') : msg('手动结束')) +
+              ' · ' +
+              msg('原生事项由用户结束，保留代码与历史，未判验收通过'),
+      ),
+    ],
+  )
 }
 function lanes(s: ReplayState, items: Round[]) {
   const following = s.live && !s.playing && s.step === s.feed.length - 1

@@ -162,6 +162,13 @@ export const messages = {
   本机调度台账: 'Local ledger',
   创建空台账: 'Create empty ledger',
   台账已就绪: 'Ledger ready',
+  环境未就绪: 'Environment not ready',
+  岗位配置未完成: 'Role setup incomplete',
+  没有任务: 'No tasks yet',
+  安装状态待核实: 'Setup status unavailable',
+  验收未通过: 'Acceptance failed',
+  验收受阻: 'Acceptance blocked',
+  无验收记录: 'No acceptance recorded',
   '前往资源中心配置环境和项目，按需添加账号。调度器登记首个需求后，时间线将在这里显示。':
     'Set up environments and projects. The timeline appears when the coordinator registers a request.',
   配置资源: 'Set up resources',
@@ -688,6 +695,14 @@ export const messages = {
   未关联会话: 'No linked chat',
   挂载: 'Link',
   '已结束·未验收': 'Closed without acceptance',
+  已验收通过: 'Accepted',
+  未验收: 'Not accepted',
+  '验收结论为通过，可对照下方验收裁决与回执。':
+    'Acceptance passed. Compare it with the verdict and receipts below.',
+  手动结束: 'Closed manually',
+  手动取消: 'Canceled manually',
+  '原生事项由用户结束，保留代码与历史，未判验收通过':
+    'The native item was closed manually. Its history is preserved and acceptance was not granted.',
   恢复用例定义: 'Restored test definitions',
   本机: 'Local',
   '初始化失败，请检查本机调度目录写入权限。':

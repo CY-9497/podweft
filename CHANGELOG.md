@@ -8,6 +8,13 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Added · 新增
 
+- Export a clean plugin folder with `npm run plugin:dir` and share an offline HTML demo with `npm run preview`.
+  开发目录支持导出可加载的插件目录。预览页可作为单个 HTML 离线分享。
+- The empty board shows setup and role issues. The timeline, list and delivery records distinguish acceptance from manual closure, failure, blocked checks and missing verdicts.
+  空看板提示安装与岗位问题。时间线、列表和交付记录区分验收通过、手动结束、未通过、受阻和无验收记录。
+- Multi-stage report completion includes measured calls and attributable usage when available.
+  多阶段报告结单时附上已采集的分项工具调用和可归属用量。
+
 - Installation checks now show which session features remain available after an Orca schema change. Missing session data keeps workspace handoff on hold until idle status is known.
   安装检查可按功能展示会话库兼容情况。无法确认会话停止时，保留工作区占用。
 - Scheduler failures include stable codes and optional English guidance. Resource and workflow validation messages follow the panel language.

@@ -5,7 +5,7 @@ import { expect, it } from 'vitest'
 import { sandbox, sample, insert } from './fixture'
 import { withDb } from '../engine/store'
 import { readCards } from '../engine/ledger'
-import { summaryReport } from '../scheduler/summary-report'
+import { finalMetrics, summaryReport } from '../scheduler/summary-report'
 import { Path } from '../scheduler/runtime'
 import { unmet } from '../engine/queue-policy'
 
@@ -79,7 +79,7 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
   const t = sample(1, {
     run: 'run_a',
     coordinatorChat: lead,
-    version: 2,
+    version: 3,
     stage: 'done',
     created: new Date(1000).toISOString(),
     updated: new Date(9000).toISOString(),
@@ -274,6 +274,18 @@ it('counts late calls, reopens and untracked direct chats without adopting unrel
     activity: [{ version: 2, channels: ['source', 'ui'], checks: { UNTESTED: 1 } }, { version: 3 }],
   })
   for (const id of [lead, dev, other, mixed]) expect(JSON.stringify(report)).not.toContain(id)
+  const final = finalMetrics(Path(p.base), 1, 3)
+  expect(final).toMatchObject({
+    scope: 'B',
+    calls: 2,
+    byRole: { 研发总负责人: 2 },
+    tokens: null,
+    coverage: 0,
+    partial: true,
+    activity: [{ label: 'second', calls: { 研发总负责人: 1 } }, { label: 'third' }],
+  })
+  expect(finalMetrics(Path(p.base), 1, 9)).toBeUndefined()
+  expect(finalMetrics(Path(p.base), 33, 3)).toBeUndefined()
   expect(() => summaryReport(Path(p.base), 1, 'unknown')).toThrow(/阶段不存在/)
   expect(() => summaryReport(Path(p.base), 33)).toThrow(/未找到原事项/)
 })

@@ -1,4 +1,5 @@
 // End-to-end panel checks. The worker only sees a disposable home and fake Bot list.
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright-core'
@@ -52,9 +53,22 @@ try {
       }
     },
   )
-  let denseGraph = false
+  let denseGraph = false,
+    emptyMode = ''
   const request = async (key, value) => {
     const data = await handlers.get(key)(value)
+    if (key === 'pw.setupPreview' && emptyMode) {
+      if (emptyMode === 'unknown') throw Error('offline')
+      return {
+        ...data,
+        readiness: {
+          ...data.readiness,
+          cli: true,
+          nodeReady: true,
+          parity: { skill: 'match', scripts: 'match' },
+        },
+      }
+    }
     if (key !== 'pw.run' || !denseGraph) return data
     const flow = []
     for (let i = 0; i < 32; i++) {
@@ -96,7 +110,7 @@ try {
   await click('setup')
   await checkInstallation()
   await click('initialize')
-  await page.getByText('台账已就绪', { exact: true }).waitFor()
+  await page.getByText('环境未就绪', { exact: true }).waitFor()
   // Break only the disposable fixture, then verify recovery via a real refresh.
   const oldLedger = new DatabaseSync(paths.db)
   try {
@@ -105,17 +119,27 @@ try {
     const alert = el('article [role=alert]')
     await alert.waitFor()
     assert.match(await alert.innerText(), /user_version 803 · tickets/)
-    assert.equal(await page.getByText('台账已就绪', { exact: true }).count(), 0)
+    assert.equal(await page.getByText('环境未就绪', { exact: true }).count(), 0)
     assert.equal(await el('[data-a="initialize"]').count(), 0)
     await alert.locator('[data-a="setup"]').click()
     await checkInstallation()
     oldLedger.exec('ALTER TABLE old_tickets RENAME TO tickets; PRAGMA user_version=0')
     await click('refresh')
-    await page.getByText('台账已就绪', { exact: true }).waitFor()
+    await page.getByText('环境未就绪', { exact: true }).waitFor()
     assert.equal(await alert.count(), 0)
   } finally {
     oldLedger.close()
   }
+  for (const mode of ['unknown', 'roles']) {
+    emptyMode = mode
+    await click('refresh')
+    await el('[data-empty="' + mode + '"]').waitFor()
+  }
+  emptyMode = ''
+  await el('[data-empty="roles"] [data-a="go:3"]').click()
+  await el('aside [aria-current="page"][data-a="go:3"]').waitFor({ state: 'attached' })
+  await go(8)
+  await el('[data-empty="env"]').waitFor()
   // With no tickets, Runs and Efficiency show their default headings too.
   const subtitle = el('.intro p')
   assert.equal(await subtitle.textContent(), '跨项目查看任务状态与执行时间')
@@ -470,14 +494,14 @@ try {
   await click('schedulerPreview')
   await applySync.click()
   await cancelSync.waitFor()
-  const ledger = new DatabaseSync(paths.db)
+  const syncDb = new DatabaseSync(paths.db)
   try {
-    const ticket = JSON.parse(ledger.prepare('SELECT data FROM tickets WHERE id=1').get().data)
+    const ticket = JSON.parse(syncDb.prepare('SELECT data FROM tickets WHERE id=1').get().data)
     ticket.jobs = {}
     ticket.stage = 'done'
-    ledger.prepare('UPDATE tickets SET data=? WHERE id=1').run(JSON.stringify(ticket))
+    syncDb.prepare('UPDATE tickets SET data=? WHERE id=1').run(JSON.stringify(ticket))
   } finally {
-    ledger.close()
+    syncDb.close()
   }
   await cancelSync.waitFor({ state: 'detached' })
   assert.equal(await el('.skillVersions [data-a="schedulerPreview"]').count(), 0)
@@ -655,9 +679,171 @@ try {
   await el('.calendar').waitFor()
   await el('#filterTeam').selectOption('legacy')
   assert.equal(await count.innerText(), '29')
+  // Manual closure vs verified acceptance: verify both screens.
+  await click('language')
+  await page.waitForFunction(() => document.documentElement.lang === 'zh-CN')
+  await click('status:-1')
+  await page.selectOption('#filterTeam', '')
+  const now = new Date().toISOString()
+  const dev = randomUUID(),
+    qa = randomUUID()
+  const outcomeDb = new DatabaseSync(paths.db)
+  try {
+    outcomeDb.exec('begin immediate')
+    outcomeDb.prepare('INSERT INTO tickets VALUES(?,?)').run(
+      46,
+      JSON.stringify({
+        item: 46,
+        version: 1,
+        stage: 'done',
+        next: '已验收',
+        owner: '研发总负责人',
+        title: '验收通过事项',
+        project: '示例项目',
+        created: now,
+        updated: now,
+        criteria: ['AC1'],
+        candidate: 'v1',
+        assessment: { version: 1, candidate: 'v1', result: 'PASS' },
+        jobs: {},
+        rev: 3,
+        synced: 3,
+      }),
+    )
+    outcomeDb.prepare('INSERT INTO tickets VALUES(?,?)').run(
+      47,
+      JSON.stringify({
+        item: 47,
+        version: 1,
+        stage: 'test',
+        next: '等待独立验收',
+        owner: '研发总负责人',
+        title: '手动结束事项',
+        project: '示例项目',
+        created: now,
+        updated: now,
+        criteria: ['AC1'],
+        candidate: 'v1',
+        jobs: {},
+        rev: 2,
+        synced: 2,
+      }),
+    )
+    outcomeDb.prepare('INSERT INTO config VALUES(?,?)').run('bot', 'lead')
+    const event = outcomeDb.prepare('INSERT INTO events VALUES(?,?,?,?)')
+    const add = (item, rows) => {
+      for (const [op, extra] of rows) event.run(randomUUID(), item, now, JSON.stringify({ op, ...extra }))
+    }
+    add(46, [
+      ['reserve', { job: 'dev', role: '前端工程师', note: '实现页面' }],
+      ['attach', { job: 'dev', ref: 'msg_dev46', chat: dev }],
+      ['release', { job: 'dev', ref: 'msg_dev46', confirmed: true, completed: true, note: '已提交候选' }],
+      ['reserve', { job: 'qa', role: '测试工程师', note: '独立验收' }],
+      ['attach', { job: 'qa', ref: 'msg_qa46', chat: qa }],
+      ['release', { job: 'qa', ref: 'msg_qa46', confirmed: true, completed: true, note: '实测通过' }],
+      ['verdict', { job: 'qa', result: 'PASS', candidate: 'v1', evidence: '页面核对通过', passed: ['AC1'] }],
+    ])
+    add(47, [
+      ['reserve', { job: 'dev', role: '前端工程师', note: '实现页面' }],
+      ['attach', { job: 'dev', ref: 'msg_dev47', chat: dev }],
+      ['release', { job: 'dev', ref: 'msg_dev47', confirmed: true, completed: true, note: '已提交候选' }],
+      ['candidate', { job: 'dev', candidate: 'v1', note: '提交候选 v1' }],
+    ])
+    for (const [number, title] of [
+      [46, '验收通过事项'],
+      [47, '手动结束事项'],
+    ])
+      outcomeDb
+        .prepare('INSERT INTO native VALUES(?,?,?)')
+        .run(number, JSON.stringify({ status: 'done', title }), 2)
+    outcomeDb.exec('commit')
+  } finally {
+    outcomeDb.close()
+  }
+  const mirror = new DatabaseSync(join(cache, 'bot-items.sqlite'))
+  try {
+    mirror.exec('CREATE TABLE items(owner_bot_id,number,status,version,updated_at,closed_at)')
+    for (const number of [46, 47])
+      mirror.prepare("INSERT INTO items VALUES ('lead',?,'done',2,?,?)").run(number, Date.now(), Date.now())
+  } finally {
+    mirror.close()
+  }
+  await click('refresh')
+  await page.waitForFunction(
+    () => document.querySelector('[data-a="status:-1"] strong')?.textContent === '32',
+  )
+  await el('.calendar').waitFor()
+  await click('turn:1:dates')
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.calendar .rangeLabel')].some((e) => e.textContent === '已结束·未验收'),
+  )
+  assert.equal(await el('.calendar .rangeLabel').filter({ hasText: '已结束·未验收' }).count(), 1)
+  assert.equal(await el('.calendar .rangeLabel').filter({ hasText: '已验收通过' }).count(), 1)
+  await click('mode:1')
+  await page.fill('#findTask', '手动结束事项')
+  const manual = el('.reqline').filter({ hasText: '手动结束事项' })
+  await manual.waitFor()
+  assert.match(await manual.locator('.chip').innerText(), /已结束·未验收/)
+  assert.match(await manual.locator('.chip').getAttribute('class'), /warn/)
+  await page.fill('#findTask', '验收通过事项')
+  const accepted = el('.reqline').filter({ hasText: '验收通过事项' })
+  await accepted.waitFor()
+  assert.match(await accepted.locator('.chip').innerText(), /已验收通过/)
+  assert.match(await accepted.locator('.chip').getAttribute('class'), /(?:^|\s)ok(?:\s|$)/)
+  // The manually closed item shows its closure in the delivery record, never a PASS.
+  await page.fill('#findTask', '手动结束事项')
+  await el('.reqline [data-a="open:47"]').click()
+  await el('.runTabs').waitFor()
+  await click('view:2')
+  await el('.deliveryState').waitFor()
+  assert.equal(await el('.deliveryState').getAttribute('data-delivery'), 'manual')
+  const closure = await el('.deliveryState').innerText()
+  assert.match(closure, /未验收/)
+  assert.match(closure, /手动结束/)
+  assert.match(closure, /未判验收通过/)
+  assert.equal(
+    await el('.deliveryLog .chip')
+      .filter({ hasText: /^PASS$/ })
+      .count(),
+    0,
+  )
+  await click('view:0')
+  await el('.leadbox').waitFor()
+  await click('owner')
+  await el('#drawer[open]').waitFor()
+  assert.match(await el('#drawer .inspect').innerText(), /已结束·未验收/)
+  await click('dismiss')
+  await el('#drawer').waitFor({ state: 'hidden' })
+  await click('go:8')
+  await el('.tally').waitFor()
+  // The verified item shows the acceptance state and its PASS verdict.
+  await page.fill('#findTask', '验收通过事项')
+  await el('.reqline [data-a="open:46"]').click()
+  await el('.runTabs').waitFor()
+  await click('view:2')
+  await el('.deliveryState').waitFor()
+  assert.equal(await el('.deliveryState').getAttribute('data-delivery'), 'accepted')
+  assert.match(await el('.deliveryState').innerText(), /已验收通过/)
+  assert.match(await el('.deliveryLog').innerText(), /PASS/)
+  const portable = execFileSync(
+    process.execPath,
+    ['--disable-warning=ExperimentalWarning', 'tools/preview.mjs', join(home, 'portable.html')],
+    { encoding: 'utf8', windowsHide: true },
+  ).trim()
+  const offline = await browser.newPage({ offline: true })
+  const requested = []
+  offline.on('request', (req) => requested.push(req.url()))
+  offline.on('pageerror', (e) => errors.push(e.message))
+  await offline.goto(portable)
+  await offline.locator('.calendar').waitFor({ timeout: 6000 })
+  await offline.locator('[data-a="mode:1"]').click()
+  await offline.locator('.reqline [data-a="open:1"]').click()
+  await offline.locator('.runTabs').waitFor({ timeout: 6000 })
+  assert.deepEqual(requested, [portable])
+  await offline.close()
   assert.deepEqual(errors, [])
   console.log(
-    'PASS · eight pages · 45 cards · 12 rounds · workflow reload · Skill reset · env save · 4 widths · theme/language',
+    'PASS · eight pages · 45 seed cards · 12 rounds · workflow reload · Skill reset · env save · 4 widths · theme/language · empty board · closure vs acceptance · offline preview',
   )
 } catch (e) {
   console.error('Panel errors', errors)

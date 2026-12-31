@@ -103,13 +103,15 @@ export function busy(tickets: Ticket[]) {
   return used
 }
 export function bytes(p: Paths): Files {
+  let base: string | undefined
   return Object.fromEntries(
     names.map((k) => {
       const f = join(p.base, k + '.json'),
         st = lstatSync(f, { throwIfNoEntry: false })
       if (!st) return [k, null]
+      base ??= realpathSync.native(p.base)
       requireValid(
-        st.isFile() && !st.isSymbolicLink() && dirname(realpathSync(f)) === realpathSync(p.base),
+        st.isFile() && !st.isSymbolicLink() && dirname(realpathSync.native(f)) === base,
         'config_redirect',
       )
       return [k, readFileSync(f)]

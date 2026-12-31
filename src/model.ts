@@ -21,6 +21,8 @@ export interface BoardItem {
   next?: string
   created?: string
   execution?: string
+  verdict?: string | null
+  externalClosure?: boolean
 }
 interface Group {
   id: string

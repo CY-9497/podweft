@@ -1,4 +1,6 @@
 import { it, expect } from 'vitest'
+import { h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { sample, stamp, sandbox, insert } from './fixture'
@@ -7,7 +9,7 @@ import { label, title, text } from '../engine/labels'
 import { readCards, openChat, progression, activeSpan } from '../engine/ledger'
 import { trace, project } from '../engine/trace'
 import { Model } from '../src/model'
-import { dateRange } from '../src/ui/board'
+import { Board, dateRange } from '../src/ui/board'
 
 it('initializes only a missing ledger, without replacing user config', () => {
   const p = sandbox(false)
@@ -51,12 +53,71 @@ it('uses item owner and mirror version for cancellation, manual completion, and 
   for (const op of ['detail', 'run'] as const)
     expect(readCards(p, op, 1)).toMatchObject({
       closed: true,
-      phase: '已完成',
+      phase: '已结束·未验收',
       updated: '2026-12-28T06:43:50.581000+00:00',
       verdict: null,
+      externalClosure: true,
     })
   withDb(file, (db) => db.run("UPDATE items SET status='working',version=8 WHERE number=1"), 'write')
   expect(stages()[1]).toBe('build')
+})
+it('keeps accepted completions, ledger cancellations and manual closures apart in the native mirror', () => {
+  const p = sandbox()
+  insert(
+    p,
+    sample(1, {
+      stage: 'done',
+      next: '已验收',
+      candidate: 'v1',
+      assessment: { version: 1, candidate: 'v1', result: 'PASS' },
+    }),
+    sample(2, { stage: 'canceled' }),
+    sample(3, { stage: 'done', externalClosure: true }),
+    sample(4, { stage: 'test' }),
+  )
+  withDb(
+    p.db,
+    (db) => {
+      db.run("INSERT INTO config VALUES ('bot','lead')")
+      const statuses = ['done', 'canceled', 'done', 'done']
+      for (let i = 1; i <= 4; i++)
+        db.run('INSERT INTO native VALUES(?,?,5)', i, JSON.stringify({ status: statuses[i - 1] }))
+    },
+    'write',
+  )
+  const file = join(p.cache, 'bot-items.sqlite')
+  withDb(
+    file,
+    (db) =>
+      db.db.exec(
+        'CREATE TABLE items(owner_bot_id,number,status,version,updated_at,closed_at);' +
+          "INSERT INTO items VALUES ('lead',1,'done',6,1798416000000,1798416000000)," +
+          "('lead',2,'canceled',6,1798416000000,1798416000000)," +
+          "('lead',3,'done',6,1798416000000,1798416000000)," +
+          "('lead',4,'done',6,1798416000000,1798416000000)",
+      ),
+    'create',
+  )
+  const cards = () => Object.fromEntries((readCards(p, 'list') as Row).cards.map((c: Row) => [c.item, c]))
+  // A verified acceptance keeps the accepted phase and verdict.
+  expect(cards()[1]).toMatchObject({ phase: '已完成', verdict: 'PASS', externalClosure: false, closed: true })
+  // A ledger-side cancellation is not a manual closure.
+  expect(cards()[2]).toMatchObject({ phase: '已取消', verdict: null, externalClosure: false, closed: true })
+  // A closure the ledger already recorded keeps its manual marker.
+  expect(cards()[3]).toMatchObject({
+    phase: '已结束·未验收',
+    verdict: null,
+    externalClosure: true,
+    closed: true,
+  })
+  // A native card closed while the ledger was still working is a manual closure,
+  // never a verified completion.
+  expect(cards()[4]).toMatchObject({
+    phase: '已结束·未验收',
+    verdict: null,
+    externalClosure: true,
+    closed: true,
+  })
 })
 it('reads only requested item on replay and skips provider metrics', () => {
   const p = sandbox()
@@ -213,6 +274,51 @@ it('keeps weeks Monday-aligned across a year boundary', () => {
   expect(v.days[0].getDay()).toBe(1)
   expect(v.days[13].getFullYear()).toBe(2027)
 })
+it('marks manually closed board rows apart from accepted and canceled ones', async () => {
+  const card = (item: number, extra: Row = {}) => ({
+    item,
+    stage: 'done',
+    title: 'Task ' + item,
+    project: 'P',
+    phase: '已完成',
+    updated: stamp,
+    closed: true,
+    active: 0,
+    attempts: 1,
+    ...extra,
+  })
+  const html = await renderToString(
+    h(Board, {
+      state: {
+        cards: [
+          card(1, { verdict: 'PASS' }),
+          card(2, { phase: '已结束·未验收', externalClosure: true }),
+          card(3, { stage: 'canceled', phase: '已取消' }),
+          card(4, { verdict: 'FAIL' }),
+          card(5),
+          card(6, { verdict: 'BLOCKED' }),
+        ],
+        mode: 1,
+        query: '',
+        project: '',
+        filter: -1,
+        week: 0,
+        span: 7,
+        language: 'zh',
+        pageIndex: 0,
+        date: () => '12/29 16:00',
+        overviewIcon: null,
+      },
+    }),
+  )
+  expect(html).toContain('<span class="chip ok"><i class="light"></i>已验收通过</span>')
+  expect(html).toContain('验收未通过')
+  expect(html).toContain('无验收记录')
+  expect(html).toContain('验收受阻')
+  expect(html.match(/chip ok/g)).toHaveLength(1)
+  expect(html).toContain('<span class="chip warn"><i class="light"></i>已结束·未验收</span>')
+  expect(html).toContain('<span class="chip dim"><i class="light"></i>已取消</span>')
+})
 
 it('shows a native hold on a running item and restores the delivery phase after resume', () => {
   const p = sandbox()
@@ -308,4 +414,48 @@ it('keeps overlapping jobs together, segments a long gap and respects live versu
   expect(groups[1].runs[0].width).toBe(100)
   expect(Model.intervalGroups(rows, true)[1].runs[0].width).toBe(0)
   expect(Model.intervalGroups(rows, false)).toHaveLength(1)
+})
+
+it('does not present a previous phase PASS as acceptance of a later manual closure', () => {
+  const p = sandbox()
+  insert(p, sample(1, { stage: 'test', version: 2, candidate: 'next' }))
+  withDb(
+    p.db,
+    (db) => {
+      db.run("INSERT INTO config VALUES ('bot','lead')")
+      db.run('INSERT INTO native VALUES(1,?,4)', JSON.stringify({ status: 'in-progress' }))
+      db.run(
+        'INSERT INTO events VALUES(?,?,?,?)',
+        'prev',
+        1,
+        stamp,
+        JSON.stringify({ op: 'verdict', version: 1, result: 'PASS' }),
+      )
+    },
+    'write',
+  )
+  withDb(
+    join(p.cache, 'bot-items.sqlite'),
+    (db) =>
+      db.db.exec(
+        "CREATE TABLE items(owner_bot_id,number,status,version,updated_at,closed_at); INSERT INTO items VALUES('lead',1,'done',5,1798416000000,1798416000000)",
+      ),
+    'create',
+  )
+  for (const op of ['run', 'detail'] as const)
+    expect(readCards(p, op, 1)).toMatchObject({
+      externalClosure: true,
+      verdict: null,
+      phase: '已结束·未验收',
+    })
+})
+
+it('reuses only an empty schema across fixture homes, never tickets, leases or files', () => {
+  const one = sandbox()
+  insert(one, sample())
+  withDb(one.db, (db) => db.put('hold:sample', { busy: true }), 'write')
+  const two = sandbox()
+  expect(withDb(two.db, (db) => [db.tickets(), db.all('SELECT name FROM config')])).toEqual([[], []])
+  expect(withDb(one.db, (db) => db.tickets())).toHaveLength(1)
+  expect(withDb(two.db, (db) => db.one('PRAGMA journal_mode')?.journal_mode)).toBe('delete')
 })

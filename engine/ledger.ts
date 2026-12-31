@@ -195,9 +195,15 @@ function reflect(p: Paths, cards: Card[], owner: string, versions: Map<number, n
         continue
       }
       if (!terminal && !reopen) continue
+      // A native card that ended while the ledger was still working was closed
+      // by the user, not accepted: keep it apart from a verified completion
+      // until the coordinator records the closure on the ticket.
+      const unrecorded = terminal && !['done', 'canceled'].includes(c.stage)
       c.stage = terminal ? status : NATIVE[status] || 'native'
-      if (status === 'canceled' || reopen) c.verdict = null
-      if (c.phase !== '已结束·未验收' || !terminal) c.phase = STAGES[c.stage] || '进行中'
+      if (status === 'canceled' || reopen || unrecorded) c.verdict = null
+      if (unrecorded || reopen) c.externalClosure = unrecorded
+      if (c.phase !== '已结束·未验收' || !terminal)
+        c.phase = unrecorded ? '已结束·未验收' : STAGES[c.stage] || '进行中'
       c.closed = terminal
       c.next = ''
       c.execution = c.phase
@@ -212,7 +218,7 @@ function reflect(p: Paths, cards: Card[], owner: string, versions: Map<number, n
   }
 }
 const listFields =
-  'item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval'.split(
+  'item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval externalClosure'.split(
     ' ',
   ) as (keyof Card)[]
 export function readCards(

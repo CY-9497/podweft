@@ -27,9 +27,9 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 
 负责人用[日常操作](references/actions.md)的 act。已核实的相邻动作可合并成 PowerShell 对象 `$action=@{action='steps';rev=$state.rev;steps=@($build,$dispatch)}`。每个对象保留 action 和业务字段。仅支持 build → dispatch、review → verify → dispatch（可省末步）、verify → dispatch、review → decide。只在末步发消息，已登记的回执不重抄。沿用返回的 rev，遇到中断先看 next，只补未完成项。投递未知核实原消息，禁止重发。不要另行裸发 orchestration send。负责人核对候选、原始证据和未验项，证据无冲突不代跑开发命令，不研究调度源码，缺失用量标未知。
 
-build 优先传 repository 和完整 baseline，或明确 sessionScope。非项目任务也能从 build 或首个开发派工的 note 提取唯一仓库与完整提交号。同单同基线复用岗位会话。跨范围、独立盲测或岗位上下文过高时，在新阶段更换相应岗位会话。修复、续办、排队优先保持原派工关系。dispatch 省略 chat。原岗核对 cacheHint 与锁文件、工具版本后复用兼容缓存，账号、浏览器配置、写目录和数据独立。
+build 优先传 repository 和完整 baseline，或明确 sessionScope。非项目任务也能从 build 或首个开发派工的 note 提取唯一仓库与完整提交号。先按本题主要改动选岗，界面交互优先前端，服务和数据优先后端。选岗后同单同基线复用该岗位会话。跨范围、独立盲测或岗位上下文过高时，在新阶段更换相应岗位会话。修复、续办、排队优先保持原派工关系。dispatch 省略 chat。原岗核对 cacheHint 与锁文件、工具版本后复用兼容缓存，账号、浏览器配置、写目录和数据独立。
 
-**隔离报告** 只操作本轮授权副本，无项目工作区时不走 workspace、commit、observe、integration 或 verification=self。构建用例按可见证据冻结，单渠道填 via。多渠道用 `{"C1":{"ac":"A","action":"保存后重开","expect":"界面与数据一致","required":["ui","data"]}}`，按返回的 C1.ui、C1.data 分别执行和留证。源码检查不能替代页面操作，项目黑盒不接受 source 或 mock。
+**隔离报告** 只操作本轮授权副本，无项目工作区时不走 workspace、commit、observe、integration 或 verification=self。构建用例按可见证据冻结，单渠道填 via。多渠道用 `{"C1":{"ac":"A","action":"保存后重开","expect":"界面与数据一致","required":["ui","data"]}}`，按返回的 C1.ui、C1.data 分别执行和留证。页面或离线预览须实际打开并记录 ui，源码检查不能替代页面操作。项目黑盒不接受 source 或 mock。
 
 **独立验收** build 的 testMode 可选 business（默认用户操作与结果）、reproduction（独立输入复现同版差异）或 technical（专项指标和边界）。盲测加 blind=true，派工只给需求和验收约束。开发岗按 context.transferCommand 交接版本、入口、环境和命令，再回复原消息。原交接缺失时，负责人只能按原回执补 review.transfer。测试岗先看 context，缺入口问原岗，不重复安装或照搬开发结论。
 
@@ -37,7 +37,7 @@ build 优先传 repository 和完整 baseline，或明确 sessionScope。非项�
 
 隔离测试在 context.resultCommand 提示时，由原测试岗提交 `{"results":{"C1.ui":{"via":"ui","status":"PASS","actual":"重开后可见","evidence":"实测证据位置"}}}`，按本次全部编号填写，缺证填 UNTESTED 或 BLOCKED。有临时副本才按 cleanup 附 temporary，未清理说明原因。命令自动通知原协调会话，结果未知先核对。负责人读 next，确认已停操后用 steps 合并 review 和 decide，不转录 results。completed 表示已交付回执，产品是否通过由独立裁决确定。已登记项目仍按项目版本、观测和用例门禁执行。
 
-**阶段交接** 用 `node $rd summary <事项号>` 查看阶段列表，按需加 `--phase <阶段名>`，名称取 stages 的分组名。用可归属的客观统计，不手算等待、用量或费用。诊断建议核实后再用，不据此中断或自动重派。阶段评论已自动写入时不再重复写，出现 cardNotice 才核实。向入口只回业务结论、未验边界、待决定项与事项链接。
+**阶段交接** 用 `node $rd summary <事项号>` 查看阶段列表，按需加 `--phase <阶段名>`，名称取 stages 的分组名。多阶段报告优先使用 finish 返回的 metrics，工具调用按 activity 分项列出。Token 含缓存，partial 时注明覆盖会话数，没有计量的费用写未知。不要估算或重复取数。诊断建议核实后再用，不据此中断或自动重派。阶段评论已自动写入时不再重复写，出现 cardNotice 才核实。向入口只回业务结论、未验边界、待决定项与事项链接。
 
 独立验收的真实代码交付，前后端分批提交、自测、归还资源。核对开发齐备和同版服务后，按 next 的 devCheck 用 act joint 接续原岗。页面由前端牵头，纯接口由后端牵头，成功再 verify 并独立验收。单岗自测、独立复验、纯设计和无运行路径的源码核查不额外联调。具体字段见 [日常操作](references/actions.md)。
 

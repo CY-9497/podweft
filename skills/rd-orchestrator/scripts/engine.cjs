@@ -13553,7 +13553,7 @@ function dispatch_context(db, ref) {
       );
   }
   if (j.role === QA && isolatedReport(t)) {
-    out.goal = (t.blind ? "按需求独立准备输入，不读取开发结论。" : "核对同版候选和兼容环境，优先复用已核实的产物与入口。要求重建或产物不符时由原岗处理。") + "独立验证主路径和边界。UI 须真实交互。";
+    out.goal = (t.blind ? "按需求独立准备输入，不读取开发结论。" : "核对同版候选和兼容环境，优先复用已核实的产物与入口。同版全量回归已有证据时，独立实测验收路径与受影响回归，明确要求或证据不足才重跑全套。") + "独立验证主路径和边界。UI 须真实交互。";
     out.resultCommand = "按 context.cases 逐编号留证。独立渠道保留各自编号，同一用例额外实测渠道可如实填 via=ui+api 并分别写明证据。运行 " + rdCommand + " test-results <本次原消息ID> --file <UTF-8 JSON 文件>。自动关联通知，成功或投递未知均不另发消息。";
     out.cleanup = "有临时副本才传 temporary。仅回收本岗本轮创建、已确认可丢弃的临时副本，记录 removed。须留证或仍被使用填 retained。归属不明或清理受阻填 pending 并说明原因。不得删除原目录、已有副本或共享缓存。";
   }
@@ -13910,12 +13910,1530 @@ function execute(opt) {
   }
 }
 
+// scheduler/summary-report.ts
+var import_node_path11 = require("node:path");
+var import_node_os4 = require("node:os");
+
+// engine/audit-summary.ts
+function auditSummary(t, grant) {
+  const r = t.codeReview;
+  return {
+    item: t.item,
+    status: r.status,
+    reason: text(r.reason, 100),
+    head: text(r.head, 12),
+    evidence: text(r.evidence, 240),
+    findings: (r.findings ?? []).map((f) => ({
+      level: f.level,
+      file: text(f.file, 140),
+      line: f.line,
+      problem: text(f.problem, 300),
+      evidence: text(f.evidence, 300),
+      suggestion: text(f.suggestion, 300)
+    })),
+    available: t.stage === "done" && !t.externalClosure && !!t.testRef && r.status === "passed" && r.head === t.workspace?.head && r.candidate === t.candidate && t.version === r.version,
+    ...grant && (!grant.head || grant.head === r.head) ? { publication: grant.state, ...grant.state === "approved" ? { stamp: grant.digest } : {} } : {}
+  };
+}
+
+// engine/phase-activity.ts
+function batchName(e) {
+  const heading = /^\s*([A-Z]\d*)\s*(?:阶段|·|Phase\b)/i.exec(e.note ?? "")?.[1];
+  const scope2 = /(?:^|\s)([A-Z]\d*)\s*(?:评测阶段|阶段|phase\b)/i.exec(e.scopeReason ?? "")?.[1];
+  const title2 = /^(?:\[[^\]]+\])*\[([A-Z]\d+)\]/.exec(e.title ?? "")?.[1];
+  return heading || scope2 || title2;
+}
+function boundaries(db, t, events2) {
+  const list = [];
+  const turns = valid(t.coordinatorChat) ? db.turns(t.coordinatorChat) : [];
+  let priorVerdict = 0;
+  const queue = [];
+  for (const [ts, e] of events2) {
+    let time2 = Date.parse(ts);
+    if (!Number.isFinite(time2)) continue;
+    if (e.op === "phases") {
+      queue.push(...e.phaseQueue ?? []);
+      continue;
+    }
+    if (e.op === "phase-blocked") priorVerdict = time2;
+    if (e.op === "verdict") {
+      priorVerdict = time2;
+      if (e.result !== "PASS" || !queue.length) continue;
+      const phase = queue.shift();
+      list.push({
+        time: time2,
+        version: e.version + 1,
+        label: text(phase.label || phase.criteria.join("、"), 60),
+        group: list.at(-1)?.group ?? "v" + (e.version + 1)
+      });
+    }
+    if (e.op !== "new" && e.op !== "reopen") continue;
+    if (e.op === "reopen") {
+      const turn = turns.find((r) => r.start <= time2 + 999 && r.finish >= time2 && r.start > priorVerdict);
+      if (turn) time2 = turn.start;
+    }
+    const resume2 = e.op === "reopen" && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria);
+    if (resume2) queue.shift();
+    if (e.phaseQueue) queue.push(...e.phaseQueue);
+    const version2 = e.op === "new" ? 1 : e.version + 1;
+    list.push({
+      time: time2,
+      version: version2,
+      group: resume2 && list.at(-1)?.group || batchName(e) || "v" + version2,
+      label: text(e.criteria?.join("、") ?? "", 60)
+    });
+  }
+  return list;
+}
+function phaseActivity(p, t, events2, roles, links) {
+  try {
+    return readSessions(p.cache, (db) => {
+      const assignments = /* @__PURE__ */ new Map();
+      const extra2 = db.direct(t, links, assignments);
+      for (const [, event2] of events2) if (event2.op === "attach") assignments.delete(event2.ref);
+      const retained = new Set([...assignments.values()].map((a) => a.chat));
+      for (const chat of extra2.keys()) if (!retained.has(chat)) extra2.delete(chat);
+      const timeline = boundaries(db, t, events2);
+      const buckets = timeline.map(() => /* @__PURE__ */ new Map());
+      const phases = timeline.map(({ label: label2, version: version2 }) => ({ label: label2, version: version2, calls: {} }));
+      const byVersion = new Map(phases.map((p2) => [p2.version, p2]));
+      for (const [, e] of events2) {
+        const row = byVersion.get(e.version);
+        if (!row) continue;
+        if (e.op === "candidate") {
+          delete row.result;
+          delete row.checks;
+          delete row.channels;
+        }
+        if (e.op === "cancel") row.result = "CANCELED";
+        if (e.op === "phase-blocked") row.result = "BLOCKED";
+        if (e.op === "verdict" && ["PASS", "FAIL", "BLOCKED"].includes(e.result)) row.result = e.result;
+        if (e.op === "release" && e.confirmed && e.completed && e.results) {
+          if (["removed", "retained", "pending"].includes(e.temporary)) row.temporary = e.temporary;
+          const counts = {};
+          const observed = /* @__PURE__ */ new Set();
+          for (const result3 of Object.values(e.results)) {
+            const s = result3?.status;
+            if (s && ["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(s)) counts[s] = (counts[s] ?? 0) + 1;
+            if ((s === "PASS" || s === "FAIL") && typeof result3.via === "string") {
+              for (const via of result3.via.split("+"))
+                if (["source", "ui", "api", "data", "manual", "ops", "mock"].includes(via)) observed.add(via);
+            }
+          }
+          if (Object.keys(counts).length) {
+            row.checks = counts;
+            row.channels = [...observed];
+          }
+        }
+      }
+      let partial2 = !db.features.activity;
+      if (phases.length > 1)
+        for (const [chat, role2] of [...roles, ...extra2]) {
+          if ((links.get(chat)?.size ?? 1) !== 1) {
+            partial2 = true;
+            continue;
+          }
+          const rows = db.toolTimes(chat);
+          if (!rows.length) partial2 = true;
+          for (const { atMs } of rows) {
+            if (!Number.isSafeInteger(atMs)) {
+              partial2 = true;
+              continue;
+            }
+            const idx = Math.max(
+              0,
+              timeline.findLastIndex((r) => r.time <= atMs)
+            );
+            const counts = phases[idx].calls;
+            buckets[idx].set(chat, (buckets[idx].get(chat) ?? 0) + 1);
+            counts[role2] = (counts[role2] ?? 0) + 1;
+          }
+        }
+      return {
+        extra: extra2,
+        phases: phases.length > 1 ? phases : [],
+        partial: partial2,
+        timeline,
+        buckets,
+        assignments: [...assignments.values()]
+      };
+    });
+  } catch {
+    return void 0;
+  }
+}
+
+// engine/efficiency-scope.ts
+function efficiencyScope(card2, stats, detail, now2, span) {
+  const phases = detail?.phases ?? [];
+  const timeline = detail?.timeline ?? [];
+  const groups = [];
+  if (phases.length)
+    timeline.forEach((point, i) => {
+      if (groups.at(-1)?.label !== point.group)
+        groups.push({ label: point.group, start: point.time, indexes: [] });
+      groups.at(-1).indexes.push(i);
+    });
+  const sent = /* @__PURE__ */ new Map();
+  const failures = [];
+  card2.flow.forEach((e, i) => {
+    if (e.kind === "send") sent.set(i, { chat: e.chat, role: e.role, start: Date.parse(e.ts) });
+    if (e.kind === "verdict" && e.result === "FAIL") failures.push(Date.parse(e.ts));
+    const a = sent.get(e.send);
+    if (a && ["reply", "stopped"].includes(e.kind)) {
+      a.end = Date.parse(e.ts);
+      a.reply = e.kind === "reply";
+    }
+  });
+  const all = [
+    ...sent.values(),
+    ...(detail?.assignments ?? []).map((a) => ({ ...a, start: a.start ?? NaN, direct: true }))
+  ];
+  const end = card2.closed ? card2.updated : now2;
+  const live = !card2.closed && !["paused", "decision", "blocked"].includes(card2.stage);
+  const windows2 = (chat) => stats.get(chat)?.execution?.windows ?? [];
+  function summarize3(group, index = 0) {
+    const start3 = group && index ? group.start : -Infinity;
+    const ceiling = group ? groups[index + 1]?.start ?? Infinity : Infinity;
+    const includes = (time2) => !group || time2 >= start3 && time2 < ceiling;
+    const since = Number.isFinite(start3) ? new Date(start3).toISOString() : card2.created;
+    const until = Number.isFinite(ceiling) ? new Date(ceiling).toISOString() : end;
+    const active2 = live && ceiling === Infinity;
+    const assignments = all.filter((a) => includes(a.start));
+    const calls = /* @__PURE__ */ new Map();
+    if (group && detail)
+      for (const i of group.indexes)
+        for (const [id, n] of detail.buckets[i]) calls.set(id, (calls.get(id) ?? 0) + n);
+    const people = [];
+    const byChat = /* @__PURE__ */ new Map();
+    const key8 = (chat, role2) => chat ?? "role:" + role2;
+    for (const a of assignments) {
+      const k = key8(a.chat, a.role);
+      const list = byChat.get(k) ?? [];
+      list.push(a);
+      byChat.set(k, list);
+    }
+    for (const r of card2.roles) {
+      const id = r.chat;
+      const own2 = byChat.get(key8(id, r.role)) ?? [];
+      const turns = windows2(id);
+      const count2 = turns.filter(([a]) => includes(a)).length;
+      const coordinator = r.role === LEAD;
+      if (group && !own2.length && !calls.has(id) && !count2 && !(coordinator && id === card2.coordinator))
+        continue;
+      const dedicated = !group || !!id && (count2 > 0 || own2.length > 0) && count2 === turns.length && !all.some((a) => a.chat === id && !includes(a.start)) && (calls.get(id) ?? 0) === (r.activity?.tools ?? 0);
+      const measured = own2.filter((a) => a.end != null && Number.isFinite(a.start) && a.end >= a.start);
+      const pending5 = own2.findLast((a) => a.end == null && !a.direct && r.current);
+      const direct2 = own2.some((a) => a.direct);
+      const coordination = coordinator && id ? span([id], stats, since, until, active2) : void 0;
+      const runningSeconds = pending5 && active2 && Number.isFinite(pending5.start) ? secs(new Date(pending5.start).toISOString(), now2) : null;
+      people.push({
+        ...r,
+        coordinator,
+        ...coordination ? { coordination } : {},
+        direct: direct2,
+        attempts: own2.length,
+        current: !!pending5,
+        runningSeconds,
+        measured: measured.length,
+        seconds: measured.reduce((n, a) => n + Math.round((a.end - a.start) / 1e3), 0),
+        ...!dedicated ? {
+          sharedUsage: true,
+          usage: null,
+          activity: calls.has(id) || count2 ? { tools: calls.get(id) ?? 0, turns: count2 || null } : null
+        } : {}
+      });
+    }
+    const chats2 = people.flatMap((r) => r.chat ? [r.chat] : []);
+    const used = people.filter((r) => r.usage);
+    const elapsed = Date.parse(until) - (since ? Date.parse(since) : NaN);
+    const wallSeconds = Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed / 1e3) : null;
+    const timing = span(chats2, stats, since, until, active2);
+    return {
+      roles: people,
+      attempts: assignments.length,
+      replies: assignments.filter((a) => a.reply).length,
+      nativeReplies: assignments.filter((a) => a.direct && a.end != null).length,
+      directCount: assignments.filter((a) => a.direct).length,
+      known: chats2.length,
+      unlinked: assignments.filter((a) => !a.chat).length,
+      tokens: used.length ? used.reduce((n, r) => n + r.usage.total, 0) : null,
+      partial: used.length < chats2.length || used.some((r) => r.usage.partial),
+      timing,
+      wallSeconds,
+      // The gap also contains unobserved work and time between phases.
+      otherSeconds: wallSeconds != null && timing.seconds != null ? Math.max(0, wallSeconds - timing.seconds) : null,
+      fails: failures.filter(includes).length
+    };
+  }
+  return {
+    ...summarize3(),
+    phaseGroups: groups.map((g, i) => ({ label: g.label, indexes: g.indexes, ...summarize3(g, i) }))
+  };
+}
+
+// engine/decision-log.ts
+var choices = /* @__PURE__ */ new Map([
+  ["approve", "同意"],
+  ["revise", "打回修改"],
+  ["hold", "暂缓"],
+  ["cancel", "取消"]
+]);
+var steps = /* @__PURE__ */ new Map([
+  ["ops-review", "operations"],
+  ["repair-review", "repair"],
+  ["change", "change"],
+  ["decision", ""],
+  ["request-decision", "choice"]
+]);
+var field2 = (value) => typeof value === "string" ? value.trim() : "";
+function sameVersion(a, b) {
+  return a == null || b == null || a === b;
+}
+function matches(req, snapshot3) {
+  return req.step === snapshot3.step && (!req.id || req.id === snapshot3.id) && sameVersion(req.entry.version, snapshot3.version) && (!req.artifact || !snapshot3.artifact || req.artifact === snapshot3.artifact) && (!req.summary || !snapshot3.summary || req.summary === snapshot3.summary);
+}
+function decisionReport(t, events2, now2) {
+  const decisionLog = [];
+  const stats = {
+    autonomous: 0,
+    human: 0,
+    waitingSeconds: null,
+    rework: 0,
+    verified: 0,
+    passed: 0,
+    avoidable: null
+  };
+  const seen = /* @__PURE__ */ new Set(), closed = /* @__PURE__ */ new Set(), replies = /* @__PURE__ */ new Set();
+  const bots = /* @__PURE__ */ new Map();
+  const snapshots = /* @__PURE__ */ new Map();
+  if (Array.isArray(t.decisions)) {
+    for (const row of t.decisions) if (row?.replyRef) snapshots.set(row.replyRef, row);
+  }
+  let pending5;
+  let invalidated = false;
+  function wait2(req, end) {
+    const ms = Date.parse(end) - Date.parse(req.entry.at);
+    if (!req.held && ms >= 0) stats.waitingSeconds = (stats.waitingSeconds ?? 0) + Math.trunc(ms / 1e3);
+  }
+  for (const [ts, x] of events2) {
+    const { op, event: event2 } = x;
+    if (x.item != null && x.item !== t.item) continue;
+    if (event2 && seen.has(event2)) continue;
+    if (event2) seen.add(event2);
+    const at2 = Number.isFinite(Date.parse(ts)) ? ts : "";
+    const version2 = Number.isSafeInteger(x.version) && x.version > 0 ? x.version : void 0;
+    const stamp = { at: at2, ...version2 ? { version: version2 } : {} };
+    if (["cancel", "reopen", "revise", "paused", "blocked"].includes(op)) {
+      if (pending5?.id) closed.add(pending5.id);
+      invalidated = true;
+      pending5 = void 0;
+    }
+    if (op === "authority") {
+      const source2 = x.source === "default" ? "恢复默认授权" : x.source === "team" ? "恢复团队授权" : x.source === "user" ? "用户明确授权" : "设置需求授权";
+      const level = [0, 1, 2].includes(x.level) ? " · " + levelLabel(x.level) : "";
+      decisionLog.push({
+        ...stamp,
+        role: "用户",
+        kind: "grant",
+        title: source2 + level,
+        ...Array.isArray(x.scopes) ? { scopes: scopes.filter((k) => x.scopes.includes(k)) } : {},
+        reason: label(x.note, 320)
+      });
+    } else if (op === "resolve-decision") {
+      const role2 = label(field2(x.role), 48);
+      if (!field2(event2) || !role2 || !["auto", "lead"].includes(x.kind)) continue;
+      const entry = {
+        ...stamp,
+        role: role2,
+        kind: x.kind,
+        title: x.step && Object.hasOwn(LABELS, x.step) ? LABELS[x.step] : scopes.includes(x.category) ? scopeLabel(x.category) : "自主决策",
+        reason: label(x.reason, 320),
+        impact: label(x.impact, 320),
+        plan: label(x.plan, 320),
+        evidence: label(x.evidence, 320),
+        outcome: "pending"
+      };
+      bots.set(event2, entry);
+      decisionLog.push(entry);
+      stats.autonomous++;
+    } else if (op === "decision-result") {
+      const entry = bots.get(x.decision);
+      if (!entry || entry.outcome !== "pending" || !sameVersion(version2, entry.version) || !["pass", "fail", "rework"].includes(x.outcome) || !field2(x.evidence))
+        continue;
+      entry.outcome = x.outcome;
+      entry.evidence = [entry.evidence, label(x.evidence, 320)].filter(Boolean).join(" · ");
+      stats.verified++;
+      if (x.outcome === "pass") stats.passed++;
+      if (x.outcome === "rework") stats.rework++;
+    } else if (op === "ruling") {
+      decisionLog.push({
+        ...stamp,
+        role: LEAD,
+        kind: "lead",
+        title: "修复方案裁定",
+        plan: label(x.note, 320)
+      });
+      stats.autonomous++;
+    } else if (op === "review" || steps.has(op)) {
+      const step2 = op === "review" ? x.step : steps.get(op);
+      const title2 = Object.hasOwn(LABELS, step2) ? LABELS[step2] : "请求用户决定";
+      const entry = {
+        ...stamp,
+        kind: "request",
+        role: label(x.role) || LEAD,
+        title: title2,
+        reason: label(x.note, 320),
+        impact: label(x.impact),
+        plan: label(x.change || x.artifact, 240)
+      };
+      const req = {
+        entry,
+        step: step2,
+        id: field2(x.request),
+        artifact: field2(x.artifact),
+        summary: field2(x.note)
+      };
+      if (step2 === "change" && ![...snapshots.values(), t.approval].some((a) => a && matches(req, a)))
+        continue;
+      decisionLog.push(entry);
+      pending5 = req;
+      invalidated = false;
+      if ((op === "decision" || op === "request-decision") && typeof x.avoidable === "boolean")
+        stats.avoidable = (stats.avoidable ?? 0) + Number(x.avoidable);
+    } else if (op === "answer") {
+      const choice2 = choices.get(x.choice);
+      const snapshot3 = snapshots.get(x.replyRef);
+      if (!choice2 || !field2(x.request) || x.verified === false || closed.has(x.request) || replies.has(x.replyRef))
+        continue;
+      if (snapshot3 && (snapshot3.id !== x.request || snapshot3.choice && snapshot3.choice !== x.choice))
+        continue;
+      const req = pending5?.step ? pending5 : void 0;
+      if (req && (req.id && req.id !== x.request || !sameVersion(req.entry.version, version2) || snapshot3 && !matches(req, snapshot3)))
+        continue;
+      if (!req && (invalidated || x.verified !== true && !snapshot3)) continue;
+      if (x.replyRef) replies.add(x.replyRef);
+      const held = x.choice === "hold";
+      if (!held) {
+        closed.add(x.request);
+        stats.human++;
+      }
+      decisionLog.push({
+        ...stamp,
+        kind: "human",
+        role: "用户",
+        title: req ? choice2 + " · " + req.entry.title : choice2,
+        reason: label(x.note, 320),
+        ...x.choice === "revise" ? { outcome: "rework" } : {}
+      });
+      if (req) {
+        wait2(req, at2);
+        req.id = x.request;
+        req.held = held;
+        if (!held) pending5 = void 0;
+      }
+    } else if (op === "resume") {
+      if (field2(x.userDecision)) {
+        decisionLog.push({
+          ...stamp,
+          kind: "human",
+          role: "用户",
+          title: "确认恢复",
+          reason: label(x.userDecision),
+          plan: label(x.note)
+        });
+        stats.human++;
+        if (pending5 && !pending5.step && sameVersion(pending5.entry.version, version2)) wait2(pending5, at2);
+      }
+      pending5 = void 0;
+    }
+  }
+  if (pending5 && t.stage === "decision" && sameVersion(pending5.entry.version, t.version) && (t.approval ? matches(pending5, t.approval) : !pending5.step)) {
+    pending5.entry.outcome = "pending";
+    wait2(pending5, now2);
+  }
+  const time2 = (entry) => entry.at ? Date.parse(entry.at) : -Infinity;
+  decisionLog.sort((a, b) => time2(a) - time2(b));
+  return { decisionLog, decisionStats: stats };
+}
+
+// engine/recovery.ts
+var qa3 = "测试工程师";
+function recoveryTargets(t, card2, mirror2) {
+  const rows = [];
+  const native2 = typeof card2.native === "string" ? card2.native.replaceAll("_", "-") : "";
+  if (card2.closed || CLOSED.has(t.stage) || CLOSED.has(native2) || native2 === "cancelled" || t.externalClosure)
+    return rows;
+  const owner2 = ownership(t);
+  function linked2(chat, role2) {
+    return valid(chat) && owner2.get(chat) === role2 && !t.coordinatorHistory?.includes(chat) ? chat : void 0;
+  }
+  const lead = linked2(t.coordinatorChat, LEAD);
+  const key8 = (code, source2, notice) => digest(
+    canonicalJson([t.item, t.version, t.rev, t.run, t.candidate, t.coordinatorChat, code, source2, notice])
+  );
+  function add2(code, source2 = "", role2 = LEAD, evidence, serviceIssue) {
+    const view = { key: key8(code, source2), code, role: label(role2, 32) || LEAD };
+    if (lead) view.action = "coordinator";
+    if (evidence) view.evidence = label(evidence, 120);
+    if (serviceIssue) view.serviceIssue = serviceIssue;
+    rows.push({ view, chat: lead });
+    return view;
+  }
+  if (native2 === "paused" || t.stage === "paused")
+    add2("paused", "", LEAD, t.stage === "paused" ? t.next : void 0).nativeHold = native2 === "paused";
+  else if (native2 === "planned" && t.startedNative && t.stage !== "queued") add2("planned");
+  else if (any(t.approval) || native2 === "needs-you" || t.stage === "decision")
+    add2(
+      "approval",
+      "",
+      LEAD,
+      t.approval?.summary || (t.stage === "decision" ? t.next : void 0)
+    ).nativeHold = native2 === "needs-you";
+  else if (t.stage === "escalate") add2("ruling", "", LEAD, t.evidence);
+  else if (t.stage === "blocked" || native2 === "waiting" && ![t.workspaceWait, t.slotWait, t.accountWait, t.waitingGrant].some(any))
+    add2("blocked", "", LEAD, t.stage === "blocked" ? t.next : void 0).nativeHold = native2 === "waiting";
+  if (any(t.recoveryLimit)) for (const role2 of Object.keys(t.recoveryLimit)) add2("limit", role2, role2);
+  for (const [id, j] of entries(t.checkStop)) add2("stopped", id, j.role, j.checkpoint?.done);
+  if (rows.length) return rows;
+  if (any(t.workspaceWait)) {
+    const row = add2("workspace");
+    if (Array.isArray(t.workspaceWait.owners))
+      row.owners = t.workspaceWait.owners.filter((id) => Number.isSafeInteger(id) && id > 0);
+  }
+  for (const [role2, j] of entries(t.handoffs))
+    add2("handoff", role2, j.role || role2, j.verified || j.checkpoint?.done);
+  const active2 = card2.stage === "test" && (!native2 || ["working", "in-progress"].includes(native2)) && permits(t, mirror2);
+  for (const [id, j] of Object.entries(t.jobs ?? {})) {
+    const code = jobHealth(t, id, j);
+    if (!code || code === "registered") continue;
+    if (code === "attention" || code === "unbound" || code === "restart") {
+      add2(code, id, j.role, j.attention?.stopReason || j.checkpoint?.done);
+      continue;
+    }
+    if (!active2) continue;
+    const notice = currentNotice(t, id);
+    if (!notice) {
+      if (!j.notice && code === "unknown" && j.restartResult && j.chat === t.chats?.[qa3]) {
+        const chat = linked2(j.chat, qa3);
+        rows.push({ view: { key: key8(code, id), code, role: qa3, kind: "restart", inbox: !!chat }, chat });
+      }
+      continue;
+    }
+    const sender = notice.kind === "restart" ? LEAD : qa3;
+    const recipient = sender === LEAD ? qa3 : LEAD;
+    const view = { key: key8(code, id, notice), code, kind: notice.kind, role: recipient };
+    if (notice.kind === "results") view.summary = summarize2(j);
+    if (code === "pending") {
+      view.role = sender;
+      const chat = linked2(notice.from, sender);
+      if (chat) view.action = "sender";
+      rows.push({ view, chat });
+    } else if (code === "delivered") {
+      if (lead) view.action = "coordinator";
+      rows.push({ view, chat: lead });
+    } else if (code === "unknown" || code === "notified") {
+      const chat = linked2(notice.to, recipient);
+      view.inbox = !!chat;
+      if (notice.messageId || notice.marker) view.action = "verify";
+      rows.push({ view, chat, job: id, run: notice.run });
+    }
+  }
+  for (const [component, r] of entries(t.services)) {
+    if (!r) continue;
+    const state = serviceState(r);
+    const issue2 = r.environment && t.environment && r.environment !== t.environment ? "environment" : r.head && t.workspace?.head && r.head !== t.workspace.head ? "head" : state === "down" || state === "degraded" ? state : void 0;
+    if (issue2) add2("service", component, "实施运维工程师", component, issue2);
+  }
+  return rows;
+}
+
+// engine/ledger.ts
+var import_node_fs9 = require("node:fs");
+
+// engine/trace.ts
+function proofFor(t) {
+  const p = t.assessment;
+  return !["plan", "canceled"].includes(t.stage) && t.candidate && p?.candidate === t.candidate && p.version === t.version && (!t.testRef || p.testRef === t.testRef) && !t.externalClosure ? p : void 0;
+}
+function trace(t, records, now2, brief4 = false) {
+  const describe2 = brief4 ? () => "" : label;
+  const timeline = [], flow = [], runs = [];
+  const slots = /* @__PURE__ */ new Map(), byRef = /* @__PURE__ */ new Map(), chats2 = ownership(t);
+  let verdict2 = null, unfinished2 = 0, changes = 0, fails = 0, tester = "测试工程师", latest = null, stage = "plan";
+  let repair = null;
+  function add2(kind2, ts, body) {
+    return flow.push({ kind: kind2, ts, ...body }) - 1;
+  }
+  function attach3(ts, a, ref, id, partial2 = false) {
+    const role2 = a.role, chat = valid(id) ? id : null;
+    if (chat) chats2.set(chat, role2);
+    const task = stage === "test" && role2 === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role2 ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
+    const idx = add2("send", ts, {
+      role: brief4 ? role2 : text(role2, 26),
+      chat,
+      task,
+      note: describe2(a.note, 210),
+      partial: partial2
+    });
+    if (repair && ["修复", "复验"].includes(task)) flow[idx].cause = repair.index;
+    Object.assign(a, { ref, chat, sent: ts, idx });
+    byRef.set(ref, a);
+  }
+  for (const [ts, x] of records) {
+    const { op, job, ref } = x;
+    let name = OPS2[op], role2 = "", note = "", info = "";
+    const a = slots.get(job);
+    if (op === "unqueue" && !a?.ref) slots.delete(job);
+    if (op === "reserve") {
+      role2 = x.role || "";
+      if (a) {
+        if (!a.ref && x.note) a.note = x.note;
+        continue;
+      }
+      slots.set(job, { role: role2, at: ts, note: x.note });
+      name = "申请派工";
+    }
+    if (op === "attach") {
+      if (!a || a.ref || !ref || byRef.has(ref)) continue;
+      role2 = a.role;
+      attach3(ts, a, ref, x.chat);
+      info = flow.at(-1).task;
+    }
+    if (op === "release") {
+      if (!a || (a.ref || null) !== (ref || null) || x.confirmed === false || x.chat && a.chat !== x.chat)
+        continue;
+      slots.delete(job);
+      role2 = a.role;
+      info = "未派出";
+      if (ref) {
+        const complete3 = x.completed === true && x.confirmed === true, explicit = x.completed === false;
+        const kind2 = complete3 ? "reply" : explicit ? "stopped" : "unknown";
+        name = { reply: "收到回执", stopped: "未交付", unknown: "结束执行" }[kind2];
+        info = complete3 || explicit ? "" : "未记录交付结论";
+        add2(kind2, ts, { send: a.idx, note: describe2(x.note || x.evidence, 240) });
+        runs.push({
+          role: role2,
+          chat: a.chat,
+          start: a.sent,
+          end: ts,
+          seconds: secs(a.sent, ts),
+          delay: secs(a.at, a.sent),
+          complete: complete3
+        });
+        if (!complete3) unfinished2++;
+        if (!explicit && stage === "test" && role2 === tester) latest = a.idx;
+      }
+    }
+    if (op === "escalation" || op === "checkpoint") {
+      if (!a || ref && a.ref !== ref) continue;
+      role2 = a.role;
+      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: describe2(x.stopReason, 80) });
+      if (op === "checkpoint") {
+        if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role2) timeline.pop();
+        note = describe2(x.done, 100);
+      }
+    }
+    if (["reopen", "revise", "candidate", "integrate", "reconcile-branch"].includes(op)) {
+      verdict2 = null;
+      latest = null;
+      if (op !== "candidate") repair = null;
+    }
+    if (op === "candidate") {
+      stage = "test";
+      tester = x.tester || "测试工程师";
+    } else if (["build", "plan", "reopen", "revise"].includes(op)) stage = op === "build" ? "build" : "plan";
+    if (op === "route" && repair && x.owner) {
+      repair.owner = x.owner;
+      stage = "fix";
+    }
+    if (op === "verdict") {
+      verdict2 = x.result ?? null;
+      info = { PASS: "通过", FAIL: "不通过", BLOCKED: "受阻" }[x.result] || "待核实";
+      const index = add2("verdict", ts, {
+        send: latest,
+        result: verdict2,
+        note: describe2(x.evidence || x.note, 200)
+      });
+      if (verdict2 === "FAIL") {
+        fails++;
+        repair = { index, owner: x.owner };
+        stage = repair.owner ? "fix" : "diagnose";
+      } else if (verdict2 === "PASS") repair = null;
+      latest = null;
+    }
+    if (["change", "append", "revise"].includes(op)) changes++;
+    if ([
+      "candidate",
+      "build",
+      "review",
+      "checked",
+      "escalation",
+      "ruling",
+      "blocked",
+      "decision",
+      "answer",
+      "release",
+      "verdict"
+    ].includes(op))
+      note = describe2(x.stopReason || x.evidence || x.note, 115);
+    if (name) timeline.push({ ts, op, role: text(role2, 26), name, info, note });
+  }
+  for (const j of values(t.jobs)) {
+    if (!j.ref) continue;
+    const ts = j.since || t.updated || now2;
+    if (!byRef.has(j.ref)) attach3(ts, { role: j.role, at: ts }, j.ref, j.chat, true);
+    const send2 = byRef.get(j.ref).idx;
+    if (j.attention && !flow.some((e) => e.kind === "alert" && e.send === send2))
+      add2("alert", j.attention.at || t.updated || now2, { send: send2, note: describe2(j.attention.stopReason, 80) });
+  }
+  const proof2 = proofFor(t);
+  if (t.stage === "plan" || t.currentPhase && t.stage === "build" || any(t.assessment) && !proof2)
+    verdict2 = null;
+  if (any(t.reportedFailures)) verdict2 = "FAIL";
+  if (["done", "canceled"].includes(t.stage)) {
+    for (const a of slots.values())
+      if (a.ref) add2("unknown", t.updated || now2, { send: a.idx, note: "事项已结束，缺少对应回执。" });
+  }
+  const batch = t.stage === "done" && Array.isArray(t.phaseIssues) && t.phaseIssues.length ? t.phaseIssues.some((i) => i.result === "FAIL") ? "FAIL" : "BLOCKED" : null;
+  const outcome2 = t.externalClosure || t.stage === "canceled" ? null : batch ?? proof2?.result ?? verdict2;
+  return { roles: chats2, timeline, runs, outcome: outcome2, unfinished: unfinished2, changes, fails, flow };
+}
+function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
+  const { roles: links, runs, flow, timeline } = h, jobs = values(t.jobs), owners = ownership(t), people = [];
+  const roles = /* @__PURE__ */ new Set([LEAD, ...links.values(), ...jobs.map((j) => j.role), ...runs.map((r) => r.role)]);
+  let covered = 0, tokens = 0, cached2 = 0, partial2 = false;
+  if (!brief4)
+    for (const role2 of roles) {
+      const chats2 = [...links].filter(([, r]) => r === role2).map(([c]) => c);
+      if (role2 === LEAD && !chats2.length && !t.coordinatorChat) continue;
+      for (const chat of chats2.length ? chats2 : [null]) {
+        const m = chat && metrics.get(chat) || {}, u = m.usage;
+        if (u) {
+          covered++;
+          tokens += u.total;
+          cached2 = cached2 != null && u.cached != null ? cached2 + u.cached : null;
+          partial2 ||= u.partial;
+        }
+        const running = jobs.filter((j) => j.role === role2 && (j.chat ?? null) === chat && j.ref);
+        const completed = runs.filter((r) => r.role === role2 && r.chat === chat);
+        people.push({
+          role: text(role2, 26),
+          chat,
+          openable: !!chat && ROLES.has(role2) && owners.get(chat) === role2 && !t.coordinatorHistory?.includes(chat),
+          state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
+          retired: !ROLES.has(role2) && role2 !== "Worker",
+          usage: u ?? null,
+          activity: m.activity ?? null,
+          gap: u ? "" : m.gap || (chat ? "无法读取 Orca 会话记录" : "未关联会话"),
+          attempts: completed.length + running.length,
+          seconds: completed.reduce((s, r) => s + (r.seconds || 0), 0),
+          current: !!running.length,
+          at: running.find((j) => j.since)?.since ?? null
+        });
+      }
+    }
+  const closed = ["done", "canceled"].includes(t.stage), waits2 = [...values(t.slotWait), ...values(t.accountWait)];
+  const proof2 = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
+  if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
+  if (any(t.handoffs)) issues.push("中断已核实，待接管");
+  const cases = (brief4 ? [] : t.criteria || []).map((k) => ({
+    title: label(k, 80),
+    needs: t.checks?.[k] || [],
+    observed: Object.fromEntries(entries(proof2?.observations?.[k]).map(([key8, v]) => [key8, label(v, 100)])),
+    status: proof2?.failed?.includes(k) ? "FAIL" : proof2?.passed?.includes(k) ? "PASS" : ""
+  }));
+  const resources = {};
+  for (const j of jobs)
+    for (const r of j.resources || []) {
+      const key8 = r.split(":")[0];
+      if (["file", "service", "service-read", "account", "data", "build"].includes(key8))
+        resources[key8] = (resources[key8] || 0) + 1;
+    }
+  const joint3 = /* @__PURE__ */ new Map();
+  function area(k, v) {
+    joint3.set(k, /* @__PURE__ */ new Set([...joint3.get(k) || [], ...v]));
+  }
+  if (t.smallBatch) {
+    for (const [ac, areas] of entries(t.touches)) for (const k of areas) area(k, [ac]);
+    for (const [path2, items] of entries(t.sourceImpact))
+      if (items.length > 1) area("共同文件 · " + path2.split("/").at(-1), items);
+  }
+  const reasons4 = [...[...joint3].filter(([, v]) => v.size > 1).map(([k]) => k), ...t.jointReasons || []];
+  const active2 = jobs.filter((j) => j.ref).length;
+  return {
+    item: t.item,
+    title: title(t.title),
+    project: label(t.project),
+    stage: t.stage,
+    externalClosure: !!t.externalClosure,
+    created: t.created ?? null,
+    flow,
+    coordinator: t.coordinatorChat ?? null,
+    phase: t.externalClosure ? "已结束·未验收" : STAGES[t.stage] || "原生事项",
+    priority: t.priority || "",
+    version: t.version ?? null,
+    updated: [t.updated || "", timeline.at(-1)?.ts || ""].sort()[1],
+    elapsed: secs(t.created, closed ? t.updated : now2),
+    closed,
+    mode: t.verification?.label || (t.mode === "report" ? "仅报告" : ""),
+    route: t.strategy?.label ?? null,
+    size: t.review?.size ?? null,
+    resources,
+    candidate: any(t.candidate),
+    wait: waits2.length + Number(any(t.workspaceWait)),
+    attention: !!issues.length,
+    issues,
+    approval: label(t.approval?.summary),
+    next: label(t.next, 140),
+    verdict: h.outcome,
+    execution: issues.length ? "待核实" : active2 ? "在途" : jobs.length ? "待派工" : closed ? "已结束" : "无在途岗位",
+    tickets: t.nextBatch?.length || 0,
+    rounds: t.rounds || 0,
+    batch: t.batches?.length || 0,
+    attempts: flow.filter((e) => e.kind === "send").length,
+    fails: h.fails,
+    waitingRoles: waits2.map((w) => text(w.role)),
+    unfinished: h.unfinished,
+    events: timeline.length,
+    changes: h.changes,
+    roles: people,
+    history: timeline.slice(-75).reverse(),
+    cases: cases.slice(0, 50),
+    caseCount: cases.length,
+    joint: Object.fromEntries([
+      ...reasons4.map((k) => [label(k), ""]),
+      ...entries(proof2?.jointEvidence).map(([k, v]) => [label(k), label(v)])
+    ]),
+    evidence: proof2 || !any(t.assessment) && h.outcome ? label(t.evidence, 170) : "",
+    tokens: covered ? tokens : null,
+    cached: covered ? cached2 : null,
+    covered,
+    partial: partial2,
+    known: links.size,
+    unlinked: runs.filter((r) => !r.chat).length,
+    dispatchSeconds: runs.reduce((s, r) => s + (r.delay || 0), 0),
+    active: active2,
+    native: native2.status ?? null,
+    synced: t.rev === t.synced
+  };
+}
+
+// engine/usage.ts
+var import_node_fs8 = require("node:fs");
+var import_node_path10 = require("node:path");
+var import_node_os3 = require("node:os");
+var import_node_zlib = require("node:zlib");
+function saveCache(path2, data) {
+  try {
+    (0, import_node_fs8.mkdirSync)((0, import_node_path10.dirname)(path2), { recursive: true });
+    writeFileAtomic(path2, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+var number2 = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+function* reverseLines(path2) {
+  const fd = (0, import_node_fs8.openSync)(path2, "r");
+  try {
+    let end = (0, import_node_fs8.statSync)(path2).size, tail = Buffer.alloc(0);
+    while (end > 0) {
+      const size = Math.min(end, 65536);
+      end -= size;
+      const chunk = Buffer.alloc(size);
+      if ((0, import_node_fs8.readSync)(fd, chunk, 0, size, end) !== size) return;
+      let finish2 = chunk.length;
+      for (let i = chunk.length - 1; i >= 0; i--)
+        if (chunk[i] === 10) {
+          if (tail.length || chunk.subarray(i + 1, finish2).includes('"token_count"'))
+            yield Buffer.concat([chunk.subarray(i + 1, finish2), tail]);
+          finish2 = i;
+          tail = Buffer.alloc(0);
+        }
+      tail = Buffer.concat([chunk.subarray(0, finish2), tail]);
+    }
+    yield tail;
+  } finally {
+    (0, import_node_fs8.closeSync)(fd);
+  }
+}
+function breakdown(root, file, key8, folder) {
+  if (!file) return {};
+  try {
+    const path2 = (0, import_node_fs8.realpathSync)(file.replace(/^\\\\\?\\/, ""));
+    if (!(0, import_node_path10.basename)(path2).endsWith("-" + key8 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
+      const name = (0, import_node_path10.relative)((0, import_node_path10.join)((0, import_node_fs8.realpathSync)(root), d), path2);
+      return !!name && !(0, import_node_path10.isAbsolute)(name) && !name.startsWith("..");
+    }))
+      return {};
+    const st = (0, import_node_fs8.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
+    const cache = (0, import_node_path10.join)(folder, "logs", digest(path2 + "\0" + key8) + ".json");
+    const old = jsonFile(cache);
+    if (old.stamp === stamp && old.counts) return old.counts;
+    for (const line of reverseLines(path2)) {
+      if (!line.includes('"token_count"')) continue;
+      try {
+        const { type, payload } = JSON.parse(line.toString());
+        if (type !== "event_msg" || payload?.type !== "token_count") continue;
+        const v = payload.info.total_token_usage;
+        const counts = {
+          total: number2(v.total_tokens),
+          inputs: number2(v.input_tokens),
+          cached: number2(v.cached_input_tokens),
+          outputs: number2(v.output_tokens),
+          reasoning: number2(v.reasoning_output_tokens)
+        };
+        if (!counts.total) continue;
+        saveCache(cache, { stamp, counts });
+        return counts;
+      } catch {
+      }
+    }
+  } catch {
+  }
+  return {};
+}
+function provider(home2, keys, folder) {
+  const result3 = /* @__PURE__ */ new Map();
+  if (!keys.length) return result3;
+  const roots = /* @__PURE__ */ new Set();
+  try {
+    for (const r of (0, import_node_fs8.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path10.join)(home2, r));
+  } catch {
+  }
+  const extras = jsonFile((0, import_node_path10.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
+  if (Array.isArray(extras)) {
+    for (const p of extras) if (typeof p === "string" && (0, import_node_path10.isAbsolute)(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
+  }
+  if (home2 === (0, import_node_os3.homedir)() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
+  for (const root of roots) {
+    let names3;
+    try {
+      names3 = (0, import_node_fs8.readdirSync)(root).filter((n) => /^state_.*\.sqlite$/.test(n));
+    } catch {
+      continue;
+    }
+    for (const name of names3)
+      try {
+        const rows = withDb((0, import_node_path10.join)(root, name), (db) => {
+          const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
+          const rows2 = [];
+          for (let i = 0; i < keys.length; i += 500) {
+            const part2 = keys.slice(i, i + 500);
+            rows2.push(
+              ...db.all(
+                "SELECT id,tokens_used," + column + " AS path FROM threads WHERE id IN (" + part2.map(() => "?").join(",") + ")",
+                ...part2
+              )
+            );
+          }
+          return rows2;
+        });
+        for (const r of rows) {
+          const total = number2(r.tokens_used) || 0;
+          let row = breakdown(root, r.path, r.id, folder);
+          if (total > (row.total || 0)) row = { total };
+          if (!row.total) continue;
+          row.source = total === row.total ? "Codex 索引" : "Codex 用量日志";
+          const old = result3.get(r.id);
+          if (!old || row.total > old.total || row.total === old.total && Object.keys(row).length > Object.keys(old).length)
+            result3.set(r.id, row);
+        }
+      } catch {
+      }
+  }
+  return result3;
+}
+function executionWindows(db, chat) {
+  const rows = db.turns(chat);
+  const windows2 = [];
+  for (const [i, { start: start3, finish: finish2, state }] of rows.entries()) {
+    if (!Number.isSafeInteger(start3) || start3 <= 0) continue;
+    if (Number.isSafeInteger(finish2) && finish2 >= start3) windows2.push([start3, finish2]);
+    else if (state === "running" && i === rows.length - 1) windows2.push([start3, null]);
+  }
+  return { windows: windows2, incomplete: windows2.length !== rows.length };
+}
+function activity(db, chat) {
+  const signals = new CallSignals();
+  const seen = /* @__PURE__ */ new Set();
+  let failed2 = 0, reads = 0, repeat = 0;
+  const stats = db.stats(chat);
+  if (!stats?.n) return;
+  for (const { name, state, code, raw, hash, bytes, ms } of db.tools(chat)) {
+    if (state === "failed" || Number.isInteger(code) && code !== 0) failed2++;
+    let command2 = typeof raw === "string" ? raw : "";
+    try {
+      command2 = JSON.parse(command2)?.command || "";
+    } catch {
+    }
+    signals.record({
+      name,
+      command: command2,
+      code: typeof code === "number" ? code : null,
+      state: typeof state === "string" ? state : null,
+      ms: typeof ms === "number" ? ms : null,
+      bytes: typeof bytes === "number" ? bytes : null,
+      digest: typeof hash === "string" ? hash : null
+    });
+    if (typeof raw !== "string") continue;
+    if (name !== "read" && !(name === "shell" && typeof command2 === "string" && /(?:^|[\s;|"'])(Get-Content|cat|type|more|head|tail|sed\s+-n)\s/i.test(command2)))
+      continue;
+    reads++;
+    const key8 = digest(raw);
+    if (seen.has(key8)) repeat++;
+    seen.add(key8);
+  }
+  return {
+    tools: stats.tools,
+    turns: stats.turns,
+    peak: number2(stats.peak),
+    failed: failed2,
+    reads,
+    repeat,
+    signals: signals.counts()
+  };
+}
+function add(m, k, v) {
+  if (!m.has(k)) m.set(k, /* @__PURE__ */ new Set());
+  m.get(k).add(v);
+}
+var stampPart = (v) => v == null ? "None" : "'" + v + "'";
+function frozenKey(item, range, chat) {
+  return digest("(" + item + ", (" + range.map(stampPart).join(", ") + "), '" + chat + "')");
+}
+function usage(p, links, closed, focus2) {
+  const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
+  const folder = (0, import_node_path10.join)(p.base, "podweft-usage");
+  const filtered = [...links].filter(([, items]) => focus2 === void 0 || items.has(focus2));
+  if (!filtered.length) return { stats, at: null };
+  try {
+    readSessions(p.cache, (db) => {
+      for (const { chat, k } of db.threads()) {
+        if (!k) continue;
+        add(owners, k, chat);
+        if (links.has(chat)) add(ids, chat, k);
+      }
+      for (const [chat, items] of filtered) {
+        const s = { gap: "该会话没有可读取的 Orca 运行记录" };
+        if (items.size !== 1) s.gap = "同一会话关联多个需求，暂不归属";
+        else {
+          if (db.features.activity) {
+            s.activity = activity(db, chat);
+            if (focus2 !== void 0) s.execution = executionWindows(db, chat);
+            if (s.activity) s.gap = "已有活动记录，缺少 Codex 线程关联";
+          }
+          if (ids.has(chat)) s.gap = "已关联线程，Orca 用量缓存不可用";
+        }
+        if (db.features.settlement) {
+          const r = db.lastTurn(chat);
+          if (r)
+            s.state = { success: "上一轮已结束", failure: "上一轮失败", cancellation: "上一轮已取消" }[r.outcome] || (["running", "active"].includes(r.state) ? "执行中" : "已关联");
+        }
+        stats.set(chat, s);
+      }
+    });
+  } catch {
+    stats.clear();
+    ids.clear();
+    owners.clear();
+  }
+  const now2 = iso(), byHash = new Map([...owners].map(([k, v]) => [digest(k), v]));
+  const wanted = /* @__PURE__ */ new Map(), frozen = /* @__PURE__ */ new Map(), paths = /* @__PURE__ */ new Map();
+  for (const [chat, items] of filtered) {
+    if (items.size !== 1) continue;
+    const [item] = items, keys = [...ids.get(chat) || []];
+    const range = closed.get(item);
+    if (range) {
+      const path2 = (0, import_node_path10.join)(folder, "closed", frozenKey(item, range, chat) + ".json");
+      paths.set(chat, path2);
+      const old = jsonFile(path2);
+      if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
+        const s = byHash.get(h);
+        return !s || s.size === 1 && s.has(chat);
+      })) {
+        frozen.set(chat, old);
+        if (!keys.length || keys.length === old.keys.length && keys.every((k) => old.keys.includes(digest(k))) && focus2 === void 0 && !old.usage.partial && old.usage.inputs != null)
+          continue;
+      }
+    }
+    if (keys.length) wanted.set(chat, keys);
+  }
+  const unique = new Set([...wanted.values()].flat().filter((k) => owners.get(k)?.size === 1));
+  const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
+  if (unique.size)
+    try {
+      const raw = (0, import_node_fs8.readFileSync)((0, import_node_path10.join)(p.cache, "orca-codex-usage.json"));
+      for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? (0, import_node_zlib.gunzipSync)(raw) : raw).toString()).sessions)
+        if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
+    } catch {
+    }
+  for (const [chat, keys] of wanted) {
+    const rows = [], s = stats.get(chat);
+    for (const key8 of keys) {
+      if (!unique.has(key8)) continue;
+      const v = cache.get(key8) || {};
+      const fallback = {
+        total: number2(v.totalTokens),
+        cached: number2(v.totalCachedInputTokens),
+        inputs: number2(v.totalInputTokens),
+        outputs: number2(v.totalOutputTokens),
+        reasoning: number2(v.totalReasoningOutputTokens),
+        source: "Orca 缓存"
+      };
+      let row = indexed.get(key8) || fallback;
+      if ((fallback.total || 0) > (row.total || 0)) row = fallback;
+      if (!row.total) continue;
+      if (row.total === fallback.total) for (const k in fallback) row[k] ??= fallback[k];
+      rows.push(row);
+    }
+    if (!rows.length) {
+      s.gap = keys.some((k) => !unique.has(k)) ? "线程跨会话复用，无法单独归属" : "已有线程关联，本地用量来源未收录这个线程";
+      continue;
+    }
+    const u = {
+      partial: rows.length !== keys.length,
+      sources: [...new Set(rows.map((r) => r.source))].sort()
+    };
+    for (const k of ["total", "inputs", "outputs", "cached", "reasoning"])
+      u[k] = rows.every((r) => r[k] != null) ? rows.reduce((n, r) => n + r[k], 0) : null;
+    s.usage = u;
+    const path2 = paths.get(chat);
+    if (path2) {
+      const old = frozen.get(chat);
+      if (old && old.usage.total > u.total) continue;
+      if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) && JSON.stringify(old.activity) === JSON.stringify(s.activity))
+        continue;
+      const record7 = {
+        version: 2,
+        keys: keys.map(digest).sort(),
+        usage: u,
+        activity: s.activity ?? null,
+        at: now2
+      };
+      if (saveCache(path2, record7)) frozen.set(chat, record7);
+      else frozen.delete(chat);
+    }
+  }
+  for (const [chat, r] of frozen) {
+    const live = stats.get(chat);
+    const activity2 = live?.activity && (!r.activity || live.activity.tools >= r.activity.tools) ? live.activity : r.activity;
+    stats.set(chat, { ...live, usage: { ...r.usage, snapshot: r.at }, activity: activity2 });
+  }
+  return { stats, at: [...stats.values()].some((s) => s.usage) ? now2 : null };
+}
+
+// engine/ledger.ts
+function progression(tickets3, events2, summaries, n) {
+  const current4 = tickets3.get(n), pid = current4.projectId;
+  const team2 = new Map([...tickets3].filter(([k, t]) => t.projectId === pid && (pid || k === n)));
+  const versions2 = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
+  for (const id of team2.keys()) {
+    versions2.set(id, /* @__PURE__ */ new Map());
+    parents.set(id, /* @__PURE__ */ new Set());
+    children.set(id, /* @__PURE__ */ new Set());
+  }
+  function connect(id, k) {
+    if (team2.has(k) && k < id) {
+      parents.get(id).add(k);
+      children.get(k).add(id);
+    }
+  }
+  for (const r of summaries) {
+    if (!team2.has(r.item) || r.projectId !== pid) continue;
+    versions2.get(r.item).set(r.version, r);
+    for (const k of r.related || []) connect(r.item, k);
+  }
+  for (const [id, t] of team2) {
+    if (t.relatedItem) connect(id, t.relatedItem);
+    for (const s of [t.title, ...values(t.strategy?.materials)])
+      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) connect(id, +m[1]);
+    const rows = versions2.get(id);
+    for (const [at2, x] of events2.get(id) || []) {
+      const v = x.version || 1;
+      if (rows.has(v)) continue;
+      if (x.op === "verdict" && x.result === "PASS") rows.set(v, { result: "PASS", summary: x.evidence, at: at2 });
+      else if (x.op === "cancel" || x.externalClosure)
+        rows.set(v, { result: x.op === "cancel" ? "CANCELED" : "UNVERIFIED", summary: x.note, at: at2 });
+    }
+  }
+  function info(id, relation) {
+    const t = team2.get(id);
+    return {
+      item: id,
+      relation,
+      title: label(t.title, 115),
+      versions: versions2.get(id).size,
+      at: t.created || t.updated
+    };
+  }
+  function walk(edges, kind2) {
+    const found = /* @__PURE__ */ new Set(), stack = [n];
+    while (stack.length)
+      for (const k of edges.get(stack.pop()))
+        if (!found.has(k)) {
+          found.add(k);
+          stack.push(k);
+        }
+    return [...found].sort((a, b) => a - b).map((k) => info(k, kind2));
+  }
+  const reasons4 = /* @__PURE__ */ new Map();
+  for (const [, x] of events2.get(n) || [])
+    if (["reopen", "revise", "change", "answer"].includes(x.op) && x.version)
+      reasons4.set(x.version + 1, label(x.impact || x.note || x.summary, 180));
+  const details = versions2.get(n), latest = current4.version || 1;
+  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons4.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version2) => {
+    const d = details.get(version2) || {}, row = {
+      version: version2,
+      at: d.at ?? null,
+      result: d.result ?? null,
+      reason: reasons4.get(version2) ?? null,
+      design: d.verification === "design",
+      current: version2 === current4.version
+    };
+    for (const k of [
+      "summary",
+      "decisions",
+      "implementation",
+      "risks",
+      "nextSteps",
+      "module",
+      "environment"
+    ])
+      if (d[k]) {
+        let v = String(d[k]);
+        if (d.candidate?.length >= 5) v = v.replaceAll(d.candidate, "");
+        row[k] = label(v.replace(/（SHA256 [a-fA-F0-9…. ]+）|^候选\s*=\s*/g, ""), 470);
+      }
+    for (const k of ["files", "scope", "conditions"])
+      row[k] = (d[k] || []).map((v) => label(v, 180)).filter(Boolean);
+    return row;
+  });
+  return {
+    links: [...walk(parents, "前序"), info(n, "本事项"), ...walk(children, "后续")],
+    versions: history
+  };
+}
+function activeSpan(chats2, stats, created, until, live) {
+  const floor = created ? Date.parse(created) : NaN;
+  const limit = Date.parse(until);
+  const spans = [];
+  let partial2 = false;
+  for (const chat of chats2) {
+    const data = stats.get(chat)?.execution;
+    if (!data?.windows.length || data.incomplete) partial2 = true;
+    for (const [a, b] of data?.windows ?? []) {
+      if (b == null && !live) {
+        partial2 = true;
+        continue;
+      }
+      const start3 = Math.max(a, floor), end = Math.min(b ?? limit, limit);
+      if (start3 < end) spans.push([start3, end]);
+    }
+  }
+  let right = -Infinity, ms = 0;
+  for (const [start3, end] of spans.sort((a, b) => a[0] - b[0])) {
+    ms += Math.max(0, end - Math.max(start3, right));
+    right = Math.max(right, end);
+  }
+  return { seconds: spans.length ? Math.round(ms / 1e3) : null, partial: partial2 };
+}
+function reflect(p, cards, owner2, versions2) {
+  if (!owner2 || !cards.length) return;
+  try {
+    const states = nativeStates(p.cache, owner2);
+    for (const c of cards) {
+      const v = versions2.get(c.item), r = states.get(c.item);
+      if (v == null || !r || r.version < v) continue;
+      const status4 = String(r.status).replaceAll("_", "-").replace(/^cancelled$/, "canceled");
+      const terminal = ["done", "canceled"].includes(status4);
+      const reopen3 = r.version > v && c.closed && ["working", "in-progress", "planned", "needs-you", "waiting"].includes(status4);
+      c.native = status4;
+      if (!c.closed && ["needs-you", "paused", "waiting"].includes(status4)) {
+        c.stage = NATIVE[status4];
+        c.phase = STAGES[c.stage];
+        c.execution = c.phase;
+        c.attention = true;
+        if (!c.approval && status4 !== "waiting") c.next = "";
+        continue;
+      }
+      if (!terminal && !reopen3) continue;
+      const unrecorded = terminal && !["done", "canceled"].includes(c.stage);
+      c.stage = terminal ? status4 : NATIVE[status4] || "native";
+      if (status4 === "canceled" || reopen3 || unrecorded) c.verdict = null;
+      if (unrecorded || reopen3) c.externalClosure = unrecorded;
+      if (c.phase !== "已结束·未验收" || !terminal)
+        c.phase = unrecorded ? "已结束·未验收" : STAGES[c.stage] || "进行中";
+      c.closed = terminal;
+      c.next = "";
+      c.execution = c.phase;
+      const stamp = terminal ? r.ended || r.updated_at : r.updated_at;
+      if (typeof stamp === "number" && stamp > 0 && stamp < 2534023008e5) {
+        c.updated = iso(stamp);
+        c.elapsed = secs(c.created || void 0, terminal ? c.updated : iso());
+      }
+    }
+  } catch {
+  }
+}
+var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval externalClosure".split(
+  " "
+);
+function readCards(p, op, item, capture) {
+  if (!(0, import_node_fs9.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  const now2 = iso(), single = op === "run", brief4 = op === "list", tickets3 = /* @__PURE__ */ new Map(), versions2 = /* @__PURE__ */ new Map(), native2 = /* @__PURE__ */ new Map(), events2 = /* @__PURE__ */ new Map();
+  const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
+  const { owner: owner2, summaries } = withDb(p.db, (db) => {
+    for (const r of db.all("SELECT id,data FROM tickets" + filter, ...params))
+      tickets3.set(r.id, JSON.parse(r.data));
+    const nativeTable = db.has("native");
+    const column = nativeTable && db.all("PRAGMA table_info(native)").some((r) => r.name === "version") ? "version" : "NULL";
+    if (nativeTable)
+      for (const r of db.all("SELECT id,data," + column + " version FROM native" + filter, ...params)) {
+        const d = JSON.parse(r.data);
+        native2.set(r.id, d);
+        versions2.set(r.id, r.version);
+        if (!tickets3.has(r.id))
+          tickets3.set(r.id, {
+            item: r.id,
+            stage: NATIVE[d.status] || "native",
+            title: d.title,
+            updated: d.updated,
+            project: "仅原生记录"
+          });
+      }
+    for (const r of db.all(
+      "SELECT item,ts,data FROM events" + (single ? " WHERE item=?" : "") + " ORDER BY rowid",
+      ...params
+    )) {
+      if (!tickets3.has(r.item)) continue;
+      if (!events2.has(r.item)) events2.set(r.item, []);
+      events2.get(r.item).push([r.ts, JSON.parse(r.data)]);
+    }
+    const hasConfig = db.has("config");
+    return {
+      owner: hasConfig && db.one("SELECT data FROM config WHERE name='bot'")?.data,
+      summaries: op === "detail" && hasConfig ? db.all("SELECT data FROM config WHERE name LIKE 'delivery:%'").map((r) => JSON.parse(r.data)) : []
+    };
+  });
+  const links = /* @__PURE__ */ new Map(), closed = /* @__PURE__ */ new Map(), traces = /* @__PURE__ */ new Map();
+  for (const [id, t2] of tickets3) {
+    const h = trace(t2, events2.get(id) || [], now2, brief4 || item != null && item !== id);
+    traces.set(id, h);
+    for (const c of h.roles.keys()) {
+      if (!links.has(c)) links.set(c, /* @__PURE__ */ new Set());
+      links.get(c).add(id);
+    }
+    if (t2.stage === "done" || t2.stage === "canceled") closed.set(id, [t2.created, t2.updated]);
+  }
+  const details = op === "detail" && item != null && tickets3.has(item) ? phaseActivity(p, tickets3.get(item), events2.get(item) ?? [], traces.get(item).roles, links) : void 0;
+  if (details && item != null)
+    for (const [chat, role2] of details.extra) {
+      links.set(chat, /* @__PURE__ */ new Set([item]));
+      traces.get(item).roles.set(chat, role2);
+    }
+  const { stats, at: at2 } = brief4 || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item);
+  if (op === "snapshot") return { covered: [...stats.values()].filter((s) => s.usage).length };
+  const cards = [];
+  for (const [id, t2] of tickets3)
+    if (item == null || item === id)
+      cards.push(project2(t2, traces.get(id), stats, now2, native2.get(id), brief4));
+  reflect(p, cards, owner2, versions2);
+  if (brief4) {
+    cards.sort(
+      (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || "").localeCompare(a.updated || "")
+    );
+    return {
+      cards: cards.map((c) => {
+        const raw = tickets3.get(c.item);
+        return {
+          ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
+          ...!c.closed && (recoveryTargets(raw, c, native2.get(c.item)).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
+          ...raw.teamScope ? { team: raw.teamScope.team } : {},
+          authority: authorityView(raw.authority, !c.closed && !!raw.version),
+          ...raw.version ? { version: raw.version } : {}
+        };
+      }),
+      asOf: now2
+    };
+  }
+  if (!cards.length) return null;
+  const card2 = cards[0];
+  const t = tickets3.get(card2.item);
+  Object.assign(
+    card2,
+    {
+      ...t.teamScope ? { team: t.teamScope.team } : {},
+      authority: authorityView(t.authority, !card2.closed && !!t.version)
+    },
+    decisionReport(
+      card2.closed && t.stage === "decision" ? { ...t, stage: card2.stage } : t,
+      events2.get(card2.item) ?? [],
+      now2
+    )
+  );
+  const targets = recoveryTargets(t, card2, native2.get(card2.item));
+  capture?.(targets);
+  const recovery = targets.map((target2) => target2.view);
+  if (recovery.length) Object.assign(card2, { recovery });
+  const has = (code) => recovery.some((row) => row.code === code);
+  const pending5 = has("pending") ? pendingNotice(t) : void 0;
+  const status4 = card2.closed ? [] : health(t).filter((row) => ["registered", "reviewed"].includes(row.code) || has(row.code));
+  if (status4.length) Object.assign(card2, { health: status4 });
+  if (pending5) {
+    const { action: action2, job, role: role2 } = pending5;
+    Object.assign(card2, { pendingNotice: { action: action2, job, role: role2 } });
+  }
+  if (t.codeReview) {
+    const grant = withDb(
+      p.db,
+      (db) => db.one("SELECT data FROM config WHERE name=?", "podweft:publication:" + t.item)?.data
+    );
+    Object.assign(card2, { audit: auditSummary(t, grant ? JSON.parse(grant) : void 0) });
+  }
+  const flow = workflowNext(t.workflow);
+  if (flow)
+    Object.assign(card2, {
+      workflow: {
+        team: flow.team,
+        name: flow.name,
+        revision: flow.revision,
+        step: flow.step,
+        ...flow.failure ? { failure: flow.failure } : {}
+      }
+    });
+  if (single) return card2;
+  return {
+    ...card2,
+    ...efficiencyScope(card2, stats, details, now2, activeSpan),
+    pendingCleanupVersions: Object.entries(t.qaCleanup ?? {}).filter(([, s]) => s === "pending").map(([v]) => Number(v)).filter(Number.isSafeInteger),
+    usageAt: at2,
+    evolution: progression(tickets3, events2, summaries, item),
+    ...details ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size } : {}
+  };
+}
+
+// scheduler/summary-report.ts
+function compact2(scope2) {
+  const roles = /* @__PURE__ */ new Map();
+  const linked2 = scope2.roles.filter((r) => typeof r.role === "string");
+  for (const r of linked2) {
+    const list = roles.get(r.role) ?? [];
+    list.push(r);
+    roles.set(r.role, list);
+  }
+  const sum = (rows, value) => {
+    const known = rows.map(value).filter((n) => typeof n === "number" && Number.isFinite(n));
+    return known.length ? known.reduce((s, n) => s + n, 0) : null;
+  };
+  const group = (rows) => ({
+    calls: sum(rows, (r) => r.activity?.tools),
+    nonzeroOrFailed: sum(rows, (r) => r.activity?.failed),
+    tokens: sum(rows, (r) => r.usage?.total),
+    cachedInput: sum(rows, (r) => r.usage?.cached),
+    output: sum(rows, (r) => r.usage?.outputs),
+    coverage: rows.filter((r) => r.usage).length,
+    chats: rows.length
+  });
+  return {
+    attempts: scope2.attempts,
+    directCount: scope2.directCount,
+    replies: scope2.replies,
+    nativeReplies: scope2.nativeReplies,
+    activeSeconds: scope2.timing?.seconds ?? null,
+    wallSeconds: scope2.wallSeconds,
+    otherSeconds: scope2.otherSeconds,
+    partial: !!(scope2.partial || scope2.timing?.partial || scope2.unlinked),
+    ...group(linked2),
+    unlinked: scope2.unlinked,
+    cost: null,
+    roles: Object.fromEntries(
+      [...roles].map(([role2, rows]) => [
+        role2,
+        {
+          ...group(rows),
+          signals: summarizeSignals(rows),
+          ...role2 === LEAD ? { coordinationSeconds: sum(rows, (r) => r.coordination?.seconds) } : {
+            assignments: sum(rows, (r) => r.attempts),
+            finishedSeconds: sum(rows, (r) => r.measured ? r.seconds : null)
+          }
+        }
+      ])
+    )
+  };
+}
+function readDetail(sandbox, item) {
+  const paths = locations(sandbox ? (0, import_node_path11.dirname)(String(sandbox)) : (0, import_node_os4.homedir)());
+  if (sandbox) {
+    paths.base = String(sandbox);
+    paths.db = (0, import_node_path11.join)(paths.base, "state.sqlite");
+    paths.cache = (0, import_node_path11.join)(paths.home, "Orca");
+  } else paths.cache = orcaProfile();
+  const detail = readCards(paths, "detail", item);
+  if (!detail || !("phaseGroups" in detail)) throw new ValueError("未找到原事项");
+  return detail;
+}
+function finalMetrics(sandbox, item, version2) {
+  try {
+    const detail = readDetail(sandbox, item);
+    const group = detail.phaseGroups.at(-1);
+    const phases = detail.phaseActivity;
+    if (!group || !phases || phases[group.indexes.at(-1) ?? -1]?.version !== version2) return;
+    const data = compact2(group);
+    return {
+      scope: group.label,
+      calls: data.calls,
+      byRole: Object.fromEntries(Object.entries(data.roles).map(([role2, value]) => [role2, value.calls])),
+      tokens: data.tokens,
+      cachedInput: data.cachedInput,
+      output: data.output,
+      coverage: data.coverage,
+      chats: data.chats,
+      partial: data.partial || !!detail.phasePartial,
+      activity: group.indexes.map((i) => ({ label: phases[i].label, calls: phases[i].calls }))
+    };
+  } catch {
+    return;
+  }
+}
+function summaryReport(sandbox, item, phase) {
+  const detail = readDetail(sandbox, item);
+  const matches2 = detail.phaseGroups.filter((g) => g.label === phase);
+  if (phase) ensure(matches2.length === 1, "阶段不存在或有重名，请核实原事项阶段");
+  const scope2 = matches2[0] ?? detail;
+  const activity2 = matches2[0]?.indexes.map((i) => detail.phaseActivity?.[i]);
+  return {
+    item,
+    scope: phase ?? "all",
+    stage: detail.stage,
+    totals: compact2(scope2),
+    ...phase ? { activity: activity2 } : {
+      verdict: detail.verdict,
+      stages: detail.phaseGroups.map((g) => ({
+        label: g.label,
+        calls: compact2(g).calls,
+        attempts: g.attempts,
+        activeSeconds: g.timing.seconds,
+        tokens: g.tokens,
+        partial: g.partial
+      }))
+    },
+    pendingCleanupVersions: detail.pendingCleanupVersions.filter(
+      (v) => !activity2 || activity2.some((r) => r?.version === v)
+    ),
+    ...detail.phasePartial ? { phasePartial: true } : {},
+    note: "耗时为秒。活跃时间合并并行区间，otherSeconds 含等待和未观测时段，派工耗时含等待。缺项为 null，跨阶段会话不分摊 Token 和诊断。checks 仅指最后一次逐项回执，裁决看 result。非零退出含预期失败，费用不估算。" + (scope2.directCount ? "原生直派回复不等于验收。" : "")
+  };
+}
+
 // scheduler/actions.ts
 var import_node_crypto8 = require("node:crypto");
 
 // scheduler/actions-dispatch.ts
-var import_node_fs8 = require("node:fs");
-var import_node_path10 = require("node:path");
+var import_node_fs10 = require("node:fs");
+var import_node_path12 = require("node:path");
 function checkDispatch(home2, t, x) {
   const { role: role2, job, note } = x;
   if (!role2 || !SPECIALISTS.has(role2)) throw new ValueError("请用在用岗位", "role_invalid");
@@ -14069,8 +15587,8 @@ function dispatch(exe, t, x, out, apply3) {
   const folder = temporaryDirectory("rd-question-");
   let ref;
   try {
-    const file = (0, import_node_path10.join)(folder.value, "body.txt");
-    (0, import_node_fs8.writeFileSync)(file, body, { mode: 384 });
+    const file = (0, import_node_path12.join)(folder.value, "body.txt");
+    (0, import_node_fs10.writeFileSync)(file, body, { mode: 384 });
     ref = cli(
       exe,
       "orchestration",
@@ -14781,6 +16299,14 @@ function perform(opt, t, action2, x, execute2) {
   if (out.continuation) result3.continuation = out.continuation;
   if (action2 === "finish" && final.requestRef)
     result3.replyHint = "核实以原 requestRef 关联回复入口一次，勿重复发送";
+  if (action2 === "finish" && final.mode === "report" && final.currentPhase) {
+    const metrics = finalMetrics(null, final.item, final.version);
+    if (metrics)
+      Object.assign(result3, {
+        metrics,
+        metricsHint: "本阶段截至结单的实测值，逐项工具次数用 activity。Token 含缓存，partial 时仅报已覆盖会话合计，费用未知。"
+      });
+  }
   const context = final.coordinatorChat && ["decide", "phase-blocked", "reopen", "finish"].includes(action2) ? contextAdvice("coordinator", contextLoad(final.coordinatorChat), readLedger(home2, thresholds)) : void 0;
   return {
     ...status3(final),
@@ -14891,9 +16417,9 @@ function run(opt, request2, execute2) {
 
 // scheduler/recover_all.ts
 var import_node_util16 = require("node:util");
-var import_node_fs9 = require("node:fs");
-var import_node_os3 = require("node:os");
-var import_node_path11 = require("node:path");
+var import_node_fs11 = require("node:fs");
+var import_node_os5 = require("node:os");
+var import_node_path13 = require("node:path");
 
 // scheduler/recovery-inspection.ts
 var import_node_util15 = require("node:util");
@@ -15037,8 +16563,8 @@ var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
 function send(exe, n, record7) {
   const token = record7.notice;
   const text5 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
-  const path2 = (0, import_node_path11.join)((0, import_node_os3.tmpdir)(), "rd-recover-" + token + ".txt");
-  (0, import_node_fs9.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
+  const path2 = (0, import_node_path13.join)((0, import_node_os5.tmpdir)(), "rd-recover-" + token + ".txt");
+  (0, import_node_fs11.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
     "orchestration",
@@ -15056,7 +16582,7 @@ function send(exe, n, record7) {
   );
   const ids = new Set(dump(receipt2).match(/\bmsg_[\w-]+/g));
   ensure(ids.size === 1, "发送结果待核对");
-  (0, import_node_fs9.unlinkSync)(path2);
+  (0, import_node_fs11.unlinkSync)(path2);
   return [...ids][0];
 }
 function show2(exe, item) {
@@ -15245,1495 +16771,6 @@ function transition(args) {
 
 // scheduler/cli.ts
 var import_node_path15 = require("node:path");
-
-// scheduler/summary-report.ts
-var import_node_path13 = require("node:path");
-var import_node_os5 = require("node:os");
-
-// engine/audit-summary.ts
-function auditSummary(t, grant) {
-  const r = t.codeReview;
-  return {
-    item: t.item,
-    status: r.status,
-    reason: text(r.reason, 100),
-    head: text(r.head, 12),
-    evidence: text(r.evidence, 240),
-    findings: (r.findings ?? []).map((f) => ({
-      level: f.level,
-      file: text(f.file, 140),
-      line: f.line,
-      problem: text(f.problem, 300),
-      evidence: text(f.evidence, 300),
-      suggestion: text(f.suggestion, 300)
-    })),
-    available: t.stage === "done" && !t.externalClosure && !!t.testRef && r.status === "passed" && r.head === t.workspace?.head && r.candidate === t.candidate && t.version === r.version,
-    ...grant && (!grant.head || grant.head === r.head) ? { publication: grant.state, ...grant.state === "approved" ? { stamp: grant.digest } : {} } : {}
-  };
-}
-
-// engine/phase-activity.ts
-function batchName(e) {
-  const heading = /^\s*([A-Z]\d*)\s*(?:阶段|·|Phase\b)/i.exec(e.note ?? "")?.[1];
-  const scope2 = /(?:^|\s)([A-Z]\d*)\s*(?:评测阶段|阶段|phase\b)/i.exec(e.scopeReason ?? "")?.[1];
-  const title2 = /^(?:\[[^\]]+\])*\[([A-Z]\d+)\]/.exec(e.title ?? "")?.[1];
-  return heading || scope2 || title2;
-}
-function boundaries(db, t, events2) {
-  const list = [];
-  const turns = valid(t.coordinatorChat) ? db.turns(t.coordinatorChat) : [];
-  let priorVerdict = 0;
-  const queue = [];
-  for (const [ts, e] of events2) {
-    let time2 = Date.parse(ts);
-    if (!Number.isFinite(time2)) continue;
-    if (e.op === "phases") {
-      queue.push(...e.phaseQueue ?? []);
-      continue;
-    }
-    if (e.op === "phase-blocked") priorVerdict = time2;
-    if (e.op === "verdict") {
-      priorVerdict = time2;
-      if (e.result !== "PASS" || !queue.length) continue;
-      const phase = queue.shift();
-      list.push({
-        time: time2,
-        version: e.version + 1,
-        label: text(phase.label || phase.criteria.join("、"), 60),
-        group: list.at(-1)?.group ?? "v" + (e.version + 1)
-      });
-    }
-    if (e.op !== "new" && e.op !== "reopen") continue;
-    if (e.op === "reopen") {
-      const turn = turns.find((r) => r.start <= time2 + 999 && r.finish >= time2 && r.start > priorVerdict);
-      if (turn) time2 = turn.start;
-    }
-    const resume2 = e.op === "reopen" && queue.length && JSON.stringify(e.criteria) === JSON.stringify(queue[0].criteria);
-    if (resume2) queue.shift();
-    if (e.phaseQueue) queue.push(...e.phaseQueue);
-    const version2 = e.op === "new" ? 1 : e.version + 1;
-    list.push({
-      time: time2,
-      version: version2,
-      group: resume2 && list.at(-1)?.group || batchName(e) || "v" + version2,
-      label: text(e.criteria?.join("、") ?? "", 60)
-    });
-  }
-  return list;
-}
-function phaseActivity(p, t, events2, roles, links) {
-  try {
-    return readSessions(p.cache, (db) => {
-      const assignments = /* @__PURE__ */ new Map();
-      const extra2 = db.direct(t, links, assignments);
-      for (const [, event2] of events2) if (event2.op === "attach") assignments.delete(event2.ref);
-      const retained = new Set([...assignments.values()].map((a) => a.chat));
-      for (const chat of extra2.keys()) if (!retained.has(chat)) extra2.delete(chat);
-      const timeline = boundaries(db, t, events2);
-      const buckets = timeline.map(() => /* @__PURE__ */ new Map());
-      const phases = timeline.map(({ label: label2, version: version2 }) => ({ label: label2, version: version2, calls: {} }));
-      const byVersion = new Map(phases.map((p2) => [p2.version, p2]));
-      for (const [, e] of events2) {
-        const row = byVersion.get(e.version);
-        if (!row) continue;
-        if (e.op === "candidate") {
-          delete row.result;
-          delete row.checks;
-          delete row.channels;
-        }
-        if (e.op === "cancel") row.result = "CANCELED";
-        if (e.op === "phase-blocked") row.result = "BLOCKED";
-        if (e.op === "verdict" && ["PASS", "FAIL", "BLOCKED"].includes(e.result)) row.result = e.result;
-        if (e.op === "release" && e.confirmed && e.completed && e.results) {
-          if (["removed", "retained", "pending"].includes(e.temporary)) row.temporary = e.temporary;
-          const counts = {};
-          const observed = /* @__PURE__ */ new Set();
-          for (const result3 of Object.values(e.results)) {
-            const s = result3?.status;
-            if (s && ["PASS", "FAIL", "BLOCKED", "UNTESTED"].includes(s)) counts[s] = (counts[s] ?? 0) + 1;
-            if ((s === "PASS" || s === "FAIL") && typeof result3.via === "string") {
-              for (const via of result3.via.split("+"))
-                if (["source", "ui", "api", "data", "manual", "ops", "mock"].includes(via)) observed.add(via);
-            }
-          }
-          if (Object.keys(counts).length) {
-            row.checks = counts;
-            row.channels = [...observed];
-          }
-        }
-      }
-      let partial2 = !db.features.activity;
-      if (phases.length > 1)
-        for (const [chat, role2] of [...roles, ...extra2]) {
-          if ((links.get(chat)?.size ?? 1) !== 1) {
-            partial2 = true;
-            continue;
-          }
-          const rows = db.toolTimes(chat);
-          if (!rows.length) partial2 = true;
-          for (const { atMs } of rows) {
-            if (!Number.isSafeInteger(atMs)) {
-              partial2 = true;
-              continue;
-            }
-            const idx = Math.max(
-              0,
-              timeline.findLastIndex((r) => r.time <= atMs)
-            );
-            const counts = phases[idx].calls;
-            buckets[idx].set(chat, (buckets[idx].get(chat) ?? 0) + 1);
-            counts[role2] = (counts[role2] ?? 0) + 1;
-          }
-        }
-      return {
-        extra: extra2,
-        phases: phases.length > 1 ? phases : [],
-        partial: partial2,
-        timeline,
-        buckets,
-        assignments: [...assignments.values()]
-      };
-    });
-  } catch {
-    return void 0;
-  }
-}
-
-// engine/efficiency-scope.ts
-function efficiencyScope(card2, stats, detail, now2, span) {
-  const phases = detail?.phases ?? [];
-  const timeline = detail?.timeline ?? [];
-  const groups = [];
-  if (phases.length)
-    timeline.forEach((point, i) => {
-      if (groups.at(-1)?.label !== point.group)
-        groups.push({ label: point.group, start: point.time, indexes: [] });
-      groups.at(-1).indexes.push(i);
-    });
-  const sent = /* @__PURE__ */ new Map();
-  const failures = [];
-  card2.flow.forEach((e, i) => {
-    if (e.kind === "send") sent.set(i, { chat: e.chat, role: e.role, start: Date.parse(e.ts) });
-    if (e.kind === "verdict" && e.result === "FAIL") failures.push(Date.parse(e.ts));
-    const a = sent.get(e.send);
-    if (a && ["reply", "stopped"].includes(e.kind)) {
-      a.end = Date.parse(e.ts);
-      a.reply = e.kind === "reply";
-    }
-  });
-  const all = [
-    ...sent.values(),
-    ...(detail?.assignments ?? []).map((a) => ({ ...a, start: a.start ?? NaN, direct: true }))
-  ];
-  const end = card2.closed ? card2.updated : now2;
-  const live = !card2.closed && !["paused", "decision", "blocked"].includes(card2.stage);
-  const windows2 = (chat) => stats.get(chat)?.execution?.windows ?? [];
-  function summarize3(group, index = 0) {
-    const start3 = group && index ? group.start : -Infinity;
-    const ceiling = group ? groups[index + 1]?.start ?? Infinity : Infinity;
-    const includes = (time2) => !group || time2 >= start3 && time2 < ceiling;
-    const since = Number.isFinite(start3) ? new Date(start3).toISOString() : card2.created;
-    const until = Number.isFinite(ceiling) ? new Date(ceiling).toISOString() : end;
-    const active2 = live && ceiling === Infinity;
-    const assignments = all.filter((a) => includes(a.start));
-    const calls = /* @__PURE__ */ new Map();
-    if (group && detail)
-      for (const i of group.indexes)
-        for (const [id, n] of detail.buckets[i]) calls.set(id, (calls.get(id) ?? 0) + n);
-    const people = [];
-    const byChat = /* @__PURE__ */ new Map();
-    const key8 = (chat, role2) => chat ?? "role:" + role2;
-    for (const a of assignments) {
-      const k = key8(a.chat, a.role);
-      const list = byChat.get(k) ?? [];
-      list.push(a);
-      byChat.set(k, list);
-    }
-    for (const r of card2.roles) {
-      const id = r.chat;
-      const own2 = byChat.get(key8(id, r.role)) ?? [];
-      const turns = windows2(id);
-      const count2 = turns.filter(([a]) => includes(a)).length;
-      const coordinator = r.role === LEAD;
-      if (group && !own2.length && !calls.has(id) && !count2 && !(coordinator && id === card2.coordinator))
-        continue;
-      const dedicated = !group || !!id && (count2 > 0 || own2.length > 0) && count2 === turns.length && !all.some((a) => a.chat === id && !includes(a.start)) && (calls.get(id) ?? 0) === (r.activity?.tools ?? 0);
-      const measured = own2.filter((a) => a.end != null && Number.isFinite(a.start) && a.end >= a.start);
-      const pending5 = own2.findLast((a) => a.end == null && !a.direct && r.current);
-      const direct2 = own2.some((a) => a.direct);
-      const coordination = coordinator && id ? span([id], stats, since, until, active2) : void 0;
-      const runningSeconds = pending5 && active2 && Number.isFinite(pending5.start) ? secs(new Date(pending5.start).toISOString(), now2) : null;
-      people.push({
-        ...r,
-        coordinator,
-        ...coordination ? { coordination } : {},
-        direct: direct2,
-        attempts: own2.length,
-        current: !!pending5,
-        runningSeconds,
-        measured: measured.length,
-        seconds: measured.reduce((n, a) => n + Math.round((a.end - a.start) / 1e3), 0),
-        ...!dedicated ? {
-          sharedUsage: true,
-          usage: null,
-          activity: calls.has(id) || count2 ? { tools: calls.get(id) ?? 0, turns: count2 || null } : null
-        } : {}
-      });
-    }
-    const chats2 = people.flatMap((r) => r.chat ? [r.chat] : []);
-    const used = people.filter((r) => r.usage);
-    const elapsed = Date.parse(until) - (since ? Date.parse(since) : NaN);
-    const wallSeconds = Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed / 1e3) : null;
-    const timing = span(chats2, stats, since, until, active2);
-    return {
-      roles: people,
-      attempts: assignments.length,
-      replies: assignments.filter((a) => a.reply).length,
-      nativeReplies: assignments.filter((a) => a.direct && a.end != null).length,
-      directCount: assignments.filter((a) => a.direct).length,
-      known: chats2.length,
-      unlinked: assignments.filter((a) => !a.chat).length,
-      tokens: used.length ? used.reduce((n, r) => n + r.usage.total, 0) : null,
-      partial: used.length < chats2.length || used.some((r) => r.usage.partial),
-      timing,
-      wallSeconds,
-      // The gap also contains unobserved work and time between phases.
-      otherSeconds: wallSeconds != null && timing.seconds != null ? Math.max(0, wallSeconds - timing.seconds) : null,
-      fails: failures.filter(includes).length
-    };
-  }
-  return {
-    ...summarize3(),
-    phaseGroups: groups.map((g, i) => ({ label: g.label, indexes: g.indexes, ...summarize3(g, i) }))
-  };
-}
-
-// engine/decision-log.ts
-var choices = /* @__PURE__ */ new Map([
-  ["approve", "同意"],
-  ["revise", "打回修改"],
-  ["hold", "暂缓"],
-  ["cancel", "取消"]
-]);
-var steps = /* @__PURE__ */ new Map([
-  ["ops-review", "operations"],
-  ["repair-review", "repair"],
-  ["change", "change"],
-  ["decision", ""],
-  ["request-decision", "choice"]
-]);
-var field2 = (value) => typeof value === "string" ? value.trim() : "";
-function sameVersion(a, b) {
-  return a == null || b == null || a === b;
-}
-function matches(req, snapshot3) {
-  return req.step === snapshot3.step && (!req.id || req.id === snapshot3.id) && sameVersion(req.entry.version, snapshot3.version) && (!req.artifact || !snapshot3.artifact || req.artifact === snapshot3.artifact) && (!req.summary || !snapshot3.summary || req.summary === snapshot3.summary);
-}
-function decisionReport(t, events2, now2) {
-  const decisionLog = [];
-  const stats = {
-    autonomous: 0,
-    human: 0,
-    waitingSeconds: null,
-    rework: 0,
-    verified: 0,
-    passed: 0,
-    avoidable: null
-  };
-  const seen = /* @__PURE__ */ new Set(), closed = /* @__PURE__ */ new Set(), replies = /* @__PURE__ */ new Set();
-  const bots = /* @__PURE__ */ new Map();
-  const snapshots = /* @__PURE__ */ new Map();
-  if (Array.isArray(t.decisions)) {
-    for (const row of t.decisions) if (row?.replyRef) snapshots.set(row.replyRef, row);
-  }
-  let pending5;
-  let invalidated = false;
-  function wait2(req, end) {
-    const ms = Date.parse(end) - Date.parse(req.entry.at);
-    if (!req.held && ms >= 0) stats.waitingSeconds = (stats.waitingSeconds ?? 0) + Math.trunc(ms / 1e3);
-  }
-  for (const [ts, x] of events2) {
-    const { op, event: event2 } = x;
-    if (x.item != null && x.item !== t.item) continue;
-    if (event2 && seen.has(event2)) continue;
-    if (event2) seen.add(event2);
-    const at2 = Number.isFinite(Date.parse(ts)) ? ts : "";
-    const version2 = Number.isSafeInteger(x.version) && x.version > 0 ? x.version : void 0;
-    const stamp = { at: at2, ...version2 ? { version: version2 } : {} };
-    if (["cancel", "reopen", "revise", "paused", "blocked"].includes(op)) {
-      if (pending5?.id) closed.add(pending5.id);
-      invalidated = true;
-      pending5 = void 0;
-    }
-    if (op === "authority") {
-      const source2 = x.source === "default" ? "恢复默认授权" : x.source === "team" ? "恢复团队授权" : x.source === "user" ? "用户明确授权" : "设置需求授权";
-      const level = [0, 1, 2].includes(x.level) ? " · " + levelLabel(x.level) : "";
-      decisionLog.push({
-        ...stamp,
-        role: "用户",
-        kind: "grant",
-        title: source2 + level,
-        ...Array.isArray(x.scopes) ? { scopes: scopes.filter((k) => x.scopes.includes(k)) } : {},
-        reason: label(x.note, 320)
-      });
-    } else if (op === "resolve-decision") {
-      const role2 = label(field2(x.role), 48);
-      if (!field2(event2) || !role2 || !["auto", "lead"].includes(x.kind)) continue;
-      const entry = {
-        ...stamp,
-        role: role2,
-        kind: x.kind,
-        title: x.step && Object.hasOwn(LABELS, x.step) ? LABELS[x.step] : scopes.includes(x.category) ? scopeLabel(x.category) : "自主决策",
-        reason: label(x.reason, 320),
-        impact: label(x.impact, 320),
-        plan: label(x.plan, 320),
-        evidence: label(x.evidence, 320),
-        outcome: "pending"
-      };
-      bots.set(event2, entry);
-      decisionLog.push(entry);
-      stats.autonomous++;
-    } else if (op === "decision-result") {
-      const entry = bots.get(x.decision);
-      if (!entry || entry.outcome !== "pending" || !sameVersion(version2, entry.version) || !["pass", "fail", "rework"].includes(x.outcome) || !field2(x.evidence))
-        continue;
-      entry.outcome = x.outcome;
-      entry.evidence = [entry.evidence, label(x.evidence, 320)].filter(Boolean).join(" · ");
-      stats.verified++;
-      if (x.outcome === "pass") stats.passed++;
-      if (x.outcome === "rework") stats.rework++;
-    } else if (op === "ruling") {
-      decisionLog.push({
-        ...stamp,
-        role: LEAD,
-        kind: "lead",
-        title: "修复方案裁定",
-        plan: label(x.note, 320)
-      });
-      stats.autonomous++;
-    } else if (op === "review" || steps.has(op)) {
-      const step2 = op === "review" ? x.step : steps.get(op);
-      const title2 = Object.hasOwn(LABELS, step2) ? LABELS[step2] : "请求用户决定";
-      const entry = {
-        ...stamp,
-        kind: "request",
-        role: label(x.role) || LEAD,
-        title: title2,
-        reason: label(x.note, 320),
-        impact: label(x.impact),
-        plan: label(x.change || x.artifact, 240)
-      };
-      const req = {
-        entry,
-        step: step2,
-        id: field2(x.request),
-        artifact: field2(x.artifact),
-        summary: field2(x.note)
-      };
-      if (step2 === "change" && ![...snapshots.values(), t.approval].some((a) => a && matches(req, a)))
-        continue;
-      decisionLog.push(entry);
-      pending5 = req;
-      invalidated = false;
-      if ((op === "decision" || op === "request-decision") && typeof x.avoidable === "boolean")
-        stats.avoidable = (stats.avoidable ?? 0) + Number(x.avoidable);
-    } else if (op === "answer") {
-      const choice2 = choices.get(x.choice);
-      const snapshot3 = snapshots.get(x.replyRef);
-      if (!choice2 || !field2(x.request) || x.verified === false || closed.has(x.request) || replies.has(x.replyRef))
-        continue;
-      if (snapshot3 && (snapshot3.id !== x.request || snapshot3.choice && snapshot3.choice !== x.choice))
-        continue;
-      const req = pending5?.step ? pending5 : void 0;
-      if (req && (req.id && req.id !== x.request || !sameVersion(req.entry.version, version2) || snapshot3 && !matches(req, snapshot3)))
-        continue;
-      if (!req && (invalidated || x.verified !== true && !snapshot3)) continue;
-      if (x.replyRef) replies.add(x.replyRef);
-      const held = x.choice === "hold";
-      if (!held) {
-        closed.add(x.request);
-        stats.human++;
-      }
-      decisionLog.push({
-        ...stamp,
-        kind: "human",
-        role: "用户",
-        title: req ? choice2 + " · " + req.entry.title : choice2,
-        reason: label(x.note, 320),
-        ...x.choice === "revise" ? { outcome: "rework" } : {}
-      });
-      if (req) {
-        wait2(req, at2);
-        req.id = x.request;
-        req.held = held;
-        if (!held) pending5 = void 0;
-      }
-    } else if (op === "resume") {
-      if (field2(x.userDecision)) {
-        decisionLog.push({
-          ...stamp,
-          kind: "human",
-          role: "用户",
-          title: "确认恢复",
-          reason: label(x.userDecision),
-          plan: label(x.note)
-        });
-        stats.human++;
-        if (pending5 && !pending5.step && sameVersion(pending5.entry.version, version2)) wait2(pending5, at2);
-      }
-      pending5 = void 0;
-    }
-  }
-  if (pending5 && t.stage === "decision" && sameVersion(pending5.entry.version, t.version) && (t.approval ? matches(pending5, t.approval) : !pending5.step)) {
-    pending5.entry.outcome = "pending";
-    wait2(pending5, now2);
-  }
-  const time2 = (entry) => entry.at ? Date.parse(entry.at) : -Infinity;
-  decisionLog.sort((a, b) => time2(a) - time2(b));
-  return { decisionLog, decisionStats: stats };
-}
-
-// engine/recovery.ts
-var qa3 = "测试工程师";
-function recoveryTargets(t, card2, mirror2) {
-  const rows = [];
-  const native2 = typeof card2.native === "string" ? card2.native.replaceAll("_", "-") : "";
-  if (card2.closed || CLOSED.has(t.stage) || CLOSED.has(native2) || native2 === "cancelled" || t.externalClosure)
-    return rows;
-  const owner2 = ownership(t);
-  function linked2(chat, role2) {
-    return valid(chat) && owner2.get(chat) === role2 && !t.coordinatorHistory?.includes(chat) ? chat : void 0;
-  }
-  const lead = linked2(t.coordinatorChat, LEAD);
-  const key8 = (code, source2, notice) => digest(
-    canonicalJson([t.item, t.version, t.rev, t.run, t.candidate, t.coordinatorChat, code, source2, notice])
-  );
-  function add2(code, source2 = "", role2 = LEAD, evidence, serviceIssue) {
-    const view = { key: key8(code, source2), code, role: label(role2, 32) || LEAD };
-    if (lead) view.action = "coordinator";
-    if (evidence) view.evidence = label(evidence, 120);
-    if (serviceIssue) view.serviceIssue = serviceIssue;
-    rows.push({ view, chat: lead });
-    return view;
-  }
-  if (native2 === "paused" || t.stage === "paused")
-    add2("paused", "", LEAD, t.stage === "paused" ? t.next : void 0).nativeHold = native2 === "paused";
-  else if (native2 === "planned" && t.startedNative && t.stage !== "queued") add2("planned");
-  else if (any(t.approval) || native2 === "needs-you" || t.stage === "decision")
-    add2(
-      "approval",
-      "",
-      LEAD,
-      t.approval?.summary || (t.stage === "decision" ? t.next : void 0)
-    ).nativeHold = native2 === "needs-you";
-  else if (t.stage === "escalate") add2("ruling", "", LEAD, t.evidence);
-  else if (t.stage === "blocked" || native2 === "waiting" && ![t.workspaceWait, t.slotWait, t.accountWait, t.waitingGrant].some(any))
-    add2("blocked", "", LEAD, t.stage === "blocked" ? t.next : void 0).nativeHold = native2 === "waiting";
-  if (any(t.recoveryLimit)) for (const role2 of Object.keys(t.recoveryLimit)) add2("limit", role2, role2);
-  for (const [id, j] of entries(t.checkStop)) add2("stopped", id, j.role, j.checkpoint?.done);
-  if (rows.length) return rows;
-  if (any(t.workspaceWait)) {
-    const row = add2("workspace");
-    if (Array.isArray(t.workspaceWait.owners))
-      row.owners = t.workspaceWait.owners.filter((id) => Number.isSafeInteger(id) && id > 0);
-  }
-  for (const [role2, j] of entries(t.handoffs))
-    add2("handoff", role2, j.role || role2, j.verified || j.checkpoint?.done);
-  const active2 = card2.stage === "test" && (!native2 || ["working", "in-progress"].includes(native2)) && permits(t, mirror2);
-  for (const [id, j] of Object.entries(t.jobs ?? {})) {
-    const code = jobHealth(t, id, j);
-    if (!code || code === "registered") continue;
-    if (code === "attention" || code === "unbound" || code === "restart") {
-      add2(code, id, j.role, j.attention?.stopReason || j.checkpoint?.done);
-      continue;
-    }
-    if (!active2) continue;
-    const notice = currentNotice(t, id);
-    if (!notice) {
-      if (!j.notice && code === "unknown" && j.restartResult && j.chat === t.chats?.[qa3]) {
-        const chat = linked2(j.chat, qa3);
-        rows.push({ view: { key: key8(code, id), code, role: qa3, kind: "restart", inbox: !!chat }, chat });
-      }
-      continue;
-    }
-    const sender = notice.kind === "restart" ? LEAD : qa3;
-    const recipient = sender === LEAD ? qa3 : LEAD;
-    const view = { key: key8(code, id, notice), code, kind: notice.kind, role: recipient };
-    if (notice.kind === "results") view.summary = summarize2(j);
-    if (code === "pending") {
-      view.role = sender;
-      const chat = linked2(notice.from, sender);
-      if (chat) view.action = "sender";
-      rows.push({ view, chat });
-    } else if (code === "delivered") {
-      if (lead) view.action = "coordinator";
-      rows.push({ view, chat: lead });
-    } else if (code === "unknown" || code === "notified") {
-      const chat = linked2(notice.to, recipient);
-      view.inbox = !!chat;
-      if (notice.messageId || notice.marker) view.action = "verify";
-      rows.push({ view, chat, job: id, run: notice.run });
-    }
-  }
-  for (const [component, r] of entries(t.services)) {
-    if (!r) continue;
-    const state = serviceState(r);
-    const issue2 = r.environment && t.environment && r.environment !== t.environment ? "environment" : r.head && t.workspace?.head && r.head !== t.workspace.head ? "head" : state === "down" || state === "degraded" ? state : void 0;
-    if (issue2) add2("service", component, "实施运维工程师", component, issue2);
-  }
-  return rows;
-}
-
-// engine/ledger.ts
-var import_node_fs11 = require("node:fs");
-
-// engine/trace.ts
-function proofFor(t) {
-  const p = t.assessment;
-  return !["plan", "canceled"].includes(t.stage) && t.candidate && p?.candidate === t.candidate && p.version === t.version && (!t.testRef || p.testRef === t.testRef) && !t.externalClosure ? p : void 0;
-}
-function trace(t, records, now2, brief4 = false) {
-  const describe2 = brief4 ? () => "" : label;
-  const timeline = [], flow = [], runs = [];
-  const slots = /* @__PURE__ */ new Map(), byRef = /* @__PURE__ */ new Map(), chats2 = ownership(t);
-  let verdict2 = null, unfinished2 = 0, changes = 0, fails = 0, tester = "测试工程师", latest = null, stage = "plan";
-  let repair = null;
-  function add2(kind2, ts, body) {
-    return flow.push({ kind: kind2, ts, ...body }) - 1;
-  }
-  function attach3(ts, a, ref, id, partial2 = false) {
-    const role2 = a.role, chat = valid(id) ? id : null;
-    if (chat) chats2.set(chat, role2);
-    const task = stage === "test" && role2 === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role2 ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
-    const idx = add2("send", ts, {
-      role: brief4 ? role2 : text(role2, 26),
-      chat,
-      task,
-      note: describe2(a.note, 210),
-      partial: partial2
-    });
-    if (repair && ["修复", "复验"].includes(task)) flow[idx].cause = repair.index;
-    Object.assign(a, { ref, chat, sent: ts, idx });
-    byRef.set(ref, a);
-  }
-  for (const [ts, x] of records) {
-    const { op, job, ref } = x;
-    let name = OPS2[op], role2 = "", note = "", info = "";
-    const a = slots.get(job);
-    if (op === "unqueue" && !a?.ref) slots.delete(job);
-    if (op === "reserve") {
-      role2 = x.role || "";
-      if (a) {
-        if (!a.ref && x.note) a.note = x.note;
-        continue;
-      }
-      slots.set(job, { role: role2, at: ts, note: x.note });
-      name = "申请派工";
-    }
-    if (op === "attach") {
-      if (!a || a.ref || !ref || byRef.has(ref)) continue;
-      role2 = a.role;
-      attach3(ts, a, ref, x.chat);
-      info = flow.at(-1).task;
-    }
-    if (op === "release") {
-      if (!a || (a.ref || null) !== (ref || null) || x.confirmed === false || x.chat && a.chat !== x.chat)
-        continue;
-      slots.delete(job);
-      role2 = a.role;
-      info = "未派出";
-      if (ref) {
-        const complete3 = x.completed === true && x.confirmed === true, explicit = x.completed === false;
-        const kind2 = complete3 ? "reply" : explicit ? "stopped" : "unknown";
-        name = { reply: "收到回执", stopped: "未交付", unknown: "结束执行" }[kind2];
-        info = complete3 || explicit ? "" : "未记录交付结论";
-        add2(kind2, ts, { send: a.idx, note: describe2(x.note || x.evidence, 240) });
-        runs.push({
-          role: role2,
-          chat: a.chat,
-          start: a.sent,
-          end: ts,
-          seconds: secs(a.sent, ts),
-          delay: secs(a.at, a.sent),
-          complete: complete3
-        });
-        if (!complete3) unfinished2++;
-        if (!explicit && stage === "test" && role2 === tester) latest = a.idx;
-      }
-    }
-    if (op === "escalation" || op === "checkpoint") {
-      if (!a || ref && a.ref !== ref) continue;
-      role2 = a.role;
-      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: describe2(x.stopReason, 80) });
-      if (op === "checkpoint") {
-        if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role2) timeline.pop();
-        note = describe2(x.done, 100);
-      }
-    }
-    if (["reopen", "revise", "candidate", "integrate", "reconcile-branch"].includes(op)) {
-      verdict2 = null;
-      latest = null;
-      if (op !== "candidate") repair = null;
-    }
-    if (op === "candidate") {
-      stage = "test";
-      tester = x.tester || "测试工程师";
-    } else if (["build", "plan", "reopen", "revise"].includes(op)) stage = op === "build" ? "build" : "plan";
-    if (op === "route" && repair && x.owner) {
-      repair.owner = x.owner;
-      stage = "fix";
-    }
-    if (op === "verdict") {
-      verdict2 = x.result ?? null;
-      info = { PASS: "通过", FAIL: "不通过", BLOCKED: "受阻" }[x.result] || "待核实";
-      const index = add2("verdict", ts, {
-        send: latest,
-        result: verdict2,
-        note: describe2(x.evidence || x.note, 200)
-      });
-      if (verdict2 === "FAIL") {
-        fails++;
-        repair = { index, owner: x.owner };
-        stage = repair.owner ? "fix" : "diagnose";
-      } else if (verdict2 === "PASS") repair = null;
-      latest = null;
-    }
-    if (["change", "append", "revise"].includes(op)) changes++;
-    if ([
-      "candidate",
-      "build",
-      "review",
-      "checked",
-      "escalation",
-      "ruling",
-      "blocked",
-      "decision",
-      "answer",
-      "release",
-      "verdict"
-    ].includes(op))
-      note = describe2(x.stopReason || x.evidence || x.note, 115);
-    if (name) timeline.push({ ts, op, role: text(role2, 26), name, info, note });
-  }
-  for (const j of values(t.jobs)) {
-    if (!j.ref) continue;
-    const ts = j.since || t.updated || now2;
-    if (!byRef.has(j.ref)) attach3(ts, { role: j.role, at: ts }, j.ref, j.chat, true);
-    const send2 = byRef.get(j.ref).idx;
-    if (j.attention && !flow.some((e) => e.kind === "alert" && e.send === send2))
-      add2("alert", j.attention.at || t.updated || now2, { send: send2, note: describe2(j.attention.stopReason, 80) });
-  }
-  const proof2 = proofFor(t);
-  if (t.stage === "plan" || t.currentPhase && t.stage === "build" || any(t.assessment) && !proof2)
-    verdict2 = null;
-  if (any(t.reportedFailures)) verdict2 = "FAIL";
-  if (["done", "canceled"].includes(t.stage)) {
-    for (const a of slots.values())
-      if (a.ref) add2("unknown", t.updated || now2, { send: a.idx, note: "事项已结束，缺少对应回执。" });
-  }
-  const batch = t.stage === "done" && Array.isArray(t.phaseIssues) && t.phaseIssues.length ? t.phaseIssues.some((i) => i.result === "FAIL") ? "FAIL" : "BLOCKED" : null;
-  const outcome2 = t.externalClosure || t.stage === "canceled" ? null : batch ?? proof2?.result ?? verdict2;
-  return { roles: chats2, timeline, runs, outcome: outcome2, unfinished: unfinished2, changes, fails, flow };
-}
-function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
-  const { roles: links, runs, flow, timeline } = h, jobs = values(t.jobs), owners = ownership(t), people = [];
-  const roles = /* @__PURE__ */ new Set([LEAD, ...links.values(), ...jobs.map((j) => j.role), ...runs.map((r) => r.role)]);
-  let covered = 0, tokens = 0, cached2 = 0, partial2 = false;
-  if (!brief4)
-    for (const role2 of roles) {
-      const chats2 = [...links].filter(([, r]) => r === role2).map(([c]) => c);
-      if (role2 === LEAD && !chats2.length && !t.coordinatorChat) continue;
-      for (const chat of chats2.length ? chats2 : [null]) {
-        const m = chat && metrics.get(chat) || {}, u = m.usage;
-        if (u) {
-          covered++;
-          tokens += u.total;
-          cached2 = cached2 != null && u.cached != null ? cached2 + u.cached : null;
-          partial2 ||= u.partial;
-        }
-        const running = jobs.filter((j) => j.role === role2 && (j.chat ?? null) === chat && j.ref);
-        const completed = runs.filter((r) => r.role === role2 && r.chat === chat);
-        people.push({
-          role: text(role2, 26),
-          chat,
-          openable: !!chat && ROLES.has(role2) && owners.get(chat) === role2 && !t.coordinatorHistory?.includes(chat),
-          state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
-          retired: !ROLES.has(role2) && role2 !== "Worker",
-          usage: u ?? null,
-          activity: m.activity ?? null,
-          gap: u ? "" : m.gap || (chat ? "无法读取 Orca 会话记录" : "未关联会话"),
-          attempts: completed.length + running.length,
-          seconds: completed.reduce((s, r) => s + (r.seconds || 0), 0),
-          current: !!running.length,
-          at: running.find((j) => j.since)?.since ?? null
-        });
-      }
-    }
-  const closed = ["done", "canceled"].includes(t.stage), waits2 = [...values(t.slotWait), ...values(t.accountWait)];
-  const proof2 = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
-  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
-  if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
-  if (any(t.handoffs)) issues.push("中断已核实，待接管");
-  const cases = (brief4 ? [] : t.criteria || []).map((k) => ({
-    title: label(k, 80),
-    needs: t.checks?.[k] || [],
-    observed: Object.fromEntries(entries(proof2?.observations?.[k]).map(([key8, v]) => [key8, label(v, 100)])),
-    status: proof2?.failed?.includes(k) ? "FAIL" : proof2?.passed?.includes(k) ? "PASS" : ""
-  }));
-  const resources = {};
-  for (const j of jobs)
-    for (const r of j.resources || []) {
-      const key8 = r.split(":")[0];
-      if (["file", "service", "service-read", "account", "data", "build"].includes(key8))
-        resources[key8] = (resources[key8] || 0) + 1;
-    }
-  const joint3 = /* @__PURE__ */ new Map();
-  function area(k, v) {
-    joint3.set(k, /* @__PURE__ */ new Set([...joint3.get(k) || [], ...v]));
-  }
-  if (t.smallBatch) {
-    for (const [ac, areas] of entries(t.touches)) for (const k of areas) area(k, [ac]);
-    for (const [path2, items] of entries(t.sourceImpact))
-      if (items.length > 1) area("共同文件 · " + path2.split("/").at(-1), items);
-  }
-  const reasons4 = [...[...joint3].filter(([, v]) => v.size > 1).map(([k]) => k), ...t.jointReasons || []];
-  const active2 = jobs.filter((j) => j.ref).length;
-  return {
-    item: t.item,
-    title: title(t.title),
-    project: label(t.project),
-    stage: t.stage,
-    created: t.created ?? null,
-    flow,
-    coordinator: t.coordinatorChat ?? null,
-    phase: t.externalClosure ? "已结束·未验收" : STAGES[t.stage] || "原生事项",
-    priority: t.priority || "",
-    version: t.version ?? null,
-    updated: [t.updated || "", timeline.at(-1)?.ts || ""].sort()[1],
-    elapsed: secs(t.created, closed ? t.updated : now2),
-    closed,
-    mode: t.verification?.label || (t.mode === "report" ? "仅报告" : ""),
-    route: t.strategy?.label ?? null,
-    size: t.review?.size ?? null,
-    resources,
-    candidate: any(t.candidate),
-    wait: waits2.length + Number(any(t.workspaceWait)),
-    attention: !!issues.length,
-    issues,
-    approval: label(t.approval?.summary),
-    next: label(t.next, 140),
-    verdict: h.outcome,
-    execution: issues.length ? "待核实" : active2 ? "在途" : jobs.length ? "待派工" : closed ? "已结束" : "无在途岗位",
-    tickets: t.nextBatch?.length || 0,
-    rounds: t.rounds || 0,
-    batch: t.batches?.length || 0,
-    attempts: flow.filter((e) => e.kind === "send").length,
-    fails: h.fails,
-    waitingRoles: waits2.map((w) => text(w.role)),
-    unfinished: h.unfinished,
-    events: timeline.length,
-    changes: h.changes,
-    roles: people,
-    history: timeline.slice(-75).reverse(),
-    cases: cases.slice(0, 50),
-    caseCount: cases.length,
-    joint: Object.fromEntries([
-      ...reasons4.map((k) => [label(k), ""]),
-      ...entries(proof2?.jointEvidence).map(([k, v]) => [label(k), label(v)])
-    ]),
-    evidence: proof2 || !any(t.assessment) && h.outcome ? label(t.evidence, 170) : "",
-    tokens: covered ? tokens : null,
-    cached: covered ? cached2 : null,
-    covered,
-    partial: partial2,
-    known: links.size,
-    unlinked: runs.filter((r) => !r.chat).length,
-    dispatchSeconds: runs.reduce((s, r) => s + (r.delay || 0), 0),
-    active: active2,
-    native: native2.status ?? null,
-    synced: t.rev === t.synced
-  };
-}
-
-// engine/usage.ts
-var import_node_fs10 = require("node:fs");
-var import_node_path12 = require("node:path");
-var import_node_os4 = require("node:os");
-var import_node_zlib = require("node:zlib");
-function saveCache(path2, data) {
-  try {
-    (0, import_node_fs10.mkdirSync)((0, import_node_path12.dirname)(path2), { recursive: true });
-    writeFileAtomic(path2, JSON.stringify(data));
-    return true;
-  } catch {
-    return false;
-  }
-}
-var number2 = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
-function* reverseLines(path2) {
-  const fd = (0, import_node_fs10.openSync)(path2, "r");
-  try {
-    let end = (0, import_node_fs10.statSync)(path2).size, tail = Buffer.alloc(0);
-    while (end > 0) {
-      const size = Math.min(end, 65536);
-      end -= size;
-      const chunk = Buffer.alloc(size);
-      if ((0, import_node_fs10.readSync)(fd, chunk, 0, size, end) !== size) return;
-      let finish2 = chunk.length;
-      for (let i = chunk.length - 1; i >= 0; i--)
-        if (chunk[i] === 10) {
-          if (tail.length || chunk.subarray(i + 1, finish2).includes('"token_count"'))
-            yield Buffer.concat([chunk.subarray(i + 1, finish2), tail]);
-          finish2 = i;
-          tail = Buffer.alloc(0);
-        }
-      tail = Buffer.concat([chunk.subarray(0, finish2), tail]);
-    }
-    yield tail;
-  } finally {
-    (0, import_node_fs10.closeSync)(fd);
-  }
-}
-function breakdown(root, file, key8, folder) {
-  if (!file) return {};
-  try {
-    const path2 = (0, import_node_fs10.realpathSync)(file.replace(/^\\\\\?\\/, ""));
-    if (!(0, import_node_path12.basename)(path2).endsWith("-" + key8 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = (0, import_node_path12.relative)((0, import_node_path12.join)((0, import_node_fs10.realpathSync)(root), d), path2);
-      return !!name && !(0, import_node_path12.isAbsolute)(name) && !name.startsWith("..");
-    }))
-      return {};
-    const st = (0, import_node_fs10.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
-    const cache = (0, import_node_path12.join)(folder, "logs", digest(path2 + "\0" + key8) + ".json");
-    const old = jsonFile(cache);
-    if (old.stamp === stamp && old.counts) return old.counts;
-    for (const line of reverseLines(path2)) {
-      if (!line.includes('"token_count"')) continue;
-      try {
-        const { type, payload } = JSON.parse(line.toString());
-        if (type !== "event_msg" || payload?.type !== "token_count") continue;
-        const v = payload.info.total_token_usage;
-        const counts = {
-          total: number2(v.total_tokens),
-          inputs: number2(v.input_tokens),
-          cached: number2(v.cached_input_tokens),
-          outputs: number2(v.output_tokens),
-          reasoning: number2(v.reasoning_output_tokens)
-        };
-        if (!counts.total) continue;
-        saveCache(cache, { stamp, counts });
-        return counts;
-      } catch {
-      }
-    }
-  } catch {
-  }
-  return {};
-}
-function provider(home2, keys, folder) {
-  const result3 = /* @__PURE__ */ new Map();
-  if (!keys.length) return result3;
-  const roots = /* @__PURE__ */ new Set();
-  try {
-    for (const r of (0, import_node_fs10.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path12.join)(home2, r));
-  } catch {
-  }
-  const extras = jsonFile((0, import_node_path12.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
-  if (Array.isArray(extras)) {
-    for (const p of extras) if (typeof p === "string" && (0, import_node_path12.isAbsolute)(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
-  }
-  if (home2 === (0, import_node_os4.homedir)() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
-  for (const root of roots) {
-    let names3;
-    try {
-      names3 = (0, import_node_fs10.readdirSync)(root).filter((n) => /^state_.*\.sqlite$/.test(n));
-    } catch {
-      continue;
-    }
-    for (const name of names3)
-      try {
-        const rows = withDb((0, import_node_path12.join)(root, name), (db) => {
-          const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
-          const rows2 = [];
-          for (let i = 0; i < keys.length; i += 500) {
-            const part2 = keys.slice(i, i + 500);
-            rows2.push(
-              ...db.all(
-                "SELECT id,tokens_used," + column + " AS path FROM threads WHERE id IN (" + part2.map(() => "?").join(",") + ")",
-                ...part2
-              )
-            );
-          }
-          return rows2;
-        });
-        for (const r of rows) {
-          const total = number2(r.tokens_used) || 0;
-          let row = breakdown(root, r.path, r.id, folder);
-          if (total > (row.total || 0)) row = { total };
-          if (!row.total) continue;
-          row.source = total === row.total ? "Codex 索引" : "Codex 用量日志";
-          const old = result3.get(r.id);
-          if (!old || row.total > old.total || row.total === old.total && Object.keys(row).length > Object.keys(old).length)
-            result3.set(r.id, row);
-        }
-      } catch {
-      }
-  }
-  return result3;
-}
-function executionWindows(db, chat) {
-  const rows = db.turns(chat);
-  const windows2 = [];
-  for (const [i, { start: start3, finish: finish2, state }] of rows.entries()) {
-    if (!Number.isSafeInteger(start3) || start3 <= 0) continue;
-    if (Number.isSafeInteger(finish2) && finish2 >= start3) windows2.push([start3, finish2]);
-    else if (state === "running" && i === rows.length - 1) windows2.push([start3, null]);
-  }
-  return { windows: windows2, incomplete: windows2.length !== rows.length };
-}
-function activity(db, chat) {
-  const signals = new CallSignals();
-  const seen = /* @__PURE__ */ new Set();
-  let failed2 = 0, reads = 0, repeat = 0;
-  const stats = db.stats(chat);
-  if (!stats?.n) return;
-  for (const { name, state, code, raw, hash, bytes, ms } of db.tools(chat)) {
-    if (state === "failed" || Number.isInteger(code) && code !== 0) failed2++;
-    let command2 = typeof raw === "string" ? raw : "";
-    try {
-      command2 = JSON.parse(command2)?.command || "";
-    } catch {
-    }
-    signals.record({
-      name,
-      command: command2,
-      code: typeof code === "number" ? code : null,
-      state: typeof state === "string" ? state : null,
-      ms: typeof ms === "number" ? ms : null,
-      bytes: typeof bytes === "number" ? bytes : null,
-      digest: typeof hash === "string" ? hash : null
-    });
-    if (typeof raw !== "string") continue;
-    if (name !== "read" && !(name === "shell" && typeof command2 === "string" && /(?:^|[\s;|"'])(Get-Content|cat|type|more|head|tail|sed\s+-n)\s/i.test(command2)))
-      continue;
-    reads++;
-    const key8 = digest(raw);
-    if (seen.has(key8)) repeat++;
-    seen.add(key8);
-  }
-  return {
-    tools: stats.tools,
-    turns: stats.turns,
-    peak: number2(stats.peak),
-    failed: failed2,
-    reads,
-    repeat,
-    signals: signals.counts()
-  };
-}
-function add(m, k, v) {
-  if (!m.has(k)) m.set(k, /* @__PURE__ */ new Set());
-  m.get(k).add(v);
-}
-var stampPart = (v) => v == null ? "None" : "'" + v + "'";
-function frozenKey(item, range, chat) {
-  return digest("(" + item + ", (" + range.map(stampPart).join(", ") + "), '" + chat + "')");
-}
-function usage(p, links, closed, focus2) {
-  const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
-  const folder = (0, import_node_path12.join)(p.base, "podweft-usage");
-  const filtered = [...links].filter(([, items]) => focus2 === void 0 || items.has(focus2));
-  if (!filtered.length) return { stats, at: null };
-  try {
-    readSessions(p.cache, (db) => {
-      for (const { chat, k } of db.threads()) {
-        if (!k) continue;
-        add(owners, k, chat);
-        if (links.has(chat)) add(ids, chat, k);
-      }
-      for (const [chat, items] of filtered) {
-        const s = { gap: "该会话没有可读取的 Orca 运行记录" };
-        if (items.size !== 1) s.gap = "同一会话关联多个需求，暂不归属";
-        else {
-          if (db.features.activity) {
-            s.activity = activity(db, chat);
-            if (focus2 !== void 0) s.execution = executionWindows(db, chat);
-            if (s.activity) s.gap = "已有活动记录，缺少 Codex 线程关联";
-          }
-          if (ids.has(chat)) s.gap = "已关联线程，Orca 用量缓存不可用";
-        }
-        if (db.features.settlement) {
-          const r = db.lastTurn(chat);
-          if (r)
-            s.state = { success: "上一轮已结束", failure: "上一轮失败", cancellation: "上一轮已取消" }[r.outcome] || (["running", "active"].includes(r.state) ? "执行中" : "已关联");
-        }
-        stats.set(chat, s);
-      }
-    });
-  } catch {
-    stats.clear();
-    ids.clear();
-    owners.clear();
-  }
-  const now2 = iso(), byHash = new Map([...owners].map(([k, v]) => [digest(k), v]));
-  const wanted = /* @__PURE__ */ new Map(), frozen = /* @__PURE__ */ new Map(), paths = /* @__PURE__ */ new Map();
-  for (const [chat, items] of filtered) {
-    if (items.size !== 1) continue;
-    const [item] = items, keys = [...ids.get(chat) || []];
-    const range = closed.get(item);
-    if (range) {
-      const path2 = (0, import_node_path12.join)(folder, "closed", frozenKey(item, range, chat) + ".json");
-      paths.set(chat, path2);
-      const old = jsonFile(path2);
-      if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
-        const s = byHash.get(h);
-        return !s || s.size === 1 && s.has(chat);
-      })) {
-        frozen.set(chat, old);
-        if (!keys.length || keys.length === old.keys.length && keys.every((k) => old.keys.includes(digest(k))) && focus2 === void 0 && !old.usage.partial && old.usage.inputs != null)
-          continue;
-      }
-    }
-    if (keys.length) wanted.set(chat, keys);
-  }
-  const unique = new Set([...wanted.values()].flat().filter((k) => owners.get(k)?.size === 1));
-  const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
-  if (unique.size)
-    try {
-      const raw = (0, import_node_fs10.readFileSync)((0, import_node_path12.join)(p.cache, "orca-codex-usage.json"));
-      for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? (0, import_node_zlib.gunzipSync)(raw) : raw).toString()).sessions)
-        if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
-    } catch {
-    }
-  for (const [chat, keys] of wanted) {
-    const rows = [], s = stats.get(chat);
-    for (const key8 of keys) {
-      if (!unique.has(key8)) continue;
-      const v = cache.get(key8) || {};
-      const fallback = {
-        total: number2(v.totalTokens),
-        cached: number2(v.totalCachedInputTokens),
-        inputs: number2(v.totalInputTokens),
-        outputs: number2(v.totalOutputTokens),
-        reasoning: number2(v.totalReasoningOutputTokens),
-        source: "Orca 缓存"
-      };
-      let row = indexed.get(key8) || fallback;
-      if ((fallback.total || 0) > (row.total || 0)) row = fallback;
-      if (!row.total) continue;
-      if (row.total === fallback.total) for (const k in fallback) row[k] ??= fallback[k];
-      rows.push(row);
-    }
-    if (!rows.length) {
-      s.gap = keys.some((k) => !unique.has(k)) ? "线程跨会话复用，无法单独归属" : "已有线程关联，本地用量来源未收录这个线程";
-      continue;
-    }
-    const u = {
-      partial: rows.length !== keys.length,
-      sources: [...new Set(rows.map((r) => r.source))].sort()
-    };
-    for (const k of ["total", "inputs", "outputs", "cached", "reasoning"])
-      u[k] = rows.every((r) => r[k] != null) ? rows.reduce((n, r) => n + r[k], 0) : null;
-    s.usage = u;
-    const path2 = paths.get(chat);
-    if (path2) {
-      const old = frozen.get(chat);
-      if (old && old.usage.total > u.total) continue;
-      if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) && JSON.stringify(old.activity) === JSON.stringify(s.activity))
-        continue;
-      const record7 = {
-        version: 2,
-        keys: keys.map(digest).sort(),
-        usage: u,
-        activity: s.activity ?? null,
-        at: now2
-      };
-      if (saveCache(path2, record7)) frozen.set(chat, record7);
-      else frozen.delete(chat);
-    }
-  }
-  for (const [chat, r] of frozen) {
-    const live = stats.get(chat);
-    const activity2 = live?.activity && (!r.activity || live.activity.tools >= r.activity.tools) ? live.activity : r.activity;
-    stats.set(chat, { ...live, usage: { ...r.usage, snapshot: r.at }, activity: activity2 });
-  }
-  return { stats, at: [...stats.values()].some((s) => s.usage) ? now2 : null };
-}
-
-// engine/ledger.ts
-function progression(tickets3, events2, summaries, n) {
-  const current4 = tickets3.get(n), pid = current4.projectId;
-  const team2 = new Map([...tickets3].filter(([k, t]) => t.projectId === pid && (pid || k === n)));
-  const versions2 = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
-  for (const id of team2.keys()) {
-    versions2.set(id, /* @__PURE__ */ new Map());
-    parents.set(id, /* @__PURE__ */ new Set());
-    children.set(id, /* @__PURE__ */ new Set());
-  }
-  function connect(id, k) {
-    if (team2.has(k) && k < id) {
-      parents.get(id).add(k);
-      children.get(k).add(id);
-    }
-  }
-  for (const r of summaries) {
-    if (!team2.has(r.item) || r.projectId !== pid) continue;
-    versions2.get(r.item).set(r.version, r);
-    for (const k of r.related || []) connect(r.item, k);
-  }
-  for (const [id, t] of team2) {
-    if (t.relatedItem) connect(id, t.relatedItem);
-    for (const s of [t.title, ...values(t.strategy?.materials)])
-      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) connect(id, +m[1]);
-    const rows = versions2.get(id);
-    for (const [at2, x] of events2.get(id) || []) {
-      const v = x.version || 1;
-      if (rows.has(v)) continue;
-      if (x.op === "verdict" && x.result === "PASS") rows.set(v, { result: "PASS", summary: x.evidence, at: at2 });
-      else if (x.op === "cancel" || x.externalClosure)
-        rows.set(v, { result: x.op === "cancel" ? "CANCELED" : "UNVERIFIED", summary: x.note, at: at2 });
-    }
-  }
-  function info(id, relation) {
-    const t = team2.get(id);
-    return {
-      item: id,
-      relation,
-      title: label(t.title, 115),
-      versions: versions2.get(id).size,
-      at: t.created || t.updated
-    };
-  }
-  function walk(edges, kind2) {
-    const found = /* @__PURE__ */ new Set(), stack = [n];
-    while (stack.length)
-      for (const k of edges.get(stack.pop()))
-        if (!found.has(k)) {
-          found.add(k);
-          stack.push(k);
-        }
-    return [...found].sort((a, b) => a - b).map((k) => info(k, kind2));
-  }
-  const reasons4 = /* @__PURE__ */ new Map();
-  for (const [, x] of events2.get(n) || [])
-    if (["reopen", "revise", "change", "answer"].includes(x.op) && x.version)
-      reasons4.set(x.version + 1, label(x.impact || x.note || x.summary, 180));
-  const details = versions2.get(n), latest = current4.version || 1;
-  const history = [.../* @__PURE__ */ new Set([...details.keys(), ...reasons4.keys(), latest])].filter((v) => v <= latest).sort((a, b) => b - a).map((version2) => {
-    const d = details.get(version2) || {}, row = {
-      version: version2,
-      at: d.at ?? null,
-      result: d.result ?? null,
-      reason: reasons4.get(version2) ?? null,
-      design: d.verification === "design",
-      current: version2 === current4.version
-    };
-    for (const k of [
-      "summary",
-      "decisions",
-      "implementation",
-      "risks",
-      "nextSteps",
-      "module",
-      "environment"
-    ])
-      if (d[k]) {
-        let v = String(d[k]);
-        if (d.candidate?.length >= 5) v = v.replaceAll(d.candidate, "");
-        row[k] = label(v.replace(/（SHA256 [a-fA-F0-9…. ]+）|^候选\s*=\s*/g, ""), 470);
-      }
-    for (const k of ["files", "scope", "conditions"])
-      row[k] = (d[k] || []).map((v) => label(v, 180)).filter(Boolean);
-    return row;
-  });
-  return {
-    links: [...walk(parents, "前序"), info(n, "本事项"), ...walk(children, "后续")],
-    versions: history
-  };
-}
-function activeSpan(chats2, stats, created, until, live) {
-  const floor = created ? Date.parse(created) : NaN;
-  const limit = Date.parse(until);
-  const spans = [];
-  let partial2 = false;
-  for (const chat of chats2) {
-    const data = stats.get(chat)?.execution;
-    if (!data?.windows.length || data.incomplete) partial2 = true;
-    for (const [a, b] of data?.windows ?? []) {
-      if (b == null && !live) {
-        partial2 = true;
-        continue;
-      }
-      const start3 = Math.max(a, floor), end = Math.min(b ?? limit, limit);
-      if (start3 < end) spans.push([start3, end]);
-    }
-  }
-  let right = -Infinity, ms = 0;
-  for (const [start3, end] of spans.sort((a, b) => a[0] - b[0])) {
-    ms += Math.max(0, end - Math.max(start3, right));
-    right = Math.max(right, end);
-  }
-  return { seconds: spans.length ? Math.round(ms / 1e3) : null, partial: partial2 };
-}
-function reflect(p, cards, owner2, versions2) {
-  if (!owner2 || !cards.length) return;
-  try {
-    const states = nativeStates(p.cache, owner2);
-    for (const c of cards) {
-      const v = versions2.get(c.item), r = states.get(c.item);
-      if (v == null || !r || r.version < v) continue;
-      const status4 = String(r.status).replaceAll("_", "-").replace(/^cancelled$/, "canceled");
-      const terminal = ["done", "canceled"].includes(status4);
-      const reopen3 = r.version > v && c.closed && ["working", "in-progress", "planned", "needs-you", "waiting"].includes(status4);
-      c.native = status4;
-      if (!c.closed && ["needs-you", "paused", "waiting"].includes(status4)) {
-        c.stage = NATIVE[status4];
-        c.phase = STAGES[c.stage];
-        c.execution = c.phase;
-        c.attention = true;
-        if (!c.approval && status4 !== "waiting") c.next = "";
-        continue;
-      }
-      if (!terminal && !reopen3) continue;
-      c.stage = terminal ? status4 : NATIVE[status4] || "native";
-      if (status4 === "canceled" || reopen3) c.verdict = null;
-      if (c.phase !== "已结束·未验收" || !terminal) c.phase = STAGES[c.stage] || "进行中";
-      c.closed = terminal;
-      c.next = "";
-      c.execution = c.phase;
-      const stamp = terminal ? r.ended || r.updated_at : r.updated_at;
-      if (typeof stamp === "number" && stamp > 0 && stamp < 2534023008e5) {
-        c.updated = iso(stamp);
-        c.elapsed = secs(c.created || void 0, terminal ? c.updated : iso());
-      }
-    }
-  } catch {
-  }
-}
-var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval".split(
-  " "
-);
-function readCards(p, op, item, capture) {
-  if (!(0, import_node_fs11.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
-  const now2 = iso(), single = op === "run", brief4 = op === "list", tickets3 = /* @__PURE__ */ new Map(), versions2 = /* @__PURE__ */ new Map(), native2 = /* @__PURE__ */ new Map(), events2 = /* @__PURE__ */ new Map();
-  const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
-  const { owner: owner2, summaries } = withDb(p.db, (db) => {
-    for (const r of db.all("SELECT id,data FROM tickets" + filter, ...params))
-      tickets3.set(r.id, JSON.parse(r.data));
-    const nativeTable = db.has("native");
-    const column = nativeTable && db.all("PRAGMA table_info(native)").some((r) => r.name === "version") ? "version" : "NULL";
-    if (nativeTable)
-      for (const r of db.all("SELECT id,data," + column + " version FROM native" + filter, ...params)) {
-        const d = JSON.parse(r.data);
-        native2.set(r.id, d);
-        versions2.set(r.id, r.version);
-        if (!tickets3.has(r.id))
-          tickets3.set(r.id, {
-            item: r.id,
-            stage: NATIVE[d.status] || "native",
-            title: d.title,
-            updated: d.updated,
-            project: "仅原生记录"
-          });
-      }
-    for (const r of db.all(
-      "SELECT item,ts,data FROM events" + (single ? " WHERE item=?" : "") + " ORDER BY rowid",
-      ...params
-    )) {
-      if (!tickets3.has(r.item)) continue;
-      if (!events2.has(r.item)) events2.set(r.item, []);
-      events2.get(r.item).push([r.ts, JSON.parse(r.data)]);
-    }
-    const hasConfig = db.has("config");
-    return {
-      owner: hasConfig && db.one("SELECT data FROM config WHERE name='bot'")?.data,
-      summaries: op === "detail" && hasConfig ? db.all("SELECT data FROM config WHERE name LIKE 'delivery:%'").map((r) => JSON.parse(r.data)) : []
-    };
-  });
-  const links = /* @__PURE__ */ new Map(), closed = /* @__PURE__ */ new Map(), traces = /* @__PURE__ */ new Map();
-  for (const [id, t2] of tickets3) {
-    const h = trace(t2, events2.get(id) || [], now2, brief4 || item != null && item !== id);
-    traces.set(id, h);
-    for (const c of h.roles.keys()) {
-      if (!links.has(c)) links.set(c, /* @__PURE__ */ new Set());
-      links.get(c).add(id);
-    }
-    if (t2.stage === "done" || t2.stage === "canceled") closed.set(id, [t2.created, t2.updated]);
-  }
-  const details = op === "detail" && item != null && tickets3.has(item) ? phaseActivity(p, tickets3.get(item), events2.get(item) ?? [], traces.get(item).roles, links) : void 0;
-  if (details && item != null)
-    for (const [chat, role2] of details.extra) {
-      links.set(chat, /* @__PURE__ */ new Set([item]));
-      traces.get(item).roles.set(chat, role2);
-    }
-  const { stats, at: at2 } = brief4 || single ? { stats: /* @__PURE__ */ new Map(), at: null } : usage(p, links, closed, item);
-  if (op === "snapshot") return { covered: [...stats.values()].filter((s) => s.usage).length };
-  const cards = [];
-  for (const [id, t2] of tickets3)
-    if (item == null || item === id)
-      cards.push(project2(t2, traces.get(id), stats, now2, native2.get(id), brief4));
-  reflect(p, cards, owner2, versions2);
-  if (brief4) {
-    cards.sort(
-      (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || "").localeCompare(a.updated || "")
-    );
-    return {
-      cards: cards.map((c) => {
-        const raw = tickets3.get(c.item);
-        return {
-          ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
-          ...!c.closed && (recoveryTargets(raw, c, native2.get(c.item)).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
-          ...raw.teamScope ? { team: raw.teamScope.team } : {},
-          authority: authorityView(raw.authority, !c.closed && !!raw.version),
-          ...raw.version ? { version: raw.version } : {}
-        };
-      }),
-      asOf: now2
-    };
-  }
-  if (!cards.length) return null;
-  const card2 = cards[0];
-  const t = tickets3.get(card2.item);
-  Object.assign(
-    card2,
-    {
-      ...t.teamScope ? { team: t.teamScope.team } : {},
-      authority: authorityView(t.authority, !card2.closed && !!t.version)
-    },
-    decisionReport(
-      card2.closed && t.stage === "decision" ? { ...t, stage: card2.stage } : t,
-      events2.get(card2.item) ?? [],
-      now2
-    )
-  );
-  const targets = recoveryTargets(t, card2, native2.get(card2.item));
-  capture?.(targets);
-  const recovery = targets.map((target2) => target2.view);
-  if (recovery.length) Object.assign(card2, { recovery });
-  const has = (code) => recovery.some((row) => row.code === code);
-  const pending5 = has("pending") ? pendingNotice(t) : void 0;
-  const status4 = card2.closed ? [] : health(t).filter((row) => ["registered", "reviewed"].includes(row.code) || has(row.code));
-  if (status4.length) Object.assign(card2, { health: status4 });
-  if (pending5) {
-    const { action: action2, job, role: role2 } = pending5;
-    Object.assign(card2, { pendingNotice: { action: action2, job, role: role2 } });
-  }
-  if (t.codeReview) {
-    const grant = withDb(
-      p.db,
-      (db) => db.one("SELECT data FROM config WHERE name=?", "podweft:publication:" + t.item)?.data
-    );
-    Object.assign(card2, { audit: auditSummary(t, grant ? JSON.parse(grant) : void 0) });
-  }
-  const flow = workflowNext(t.workflow);
-  if (flow)
-    Object.assign(card2, {
-      workflow: {
-        team: flow.team,
-        name: flow.name,
-        revision: flow.revision,
-        step: flow.step,
-        ...flow.failure ? { failure: flow.failure } : {}
-      }
-    });
-  if (single) return card2;
-  return {
-    ...card2,
-    ...efficiencyScope(card2, stats, details, now2, activeSpan),
-    pendingCleanupVersions: Object.entries(t.qaCleanup ?? {}).filter(([, s]) => s === "pending").map(([v]) => Number(v)).filter(Number.isSafeInteger),
-    usageAt: at2,
-    evolution: progression(tickets3, events2, summaries, item),
-    ...details ? { phaseActivity: details.phases, phasePartial: details.partial, directChats: details.extra.size } : {}
-  };
-}
-
-// scheduler/summary-report.ts
-function compact2(scope2) {
-  const roles = /* @__PURE__ */ new Map();
-  const linked2 = scope2.roles.filter((r) => typeof r.role === "string");
-  for (const r of linked2) {
-    const list = roles.get(r.role) ?? [];
-    list.push(r);
-    roles.set(r.role, list);
-  }
-  const sum = (rows, value) => {
-    const known = rows.map(value).filter((n) => typeof n === "number" && Number.isFinite(n));
-    return known.length ? known.reduce((s, n) => s + n, 0) : null;
-  };
-  const group = (rows) => ({
-    calls: sum(rows, (r) => r.activity?.tools),
-    nonzeroOrFailed: sum(rows, (r) => r.activity?.failed),
-    tokens: sum(rows, (r) => r.usage?.total),
-    cachedInput: sum(rows, (r) => r.usage?.cached),
-    output: sum(rows, (r) => r.usage?.outputs),
-    coverage: rows.filter((r) => r.usage).length,
-    chats: rows.length
-  });
-  return {
-    attempts: scope2.attempts,
-    directCount: scope2.directCount,
-    replies: scope2.replies,
-    nativeReplies: scope2.nativeReplies,
-    activeSeconds: scope2.timing?.seconds ?? null,
-    wallSeconds: scope2.wallSeconds,
-    otherSeconds: scope2.otherSeconds,
-    partial: !!(scope2.partial || scope2.timing?.partial || scope2.unlinked),
-    ...group(linked2),
-    unlinked: scope2.unlinked,
-    cost: null,
-    roles: Object.fromEntries(
-      [...roles].map(([role2, rows]) => [
-        role2,
-        {
-          ...group(rows),
-          signals: summarizeSignals(rows),
-          ...role2 === LEAD ? { coordinationSeconds: sum(rows, (r) => r.coordination?.seconds) } : {
-            assignments: sum(rows, (r) => r.attempts),
-            finishedSeconds: sum(rows, (r) => r.measured ? r.seconds : null)
-          }
-        }
-      ])
-    )
-  };
-}
-function summaryReport(sandbox, item, phase) {
-  const paths = locations(sandbox ? (0, import_node_path13.dirname)(String(sandbox)) : (0, import_node_os5.homedir)());
-  if (sandbox) {
-    paths.base = String(sandbox);
-    paths.db = (0, import_node_path13.join)(paths.base, "state.sqlite");
-    paths.cache = (0, import_node_path13.join)(paths.home, "Orca");
-  } else paths.cache = orcaProfile();
-  const detail = readCards(paths, "detail", item);
-  if (!detail || !("phaseGroups" in detail)) throw new ValueError("未找到原事项");
-  const matches2 = detail.phaseGroups.filter((g) => g.label === phase);
-  if (phase) ensure(matches2.length === 1, "阶段不存在或有重名，请核实原事项阶段");
-  const scope2 = matches2[0] ?? detail;
-  const activity2 = matches2[0]?.indexes.map((i) => detail.phaseActivity?.[i]);
-  return {
-    item,
-    scope: phase ?? "all",
-    stage: detail.stage,
-    totals: compact2(scope2),
-    ...phase ? { activity: activity2 } : {
-      verdict: detail.verdict,
-      stages: detail.phaseGroups.map((g) => ({
-        label: g.label,
-        calls: compact2(g).calls,
-        attempts: g.attempts,
-        activeSeconds: g.timing.seconds,
-        tokens: g.tokens,
-        partial: g.partial
-      }))
-    },
-    pendingCleanupVersions: detail.pendingCleanupVersions.filter(
-      (v) => !activity2 || activity2.some((r) => r?.version === v)
-    ),
-    ...detail.phasePartial ? { phasePartial: true } : {},
-    note: "耗时为秒。活跃时间合并并行区间，otherSeconds 含等待和未观测时段，派工耗时含等待。缺项为 null，跨阶段会话不分摊 Token 和诊断。checks 仅指最后一次逐项回执，裁决看 result。非零退出含预期失败，费用不估算。" + (scope2.directCount ? "原生直派回复不等于验收。" : "")
-  };
-}
-
-// scheduler/cli.ts
 function options4(args) {
   const fields2 = {}, pos = [];
   for (let i = 0; i < args.length; i++) {

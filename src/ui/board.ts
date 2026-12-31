@@ -52,6 +52,30 @@ function authorityButton(t: BoardItem) {
     msg('授权 ') + 'L' + t.authority.level,
   )
 }
+// A manual closure keeps the native "done" stage but was never accepted: use
+// the attention tone instead of the accepted green so it is not read as a pass.
+function phaseText(t: BoardItem) {
+  if (!t.closed || t.stage !== 'done' || t.externalClosure) return tr(t.phase)
+  return msg(
+    t.verdict === 'PASS'
+      ? '已验收通过'
+      : t.verdict === 'FAIL'
+        ? '验收未通过'
+        : t.verdict === 'BLOCKED'
+          ? '验收受阻'
+          : '无验收记录',
+  )
+}
+const chipTone = (t: BoardItem): string => {
+  const bucket = Model.bucket(t)
+  if (bucket !== 3) return ['dim', '', 'warn'][bucket]
+  if (t.externalClosure) return t.stage === 'canceled' ? 'dim' : 'warn'
+  return t.stage !== 'done' || !t.verdict ? 'dim' : t.verdict === 'PASS' ? 'ok' : 'warn'
+}
+function closedHue(t: BoardItem) {
+  const tone = chipTone(t)
+  return tone === 'ok' ? hues[3] : tone === 'warn' ? hues[2] : hues[0]
+}
 function requestList(rows: BoardItem[], s: BoardState) {
   const view = Model.slice(rows, s.pageIndex, 15)
   const en = s.language === 'en'
@@ -79,11 +103,7 @@ function requestList(rows: BoardItem[], s: BoardState) {
             ]),
             h('span', t.project || '—'),
             h('span', [
-              h(
-                'span',
-                { class: 'chip ' + ['dim', '', 'warn', t.stage === 'done' ? 'ok' : 'dim'][Model.bucket(t)] },
-                [h('i', { class: 'light' }), tr(t.phase)],
-              ),
+              h('span', { class: 'chip ' + chipTone(t) }, [h('i', { class: 'light' }), phaseText(t)]),
               authorityButton(t),
             ]),
             h('span', t.attempts + (en ? '' : ' 次')),
@@ -162,7 +182,7 @@ function calendar(rows: BoardItem[], s: BoardState) {
             const title =
               t.title +
               ' · ' +
-              tr(t.phase) +
+              phaseText(t) +
               ' · ' +
               s.date(start(t)) +
               ' — ' +
@@ -179,7 +199,11 @@ function calendar(rows: BoardItem[], s: BoardState) {
                 'div',
                 {
                   class: 'slot',
-                  style: { '--hue': hues[Model.bucket(t)], '--begin': a + '%', '--finish': b + '%' },
+                  style: {
+                    '--hue': t.closed ? closedHue(t) : hues[Model.bucket(t)],
+                    '--begin': a + '%',
+                    '--finish': b + '%',
+                  },
                 },
                 [
                   ...days.map((d) => h('i', { class: cls(d) })),
@@ -191,7 +215,7 @@ function calendar(rows: BoardItem[], s: BoardState) {
                   h(
                     'button',
                     { ...attrs, class: 'rangeLabel ' + ((a + b) / 2 >= 50 ? 'before' : '') },
-                    tr(t.phase),
+                    phaseText(t),
                   ),
                 ],
               ),

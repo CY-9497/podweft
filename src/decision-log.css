@@ -94,6 +94,23 @@
   color: var(--muted);
   margin-top: 3px;
 }
+.deliveryState {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px var(--inset);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  background: color-mix(in srgb, var(--amber) 8%, transparent);
+}
+.deliveryState.ok {
+  background: color-mix(in srgb, var(--teal) 8%, transparent);
+}
+.deliveryState small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .decisionOverview {
   display: grid;
   align-items: center;

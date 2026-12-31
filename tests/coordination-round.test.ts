@@ -339,6 +339,7 @@ it('withholds prior answers from blind QA and restricts cache reuse to identical
     const open = dispatch_context(db, 'msg_page')
     expect(open).toHaveProperty('cacheHint.cache', 'PRIOR_CACHE')
     expect(open.goal).toMatch(/同版.*产物/)
+    expect(open.goal).toContain('全量回归')
     expect(open.resultCommand).toContain('ui+api')
     expect(open.resultCommand).toContain('node --disable-warning=ExperimentalWarning $rd test-results')
     expect(ctx.goal).not.toContain('产物')

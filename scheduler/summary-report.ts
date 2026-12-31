@@ -72,7 +72,7 @@ function compact(scope: Omit<Scope, 'label' | 'indexes'>) {
     ),
   }
 }
-export function summaryReport(sandbox: FilePath | null, item: number, phase?: string) {
+function readDetail(sandbox: FilePath | null, item: number) {
   const paths = locations(sandbox ? dirname(String(sandbox)) : homedir())
   if (sandbox) {
     paths.base = String(sandbox)
@@ -81,6 +81,36 @@ export function summaryReport(sandbox: FilePath | null, item: number, phase?: st
   } else paths.cache = orcaProfile()
   const detail = readCards(paths, 'detail', item)
   if (!detail || !('phaseGroups' in detail)) throw new ValueError('未找到原事项')
+  return detail
+}
+
+// Use the last matching group by version, not its display title. Reporting is
+// optional and must never turn a completed native close into a retry.
+export function finalMetrics(sandbox: FilePath | null, item: number, version: number) {
+  try {
+    const detail = readDetail(sandbox, item)
+    const group = detail.phaseGroups.at(-1)
+    const phases = detail.phaseActivity
+    if (!group || !phases || phases[group.indexes.at(-1) ?? -1]?.version !== version) return
+    const data = compact(group)
+    return {
+      scope: group.label,
+      calls: data.calls,
+      byRole: Object.fromEntries(Object.entries(data.roles).map(([role, value]) => [role, value.calls])),
+      tokens: data.tokens,
+      cachedInput: data.cachedInput,
+      output: data.output,
+      coverage: data.coverage,
+      chats: data.chats,
+      partial: data.partial || !!detail.phasePartial,
+      activity: group.indexes.map((i) => ({ label: phases[i].label, calls: phases[i].calls })),
+    }
+  } catch {
+    return
+  }
+}
+export function summaryReport(sandbox: FilePath | null, item: number, phase?: string) {
+  const detail = readDetail(sandbox, item)
   const matches = detail.phaseGroups.filter((g) => g.label === phase)
   if (phase) ensure(matches.length === 1, '阶段不存在或有重名，请核实原事项阶段')
   const scope = matches[0] ?? detail

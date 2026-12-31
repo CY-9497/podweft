@@ -22,6 +22,11 @@ function panel(view: number, flow: FlowEvent[], extra: Partial<ReplayState> = {}
     full: false,
     more: false,
     phase: '实施',
+    stage: 'build',
+    closed: false,
+    verdict: null,
+    externalClosure: false,
+    updated: ts,
     title: 'Example',
     language: 'zh',
     logType: 0,
@@ -198,5 +203,69 @@ describe('run workbench records', () => {
     expect(html).toContain('Unavailable')
     expect(html).not.toContain('data-a="authority:7"')
     expect(html).not.toMatch(/handoffStatus|class="row play"|class="events box"|日期错误|class="loom"/)
+  })
+
+  it('marks accepted deliveries apart from manually closed or canceled ones', async () => {
+    const pass: FlowEvent[] = [
+      sent,
+      { kind: 'reply', ts, send: 0, note: '实测通过' },
+      { kind: 'verdict', ts, result: 'PASS', note: '页面核对通过' },
+    ]
+    const accepted = await panel(2, pass, {
+      stage: 'done',
+      closed: true,
+      verdict: 'PASS',
+      externalClosure: false,
+    })
+    expect(accepted).toContain('data-delivery="accepted"')
+    expect(accepted).toContain('已验收通过')
+    expect(accepted).toContain('PASS')
+    expect(accepted).not.toContain('未验收')
+    expect(await panel(2, [], { stage: 'done', closed: true, verdict: 'FAIL' })).toContain('验收未通过')
+    expect(await panel(2, [], { stage: 'done', closed: true })).toContain('无验收记录')
+    expect(
+      await panel(2, [], { stage: 'done', closed: true, verdict: 'PASS', externalClosure: true }),
+    ).not.toContain('已验收通过')
+    const manual = await panel(2, pass.slice(0, 2), {
+      stage: 'done',
+      closed: true,
+      verdict: null,
+      externalClosure: true,
+    })
+    expect(manual).toContain('data-delivery="manual"')
+    expect(manual).toContain('未验收')
+    expect(manual).toContain('手动结束')
+    expect(manual).toContain('未判验收通过')
+    expect(manual).not.toContain('已验收通过')
+    expect(manual).not.toContain('PASS')
+    const canceled = await panel(2, pass.slice(0, 2), {
+      stage: 'canceled',
+      closed: true,
+      verdict: null,
+      externalClosure: true,
+    })
+    expect(canceled).toContain('data-delivery="canceled"')
+    expect(canceled).toContain('手动取消')
+    expect(canceled).toContain('未验收')
+    // Open items and ledger-side cancellations keep the plain delivery record.
+    expect(await panel(2, pass)).not.toContain('deliveryState')
+    const ledgerCanceled = await panel(2, pass.slice(0, 2), {
+      stage: 'canceled',
+      closed: true,
+      verdict: null,
+      externalClosure: false,
+    })
+    expect(ledgerCanceled).not.toContain('deliveryState')
+    const en = await panel(2, pass.slice(0, 2), {
+      language: 'en',
+      stage: 'done',
+      closed: true,
+      verdict: null,
+      externalClosure: true,
+    })
+    expect(en).toContain('Not accepted')
+    expect(en).toContain('Closed manually')
+    expect(en).toContain('acceptance was not granted')
+    setLanguage('zh')
   })
 })

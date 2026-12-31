@@ -347,6 +347,16 @@ function receiveList(list: ReturnType<PanelRequests['list']> | null) {
     stop()
   }
 }
+// Only empty ledgers need an installation probe. Do not delay populated
+// boards, or carry an old probe across navigation and newer requests.
+async function boardReadiness(seq: number) {
+  const info = await ask('setupPreview').catch(() => null)
+  if (seq === activeRequest && state.page === Page.Board)
+    state.boardSetup = info
+      ? { readiness: info.readiness, available: info.hosts.filter((h) => h.unique).map((h) => h.id) }
+      : null
+}
+const needsProbe = () => !state.data.length && !state.firstRun && !state.loadNotice && !state.schema
 let boardDirty = false
 async function flushBoard() {
   if (
@@ -370,6 +380,10 @@ async function flushBoard() {
       return
     }
     receiveList(list)
+    if (needsProbe()) {
+      await boardReadiness(seq)
+      if (state.page !== Page.Board || seq !== activeRequest) return
+    }
     render()
   } catch {
     if (state.page === Page.Board && seq === activeRequest) handleError()
@@ -390,6 +404,10 @@ async function refresh(force = true) {
       const list = await ask('list', { force }).catch(() => null)
       if (!current()) return
       receiveList(list)
+      if (target === Page.Board && needsProbe()) {
+        await boardReadiness(seq)
+        if (!current()) return
+      }
     }
     if (among(target, Page.Run, Page.Metrics)) {
       const id =

@@ -109,6 +109,10 @@ export const state = {
   accountSearch: '',
   formBusy: false,
   firstRun: false,
+  boardSetup: null as {
+    readiness: import('./contracts').SetupPreview['readiness']
+    available: string[]
+  } | null,
   firstTask: undefined as import('../../host/onboarding').FirstTask | undefined,
   saveQueue: Promise.resolve(),
   stale: false,

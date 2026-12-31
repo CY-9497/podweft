@@ -1,3 +1,4 @@
+import { finalMetrics } from './summary-report'
 import { botName } from '../engine/role-binding'
 import { delegatedStep, consult } from './delegation'
 import { randomUUID } from 'node:crypto'
@@ -223,6 +224,15 @@ function perform(opt: Options, t: ActionTask, action: Action, x: Fields, execute
   if (out.continuation) result.continuation = out.continuation
   if (action === 'finish' && final.requestRef)
     result.replyHint = '核实以原 requestRef 关联回复入口一次，勿重复发送'
+  if (action === 'finish' && final.mode === 'report' && final.currentPhase) {
+    const metrics = finalMetrics(null, final.item, final.version)
+    if (metrics)
+      Object.assign(result, {
+        metrics,
+        metricsHint:
+          '本阶段截至结单的实测值，逐项工具次数用 activity。Token 含缓存，partial 时仅报已覆盖会话合计，费用未知。',
+      })
+  }
   const context =
     final.coordinatorChat && ['decide', 'phase-blocked', 'reopen', 'finish'].includes(action)
       ? pressureHint('coordinator', contextLoad(final.coordinatorChat), readLedger(home, thresholds))

@@ -287,6 +287,7 @@ export function project(
     title: title(t.title),
     project: label(t.project),
     stage: t.stage,
+    externalClosure: !!t.externalClosure,
     created: t.created ?? null,
     flow,
     coordinator: t.coordinatorChat ?? null,
