@@ -39,8 +39,15 @@ function scenario() {
     assignee: { ...owner, kind: 'bot' },
   }
   const cards = [card]
-  insert(p, sample(1, { run: 'run_1', coordinatorChat: chat.id, nativeVersion: 3 }))
-  withDb(p.db, (db) => db.run("INSERT INTO config VALUES('bot','lead')"), 'write')
+  withDb(
+    p.db,
+    (db) => {
+      const t = sample(1, { run: 'run_1', coordinatorChat: chat.id, nativeVersion: 3 })
+      db.run('INSERT INTO tickets VALUES(?,?)', t.item, JSON.stringify(t))
+      db.run("INSERT INTO config VALUES('bot','lead')")
+    },
+    'write',
+  )
   const send = vi.fn((): unknown => ({ messageId: 'msg_abc' }))
   fake.cli.mockImplementation((_exe: null, ...args: string[]) => {
     if (args[1] === 'chats') return { chats: [home, chat] }

@@ -1,16 +1,27 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach } from 'vitest'
 import { locations, initialize, withDb, type Ticket, type Paths, type Row } from '../engine/store'
 const roots: string[] = []
+// The schema is constant within one test file. Seed a new private database
+// from closed, empty bytes. Never share a connection or relax durability.
+let emptyLedger: Buffer | undefined
 export function sandbox(init = true) {
   // TEMP can contain an 8.3 profile name on GitHub's Windows runners.
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'pw-spec-')))
   roots.push(home)
   const p = locations(home, home)
   mkdirSync(p.cache)
-  if (init) initialize(p)
+  if (init) {
+    if (!emptyLedger) {
+      initialize(p)
+      emptyLedger = readFileSync(p.db)
+    } else {
+      mkdirSync(p.base)
+      writeFileSync(p.db, emptyLedger, { flag: 'wx', mode: 0o600 })
+    }
+  }
   return p
 }
 afterEach(() => {

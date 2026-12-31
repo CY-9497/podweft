@@ -1,10 +1,10 @@
 import { it, expect } from 'vitest'
 import { join } from 'node:path'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { sandbox, sample, insert } from './fixture'
 import { saveResources, resourceView } from '../engine/resources'
 import { type Row, withDb, writeFileAtomic } from '../engine/store'
-import { identity, cleanUrl } from '../engine/config'
+import { identity, cleanUrl, names } from '../engine/config'
 const site = 'https://one.example'
 const pool = { key: site, domain: 'demo', name: '共享测试池', idle: '10', workers: '4', browsers: '2' }
 const env = {
@@ -25,6 +25,9 @@ const env = {
 }
 const account = { pool: site, login: 'example-user', password: 'mock/value', alias: 'mock', on: true }
 const key = identity('demo', account.login)
+// Snapshot the common, home-independent initial configuration once. Every
+// scenario still has its own real SQLite file, project path and writes.
+let seed: { files: [string, Buffer][]; db: Buffer } | undefined
 function setup() {
   const p = sandbox()
   const project = {
@@ -46,10 +49,17 @@ function setup() {
   const hold = (event: string) =>
     withDb(p.db, (db) => db.put('hold:' + key, { reason: 'unknown', event }), 'write')
   const get = (name: string) => JSON.parse(readFileSync(join(p.base, name + '.json'), 'utf8'))
-  put('pool', pool)
-  put('env', env)
+  if (!seed) {
+    put('pool', pool)
+    put('env', env)
+    put('account', account)
+    const files = names.map((name) => name + '.json').filter((name) => existsSync(join(p.base, name)))
+    seed = { db: readFileSync(p.db), files: files.map((name) => [name, readFileSync(join(p.base, name))]) }
+  } else {
+    writeFileSync(p.db, seed.db)
+    for (const [name, contents] of seed.files) writeFileSync(join(p.base, name), contents, { flag: 'wx' })
+  }
   put('project', project)
-  put('account', account)
   return { p, view, put, edit, get, hold, project }
 }
 it('round trips projects, environments, and policy without exposing credentials', () => {
