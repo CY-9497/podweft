@@ -459,3 +459,45 @@ it('reuses only an empty schema across fixture homes, never tickets, leases or f
   expect(withDb(one.db, (db) => db.tickets())).toHaveLength(1)
   expect(withDb(two.db, (db) => db.one('PRAGMA journal_mode')?.journal_mode)).toBe('delete')
 })
+
+it('keeps multiline assignment, receipt and verdict text complete while redacting the whole field', () => {
+  const work = '只读复验\n' + '核对样本'.repeat(165) + '\n派工末行。'
+  const note = '逐条复验'.repeat(80) + '\n回执末行'
+  const evidence = '查看结果'.repeat(64) + '\n验收末行'
+  const ref = 'msg_test'
+  const records = seq([
+    { op: 'candidate' },
+    { op: 'reserve', role: '测试工程师', note: work },
+    { op: 'attach', ref, chat: randomUUID() },
+    { op: 'release', ref, completed: true, confirmed: true, note },
+    { op: 'verdict', result: 'PASS', evidence },
+  ])
+  const value = trace(sample(), records, stamp)
+  expect(value.flow.map((e) => e.note)).toEqual([work, note, evidence])
+  expect(value.timeline.at(-1)?.note).toMatch(/…$/)
+  expect(trace(sample(), records, stamp, true).flow.every((e) => !e.note)).toBe(true)
+  const old = '记录'.repeat(1300) + '\n归档末行'
+  const secret = '前文'.repeat(170) + '\ntoken: private-test'
+  const safe = trace(
+    sample(),
+    seq([
+      { op: 'verdict', evidence: old },
+      { op: 'verdict', evidence: secret },
+      {
+        op: 'verdict',
+        evidence:
+          '读取 C:\\Users\\local\\folder\\private.txt\nhttps://example.org/a?user=private-test\n' +
+          randomUUID() +
+          '\n完成',
+      },
+    ]),
+    stamp,
+  )
+  expect(safe.flow[0].note).toBe(old)
+  expect(safe.flow[1].note).toBe('含敏感信息，已省略')
+  expect(
+    trace(sample(), seq([{ op: 'verdict', evidence: 'api\nkey: private-test' }]), stamp).flow[0].note,
+  ).toBe('含敏感信息，已省略')
+  expect(safe.flow[2].note).toContain('完成')
+  expect(JSON.stringify(safe.flow)).not.toMatch(/private|Users|example.org/)
+})

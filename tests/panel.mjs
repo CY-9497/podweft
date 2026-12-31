@@ -734,14 +734,18 @@ try {
     const add = (item, rows) => {
       for (const [op, extra] of rows) event.run(randomUUID(), item, now, JSON.stringify({ op, ...extra }))
     }
+    const assignment = '只读复验\n' + '长任务'.repeat(220) + '\n派工末行'
+    const receipt = '测试回执'.repeat(80) + '\n回执末行'
+    const verdict = '验收内容\n' + 'longFilename_'.repeat(22) + '\n验收末行'
     add(46, [
       ['reserve', { job: 'dev', role: '前端工程师', note: '实现页面' }],
       ['attach', { job: 'dev', ref: 'msg_dev46', chat: dev }],
       ['release', { job: 'dev', ref: 'msg_dev46', confirmed: true, completed: true, note: '已提交候选' }],
-      ['reserve', { job: 'qa', role: '测试工程师', note: '独立验收' }],
+      ['candidate', { candidate: 'v1', tester: '测试工程师' }],
+      ['reserve', { job: 'qa', role: '测试工程师', note: assignment }],
       ['attach', { job: 'qa', ref: 'msg_qa46', chat: qa }],
-      ['release', { job: 'qa', ref: 'msg_qa46', confirmed: true, completed: true, note: '实测通过' }],
-      ['verdict', { job: 'qa', result: 'PASS', candidate: 'v1', evidence: '页面核对通过', passed: ['AC1'] }],
+      ['release', { job: 'qa', ref: 'msg_qa46', confirmed: true, completed: true, note: receipt }],
+      ['verdict', { job: 'qa', result: 'PASS', candidate: 'v1', evidence: verdict, passed: ['AC1'] }],
     ])
     add(47, [
       ['reserve', { job: 'dev', role: '前端工程师', note: '实现页面' }],
@@ -825,6 +829,37 @@ try {
   assert.equal(await el('.deliveryState').getAttribute('data-delivery'), 'accepted')
   assert.match(await el('.deliveryState').innerText(), /已验收通过/)
   assert.match(await el('.deliveryLog').innerText(), /PASS/)
+  const record = el('.deliveryEntry').first()
+  await record.locator('.deliveryToggle').click()
+  assert.match(await record.locator('.deliveryNote').innerText(), /验收末行$/)
+  await record.locator('.receiptrow').click()
+  const drawer = el('#drawer[open]')
+  await drawer.waitFor()
+  for (const width of [1014, 360]) {
+    await page.setViewportSize({ width, height: 640 })
+    const content = await drawer.locator('.note').innerText()
+    assert.match(content, /派工末行/)
+    assert.match(content, /验收末行/)
+    assert.ok(await drawer.evaluate((d) => d.scrollWidth <= d.clientWidth + 1))
+    assert.ok(
+      await drawer
+        .locator('.note p')
+        .evaluateAll(
+          (nodes) =>
+            nodes.length === 2 &&
+            nodes.every(
+              (p) =>
+                p.scrollWidth <= p.clientWidth + 1 &&
+                p.scrollHeight <= p.clientHeight + 1 &&
+                getComputedStyle(p).whiteSpace === 'pre-wrap',
+            ),
+        ),
+    )
+  }
+  await click('dismiss')
+  await el('.deliveryEntry').nth(1).locator('.receiptrow').click()
+  assert.match(await drawer.locator('.note').innerText(), /回执末行/)
+  await click('dismiss')
   const portable = execFileSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', 'tools/preview.mjs', join(home, 'portable.html')],

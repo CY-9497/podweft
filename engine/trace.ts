@@ -1,5 +1,5 @@
 import { type Row, type Ticket, type EventRow, any, entries, values } from './store'
-import { LEAD, STAGES, ROLES, OPS, valid, text, title, label, secs, ownership } from './labels'
+import { LEAD, STAGES, ROLES, OPS, valid, text, title, label, deliveryText, secs, ownership } from './labels'
 interface Slot {
   role: string
   at: string
@@ -22,6 +22,7 @@ function proofFor(t: Ticket): Row | undefined {
 }
 export function trace(t: Ticket, records: EventRow[], now: string, brief = false) {
   const describe = brief ? () => '' : label
+  const body = brief ? () => '' : deliveryText
   const timeline: Row[] = [],
     flow: Row[] = [],
     runs: Row[] = []
@@ -59,7 +60,7 @@ export function trace(t: Ticket, records: EventRow[], now: string, brief = false
       role: brief ? role : text(role, 26),
       chat,
       task,
-      note: describe(a.note, 210),
+      note: body(a.note),
       partial,
     })
     if (repair && ['修复', '复验'].includes(task)) flow[idx].cause = repair.index
@@ -101,7 +102,7 @@ export function trace(t: Ticket, records: EventRow[], now: string, brief = false
         const kind = complete ? 'reply' : explicit ? 'stopped' : 'unknown'
         name = { reply: '收到回执', stopped: '未交付', unknown: '结束执行' }[kind]
         info = complete || explicit ? '' : '未记录交付结论'
-        add(kind, ts, { send: a.idx, note: describe(x.note || x.evidence, 240) })
+        add(kind, ts, { send: a.idx, note: body(x.note || x.evidence) })
         runs.push({
           role,
           chat: a.chat,
@@ -118,7 +119,7 @@ export function trace(t: Ticket, records: EventRow[], now: string, brief = false
     if (op === 'escalation' || op === 'checkpoint') {
       if (!a || (ref && a.ref !== ref)) continue
       role = a.role
-      if (op === 'escalation' && a.ref) add('alert', ts, { send: a.idx, note: describe(x.stopReason, 80) })
+      if (op === 'escalation' && a.ref) add('alert', ts, { send: a.idx, note: body(x.stopReason) })
       if (op === 'checkpoint') {
         if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role) timeline.pop()
         note = describe(x.done, 100)
@@ -143,7 +144,7 @@ export function trace(t: Ticket, records: EventRow[], now: string, brief = false
       const index = add('verdict', ts, {
         send: latest,
         result: verdict,
-        note: describe(x.evidence || x.note, 200),
+        note: body(x.evidence || x.note),
       })
       if (verdict === 'FAIL') {
         fails++
@@ -177,7 +178,7 @@ export function trace(t: Ticket, records: EventRow[], now: string, brief = false
     if (!byRef.has(j.ref)) attach(ts, { role: j.role, at: ts }, j.ref, j.chat, true)
     const send = byRef.get(j.ref)!.idx
     if (j.attention && !flow.some((e) => e.kind === 'alert' && e.send === send))
-      add('alert', j.attention.at || t.updated || now, { send, note: describe(j.attention.stopReason, 80) })
+      add('alert', j.attention.at || t.updated || now, { send, note: body(j.attention.stopReason) })
   }
   const proof = proofFor(t)
   if (t.stage === 'plan' || (t.currentPhase && t.stage === 'build') || (any(t.assessment) && !proof))

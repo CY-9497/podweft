@@ -198,7 +198,18 @@ function details(n: number) {
     h('div', { class: 'inspect' }, [
       h('h2', e?.role || selected.title),
       e
-        ? h('div', { class: 'note' }, [dt(e.ts) + ' · ' + tr(e.label), h('p', e.work), h('p', e.note)])
+        ? h('div', { class: 'note deliveryBody' }, [
+            h('small', dt(e.ts) + ' · ' + tr(e.label)),
+            e.work && e.work !== e.note
+              ? h('section', [h('b', ui('派工说明', 'Assignment')), h('p', e.work)])
+              : null,
+            e.note
+              ? h('section', [
+                  h('b', e.kind === 'verdict' ? ui('验收依据', 'Review evidence') : tr(e.label)),
+                  h('p', e.note),
+                ])
+              : null,
+          ])
         : [
             facts([
               ['当前阶段', tr(selected.phase)],

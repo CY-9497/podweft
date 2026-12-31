@@ -1796,23 +1796,27 @@ function ownership(t) {
   for (const [role3, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role3);
   return links;
 }
-function text(s, n = 120) {
-  const v = String(s || "").trim().replace(/\s+/g, " ");
+function text(s, n = 120, multiline = false) {
+  const v = String(s || "").trim().replace(/\r\n?/g, "\n").replace(multiline ? /[^\S\n]+/g : /\s+/g, " ");
   if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
-    v
+    multiline ? v.replace(/\s+/g, " ") : v
   ))
     return "含敏感信息，已省略";
   return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
 }
-function display(s, n) {
-  return text(s, n).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+function display(s, n, multiline = false) {
+  return text(s, n, multiline).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
     /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
     ""
   );
 }
 var title = (s) => display(s, Infinity).trim().replace(/\s+/g, " ") || "未命名事项";
+function cleanLabel(s, multiline) {
+  return display(s, multiline ? Infinity : 2400, multiline).replace(/[（(]\s*(?:关联|续|来自|源)?\s*#\d+\s*[）)]/g, "").replace(/#\d+|(?<![a-z0-9])AC[-_]?\d+[a-z]?(?:[/、]\d+[a-z]?)*(?![a-z0-9])/gi, "").replace(multiline ? /[^\S\n]+/g : /\s+/g, " ");
+}
+var deliveryText = (s) => cleanLabel(s, true).trim();
 function label(s, n = 160) {
-  const v = display(s, 2400).replace(/[（(]\s*(?:关联|续|来自|源)?\s*#\d+\s*[）)]/g, "").replace(/#\d+|(?<![a-z0-9])AC[-_]?\d+[a-z]?(?:[/、]\d+[a-z]?)*(?![a-z0-9])/gi, "").replace(/\s+/g, " ").replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, "");
+  const v = cleanLabel(s, false).replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, "");
   return v.slice(0, n).trimEnd() + (v.length > n ? "…" : "");
 }
 function secs(a, b) {
@@ -4155,12 +4159,13 @@ function proofFor(t) {
 }
 function trace(t, records, now, brief = false) {
   const describe2 = brief ? () => "" : label;
+  const body = brief ? () => "" : deliveryText;
   const timeline = [], flow = [], runs = [];
   const slots = /* @__PURE__ */ new Map(), byRef = /* @__PURE__ */ new Map(), chats = ownership(t);
   let verdict = null, unfinished = 0, changes = 0, fails = 0, tester = "测试工程师", latest = null, stage = "plan";
   let repair = null;
-  function add2(kind, ts, body) {
-    return flow.push({ kind, ts, ...body }) - 1;
+  function add2(kind, ts, body2) {
+    return flow.push({ kind, ts, ...body2 }) - 1;
   }
   function attach(ts, a, ref2, id, partial2 = false) {
     const role3 = a.role, chat = valid(id) ? id : null;
@@ -4170,7 +4175,7 @@ function trace(t, records, now, brief = false) {
       role: brief ? role3 : text(role3, 26),
       chat,
       task: task2,
-      note: describe2(a.note, 210),
+      note: body(a.note),
       partial: partial2
     });
     if (repair && ["修复", "复验"].includes(task2)) flow[idx].cause = repair.index;
@@ -4208,7 +4213,7 @@ function trace(t, records, now, brief = false) {
         const kind = complete ? "reply" : explicit ? "stopped" : "unknown";
         name = { reply: "收到回执", stopped: "未交付", unknown: "结束执行" }[kind];
         info = complete || explicit ? "" : "未记录交付结论";
-        add2(kind, ts, { send: a.idx, note: describe2(x.note || x.evidence, 240) });
+        add2(kind, ts, { send: a.idx, note: body(x.note || x.evidence) });
         runs.push({
           role: role3,
           chat: a.chat,
@@ -4225,7 +4230,7 @@ function trace(t, records, now, brief = false) {
     if (op === "escalation" || op === "checkpoint") {
       if (!a || ref2 && a.ref !== ref2) continue;
       role3 = a.role;
-      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: describe2(x.stopReason, 80) });
+      if (op === "escalation" && a.ref) add2("alert", ts, { send: a.idx, note: body(x.stopReason) });
       if (op === "checkpoint") {
         if (timeline.at(-1)?.op === op && timeline.at(-1)?.role === role3) timeline.pop();
         note = describe2(x.done, 100);
@@ -4250,7 +4255,7 @@ function trace(t, records, now, brief = false) {
       const index2 = add2("verdict", ts, {
         send: latest,
         result: verdict,
-        note: describe2(x.evidence || x.note, 200)
+        note: body(x.evidence || x.note)
       });
       if (verdict === "FAIL") {
         fails++;
@@ -4282,7 +4287,7 @@ function trace(t, records, now, brief = false) {
     if (!byRef.has(j.ref)) attach(ts, { role: j.role, at: ts }, j.ref, j.chat, true);
     const send = byRef.get(j.ref).idx;
     if (j.attention && !flow.some((e) => e.kind === "alert" && e.send === send))
-      add2("alert", j.attention.at || t.updated || now, { send, note: describe2(j.attention.stopReason, 80) });
+      add2("alert", j.attention.at || t.updated || now, { send, note: body(j.attention.stopReason) });
   }
   const proof = proofFor(t);
   if (t.stage === "plan" || t.currentPhase && t.stage === "build" || any(t.assessment) && !proof)

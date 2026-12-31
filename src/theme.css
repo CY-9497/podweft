@@ -1437,6 +1437,27 @@ h1 {
   padding: 7px 0;
   gap: 18px;
 }
+#drawer > .bar {
+  position: sticky;
+  top: -22px;
+  z-index: 1;
+  background: var(--panel);
+}
+#drawer .deliveryBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+#drawer .deliveryBody section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#drawer .deliveryBody p {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
 #drawer .turnlog {
   display: grid;
   gap: 10px;

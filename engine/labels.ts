@@ -87,20 +87,21 @@ export function ownership(t: Ticket) {
   for (const [role, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role)
   return links
 }
-export function text(s: unknown, n = 120) {
+export function text(s: unknown, n = 120, multiline = false) {
   const v = String(s || '')
     .trim()
-    .replace(/\s+/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .replace(multiline ? /[^\S\n]+/g : /\s+/g, ' ')
   if (
     /(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
-      v,
+      multiline ? v.replace(/\s+/g, ' ') : v,
     )
   )
     return '含敏感信息，已省略'
   return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, '$1').slice(0, n)
 }
-function display(s: unknown, n: number) {
-  return text(s, n)
+function display(s: unknown, n: number, multiline = false) {
+  return text(s, n, multiline)
     .replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, '本地文件')
     .replace(/https?:\/\/[^\s，。；]+/gi, '链接')
     .replace(
@@ -109,12 +110,17 @@ function display(s: unknown, n: number) {
     )
 }
 export const title = (s: unknown) => display(s, Infinity).trim().replace(/\s+/g, ' ') || '未命名事项'
-export function label(s: unknown, n = 160) {
-  const v = display(s, 2400)
+function cleanLabel(s: unknown, multiline: boolean) {
+  return display(s, multiline ? Infinity : 2400, multiline)
     .replace(/[（(]\s*(?:关联|续|来自|源)?\s*#\d+\s*[）)]/g, '')
     .replace(/#\d+|(?<![a-z0-9])AC[-_]?\d+[a-z]?(?:[/、]\d+[a-z]?)*(?![a-z0-9])/gi, '')
-    .replace(/\s+/g, ' ')
-    .replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, '')
+    .replace(multiline ? /[^\S\n]+/g : /\s+/g, ' ')
+}
+// Details and expanded receipts need the same redaction as compact labels,
+// with the entire body and its original paragraph breaks.
+export const deliveryText = (s: unknown) => cleanLabel(s, true).trim()
+export function label(s: unknown, n = 160) {
+  const v = cleanLabel(s, false).replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, '')
   return v.slice(0, n).trimEnd() + (v.length > n ? '…' : '')
 }
 export function secs(a?: string, b?: string) {
