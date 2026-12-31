@@ -9,6 +9,7 @@ export const schedulerFileLabels: Readonly<Record<string, MessageKey>> = {
   'references/operations.md': 'Jenkins 与 K8s 更新授权',
   'references/projects.md': '项目识别与事项定位',
   'references/routing.md': '负责人会话分配与需求续办',
+  'references/macos.md': 'macOS 命令与操作约定',
   'references/windows.md': 'Windows 命令与操作约定',
   'scripts/coord.cjs': '需求受理与协调入口',
   'scripts/engine.cjs': '调度引擎实现',

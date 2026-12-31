@@ -8,6 +8,7 @@ const occupied = (v: unknown) => (v && typeof v === 'object' ? !!Object.keys(v).
 type Aliases = ReadonlyMap<string, string>
 function pathKey(path: string, aliases?: Aliases) {
   const absolute = resolve(aliases?.get(path) ?? path)
+  if (process.platform === 'darwin') return absolute.normalize().toLowerCase()
   return process.platform === 'win32' ? absolute.toLowerCase() : absolute
 }
 const compare = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0)

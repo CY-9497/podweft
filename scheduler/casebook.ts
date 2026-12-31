@@ -47,7 +47,9 @@ function isRecord(input: unknown): input is Record<string, unknown> {
 const priorities = ['P0', 'P1', 'P2', 'P3']
 const kinds = ['主路径', '分支', '边界', '异常', '回归', '状态转换', '交接']
 const encoding =
-  'Windows PowerShell 管道先设 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)。'
+  process.platform === 'darwin'
+    ? '在 zsh 中用 --file "$file" 提交 UTF-8 JSON。'
+    : 'Windows PowerShell 管道先设 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)。'
 export const stepHelp =
   'steps 按编号填 priority（' +
   priorities.join('/') +

@@ -1,7 +1,7 @@
 import { digest as sha256 } from '../engine/store'
 import { workspaceOwners } from '../engine/queue-policy'
 import { workspaceAliases } from '../engine/queue'
-import { expandShortPath } from '../engine/windows-path'
+import { expandSystemPath } from '../engine/platform-path'
 import type { QueueTicket } from '../engine/model'
 import { overlap } from '../engine/resource-policy'
 import {
@@ -69,7 +69,7 @@ export function inspect(p: Project) {
 // design documents. A deleted file has a null digest and is still in scope.
 export function file_states(path: FilePath, files: string[] | Set<string> | FileStates): FileStates {
   const names = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files)
-  const root = expandShortPath(String(path))
+  const root = expandSystemPath(String(path))
   const states: FileStates = {}
   for (const name of names.sort()) {
     const file = joinPath(root, name)

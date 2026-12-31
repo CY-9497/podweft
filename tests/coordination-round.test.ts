@@ -341,7 +341,11 @@ it('withholds prior answers from blind QA and restricts cache reuse to identical
     expect(open.goal).toMatch(/同版.*产物/)
     expect(open.goal).toContain('全量回归')
     expect(open.resultCommand).toContain('ui+api')
-    expect(open.resultCommand).toContain('node --disable-warning=ExperimentalWarning $rd test-results')
+    expect(open.resultCommand).toContain(
+      'node --disable-warning=ExperimentalWarning ' +
+        (process.platform === 'darwin' ? '"$rd"' : '$rd') +
+        ' test-results',
+    )
     expect(ctx.goal).not.toContain('产物')
     expect(JSON.stringify(open)).not.toContain('HIDDEN_EVIDENCE')
     db.run("UPDATE tickets SET data=json_set(data,'$.sessionScope','changed')")

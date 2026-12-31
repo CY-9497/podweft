@@ -22,7 +22,8 @@ export function names(input: object, k: string): string[] {
   return values
 }
 export function key(k: string) {
-  const s = casefold(k.trim().replaceAll('\\', '/').replace(/\/+$/, ''))
+  const raw = k.trim().replaceAll('\\', '/').replace(/\/+$/, '')
+  const s = casefold(raw)
   const sep = s.indexOf(':'),
     kind = s.slice(0, sep),
     part = s.slice(sep + 1)
@@ -37,7 +38,7 @@ export function key(k: string) {
     ensure(pair.length === 2 && pair.every((s) => s.trim()), '请使用认证域和稳定账号代号')
   }
   if (kind === 'file') {
-    const path = Path(part)
+    const path = Path(raw.slice(sep + 1))
     ensure(path.isAbsolute(), 'file 资源请用实际绝对路径，不能用相对名称或临时别名')
     return 'file:' + casefold(path.resolve().toPosix().replace(/\/+$/, ''))
   }

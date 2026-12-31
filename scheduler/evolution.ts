@@ -88,6 +88,7 @@ export function clean(value: unknown, size = 400) {
   if (SENSITIVE.test(text)) return '敏感字段已省略'
   return text
     .replace(new RegExp(IDENTITY, 'giu'), '')
+    .replace(/\/(?:Users|Volumes|private\/(?:var|tmp))\/(?:[^\s,，;；/]+\/)*([^\s,，;；/]+)/gi, '$1')
     .replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, '$1')
     .slice(0, size)
 }

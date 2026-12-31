@@ -1,4 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process'
+import { macCliPaths, macProfile } from './mac'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, normalize, resolve } from 'node:path'
@@ -16,7 +17,9 @@ const uncertain = () => new CliError({ message: '无法确认本次命令的执�
 export function orcaProfile(env: NodeJS.ProcessEnv = process.env): string {
   return env.ORCA_USER_DATA_PATH
     ? resolve(env.ORCA_USER_DATA_PATH)
-    : join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Orca')
+    : process.platform === 'darwin'
+      ? macProfile(homedir())
+      : join(env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Orca')
 }
 
 // Select one installation before dispatch. A broken pin is not a reason to
@@ -30,7 +33,17 @@ function executable(option: string | null, env: NodeJS.ProcessEnv) {
     const resources =
       env.ORCA_APP_RESOURCES_PATH || (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
     if (resources) file = join(resources, 'bin', windows ? 'orca.exe' : 'orca')
-    else if (windows && !env.ORCA_DEV_REPO_ROOT) {
+    else if (process.platform === 'darwin' && !env.ORCA_DEV_REPO_ROOT) {
+      const found = macCliPaths(homedir(), process.execPath).filter((path) => {
+        try {
+          return statSync(path, { throwIfNoEntry: false })?.isFile()
+        } catch {
+          throw unavailable()
+        }
+      })
+      if (found.length !== 1) throw unavailable()
+      file = found[0]
+    } else if (windows && !env.ORCA_DEV_REPO_ROOT) {
       const local = env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
       file = join(local, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')
     }

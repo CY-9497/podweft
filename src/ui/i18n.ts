@@ -1011,6 +1011,7 @@ export const messages = {
   'Jenkins 与 K8s 更新授权': 'Jenkins and Kubernetes deployment approval',
   项目识别与事项定位: 'Project and task identification',
   负责人会话分配与需求续办: 'Lead chat assignment and follow-ups',
+  'macOS 命令与操作约定': 'macOS commands and conventions',
   'Windows 命令与操作约定': 'Windows commands and conventions',
   需求受理与协调入口: 'Request intake and coordination',
   调度引擎实现: 'Scheduler engine implementation',
@@ -1070,8 +1071,8 @@ export const messages = {
   '已同步，未能保存版本记录。下次更新时请手动核对。':
     'Synced, but version tracking failed. Check the files manually before the next upgrade.',
   '没有可自动同步的文件。': 'No files can be synced automatically.',
-  '宿主要求 Orca ≥ 1.4.291。Node.js 取自插件环境的 PATH，Bot 环境可能不同。':
-    'Requires Orca ≥ 1.4.291. Node.js is checked on the plugin PATH. Bot environments may differ.',
+  '宿主要求 Orca ≥ 1.4.291。插件检查 PATH，macOS 还检查 Homebrew 常用目录。请在 Bot 环境核对 Node.js 版本。':
+    'Requires Orca ≥ 1.4.291. The plugin checks PATH and common Homebrew directories on macOS. Verify the Node.js version in the Bot environment.',
   'Orca CLI 的返回字段不兼容。请核对 Orca 和 CLI 版本后重新检查。':
     'The Orca CLI response is incompatible. Check the Orca and CLI versions, then check again.',
   '请检查当前 Orca 实例的 CLI 和权限，确认 orca bot list --json 可用后重新检查。':

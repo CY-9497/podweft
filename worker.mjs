@@ -2297,10 +2297,40 @@ import { spawnSync } from "node:child_process";
 import { readFileSync as readFileSync2 } from "node:fs";
 import { join as join2, dirname as dirname2, resolve } from "node:path";
 
-// engine/windows-path.ts
+// host/mac.ts
+import { existsSync } from "node:fs";
+import { posix, win32 } from "node:path";
+function macProfile(home, exists = existsSync) {
+  const base = posix.join(home, "Library", "Application Support");
+  const normal = posix.join(base, "Orca");
+  const lower = posix.join(base, "orca");
+  return !exists(normal) && exists(lower) ? lower : normal;
+}
+function macCliPaths(home, execPath) {
+  const bundle = execPath.match(/^(.+?\.app\/Contents)\//)?.[1];
+  const roots = bundle ? [bundle] : ["/Applications", posix.join(home, "Applications")].map((p) => posix.join(p, "Orca.app/Contents"));
+  return roots.map((p) => posix.join(p, "Resources/bin/orca"));
+}
+function nodeDirectories(path2, platform = process.platform) {
+  const paths = platform === "win32" ? win32 : posix;
+  const dirs = path2.split(paths.delimiter).filter((d) => paths.isAbsolute(d));
+  if (platform === "darwin") dirs.push("/opt/homebrew/bin", "/usr/local/bin");
+  return [...new Set(dirs)];
+}
+
+// engine/platform-path.ts
 import { realpathSync } from "node:fs";
 import { relative } from "node:path";
-function expandShortPath(path2) {
+function expandSystemPath(path2) {
+  if (process.platform === "darwin") {
+    const root2 = path2.match(/^\/(var|tmp)(?=\/|$)/)?.[0];
+    if (root2)
+      try {
+        if (realpathSync.native(root2) === "/private" + root2) return "/private" + path2;
+      } catch {
+      }
+    return path2;
+  }
   if (process.platform !== "win32" || !/~\d+(?:\.[^\\/]*)?(?:[\\/]|$)/.test(path2)) return path2;
   try {
     if (relative(path2, realpathSync(path2))) return path2;
@@ -2341,7 +2371,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
-  existsSync,
+  existsSync as existsSync2,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -2352,12 +2382,9 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 function locations(profile, roaming) {
-  const home = expandShortPath(profile);
+  const home = expandSystemPath(profile);
   const base = join(home, ".orca-rd");
-  const cache = join(
-    roaming === void 0 ? join(home, "AppData", "Roaming") : expandShortPath(roaming),
-    "Orca"
-  );
+  const cache = roaming === void 0 && process.platform === "darwin" ? macProfile(home) : join(roaming === void 0 ? join(home, "AppData", "Roaming") : expandSystemPath(roaming), "Orca");
   return { home, base, db: join(base, "state.sqlite"), cache };
 }
 var entries = (v) => Object.entries(v || {});
@@ -2386,7 +2413,7 @@ function writeFileAtomic(path2, data) {
     }
     renameSync(tmp, path2);
   } finally {
-    if (existsSync(tmp)) unlinkSync(tmp);
+    if (existsSync2(tmp)) unlinkSync(tmp);
   }
 }
 var Store = class {
@@ -2417,7 +2444,7 @@ var Store = class {
   }
 };
 function withDb(path2, work, mode = "read", readTimeoutMs = 450) {
-  if (mode !== "create" && !existsSync(path2)) throw Error("台账不存在");
+  if (mode !== "create" && !existsSync2(path2)) throw Error("台账不存在");
   const ro = mode === "read";
   const con = new DatabaseSync(path2, { readOnly: ro });
   try {
@@ -2579,7 +2606,7 @@ function revokePush(file2, item2, stamp) {
 }
 
 // engine/team-scope.ts
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync as existsSync3 } from "node:fs";
 var implicitKey = "podweft:implicit-team";
 var defaultKey = "podweft:default-team";
 var key3 = (team2) => "podweft:bindings:" + team2;
@@ -2600,13 +2627,13 @@ function status(db, name) {
   };
 }
 function teamSettings(file2, name) {
-  return existsSync2(file2) ? withDb(file2, (db) => status(db, name)) : { revision: 0, error: "missing" };
+  return existsSync3(file2) ? withDb(file2, (db) => status(db, name)) : { revision: 0, error: "missing" };
 }
 function publishedTeams(db) {
   return db.all("SELECT data FROM config WHERE name LIKE 'podweft:bindings:%'").map((r) => JSON.parse(r.data));
 }
 function publishTeam(file2, config3, input, bots) {
-  if (!existsSync2(file2)) return { revision: 0, error: "missing" };
+  if (!existsSync3(file2)) return { revision: 0, error: "missing" };
   if (!config3 || input.confirmed !== true || input.version !== config3.version || !Number.isSafeInteger(input.team))
     return { revision: 0, error: "stale" };
   const team2 = config3.settings.teams[input.team], roles = config3.settings.templates[input.team]?.roles;
@@ -3054,7 +3081,7 @@ function address(db, item2) {
 }
 
 // engine/authority-store.ts
-import { existsSync as existsSync3 } from "node:fs";
+import { existsSync as existsSync4 } from "node:fs";
 
 // host/items.ts
 import { join as join3 } from "node:path";
@@ -3110,6 +3137,7 @@ var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
 var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
 function pathKey(path2, aliases) {
   const absolute = resolve2(aliases?.get(path2) ?? path2);
+  if (process.platform === "darwin") return absolute.normalize().toLowerCase();
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
@@ -3208,7 +3236,7 @@ function published(db, team2) {
   return policyRow(db, key4, team2) ?? { revision: 0, roles: {} };
 }
 function teamAuthority(file2, config3, input, selected) {
-  if (!existsSync3(file2)) return { revision: 0, roles: {}, error: "missing" };
+  if (!existsSync4(file2)) return { revision: 0, roles: {}, error: "missing" };
   return withDb(
     file2,
     (db) => {
@@ -3244,14 +3272,14 @@ function nativeClosed(p, db, item2) {
   const mirror2 = db.has("native") ? db.one("SELECT version,json_extract(data,'$.status') as status FROM native WHERE id=?", item2) : null;
   let status2 = mirror2?.status;
   const cache = cardPath(p.cache);
-  if (owner && existsSync3(cache)) {
+  if (owner && existsSync4(cache)) {
     const live = withDb(cache, (c) => liveItem(c, owner, nativeNumber(ticket2)));
     if (live && live.version >= (mirror2?.version ?? 0)) status2 = live.status;
   }
   return CLOSED.has(status2) || status2 === "cancelled";
 }
 function ticketAuthority(p, input) {
-  if (!existsSync3(p.db)) return { error: "missing" };
+  if (!existsSync4(p.db)) return { error: "missing" };
   const { item: item2, authority: authority2 } = input;
   if (input.confirmed !== true || !Number.isSafeInteger(item2) || item2 <= 0 || authority2 !== null && !validAuthority(authority2))
     return { error: "invalid" };
@@ -3593,7 +3621,7 @@ function configFailure(code, item2) {
 }
 
 // engine/workflow.ts
-import { existsSync as existsSync4 } from "node:fs";
+import { existsSync as existsSync5 } from "node:fs";
 var activeKey = "podweft:workflow";
 function valid2(value) {
   return typeof value === "string" && !!value.trim();
@@ -3657,7 +3685,7 @@ function ordered({ stages }) {
 function workflowSettings(file2, saved, input, selected) {
   const empty2 = { revision: "0", active: null };
   const writing = !!input && Object.hasOwn(input, "enabled");
-  if (!existsSync4(file2)) return display2(empty2, writing ? "workflow_missing" : void 0);
+  if (!existsSync5(file2)) return display2(empty2, writing ? "workflow_missing" : void 0);
   return withDb(
     file2,
     (db) => {
@@ -3824,7 +3852,7 @@ async function installSkills({
 }
 
 // host/sessions.ts
-import { existsSync as existsSync5 } from "node:fs";
+import { existsSync as existsSync6 } from "node:fs";
 import { join as join4 } from "node:path";
 var sessionPath = (cache) => join4(cache, "agent-session-domain.db");
 function capabilities(db) {
@@ -3842,7 +3870,7 @@ function capabilities(db) {
 }
 function checkSessions(cache) {
   const file2 = sessionPath(cache);
-  if (!existsSync5(file2)) return { status: "missing", issues: [] };
+  if (!existsSync6(file2)) return { status: "missing", issues: [] };
   try {
     return withDb(file2, (db) => {
       const features = capabilities(db);
@@ -4046,7 +4074,7 @@ function directChats(db, t, links, assignments) {
 }
 
 // host/onboarding.ts
-import { existsSync as existsSync7 } from "node:fs";
+import { existsSync as existsSync8 } from "node:fs";
 
 // engine/config.ts
 import { readFileSync as readFileSync3, lstatSync, realpathSync as realpathSync2 } from "node:fs";
@@ -4751,7 +4779,7 @@ var SPECIALISTS = /* @__PURE__ */ new Set([
 // host/diagnostics.ts
 import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
-import { delimiter, isAbsolute as isAbsolute2, join as join8 } from "node:path";
+import { join as join8 } from "node:path";
 
 // engine/report-phase.ts
 function recordedPhaseBlock(t) {
@@ -4771,7 +4799,8 @@ function mirror(db, id) {
 function workspaceAliases(tickets, roots) {
   const aliases = /* @__PURE__ */ new Map();
   const add2 = (p) => {
-    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
+    if (!aliases.has(p) && (p.includes("~") || process.platform === "darwin"))
+      aliases.set(p, expandSystemPath(p));
   };
   for (const root2 of roots) add2(root2);
   for (const t of tickets) if (t.workspace?.path && !t.workspace.removed) add2(t.workspace.path);
@@ -5010,7 +5039,7 @@ function markSent(db, id, requestId) {
 }
 
 // host/scheduler-sync.ts
-import { existsSync as existsSync6, lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, readdirSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { existsSync as existsSync7, lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, readdirSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { dirname as dirname5, join as join7, relative as relative3 } from "node:path";
 var receipt = "rd-orchestrator.installed";
 var previous = {
@@ -5104,7 +5133,7 @@ function versionState(r, base) {
 var matches = (rows) => Object.fromEntries(rows.filter((r) => r.status === "match").map((r) => [r.name, r.target]));
 function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped = () => false) {
   const scan = () => schedulerFiles(paths.home, bundled);
-  const occupied2 = () => existsSync6(paths.db) && withDb(paths.db, (db) => inUse(db, paths.cache));
+  const occupied2 = () => existsSync7(paths.db) && withDb(paths.db, (db) => inUse(db, paths.cache));
   async function recordInstall() {
     await storage.set(receipt, { ...await storage.get(receipt), ...matches(scan()) });
   }
@@ -5185,7 +5214,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
       if (plan.blocked || !changes.length) return "blocked";
       return replace(changes);
     };
-    const result2 = existsSync6(paths.db) ? withDb(paths.db, (db) => inUse(db, paths.cache) ? "busy" : run(), "write") : run();
+    const result2 = existsSync7(paths.db) ? withDb(paths.db, (db) => inUse(db, paths.cache) ? "busy" : run(), "write") : run();
     if (result2 === "updated") {
       try {
         await recordInstall();
@@ -5236,7 +5265,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
   async function resume() {
     if (stopped() || pending2?.state !== "waiting") return false;
     const request = pending2;
-    const present = existsSync6(paths.db);
+    const present = existsSync7(paths.db);
     if (present && occupied2()) return false;
     await save({ ...request, state: "review" });
     if (!present || stopped()) return true;
@@ -5257,10 +5286,10 @@ function supportedNode(version2) {
   const match = /^v?(\d+)\.(\d+)\.\d+$/.exec(version2);
   return !!match && (+match[1] > 22 || +match[1] === 22 && +match[2] >= 16);
 }
-async function nodeVersion(path2 = process.env.PATH || "") {
+async function nodeVersion(path2) {
+  if (path2 === "") return "";
   const file2 = process.platform === "win32" ? "node.exe" : "node";
-  for (const dir of path2.split(delimiter)) {
-    if (!isAbsolute2(dir)) continue;
+  for (const dir of nodeDirectories(path2 ?? process.env.PATH ?? "")) {
     const exe = join8(dir, file2);
     if (!(await stat(exe).catch(() => null))?.isFile()) continue;
     const { stdout } = await promisify(execFile)(exe, ["--version"], {
@@ -5335,7 +5364,7 @@ function progress(db) {
   };
 }
 function firstProgress(paths) {
-  if (!existsSync7(paths.db)) return;
+  if (!existsSync8(paths.db)) return;
   try {
     return withDb(paths.db, progress);
   } catch {
@@ -5589,13 +5618,13 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { execFile as execFile2, spawnSync as spawnSync2 } from "node:child_process";
 import { statSync as statSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute as isAbsolute3, join as join10, normalize as normalize3, resolve as resolve3 } from "node:path";
+import { isAbsolute as isAbsolute2, join as join10, normalize as normalize3, resolve as resolve3 } from "node:path";
 var windows = process.platform === "win32";
 var key5 = (file2) => windows ? normalize3(file2).toLowerCase() : normalize3(file2);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" }, "orca_unavailable");
 var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" }, "orca_unconfirmed");
 function orcaProfile(env = process.env) {
-  return env.ORCA_USER_DATA_PATH ? resolve3(env.ORCA_USER_DATA_PATH) : join10(env.APPDATA || join10(homedir(), "AppData", "Roaming"), "Orca");
+  return env.ORCA_USER_DATA_PATH ? resolve3(env.ORCA_USER_DATA_PATH) : process.platform === "darwin" ? macProfile(homedir()) : join10(env.APPDATA || join10(homedir(), "AppData", "Roaming"), "Orca");
 }
 function executable(option, env) {
   const pinned = env.ORCA_CLI_COMMAND;
@@ -5605,12 +5634,22 @@ function executable(option, env) {
   if (!file2) {
     const resources2 = env.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
     if (resources2) file2 = join10(resources2, "bin", windows ? "orca.exe" : "orca");
-    else if (windows && !env.ORCA_DEV_REPO_ROOT) {
+    else if (process.platform === "darwin" && !env.ORCA_DEV_REPO_ROOT) {
+      const found = macCliPaths(homedir(), process.execPath).filter((path2) => {
+        try {
+          return statSync2(path2, { throwIfNoEntry: false })?.isFile();
+        } catch {
+          throw unavailable();
+        }
+      });
+      if (found.length !== 1) throw unavailable();
+      file2 = found[0];
+    } else if (windows && !env.ORCA_DEV_REPO_ROOT) {
       const local = env.LOCALAPPDATA || join10(homedir(), "AppData", "Local");
       file2 = join10(local, "Programs", "orca", "resources", "bin", "orca.exe");
     }
   }
-  if (!file2 || !isAbsolute3(file2) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file2)) throw unavailable();
+  if (!file2 || !isAbsolute2(file2) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file2)) throw unavailable();
   try {
     if (statSync2(file2).isFile()) return file2;
   } catch {
@@ -5669,7 +5708,7 @@ function createOrcaCli() {
 }
 
 // worker.ts
-import { watch, existsSync as existsSync12 } from "node:fs";
+import { watch, existsSync as existsSync13 } from "node:fs";
 import { homedir as homedir4 } from "node:os";
 import { join as join16 } from "node:path";
 
@@ -6301,7 +6340,7 @@ function recoveryTargets(t, card, mirror2, now = Date.now()) {
 }
 
 // engine/ledger.ts
-import { existsSync as existsSync8 } from "node:fs";
+import { existsSync as existsSync9 } from "node:fs";
 import { join as join12 } from "node:path";
 
 // engine/usage.ts
@@ -6315,7 +6354,7 @@ import {
   readSync,
   closeSync as closeSync2
 } from "node:fs";
-import { join as join11, relative as relative4, isAbsolute as isAbsolute4, basename, dirname as dirname6 } from "node:path";
+import { join as join11, relative as relative4, isAbsolute as isAbsolute3, basename, dirname as dirname6 } from "node:path";
 import { homedir as homedir2 } from "node:os";
 
 // engine/call-signals.ts
@@ -6403,7 +6442,7 @@ function breakdown(root2, file2, key6, folder) {
     const path2 = realpathSync3(file2.replace(/^\\\\\?\\/, ""));
     if (!basename(path2).endsWith("-" + key6 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
       const name = relative4(join11(realpathSync3(root2), d), path2);
-      return !!name && !isAbsolute4(name) && !name.startsWith("..");
+      return !!name && !isAbsolute3(name) && !name.startsWith("..");
     }))
       return {};
     const st = statSync3(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
@@ -6443,7 +6482,7 @@ function provider(home, keys, folder) {
   }
   const extras = jsonFile(join11(home, ".orca-rd", "podweft-usage.json")).roots;
   if (Array.isArray(extras)) {
-    for (const p of extras) if (typeof p === "string" && isAbsolute4(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
+    for (const p of extras) if (typeof p === "string" && isAbsolute3(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
   }
   if (home === homedir2() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
   for (const root2 of roots) {
@@ -6830,7 +6869,7 @@ var listFields = "item title project stage phase active closed attention created
   " "
 );
 function readCards(p, op, item2, capture, onDispatch) {
-  if (!existsSync8(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  if (!existsSync9(p.db)) return op === "list" ? { cards: [], missing: true } : null;
   const readAt = Date.now(), now = iso(readAt), single = op === "run", brief = op === "list", tickets = /* @__PURE__ */ new Map(), versions = /* @__PURE__ */ new Map(), native = /* @__PURE__ */ new Map(), events = /* @__PURE__ */ new Map();
   const filter = single ? " WHERE id=?" : "", params = single ? [item2] : [];
   const { owner, summaries } = withDb(p.db, (db) => {
@@ -6985,7 +7024,7 @@ function readCards(p, op, item2, capture, onDispatch) {
   };
 }
 function snapshot2(p) {
-  if (!existsSync8(p.db)) return;
+  if (!existsSync9(p.db)) return;
   const stamp = join12(p.base, "podweft-usage", "closed-state.json");
   const closed = withDb(
     p.db,
@@ -6998,7 +7037,7 @@ function snapshot2(p) {
   if (out?.covered) saveCache(stamp, { key: key6 });
 }
 async function openChat(p, item2, chat, run) {
-  if (!valid(chat) || !existsSync8(p.db)) return false;
+  if (!valid(chat) || !existsSync9(p.db)) return false;
   const role3 = withDb(p.db, (db) => {
     const row = db.one("SELECT data FROM tickets WHERE id=?", item2);
     if (!row) return;
@@ -7170,12 +7209,12 @@ async function recoverHandoff(p, { item: item2, key: key6, action }, run) {
 }
 
 // engine/resources.ts
-import { existsSync as existsSync10, readFileSync as readFileSync7, unlinkSync as unlinkSync3 } from "node:fs";
-import { join as join14, isAbsolute as isAbsolute6 } from "node:path";
+import { existsSync as existsSync11, readFileSync as readFileSync7, unlinkSync as unlinkSync3 } from "node:fs";
+import { join as join14, isAbsolute as isAbsolute5 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function resourceView(p) {
   const load = (db) => ({ raw: bytes(p), state: resources(db) });
-  const { raw, state: state2 } = existsSync10(p.db) ? withDb(p.db, load) : load();
+  const { raw, state: state2 } = existsSync11(p.db) ? withDb(p.db, load) : load();
   const { tickets, held, meta: meta2 } = state2, cfg = config2(raw), projects = cfg.projects, e = cfg.environments, a = cfg["account-pools"];
   const domain = a.authDomain || "", sites = a.pools || {}, systems = e.systems || {}, lookup = /* @__PURE__ */ new Map(), used = busy(tickets);
   const accounts = [], pools = [], jobs = [], shared = /* @__PURE__ */ new Map();
@@ -7287,7 +7326,7 @@ function editProject(cfg, { meta: meta2 }, d, create) {
   for (const b of [branch, mine, remote])
     requireValid(!/(^[-./]|[ /]$|[~^:?*\[\\\s]|\/\/|\.\.|@{|\.lock$)/.test(b), "branch_format");
   const repo = prop(d, "repo", true), name = prop(d, "name", true), aliases = csv(prop(d, "aliases")), pool = prop(d, "pool");
-  requireValid(isAbsolute6(repo), "repository_path");
+  requireValid(isAbsolute5(repo), "repository_path");
   const norm = (s) => fold(s.replaceAll("\\", "/").replace(/\/+$/, "").replace(/\s+/g, ""));
   const used = new Set([key6, name, repo, ...aliases].map(norm));
   for (const [id, v] of entries(rows))
@@ -7525,7 +7564,7 @@ function editAccount(db, cfg, state2, d, create) {
 }
 function saveResources(p, request, write = writeFileAtomic) {
   requireValid(request.confirmed === true, "save_confirm");
-  requireValid(existsSync10(p.db), "ledger_required");
+  requireValid(existsSync11(p.db), "ledger_required");
   const rollback = [];
   try {
     return withDb(
@@ -7585,8 +7624,8 @@ function saveResources(p, request, write = writeFileAtomic) {
 }
 
 // engine/native.ts
-import { existsSync as existsSync11, readFileSync as readFileSync8, realpathSync as realpathSync5, lstatSync as lstatSync4 } from "node:fs";
-import { join as join15, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
+import { existsSync as existsSync12, readFileSync as readFileSync8, realpathSync as realpathSync5, lstatSync as lstatSync4 } from "node:fs";
+import { join as join15, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute6 } from "node:path";
 import { execFileSync } from "node:child_process";
 function baseline(cfg, t) {
   if (!t.projectId || !t.workspace?.path || !t.workspace.head) return false;
@@ -7614,7 +7653,7 @@ function baseline(cfg, t) {
   if (git2("branch", "--show-current").trim() !== w.branch || git2("check-ref-format", "--branch", w.branch).trim() !== w.branch)
     return false;
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"])
-    if (existsSync11(rev("--path-format=absolute", "--git-path", marker))) return false;
+    if (existsSync12(rev("--path-format=absolute", "--git-path", marker))) return false;
   if (rev("HEAD") !== w.head || git2("diff", "--cached", "--name-only")) return false;
   const changed = new Set(
     (git2("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", t.workspace.head, "--") + git2("ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean)
@@ -7630,13 +7669,13 @@ function baseline(cfg, t) {
     }
     if (!st.isFile() || st.isSymbolicLink()) return false;
     const rel = relative6(root2, realpathSync5.native(path2));
-    if (isAbsolute7(rel) || rel.startsWith("..") || digest(readFileSync8(path2)) !== old[key6]) return false;
+    if (isAbsolute6(rel) || rel.startsWith("..") || digest(readFileSync8(path2)) !== old[key6]) return false;
   }
   return true;
 }
 function sync(p) {
   const cache = p.cache;
-  const expected = existsSync11(cardPath(cache)) ? withDb(p.db, (db) => candidates(db, cache, db.tickets())) : [];
+  const expected = existsSync12(cardPath(cache)) ? withDb(p.db, (db) => candidates(db, cache, db.tickets())) : [];
   if (!expected.length) return { released: [], held: [], wake: [] };
   return withDb(
     p.db,
@@ -7709,7 +7748,7 @@ async function notify2(p, target, cli) {
   return "sent";
 }
 async function nativeEvent(p, cli) {
-  if (!existsSync11(join15(p.base, "manual-workspace-events.enabled")) || !existsSync11(p.db))
+  if (!existsSync12(join15(p.base, "manual-workspace-events.enabled")) || !existsSync12(p.db))
     return { enabled: false };
   const { released, held, wake } = sync(p);
   const notified = [];
@@ -7762,7 +7801,7 @@ function start(orca, paths, run) {
     subscription?.dispose();
   };
   function available2() {
-    return !existsSync12(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
+    return !existsSync13(paths.db) || withDb(paths.db, (db) => !db.tickets().some((t) => any(t.jobs)));
   }
   function freeze() {
     try {
@@ -8199,7 +8238,7 @@ function start(orca, paths, run) {
     if (!orca.grantedCapabilities || orca.grantedCapabilities.includes("agent:read"))
       subscription = orca.events?.on("agent.status.changed", (event) => {
         if (stopped || !["working", "waiting", "blocked", "done"].includes(event?.state)) return;
-        if (!existsSync12(paths.db)) return;
+        if (!existsSync13(paths.db)) return;
         reads.clear();
         if (timer || itemTimer || statusTimer) return;
         statusTimer = setTimeout(() => {

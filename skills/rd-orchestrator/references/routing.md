@@ -25,7 +25,7 @@ Home 长期负责受理、分流和汇总。不要为清理上下文、切换项
 
 入口和原地受理都按 approval-manager 带 size、hasUI、reviewMode、必要的 requiredSteps。open 已给定的参数随受理号转交，init 不得削减强制项。审核例外或增量回复定向原单，负责人核实用户真实答复，禁止 Home 汇总代签。
 
-先按 [项目识别](projects.md) 解析项目与原单。按当前版本 orca-cli 和 orchestration 指南使用同一个本机 CLI。只在研发总负责人自己的聊天中执行。用 bot chats 的 self 和 home 核对身份。没有 self 不操作，不按标题、最新窗口或顺序猜测。脚本默认取 ORCA_CLI_COMMAND 或本机安装地址，非默认路径加 --orca <当前可执行文件>。命令在 Windows PowerShell 中执行。
+先按 [项目识别](projects.md) 解析项目与原单。按当前版本 orca-cli 和 orchestration 指南使用同一个本机 CLI。只在研发总负责人自己的聊天中执行。用 bot chats 的 self 和 home 核对身份。没有 self 不操作，不按标题、最新窗口或顺序猜测。脚本默认取 ORCA_CLI_COMMAND 或本机安装地址，非默认路径加 --orca <当前可执行文件>。以下示例使用 Windows PowerShell。macOS 用 [zsh 命令](macos.md)。
 
 先判断是否为用户在 Home 明确要求恢复全部中断需求、同一负责人发来的 [RD-RECOVER] 或其关联回复。三者按 task-recovery 的全局恢复分别走 notify、take 与 finish、confirm，不走下文日常分流。核对范围包括独立聊天直提单。只有原协调者可续办本单，Home 只登记通知和核实结论。普通「继续」按当前目标处理，不扩大到全部项目。
 

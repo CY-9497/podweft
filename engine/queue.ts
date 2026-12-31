@@ -1,7 +1,7 @@
 import { type Store, type Row, uid, canonicalJson } from './store'
 import { type State, type Config, inventory, Invalid } from './config'
 import type { Destination, NativeCard, QueueInput, QueueTicket, Request } from './model'
-import { expandShortPath } from './windows-path'
+import { expandSystemPath } from './platform-path'
 import { planQueue, queued } from './queue-policy'
 export { overlap } from './resource-policy'
 export type { Destination } from './model'
@@ -16,7 +16,8 @@ export function mirror(db: Store, id: number): Row | undefined {
 export function workspaceAliases(tickets: readonly QueueTicket[], roots: Iterable<string>) {
   const aliases = new Map<string, string>()
   const add = (p: string) => {
-    if (!aliases.has(p) && p.includes('~')) aliases.set(p, expandShortPath(p))
+    if (!aliases.has(p) && (p.includes('~') || process.platform === 'darwin'))
+      aliases.set(p, expandSystemPath(p))
   }
   for (const root of roots) add(root)
   for (const t of tickets) if (t.workspace?.path && !t.workspace.removed) add(t.workspace.path)

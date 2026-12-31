@@ -1,4 +1,5 @@
-import { expandShortPath } from './windows-path'
+import { macProfile } from '../host/mac'
+import { expandSystemPath } from './platform-path'
 import { decodeLedger } from './codec'
 export { canonicalJson } from './codec'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -25,12 +26,12 @@ export interface Paths {
   cache: string
 }
 export function locations(profile: string, roaming?: string): Paths {
-  const home = expandShortPath(profile)
+  const home = expandSystemPath(profile)
   const base = join(home, '.orca-rd')
-  const cache = join(
-    roaming === undefined ? join(home, 'AppData', 'Roaming') : expandShortPath(roaming),
-    'Orca',
-  )
+  const cache =
+    roaming === undefined && process.platform === 'darwin'
+      ? macProfile(home)
+      : join(roaming === undefined ? join(home, 'AppData', 'Roaming') : expandSystemPath(roaming), 'Orca')
   return { home, base, db: join(base, 'state.sqlite'), cache }
 }
 export interface Job extends Row {

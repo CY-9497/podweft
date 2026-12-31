@@ -108,4 +108,4 @@ apply 和 show N 按当前阶段给出下一步。dispatch 是待执行指示，
 ## 远程更新、任务依赖与命令异常
 
 - 只读查询使用 environment。Jenkins 和 K8s 写操作须先询问用户，在原卡走 [ops-review → answer → ops-take → ops-result](operations.md)。放弃未取用许可用 ops-drop。没有当前取用响应时禁止执行，不自动发布或重试。
-- 一般跨岗实施用可选的[依赖建议](flow.md)，graph 事件只影响任务建议。命令异常按 [Windows 执行约定](windows.md)处理。
+- 一般跨岗实施用可选的[依赖建议](flow.md)，graph 事件只影响任务建议。命令异常按 [Windows 执行约定](windows.md)或 [macOS 执行约定](macos.md)处理。

@@ -674,3 +674,44 @@ it('routes two owners with native #23 through independent intakes, approvals and
   expect(cards.map((c) => c.status)).toEqual(['in-progress', 'done'])
   expect(updates).toEqual([0, 1, 1, 1, 1])
 })
+
+it('refreshes a named lead across pages only after verifying the complete inventory', async () => {
+  const { p } = await scenario()
+  const { main } = await import('../scheduler/cli')
+  const code = process.exitCode
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const count = () => withDb(p.db, (db) => db.one('SELECT COUNT(*) AS n FROM native')?.n)
+  const page = { botName: 'Team A', botId: 'lead', items: [card], nextCursor: 'next' }
+  const call = () => main('rd', ['refresh-native', 'Team A'])
+  try {
+    process.exitCode = 0
+    main('rd', ['refresh-native', 'Team A', '--sandbox', p.base])
+    expect(process.exitCode).toBe(2)
+    expect(orca).not.toHaveBeenCalled()
+    orca.mockReturnValueOnce(page).mockReturnValueOnce({ ...page, botId: 'different' })
+    call()
+    expect(count()).toBe(0)
+    process.exitCode = 0
+    orca
+      .mockReturnValueOnce(page)
+      .mockReturnValueOnce({ ...page, nextCursor: null, items: [{ ...card, number: 11 }] })
+    call()
+    expect(process.exitCode).toBe(0)
+    expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({ read: 2 })
+    expect(count()).toBe(2)
+    expect(orca.mock.calls.at(-1)?.[1]).toEqual([
+      'bot',
+      'item',
+      'list',
+      '--bot',
+      'Team A',
+      '--all',
+      '--limit',
+      '100',
+      '--cursor',
+      'next',
+    ])
+  } finally {
+    process.exitCode = code
+  }
+})

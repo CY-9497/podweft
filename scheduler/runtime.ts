@@ -1,3 +1,4 @@
+import { macTreeInUse, macStamps } from './mac-process'
 import { runOrcaSync } from '../host/cli'
 import { decodeLedger } from '../engine/codec'
 import type { FilePath } from './paths'
@@ -69,6 +70,7 @@ export function orca(exe: string | null, ...args: unknown[]) {
   return runOrcaSync(exe, args.map(String), parse)
 }
 export function processUsing(dir: FilePath | string) {
+  if (process.platform === 'darwin') return macTreeInUse(String(dir), command)
   if (process.platform !== 'win32') return true
   const cmd =
     "$ErrorActionPreference='Stop';$root=$env:RD_CHECK_TREE.Replace('/','\\');$busy=Get-CimInstance Win32_Process | Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/','\\').IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0} | Select-Object -First 1; if($busy){'busy'}else{'free'}"
@@ -78,8 +80,9 @@ export function processUsing(dir: FilePath | string) {
   })
   return r.status !== 0 || r.stdout.trim() !== 'free'
 }
-// Query only the referenced Windows PIDs, together. Never reuse a PID observation across checks.
+// Query only the referenced PIDs, together. Never reuse a PID observation across checks.
 export function processStamps(pids: number[]) {
+  if (process.platform === 'darwin') return macStamps(pids, command)
   const ids = [...new Set(pids)]
   const stamps = new Map<number, bigint>()
   if (!ids.length) return stamps

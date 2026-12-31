@@ -86,7 +86,12 @@ export function checks(s: Readiness) {
         : null,
       ...versionBadges(s.parity).map((item) => check(item.label, item.text, item.tone)),
     ]),
-    h('p', msg('宿主要求 Orca ≥ 1.4.291。Node.js 取自插件环境的 PATH，Bot 环境可能不同。')),
+    h(
+      'p',
+      msg(
+        '宿主要求 Orca ≥ 1.4.291。插件检查 PATH，macOS 还检查 Homebrew 常用目录。请在 Bot 环境核对 Node.js 版本。',
+      ),
+    ),
     sessions && sessions.status !== 'ready'
       ? warning(
           ui(

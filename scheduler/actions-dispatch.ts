@@ -129,11 +129,17 @@ export function qa_note(t: ActionTask) {
     msg +=
       '运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。' +
       (digest ? '每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。' : '') +
-      "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" +
-      digest +
-      '}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\n' +
-      rdCommand +
-      ' observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n'
+      (process.platform === 'darwin'
+        ? '在 zsh 中将实测值写入本轮 UTF-8 JSON 文件，后测将 before 改为 after。字段示例 {"point":"before","runtime":{"pid":123,"deployment":"实测版本"' +
+          (digest ? ',"runtimeDigest":"实测 SHA256"' : '') +
+          '}}。\n' +
+          rdCommand +
+          ' observe "$ref" --file "$file"\n'
+        : "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" +
+          digest +
+          '}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\n' +
+          rdCommand +
+          ' observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n')
   }
   return (
     msg +

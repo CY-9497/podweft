@@ -4,7 +4,7 @@ import type { ErrorLanguage } from './failures'
 // Windows PowerShell 5 treats SQLite's experimental warning as a failed
 // native command under 2>&1. Keep other stderr and real failures visible.
 export const nodeCommand = 'node --disable-warning=ExperimentalWarning'
-export const rdCommand = nodeCommand + ' $rd'
+export const rdCommand = nodeCommand + (process.platform === 'darwin' ? ' "$rd"' : ' $rd')
 
 export function submissionHelp(argv: string[], lang: ErrorLanguage) {
   const [name, flag, locale, language] = argv

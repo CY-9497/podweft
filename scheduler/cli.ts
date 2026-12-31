@@ -121,10 +121,26 @@ function team(opt: Options) {
     return summaryReport(opt.sandbox, Number(opt.arg), opt.phase)
   }
   const valid =
-    'overview summary publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handoff handover patrol restore-cases'.split(
+    'overview summary publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native refresh-native accounts account-clear observe checkpoint handoff handover patrol restore-cases'.split(
       ' ',
     )
   ensure(valid.includes(opt.action), '未知命令，可用 ' + valid.join(', '), 'invalid_arguments')
+  if (opt.action === 'refresh-native') {
+    ensure(
+      !opt.sandbox && !opt.precheck && opt.arg?.trim(),
+      '请在本机提供当前团队入口 Bot 的名称',
+      'invalid_arguments',
+    )
+    // Fetch every page before opening a write transaction. A changed owner
+    // or invalid cursor must leave the last complete snapshot untouched.
+    const [botId, cards] = recovery.inventory(opt.orca, opt.arg!.trim())
+    return rd.execute({
+      ...opt,
+      action: 'import-native',
+      arg: null,
+      inputText: rd.dump({ botId, items: Object.values(cards) }),
+    })
+  }
   if (opt.action === 'publish') {
     ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ''), '仅限原审查会话按指定事项执行')
     const item = Number(opt.arg),

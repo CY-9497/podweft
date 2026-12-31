@@ -33,8 +33,8 @@ __export(cli_exports, {
   main: () => main2
 });
 module.exports = __toCommonJS(cli_exports);
-var import_node_path14 = require("node:path");
-var import_node_fs12 = require("node:fs");
+var import_node_path15 = require("node:path");
+var import_node_fs13 = require("node:fs");
 
 // scheduler/roles.ts
 var PHASES = {
@@ -236,7 +236,7 @@ function saveTransfer(t, job, ref, actor, value) {
 
 // scheduler/command-examples.ts
 var nodeCommand = "node --disable-warning=ExperimentalWarning";
-var rdCommand = nodeCommand + " $rd";
+var rdCommand = nodeCommand + (process.platform === "darwin" ? ' "$rd"' : " $rd");
 function submissionHelp(argv, lang) {
   const [name, flag2, locale, language] = argv;
   if (name !== "handoff" && name !== "test-results" || flag2 !== "--help" || !(argv.length === 2 || argv.length === 4 && locale === "--lang" && language === lang))
@@ -421,11 +421,72 @@ function matchesBinding(bots, name, id) {
   return matches2.length === 1 && !matches2[0].paused && (!id || matches2[0].id === id);
 }
 
+// scheduler/mac-process.ts
+var environment = () => ({ ...process.env, LC_ALL: "C", TZ: "UTC" });
+var uncertain = "无法核实 macOS 进程启动时间，请核对进程权限。";
+function macStamps(pids, run2) {
+  const ids = new Set(pids);
+  const stamps = /* @__PURE__ */ new Map();
+  if (!ids.size) return stamps;
+  ensure(
+    [...ids].every((pid) => Number.isInteger(pid) && pid > 0 && pid <= 2147483647),
+    "无效 PID"
+  );
+  const r = run2("/bin/ps", ["-p", [...ids].join(","), "-o", "pid=", "-o", "lstart="], 6e3, environment());
+  if (r.status === 1 && !r.stdout.trim() && !r.stderr.trim()) return stamps;
+  ensure(r.status === 0 && !r.stderr.trim(), uncertain);
+  for (const row of r.stdout.trim().split(/\r?\n/)) {
+    const match2 = /^\s*(\d+)\s+([A-Za-z]{3} [A-Za-z]{3}\s+\d{1,2} \d\d:\d\d:\d\d \d{4})$/.exec(row);
+    const pid = Number(match2?.[1]);
+    const ms = Date.parse(match2?.[2] + " UTC");
+    ensure(ids.has(pid) && !stamps.has(pid) && Number.isFinite(ms), uncertain);
+    const [weekday, month, day, time2, year] = match2[2].split(/\s+/);
+    ensure(
+      new Date(ms).toUTCString() === weekday + ", " + day.padStart(2, "0") + " " + month + " " + year + " " + time2 + " GMT",
+      uncertain
+    );
+    stamps.set(pid, (BigInt(ms) + 11644473600000n) * 10000n);
+  }
+  return stamps;
+}
+function macTreeInUse(dir, run2) {
+  if (!dir.startsWith("/") || dir === "/") return true;
+  try {
+    const ps = run2("/bin/ps", ["-axww", "-o", "pid=", "-o", "command="], 6e3, environment());
+    if (ps.status !== 0 || ps.stderr.trim() || !/^\s*\d+\s+\S/.test(ps.stdout)) return true;
+    const text5 = ps.stdout.normalize().toLowerCase();
+    const root = dir.normalize().toLowerCase();
+    const alias = root.replace(/^\/private\/(var|tmp)\//, "/$1/");
+    if (text5.includes(alias)) return true;
+    const files = run2("/usr/sbin/lsof", ["-nP", "-Fp", "+D", dir], 12e3, environment());
+    return files.status !== 1 || !!files.stdout.trim() || !!files.stderr.trim();
+  } catch {
+    return true;
+  }
+}
+
 // host/cli.ts
 var import_node_child_process = require("node:child_process");
+
+// host/mac.ts
 var import_node_fs = require("node:fs");
-var import_node_os = require("node:os");
 var import_node_path = require("node:path");
+function macProfile(home2, exists = import_node_fs.existsSync) {
+  const base = import_node_path.posix.join(home2, "Library", "Application Support");
+  const normal = import_node_path.posix.join(base, "Orca");
+  const lower = import_node_path.posix.join(base, "orca");
+  return !exists(normal) && exists(lower) ? lower : normal;
+}
+function macCliPaths(home2, execPath) {
+  const bundle = execPath.match(/^(.+?\.app\/Contents)\//)?.[1];
+  const roots = bundle ? [bundle] : ["/Applications", import_node_path.posix.join(home2, "Applications")].map((p) => import_node_path.posix.join(p, "Orca.app/Contents"));
+  return roots.map((p) => import_node_path.posix.join(p, "Resources/bin/orca"));
+}
+
+// host/cli.ts
+var import_node_fs2 = require("node:fs");
+var import_node_os = require("node:os");
+var import_node_path2 = require("node:path");
 
 // host/cli-contract.ts
 var CliShapeError = class extends CliError {
@@ -514,11 +575,11 @@ function cliIssue(args, result3) {
 
 // host/cli.ts
 var windows = process.platform === "win32";
-var key2 = (file) => windows ? (0, import_node_path.normalize)(file).toLowerCase() : (0, import_node_path.normalize)(file);
+var key2 = (file) => windows ? (0, import_node_path2.normalize)(file).toLowerCase() : (0, import_node_path2.normalize)(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" }, "orca_unavailable");
-var uncertain = () => new CliError({ message: "无法确认本次命令的执行结果。" }, "orca_unconfirmed");
+var uncertain2 = () => new CliError({ message: "无法确认本次命令的执行结果。" }, "orca_unconfirmed");
 function orcaProfile(env = process.env) {
-  return env.ORCA_USER_DATA_PATH ? (0, import_node_path.resolve)(env.ORCA_USER_DATA_PATH) : (0, import_node_path.join)(env.APPDATA || (0, import_node_path.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
+  return env.ORCA_USER_DATA_PATH ? (0, import_node_path2.resolve)(env.ORCA_USER_DATA_PATH) : process.platform === "darwin" ? macProfile((0, import_node_os.homedir)()) : (0, import_node_path2.join)(env.APPDATA || (0, import_node_path2.join)((0, import_node_os.homedir)(), "AppData", "Roaming"), "Orca");
 }
 function executable(option, env) {
   const pinned2 = env.ORCA_CLI_COMMAND;
@@ -527,15 +588,25 @@ function executable(option, env) {
   let file = option || pinned2;
   if (!file) {
     const resources = env.ORCA_APP_RESOURCES_PATH || process.resourcesPath;
-    if (resources) file = (0, import_node_path.join)(resources, "bin", windows ? "orca.exe" : "orca");
-    else if (windows && !env.ORCA_DEV_REPO_ROOT) {
-      const local = env.LOCALAPPDATA || (0, import_node_path.join)((0, import_node_os.homedir)(), "AppData", "Local");
-      file = (0, import_node_path.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
+    if (resources) file = (0, import_node_path2.join)(resources, "bin", windows ? "orca.exe" : "orca");
+    else if (process.platform === "darwin" && !env.ORCA_DEV_REPO_ROOT) {
+      const found = macCliPaths((0, import_node_os.homedir)(), process.execPath).filter((path2) => {
+        try {
+          return (0, import_node_fs2.statSync)(path2, { throwIfNoEntry: false })?.isFile();
+        } catch {
+          throw unavailable();
+        }
+      });
+      if (found.length !== 1) throw unavailable();
+      file = found[0];
+    } else if (windows && !env.ORCA_DEV_REPO_ROOT) {
+      const local = env.LOCALAPPDATA || (0, import_node_path2.join)((0, import_node_os.homedir)(), "AppData", "Local");
+      file = (0, import_node_path2.join)(local, "Programs", "orca", "resources", "bin", "orca.exe");
     }
   }
-  if (!file || !(0, import_node_path.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
+  if (!file || !(0, import_node_path2.isAbsolute)(file) || windows && !/^[a-z]:[\\/].*\.exe$/i.test(file)) throw unavailable();
   try {
-    if ((0, import_node_fs.statSync)(file).isFile()) return file;
+    if ((0, import_node_fs2.statSync)(file).isFile()) return file;
   } catch {
   }
   throw unavailable();
@@ -547,8 +618,8 @@ function argsFor(args) {
   return at2 < 0 ? [...args, "--environment", "local", "--json"] : [...args, "--json"];
 }
 function result(status4, stdout, parse4, args) {
-  if (status4 === null) throw uncertain();
-  const invalid = () => status4 === 0 && isReadCommand(args) ? new CliShapeError("ok/result") : uncertain();
+  if (status4 === null) throw uncertain2();
+  const invalid = () => status4 === 0 && isReadCommand(args) ? new CliShapeError("ok/result") : uncertain2();
   let doc;
   try {
     doc = parse4(stdout.replace(/^\uFEFF/, ""));
@@ -558,7 +629,7 @@ function result(status4, stdout, parse4, args) {
   if (doc?.ok === false) {
     const code = doc.error?.code;
     if (args[0] === "orchestration" && args[1] === "send" && (doc.result?.messageId || doc.result?.sent === true || typeof code === "string" && /(?:timeout|timed_out)/i.test(code)))
-      throw uncertain();
+      throw uncertain2();
     throw new CliError({
       code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0
     });
@@ -568,7 +639,7 @@ function result(status4, stdout, parse4, args) {
   if (args[0] === "orchestration" && args[1] === "send" && doc.result.sent === false && doc.result.messageId == null)
     throw new CliError({ message: "Orca 未发出派工消息。" });
   if (args[0] === "orchestration" && ["send", "reply"].includes(args[1]) && (doc.result.sent === false || doc.result.ok === false))
-    throw uncertain();
+    throw uncertain2();
   const issue2 = cliIssue(args, doc.result);
   if (issue2) throw new CliShapeError(issue2);
   return doc.result;
@@ -581,9 +652,9 @@ function runOrcaSync(option, args, parse4) {
   try {
     response = (0, import_node_child_process.spawnSync)(file, argv, { ...options, env: process.env, timeout: 45e3 });
   } catch {
-    throw uncertain();
+    throw uncertain2();
   }
-  if (response.error) throw uncertain();
+  if (response.error) throw uncertain2();
   return result(response.status, response.stdout, parse4, args);
 }
 
@@ -710,17 +781,26 @@ function temporaryDirectory(prefix2) {
 }
 
 // scheduler/ledger-connection.ts
-var import_node_fs4 = require("node:fs");
+var import_node_fs5 = require("node:fs");
 var import_node_sqlite2 = require("node:sqlite");
 
-// engine/windows-path.ts
-var import_node_fs2 = require("node:fs");
-var import_node_path2 = require("node:path");
-function expandShortPath(path2) {
+// engine/platform-path.ts
+var import_node_fs3 = require("node:fs");
+var import_node_path3 = require("node:path");
+function expandSystemPath(path2) {
+  if (process.platform === "darwin") {
+    const root = path2.match(/^\/(var|tmp)(?=\/|$)/)?.[0];
+    if (root)
+      try {
+        if (import_node_fs3.realpathSync.native(root) === "/private" + root) return "/private" + path2;
+      } catch {
+      }
+    return path2;
+  }
   if (process.platform !== "win32" || !/~\d+(?:\.[^\\/]*)?(?:[\\/]|$)/.test(path2)) return path2;
   try {
-    if ((0, import_node_path2.relative)(path2, (0, import_node_fs2.realpathSync)(path2))) return path2;
-    return import_node_fs2.realpathSync.native(path2);
+    if ((0, import_node_path3.relative)(path2, (0, import_node_fs3.realpathSync)(path2))) return path2;
+    return import_node_fs3.realpathSync.native(path2);
   } catch {
     return path2;
   }
@@ -729,16 +809,13 @@ function expandShortPath(path2) {
 // engine/store.ts
 var import_node_sqlite = require("node:sqlite");
 var import_node_crypto = require("node:crypto");
-var import_node_fs3 = require("node:fs");
-var import_node_path3 = require("node:path");
+var import_node_fs4 = require("node:fs");
+var import_node_path4 = require("node:path");
 function locations(profile, roaming) {
-  const home2 = expandShortPath(profile);
-  const base = (0, import_node_path3.join)(home2, ".orca-rd");
-  const cache = (0, import_node_path3.join)(
-    roaming === void 0 ? (0, import_node_path3.join)(home2, "AppData", "Roaming") : expandShortPath(roaming),
-    "Orca"
-  );
-  return { home: home2, base, db: (0, import_node_path3.join)(base, "state.sqlite"), cache };
+  const home2 = expandSystemPath(profile);
+  const base = (0, import_node_path4.join)(home2, ".orca-rd");
+  const cache = roaming === void 0 && process.platform === "darwin" ? macProfile(home2) : (0, import_node_path4.join)(roaming === void 0 ? (0, import_node_path4.join)(home2, "AppData", "Roaming") : expandSystemPath(roaming), "Orca");
+  return { home: home2, base, db: (0, import_node_path4.join)(base, "state.sqlite"), cache };
 }
 var entries = (v) => Object.entries(v || {});
 var values = (v) => Object.values(v || {});
@@ -748,25 +825,25 @@ var uid = () => (0, import_node_crypto.randomUUID)().replaceAll("-", "");
 var iso = (stamp = Date.now()) => new Date(stamp).toISOString().replace(/\.000Z$/, "Z").replace(/(\.\d{3})Z$/, (_, d) => d + "000Z").replace("Z", "+00:00");
 function jsonFile(path2) {
   try {
-    const value = JSON.parse((0, import_node_fs3.readFileSync)(path2, "utf8").replace(/^\uFEFF/, ""));
+    const value = JSON.parse((0, import_node_fs4.readFileSync)(path2, "utf8").replace(/^\uFEFF/, ""));
     if (value && typeof value === "object" && !Array.isArray(value)) return value;
   } catch {
   }
   return {};
 }
 function writeFileAtomic(path2, data) {
-  const tmp = (0, import_node_path3.join)((0, import_node_path3.dirname)(path2), ".pw-" + uid() + ".tmp");
-  const fd = (0, import_node_fs3.openSync)(tmp, "wx", 384);
+  const tmp = (0, import_node_path4.join)((0, import_node_path4.dirname)(path2), ".pw-" + uid() + ".tmp");
+  const fd = (0, import_node_fs4.openSync)(tmp, "wx", 384);
   try {
     try {
-      (0, import_node_fs3.writeFileSync)(fd, data);
-      (0, import_node_fs3.fsyncSync)(fd);
+      (0, import_node_fs4.writeFileSync)(fd, data);
+      (0, import_node_fs4.fsyncSync)(fd);
     } finally {
-      (0, import_node_fs3.closeSync)(fd);
+      (0, import_node_fs4.closeSync)(fd);
     }
-    (0, import_node_fs3.renameSync)(tmp, path2);
+    (0, import_node_fs4.renameSync)(tmp, path2);
   } finally {
-    if ((0, import_node_fs3.existsSync)(tmp)) (0, import_node_fs3.unlinkSync)(tmp);
+    if ((0, import_node_fs4.existsSync)(tmp)) (0, import_node_fs4.unlinkSync)(tmp);
   }
 }
 var Store = class {
@@ -797,7 +874,7 @@ var Store = class {
   }
 };
 function withDb(path2, work, mode = "read", readTimeoutMs = 450) {
-  if (mode !== "create" && !(0, import_node_fs3.existsSync)(path2)) throw Error("台账不存在");
+  if (mode !== "create" && !(0, import_node_fs4.existsSync)(path2)) throw Error("台账不存在");
   const ro = mode === "read";
   const con = new import_node_sqlite.DatabaseSync(path2, { readOnly: ro });
   try {
@@ -824,7 +901,7 @@ var Connection = class extends Store {
   filename;
   constructor(file, opts = {}) {
     const filename = String(file);
-    if (opts.readOnly && !(0, import_node_fs4.existsSync)(filename)) throw new ValueError("找不到调度台账", "ledger_missing");
+    if (opts.readOnly && !(0, import_node_fs5.existsSync)(filename)) throw new ValueError("找不到调度台账", "ledger_missing");
     super(new import_node_sqlite2.DatabaseSync(filename, { readOnly: opts.readOnly }));
     this.filename = filename;
     this.db.exec("PRAGMA busy_timeout=" + Math.trunc((opts.timeout ?? 5) * 1e3));
@@ -1275,11 +1352,11 @@ function fileDigest(paths) {
   return hash.digest("hex");
 }
 var parse2 = (raw) => decodeLedger(raw);
-function command(exe, args, timeout, environment = process.env) {
+function command(exe, args, timeout, environment2 = process.env) {
   const r = (0, import_node_child_process2.spawnSync)(exe, args, {
     encoding: "utf8",
     timeout,
-    env: environment,
+    env: environment2,
     windowsHide: true,
     maxBuffer: 16 * 1024 * 1024
   });
@@ -1308,6 +1385,7 @@ function orca(exe, ...args) {
   return runOrcaSync(exe, args.map(String), parse2);
 }
 function processUsing(dir) {
+  if (process.platform === "darwin") return macTreeInUse(String(dir), command);
   if (process.platform !== "win32") return true;
   const cmd = "$ErrorActionPreference='Stop';$root=$env:RD_CHECK_TREE.Replace('/','\\');$busy=Get-CimInstance Win32_Process | Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Replace('/','\\').IndexOf($root,[StringComparison]::OrdinalIgnoreCase) -ge 0} | Select-Object -First 1; if($busy){'busy'}else{'free'}";
   const r = command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", cmd], 12e3, {
@@ -1317,6 +1395,7 @@ function processUsing(dir) {
   return r.status !== 0 || r.stdout.trim() !== "free";
 }
 function processStamps(pids) {
+  if (process.platform === "darwin") return macStamps(pids, command);
   const ids = [...new Set(pids)];
   const stamps = /* @__PURE__ */ new Map();
   if (!ids.length) return stamps;
@@ -1338,7 +1417,7 @@ function processStamp(pid) {
 }
 
 // engine/queue-policy.ts
-var import_node_path4 = require("node:path");
+var import_node_path5 = require("node:path");
 
 // engine/resource-policy.ts
 function slotCost(request2, jobs) {
@@ -1365,7 +1444,8 @@ var HOLD = /* @__PURE__ */ new Set(["blocked", "paused", "decision"]);
 var CLOSED = /* @__PURE__ */ new Set(["done", "canceled"]);
 var occupied = (v) => v && typeof v === "object" ? !!Object.keys(v).length : !!v;
 function pathKey(path2, aliases) {
-  const absolute = (0, import_node_path4.resolve)(aliases?.get(path2) ?? path2);
+  const absolute = (0, import_node_path5.resolve)(aliases?.get(path2) ?? path2);
+  if (process.platform === "darwin") return absolute.normalize().toLowerCase();
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
@@ -1488,8 +1568,8 @@ var waits = (t) => ({
 });
 
 // host/sessions.ts
-var import_node_path5 = require("node:path");
-var sessionPath = (cache) => (0, import_node_path5.join)(cache, "agent-session-domain.db");
+var import_node_path6 = require("node:path");
+var sessionPath = (cache) => (0, import_node_path6.join)(cache, "agent-session-domain.db");
 function capabilities(db) {
   const journal = db.columns("journal_items"), records = db.columns("agent_session_records");
   const activity2 = ["session_id", "kind", "payload_json"].every((k) => journal.has(k));
@@ -1961,8 +2041,8 @@ function policyRow(db, base, team2) {
 }
 
 // scheduler/coord-host.ts
-var import_node_fs5 = require("node:fs");
-var import_node_path6 = require("node:path");
+var import_node_fs6 = require("node:fs");
+var import_node_path7 = require("node:path");
 
 // scheduler/fields.ts
 function field(input, key9) {
@@ -1984,7 +2064,8 @@ function names(input, k) {
   return values2;
 }
 function key4(k) {
-  const s = fold(k.trim().replaceAll("\\", "/").replace(/\/+$/, ""));
+  const raw = k.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+  const s = fold(raw);
   const sep2 = s.indexOf(":"), kind2 = s.slice(0, sep2), part2 = s.slice(sep2 + 1);
   ensure(sep2 !== -1 && !s.split("/").includes("..") && part2.trim(), "资源须含类型和稳定标识");
   if (kind2 === "service" || kind2 === "service-read") {
@@ -1997,7 +2078,7 @@ function key4(k) {
     ensure(pair.length === 2 && pair.every((s2) => s2.trim()), "请使用认证域和稳定账号代号");
   }
   if (kind2 === "file") {
-    const path2 = Path(part2);
+    const path2 = Path(raw.slice(sep2 + 1));
     ensure(path2.isAbsolute(), "file 资源请用实际绝对路径，不能用相对名称或临时别名");
     return "file:" + fold(path2.resolve().toPosix().replace(/\/+$/, ""));
   }
@@ -2187,8 +2268,8 @@ function manager_item(exe, t, include_closed = false) {
 function mail(exe, chat, title2, body, kind2 = "handoff", manager = MANAGER) {
   const folder = temporaryDirectory("rd-message-");
   try {
-    const file = (0, import_node_path6.join)(folder.value, "body.txt");
-    (0, import_node_fs5.writeFileSync)(file, body, { mode: 384 });
+    const file = (0, import_node_path7.join)(folder.value, "body.txt");
+    (0, import_node_fs6.writeFileSync)(file, body, { mode: 384 });
     const receipt2 = cli(
       exe,
       "orchestration",
@@ -2750,7 +2831,8 @@ function mirror(db, id) {
 function workspaceAliases(tickets3, roots) {
   const aliases = /* @__PURE__ */ new Map();
   const add2 = (p) => {
-    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
+    if (!aliases.has(p) && (p.includes("~") || process.platform === "darwin"))
+      aliases.set(p, expandSystemPath(p));
   };
   for (const root of roots) add2(root);
   for (const t of tickets3) if (t.workspace?.path && !t.workspace.removed) add2(t.workspace.path);
@@ -2928,13 +3010,13 @@ function assign(db, t, x, data) {
   if (!x.projectId) return null;
   const pid = match(db, x.projectId);
   require2(match(db, x.project) === pid, "项目与项目编号冲突");
-  const p = registry(db, pid), environment = x.environment || p.environment;
-  const runtime = select(db, pid, environment);
+  const p = registry(db, pid), environment2 = x.environment || p.environment;
+  const runtime = select(db, pid, environment2);
   Object.assign(t, {
     projectId: pid,
-    environment,
+    environment: environment2,
     project: p.name,
-    policyHash: fingerprint2({ ...p, environment, runtime }),
+    policyHash: fingerprint2({ ...p, environment: environment2, runtime }),
     skillVersion: guides(p.root),
     dataScope: pid + "/item-" + t.item,
     attemptCount: 0
@@ -2985,7 +3067,7 @@ function inspect(p) {
 }
 function file_states(path2, files) {
   const names3 = files instanceof Set || Array.isArray(files) ? [...files] : Object.keys(files);
-  const root = expandShortPath(String(path2));
+  const root = expandSystemPath(String(path2));
   const states = {};
   for (const name of names3.sort()) {
     const file = joinPath(root, name);
@@ -3224,7 +3306,7 @@ function commit(db, t, x) {
 }
 
 // scheduler/evolution.ts
-var import_node_path7 = require("node:path");
+var import_node_path8 = require("node:path");
 
 // scheduler/routing-strategy.ts
 var FIELDS2 = ["materials", "workType", "exposure"];
@@ -3331,7 +3413,7 @@ var IDENTITY = /\b(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:msg|run|ctx)
 function clean2(value, size = 400) {
   const text5 = String(value || "").trim().replace(/\s+/g, " ");
   if (SENSITIVE.test(text5)) return "敏感字段已省略";
-  return text5.replace(new RegExp(IDENTITY, "giu"), "").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
+  return text5.replace(new RegExp(IDENTITY, "giu"), "").replace(/\/(?:Users|Volumes|private\/(?:var|tmp))\/(?:[^\s,，;；/]+\/)*([^\s,，;；/]+)/gi, "$1").replace(/[a-z]:[\\/](?:[^\s,，;；]+[\\/])+([^\\/\s,，;；]+)/gi, "$1").slice(0, size);
 }
 function isRecord(input) {
   return !!input && typeof input === "object" && !Array.isArray(input) && !(input instanceof Set) && !Buffer.isBuffer(input);
@@ -3347,7 +3429,7 @@ function extra(x) {
       for (const name of value) {
         const file = safeText(name, 240);
         ensure(
-          !import_node_path7.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
+          !import_node_path8.win32.parse(file).root && !file.split(/[\\/]/).includes("..") && !SENSITIVE.test(file),
           "交付文件请写仓库相对路径"
         );
       }
@@ -3453,7 +3535,7 @@ function candidates(db, pid, x) {
   for (const t of Object.values(tickets2(db))) {
     if (t.projectId !== pid || x.team && t.teamScope?.team !== x.team) continue;
     const prior = brief(db, t.item);
-    const linked2 = prior.files?.some((file) => files.has(fold(import_node_path7.win32.basename(file)))) ?? false;
+    const linked2 = prior.files?.some((file) => files.has(fold(import_node_path8.win32.basename(file)))) ?? false;
     const common2 = [...terms([t.title, t.topic, prior.module].join(" "))].filter((word) => needles.has(word));
     const same = !!topic && topic === t.topic;
     const named = ids.has(t.item);
@@ -4283,7 +4365,7 @@ function lookup(db, x) {
     return {
       projectId,
       default: main3,
-      choices: ids.map((environment) => ({ environment, entry: entry(environment) }))
+      choices: ids.map((environment2) => ({ environment: environment2, entry: entry(environment2) }))
     };
   const runtime = select(db, projectId, name);
   const result3 = {
@@ -8910,8 +8992,8 @@ function retry(t) {
 }
 
 // host/items.ts
-var import_node_path8 = require("node:path");
-var cardPath = (cache) => (0, import_node_path8.join)(cache, "bot-items.sqlite");
+var import_node_path9 = require("node:path");
+var cardPath = (cache) => (0, import_node_path9.join)(cache, "bot-items.sqlite");
 function nativeStates(cache, owner2) {
   return withDb(cardPath(cache), (db) => {
     const closed = db.columns("items").has("closed_at") ? "closed_at" : "NULL";
@@ -8975,7 +9057,7 @@ var import_node_crypto6 = require("node:crypto");
 
 // scheduler/casebook-catalog.ts
 var import_node_crypto5 = require("node:crypto");
-var import_node_fs6 = require("node:fs");
+var import_node_fs7 = require("node:fs");
 function cell(text5) {
   return escapeHtml(str(text5)).replaceAll("|", "&#124;").replaceAll("\r", "").replaceAll("\n", "<br>");
 }
@@ -9013,21 +9095,21 @@ function save(path2, old, data) {
   if (old?.equals(data)) return null;
   path2.parent.mkdir();
   const tmp = joinPath(path2.parent, ".rd-" + (0, import_node_crypto5.randomUUID)() + ".tmp");
-  const fd = (0, import_node_fs6.openSync)(String(tmp), "wx", 384);
+  const fd = (0, import_node_fs7.openSync)(String(tmp), "wx", 384);
   try {
     try {
-      (0, import_node_fs6.writeFileSync)(fd, data);
+      (0, import_node_fs7.writeFileSync)(fd, data);
     } finally {
-      (0, import_node_fs6.closeSync)(fd);
+      (0, import_node_fs7.closeSync)(fd);
     }
     if (old === null) {
-      (0, import_node_fs6.linkSync)(String(tmp), String(path2));
+      (0, import_node_fs7.linkSync)(String(tmp), String(path2));
     } else {
       ensure(path2.readBytes().equals(old), "文档已被其他操作更新，重新核对");
-      (0, import_node_fs6.renameSync)(String(tmp), String(path2));
+      (0, import_node_fs7.renameSync)(String(tmp), String(path2));
     }
   } finally {
-    (0, import_node_fs6.rmSync)(String(tmp), { force: true });
+    (0, import_node_fs7.rmSync)(String(tmp), { force: true });
   }
   return null;
 }
@@ -9279,7 +9361,7 @@ function isRecord2(input) {
 }
 var priorities2 = ["P0", "P1", "P2", "P3"];
 var kinds = ["主路径", "分支", "边界", "异常", "回归", "状态转换", "交接"];
-var encoding = "Windows PowerShell 管道先设 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)。";
+var encoding = process.platform === "darwin" ? '在 zsh 中用 --file "$file" 提交 UTF-8 JSON。' : "Windows PowerShell 管道先设 $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)。";
 var stepHelp = "steps 按编号填 priority（" + priorities2.join("/") + "）、kind（" + kinds.join("、") + "）、input（脱敏操作输入）。" + encoding;
 function validateSteps(ids, steps2) {
   if (!isRecord2(steps2)) throw new ValueError("steps 需要对象。" + stepHelp);
@@ -13586,8 +13668,8 @@ function isRegistered(t, posted) {
 
 // engine/publication.ts
 var import_node_child_process3 = require("node:child_process");
-var import_node_fs7 = require("node:fs");
-var import_node_path9 = require("node:path");
+var import_node_fs8 = require("node:fs");
+var import_node_path10 = require("node:path");
 var role = "代码审查工程师";
 function check3(ok, message3) {
   if (!ok) throw new DomainError(message3);
@@ -13631,10 +13713,10 @@ function prepare4(file, t) {
     t.version === r.version && t.version === t.build?.version && t.candidate === r.candidate && r.candidate === t.build?.candidate && r.head === t.build?.head && w.head === r.head,
     "审批版本不匹配"
   );
-  const projects = JSON.parse((0, import_node_fs7.readFileSync)((0, import_node_path9.join)((0, import_node_path9.dirname)(file), "projects.json"), "utf8")).projects;
+  const projects = JSON.parse((0, import_node_fs8.readFileSync)((0, import_node_path10.join)((0, import_node_path10.dirname)(file), "projects.json"), "utf8")).projects;
   const p = projects[t.projectId];
   check3(
-    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path9.resolve)(p.root) === (0, import_node_path9.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
+    p && Object.hasOwn(projects, t.projectId) && p.root && (0, import_node_path10.resolve)(p.root) === (0, import_node_path10.resolve)(w.path) && p.personalBranch === w.branch && p.integrationBranch !== w.branch,
     "仅支持登记的个人开发分支"
   );
   const { root, personalBranch: branch2, remote } = p;
@@ -14296,7 +14378,7 @@ function execute(opt) {
 }
 
 // scheduler/summary-report.ts
-var import_node_path11 = require("node:path");
+var import_node_path12 = require("node:path");
 var import_node_os4 = require("node:os");
 
 // engine/audit-summary.ts
@@ -14838,7 +14920,7 @@ function recoveryTargets(t, card2, mirror2, now2 = Date.now()) {
 }
 
 // engine/ledger.ts
-var import_node_fs9 = require("node:fs");
+var import_node_fs10 = require("node:fs");
 
 // engine/trace.ts
 function proofFor(t) {
@@ -15111,13 +15193,13 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
 }
 
 // engine/usage.ts
-var import_node_fs8 = require("node:fs");
-var import_node_path10 = require("node:path");
+var import_node_fs9 = require("node:fs");
+var import_node_path11 = require("node:path");
 var import_node_os3 = require("node:os");
 var import_node_zlib = require("node:zlib");
 function saveCache(path2, data) {
   try {
-    (0, import_node_fs8.mkdirSync)((0, import_node_path10.dirname)(path2), { recursive: true });
+    (0, import_node_fs9.mkdirSync)((0, import_node_path11.dirname)(path2), { recursive: true });
     writeFileAtomic(path2, JSON.stringify(data));
     return true;
   } catch {
@@ -15126,14 +15208,14 @@ function saveCache(path2, data) {
 }
 var number2 = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
 function* reverseLines(path2) {
-  const fd = (0, import_node_fs8.openSync)(path2, "r");
+  const fd = (0, import_node_fs9.openSync)(path2, "r");
   try {
-    let end = (0, import_node_fs8.statSync)(path2).size, tail = Buffer.alloc(0);
+    let end = (0, import_node_fs9.statSync)(path2).size, tail = Buffer.alloc(0);
     while (end > 0) {
       const size = Math.min(end, 65536);
       end -= size;
       const chunk = Buffer.alloc(size);
-      if ((0, import_node_fs8.readSync)(fd, chunk, 0, size, end) !== size) return;
+      if ((0, import_node_fs9.readSync)(fd, chunk, 0, size, end) !== size) return;
       let finish2 = chunk.length;
       for (let i = chunk.length - 1; i >= 0; i--)
         if (chunk[i] === 10) {
@@ -15146,20 +15228,20 @@ function* reverseLines(path2) {
     }
     yield tail;
   } finally {
-    (0, import_node_fs8.closeSync)(fd);
+    (0, import_node_fs9.closeSync)(fd);
   }
 }
 function breakdown(root, file, key9, folder) {
   if (!file) return {};
   try {
-    const path2 = (0, import_node_fs8.realpathSync)(file.replace(/^\\\\\?\\/, ""));
-    if (!(0, import_node_path10.basename)(path2).endsWith("-" + key9 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
-      const name = (0, import_node_path10.relative)((0, import_node_path10.join)((0, import_node_fs8.realpathSync)(root), d), path2);
-      return !!name && !(0, import_node_path10.isAbsolute)(name) && !name.startsWith("..");
+    const path2 = (0, import_node_fs9.realpathSync)(file.replace(/^\\\\\?\\/, ""));
+    if (!(0, import_node_path11.basename)(path2).endsWith("-" + key9 + ".jsonl") || !["sessions", "archived_sessions"].some((d) => {
+      const name = (0, import_node_path11.relative)((0, import_node_path11.join)((0, import_node_fs9.realpathSync)(root), d), path2);
+      return !!name && !(0, import_node_path11.isAbsolute)(name) && !name.startsWith("..");
     }))
       return {};
-    const st = (0, import_node_fs8.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
-    const cache = (0, import_node_path10.join)(folder, "logs", digest(path2 + "\0" + key9) + ".json");
+    const st = (0, import_node_fs9.statSync)(path2, { bigint: true }), stamp = st.size + ":" + st.mtimeNs;
+    const cache = (0, import_node_path11.join)(folder, "logs", digest(path2 + "\0" + key9) + ".json");
     const old = jsonFile(cache);
     if (old.stamp === stamp && old.counts) return old.counts;
     for (const line of reverseLines(path2)) {
@@ -15190,24 +15272,24 @@ function provider(home2, keys, folder) {
   if (!keys.length) return result3;
   const roots = /* @__PURE__ */ new Set();
   try {
-    for (const r of (0, import_node_fs8.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path10.join)(home2, r));
+    for (const r of (0, import_node_fs9.readdirSync)(home2)) if (r.startsWith(".codex")) roots.add((0, import_node_path11.join)(home2, r));
   } catch {
   }
-  const extras = jsonFile((0, import_node_path10.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
+  const extras = jsonFile((0, import_node_path11.join)(home2, ".orca-rd", "podweft-usage.json")).roots;
   if (Array.isArray(extras)) {
-    for (const p of extras) if (typeof p === "string" && (0, import_node_path10.isAbsolute)(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
+    for (const p of extras) if (typeof p === "string" && (0, import_node_path11.isAbsolute)(p) && !/^[/\\]{2}/.test(p)) roots.add(p);
   }
   if (home2 === (0, import_node_os3.homedir)() && process.env.CODEX_HOME) roots.add(process.env.CODEX_HOME);
   for (const root of roots) {
     let names3;
     try {
-      names3 = (0, import_node_fs8.readdirSync)(root).filter((n) => /^state_.*\.sqlite$/.test(n));
+      names3 = (0, import_node_fs9.readdirSync)(root).filter((n) => /^state_.*\.sqlite$/.test(n));
     } catch {
       continue;
     }
     for (const name of names3)
       try {
-        const rows = withDb((0, import_node_path10.join)(root, name), (db) => {
+        const rows = withDb((0, import_node_path11.join)(root, name), (db) => {
           const column = db.columns("threads").has("rollout_path") ? "rollout_path" : "NULL";
           const rows2 = [];
           for (let i = 0; i < keys.length; i += 500) {
@@ -15296,7 +15378,7 @@ function frozenKey(item, range, chat) {
 }
 function usage(p, links, closed, focus2) {
   const stats = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Map(), owners = /* @__PURE__ */ new Map();
-  const folder = (0, import_node_path10.join)(p.base, "podweft-usage");
+  const folder = (0, import_node_path11.join)(p.base, "podweft-usage");
   const filtered = [...links].filter(([, items]) => focus2 === void 0 || items.has(focus2));
   if (!filtered.length) return { stats, at: null };
   try {
@@ -15337,7 +15419,7 @@ function usage(p, links, closed, focus2) {
     const [item] = items, keys = [...ids.get(chat) || []];
     const range = closed.get(item);
     if (range) {
-      const path2 = (0, import_node_path10.join)(folder, "closed", frozenKey(item, range, chat) + ".json");
+      const path2 = (0, import_node_path11.join)(folder, "closed", frozenKey(item, range, chat) + ".json");
       paths.set(chat, path2);
       const old = jsonFile(path2);
       if (old.version === 2 && old.usage && Array.isArray(old.keys) && old.keys.length && old.keys.every((h) => {
@@ -15355,7 +15437,7 @@ function usage(p, links, closed, focus2) {
   const indexed = provider(p.home, [...unique], folder), cache = /* @__PURE__ */ new Map();
   if (unique.size)
     try {
-      const raw = (0, import_node_fs8.readFileSync)((0, import_node_path10.join)(p.cache, "orca-codex-usage.json"));
+      const raw = (0, import_node_fs9.readFileSync)((0, import_node_path11.join)(p.cache, "orca-codex-usage.json"));
       for (const r of JSON.parse((raw[0] === 31 && raw[1] === 139 ? (0, import_node_zlib.gunzipSync)(raw) : raw).toString()).sessions)
         if (unique.has(r.sessionId)) cache.set(r.sessionId, r);
     } catch {
@@ -15582,7 +15664,7 @@ var listFields = "item title project stage phase active closed attention created
   " "
 );
 function readCards(p, op, item, capture, onDispatch) {
-  if (!(0, import_node_fs9.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
+  if (!(0, import_node_fs10.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
   const readAt = Date.now(), now2 = iso(readAt), single = op === "run", brief4 = op === "list", tickets3 = /* @__PURE__ */ new Map(), versions2 = /* @__PURE__ */ new Map(), native2 = /* @__PURE__ */ new Map(), events2 = /* @__PURE__ */ new Map();
   const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
   const { owner: owner2, summaries } = withDb(p.db, (db) => {
@@ -15787,11 +15869,11 @@ function compact2(scope2) {
   };
 }
 function readDetail(sandbox, item) {
-  const paths = locations(sandbox ? (0, import_node_path11.dirname)(String(sandbox)) : (0, import_node_os4.homedir)());
+  const paths = locations(sandbox ? (0, import_node_path12.dirname)(String(sandbox)) : (0, import_node_os4.homedir)());
   if (sandbox) {
     paths.base = String(sandbox);
-    paths.db = (0, import_node_path11.join)(paths.base, "state.sqlite");
-    paths.cache = (0, import_node_path11.join)(paths.home, "Orca");
+    paths.db = (0, import_node_path12.join)(paths.base, "state.sqlite");
+    paths.cache = (0, import_node_path12.join)(paths.home, "Orca");
   } else paths.cache = orcaProfile();
   const detail = readCards(paths, "detail", item);
   if (!detail || !("phaseGroups" in detail)) throw new ValueError("未找到原事项");
@@ -15854,8 +15936,8 @@ function summaryReport(sandbox, item, phase) {
 var import_node_crypto8 = require("node:crypto");
 
 // scheduler/actions-dispatch.ts
-var import_node_fs10 = require("node:fs");
-var import_node_path12 = require("node:path");
+var import_node_fs11 = require("node:fs");
+var import_node_path13 = require("node:path");
 function checkDispatch(home2, t, x) {
   const { role: role2, job, note } = x;
   if (!role2 || !SPECIALISTS.has(role2)) throw new ValueError("请用在用岗位", "role_invalid");
@@ -15940,7 +16022,7 @@ function qa_note(t) {
   }
   if (t.build?.validation === "runtime") {
     const digest3 = t.build?.runtimeDigest ? ";runtimeDigest=$actualDigest" : "";
-    msg += "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (digest3 ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" + digest3 + "}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\n" + rdCommand + " observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n";
+    msg += "运行前后各登记一次，$ref 为本次原消息 ID，$rd 为上面的 rd.cjs 路径。实测服务 PID 与版本依据，前后保持同一描述。" + (digest3 ? "每次独立取实际被测内容 SHA256 小写，和 context.runtimeDigest 比对。" : "") + (process.platform === "darwin" ? '在 zsh 中将实测值写入本轮 UTF-8 JSON 文件，后测将 before 改为 after。字段示例 {"point":"before","runtime":{"pid":123,"deployment":"实测版本"' + (digest3 ? ',"runtimeDigest":"实测 SHA256"' : "") + "}}。\n" + rdCommand + ' observe "$ref" --file "$file"\n' : "PowerShell 示例，后测改为 after。使用本人临时文件。\n$file=New-TemporaryFile\ntry {\n@{point='before';runtime=@{pid=$servicePid;deployment=$checkedBuild" + digest3 + "}} | ConvertTo-Json -Depth 6 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8\n" + rdCommand + " observe $ref --file $file.FullName\n} finally { Remove-Item -LiteralPath $file.FullName }\n");
   }
   return msg + '仅按本次原消息关联回复，无需读脚本或登记裁决。按 cases 编号和实际渠道逐项回传 results，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，actual 和 evidence 各限500字，脱敏且不带查询串。如 {"C1":{"via":"ui","status":"PASS","actual":"实际结果","evidence":"可复核证据"}}，按实测填写。';
 }
@@ -16026,8 +16108,8 @@ function dispatch(exe, t, x, out, apply3) {
   const folder = temporaryDirectory("rd-question-");
   let ref;
   try {
-    const file = (0, import_node_path12.join)(folder.value, "body.txt");
-    (0, import_node_fs10.writeFileSync)(file, body, { mode: 384 });
+    const file = (0, import_node_path13.join)(folder.value, "body.txt");
+    (0, import_node_fs11.writeFileSync)(file, body, { mode: 384 });
     ref = cli(
       exe,
       "orchestration",
@@ -16886,9 +16968,9 @@ function run(opt, request2, execute2) {
 
 // scheduler/recover_all.ts
 var import_node_util16 = require("node:util");
-var import_node_fs11 = require("node:fs");
+var import_node_fs12 = require("node:fs");
 var import_node_os5 = require("node:os");
-var import_node_path13 = require("node:path");
+var import_node_path14 = require("node:path");
 
 // scheduler/recovery-inspection.ts
 var import_node_util15 = require("node:util");
@@ -17042,8 +17124,8 @@ var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
 function send(exe, n, record7, target2 = MANAGER) {
   const token = record7.notice;
   const text5 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
-  const path2 = (0, import_node_path13.join)((0, import_node_os5.tmpdir)(), "rd-recover-" + token + ".txt");
-  (0, import_node_fs11.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
+  const path2 = (0, import_node_path14.join)((0, import_node_os5.tmpdir)(), "rd-recover-" + token + ".txt");
+  (0, import_node_fs12.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
   const receipt2 = cli(
     exe,
     "orchestration",
@@ -17061,7 +17143,7 @@ function send(exe, n, record7, target2 = MANAGER) {
   );
   const ids = new Set(dump(receipt2).match(/\bmsg_[\w-]+/g));
   ensure(ids.size === 1, "发送结果待核对");
-  (0, import_node_fs11.unlinkSync)(path2);
+  (0, import_node_fs12.unlinkSync)(path2);
   return [...ids][0];
 }
 function show2(exe, item) {
@@ -17258,7 +17340,7 @@ function transition(args) {
 }
 
 // scheduler/cli.ts
-var import_node_path15 = require("node:path");
+var import_node_path16 = require("node:path");
 function options4(args) {
   const fields2 = {}, pos = [];
   for (let i = 0; i < args.length; i++) {
@@ -17320,7 +17402,7 @@ function loadInput(name, opt) {
   ensure(accepting, "该命令不接收 --file");
   if (action2 === "apply") ensure(!opt.arg || opt.arg === "-", "请在 --file 和内联 JSON 中选择一种");
   try {
-    opt.inputText = new TextDecoder("utf-8", { fatal: true }).decode((0, import_node_fs12.readFileSync)(opt.file));
+    opt.inputText = new TextDecoder("utf-8", { fatal: true }).decode((0, import_node_fs13.readFileSync)(opt.file));
   } catch {
     throw new ValueError("无法读取 --file，请检查文件路径及 UTF-8 编码", "invalid_file");
   }
@@ -17338,13 +17420,27 @@ function team(opt) {
     );
     return summaryReport(opt.sandbox, Number(opt.arg), opt.phase);
   }
-  const valid3 = "overview summary publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native accounts account-clear observe checkpoint handoff handover patrol restore-cases".split(
+  const valid3 = "overview summary publish act next resolve-decision decision-result commit code-review test-plan test-results strategy compare efficiency deliveries related environment apply routes list context stats show history board pending import-native refresh-native accounts account-clear observe checkpoint handoff handover patrol restore-cases".split(
     " "
   );
   ensure(valid3.includes(opt.action), "未知命令，可用 " + valid3.join(", "), "invalid_arguments");
+  if (opt.action === "refresh-native") {
+    ensure(
+      !opt.sandbox && !opt.precheck && opt.arg?.trim(),
+      "请在本机提供当前团队入口 Bot 的名称",
+      "invalid_arguments"
+    );
+    const [botId, cards] = inventory3(opt.orca, opt.arg.trim());
+    return execute({
+      ...opt,
+      action: "import-native",
+      arg: null,
+      inputText: dump({ botId, items: Object.values(cards) })
+    });
+  }
   if (opt.action === "publish") {
     ensure(!opt.sandbox && !opt.precheck && /^[1-9]\d*$/.test(opt.arg ?? ""), "仅限原审查会话按指定事项执行");
-    const item = Number(opt.arg), file = (0, import_node_path14.join)(String(HOME), "state.sqlite");
+    const item = Number(opt.arg), file = (0, import_node_path15.join)(String(HOME), "state.sqlite");
     const { reviewer, chat } = publicationActor(file, item);
     const roster = cli(opt.orca, "bot", "list");
     ensure(matchesBinding(roster.bots, reviewer.name, reviewer.id), "核实独立审查岗位身份");
@@ -17410,7 +17506,7 @@ function recover2(opt) {
   );
   return transition({ ...opt, item: Number(opt.arg), message: opt.message ?? null });
 }
-function main2(name = (0, import_node_path15.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
+function main2(name = (0, import_node_path16.basename)(process.argv[1], ".cjs"), argv = process.argv.slice(2)) {
   const index = argv.indexOf("--lang");
   const lang = (index >= 0 ? argv[index + 1] : process.env.PODWEFT_LANG) === "en" ? "en" : "zh";
   try {

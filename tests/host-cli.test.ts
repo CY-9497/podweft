@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { CliError, orca } from '../scheduler/runtime'
 import * as adapter from '../host/cli'
@@ -228,7 +229,10 @@ it('an unsupported instance does not block worker creation or permit remote fall
 it('uses the pinned data directory for cache reads and keeps the original default otherwise', () => {
   const { home } = host()
   expect(adapter.orcaProfile()).toBe(join(home, 'private profile'))
-  expect(adapter.orcaProfile({ APPDATA: home })).toBe(join(home, 'Orca'))
+  const fallback = adapter.orcaProfile({ APPDATA: home })
+  if (process.platform === 'darwin')
+    expect(fallback.toLowerCase()).toBe(join(homedir(), 'Library/Application Support/orca').toLowerCase())
+  else expect(fallback).toBe(join(home, 'Orca'))
 })
 
 it('rejects duplicate or inline flags selecting another environment', () => {

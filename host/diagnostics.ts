@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { nodeDirectories } from './mac'
+import { join } from 'node:path'
 import { schedulerFiles, versionBaseline, versionState } from './scheduler-sync'
 import type { Storage } from './types'
 import { promisify } from 'node:util'
@@ -11,11 +12,11 @@ export function supportedNode(version: string) {
 }
 
 // The desktop's embedded Node can differ from the one running coord.cjs.
-// Resolve only absolute PATH entries, never an executable in a project folder.
-export async function nodeVersion(path = process.env.PATH || '') {
+// Finder launches may omit Homebrew from PATH. Always skip relative entries.
+export async function nodeVersion(path?: string) {
+  if (path === '') return ''
   const file = process.platform === 'win32' ? 'node.exe' : 'node'
-  for (const dir of path.split(delimiter)) {
-    if (!isAbsolute(dir)) continue
+  for (const dir of nodeDirectories(path ?? process.env.PATH ?? '')) {
     const exe = join(dir, file)
     if (!(await stat(exe).catch(() => null))?.isFile()) continue
     const { stdout } = await promisify(execFile)(exe, ['--version'], {

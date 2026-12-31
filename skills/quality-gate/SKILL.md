@@ -21,6 +21,8 @@ context.isolated 为真时，只在授权目录按本轮 cases 验证，不走�
 
 副本就绪、第一条关键结果、阻塞时更新 checkpoint。报告记录复用方式、准备耗时、实际操作结果和未覆盖项。已分配账户正常退出并回收浏览器。项目运行验收按 context.observe 完成本次前后观测。若有 resultCommand，由原测试岗登记一次结构化回执。下例仅用于有账号和测试对象的项目，按真实记录取舍字段。
 
+macOS 用 zsh，将以下字段写成 UTF-8 JSON，执行 `node "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" test-plan "$ref" --file "$file"`。后续 observe 和 test-results 同样按原消息 ID 传文件。以下命令限 Windows。
+
 ```powershell
 $receipt=@{results=$results;accountStatus=$actualStatus;fixture=@{name=$actualName;method='copy';retained=$true;note=$summary}}
 $file = New-TemporaryFile

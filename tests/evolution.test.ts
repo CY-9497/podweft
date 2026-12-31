@@ -107,5 +107,7 @@ it('allows repository-relative delivery files and rejects parent traversal, abso
     expect(() => extra({ deliverySummary: { files: [file] } })).toThrow(/相对路径/)
   }
   expect(() => extra({ deliverySummary: { summary: '消息 msg_opaque' } })).toThrow(/会话标识/)
+  expect(clean('检查 /Users/example/project/docs/billing.md')).toBe('检查 billing.md')
+  expect(clean('核实 /private/var/folders/temp/test.md')).toBe('核实 test.md')
   expect(clean('用户名及密码：样例')).toBe('敏感字段已省略')
 })
