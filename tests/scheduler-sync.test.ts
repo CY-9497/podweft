@@ -118,6 +118,65 @@ describe('shared scheduler upgrades', () => {
     expect(await api.resume()).toBe(false)
     expect(read(local, engine)).not.toBe(read(root, engine))
   })
+  it('updates at a recorded report block only when every linked chat has settled', async () => {
+    const { paths, api, root, local } = fixture()
+    await api.recordInstall()
+    change(root, engine)
+    const t = sample(1, {
+      run: 'run_1',
+      stage: 'test',
+      mode: 'report',
+      candidate: 'missing-host',
+      currentPhase: 'check',
+      evidence: 'host unavailable',
+      coordinatorChat: 'lead',
+      usedChats: ['qa'],
+      assessment: { candidate: 'missing-host', version: 1, testRef: null, result: 'BLOCKED' },
+    })
+    insert(paths, t)
+    const plan = await api.preview()
+    expect(plan.busy).toBe(true)
+    const file = join(paths.cache, 'agent-session-domain.db')
+    const record = (state: string) => JSON.stringify({ lastTurn: { state } })
+    withDb(
+      file,
+      (db) => {
+        db.db.exec('CREATE TABLE agent_session_records(session_id,record_json)')
+        db.run(
+          'INSERT INTO agent_session_records VALUES(?,?),(?,?)',
+          'lead',
+          record('settled'),
+          'qa',
+          record('running'),
+        )
+      },
+      'create',
+    )
+    expect(await api.apply({ confirmed: true, rev: plan.rev, defer: true })).toBe('queued')
+    expect(await api.resume()).toBe(false)
+    withDb(file, (db) => db.run('UPDATE agent_session_records SET record_json=?', record('settled')), 'write')
+    for (const delta of [
+      { projectId: 'prod' },
+      { mode: 'delivery' },
+      { jobs: { x: { role: 'QA' } } },
+      { candidate: 'different' },
+      { checkStop: { x: { role: 'QA' } } },
+      { coordinatorChat: 'unknown' },
+      { workspace: { mode: 'write' } },
+    ]) {
+      withDb(
+        paths.db,
+        (db) => db.run('UPDATE tickets SET data=?', JSON.stringify({ ...t, ...delta })),
+        'write',
+      )
+      expect(await api.resume()).toBe(false)
+    }
+    withDb(paths.db, (db) => db.run('UPDATE tickets SET data=?', JSON.stringify(t)), 'write')
+    expect(await api.resume()).toBe(true)
+    expect(api.status()).toBeUndefined()
+    expect(read(local, engine)).toBe(read(root, engine))
+    expect(withDb(paths.db, (db) => db.tickets())).toEqual([t])
+  })
   it.each(['bundle', 'local'])('requires a new confirmation after a queued %s change', async (side) => {
     const { api, root, paths, local } = fixture()
     await api.recordInstall()

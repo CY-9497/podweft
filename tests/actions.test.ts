@@ -63,6 +63,57 @@ function scenario(extra: object = {}) {
   })
   return { p, t, send, execute, read: () => withDb(p.db, (db) => db.tickets().find((t) => t.item === 10)!) }
 }
+it('recovers a blocked report using the saved evidence and reopens only the authorized head', () => {
+  const { execute, read } = scenario({
+    stage: 'test',
+    mode: 'report',
+    currentPhase: 'one',
+    candidate: 'prerequisite',
+    evidence: 'missing instance',
+    assessment: {
+      result: 'BLOCKED',
+      version: 1,
+      candidate: 'prerequisite',
+      testRef: null,
+      failed: [],
+      passed: [],
+    },
+    cases: { x: { ac: 'A', via: 'ops', action: 'check', expect: 'reachable' } },
+    phaseQueue: [{ criteria: ['B'] }, { criteria: ['C'] }],
+  })
+  const blocked = {
+    action: 'phase-blocked',
+    reviewed: true,
+    note: 'no isolated host',
+    evidence: 'missing instance',
+  }
+  expect(run({ ...opt, action: 'next' }, {}, execute)).toMatchObject({ nextAction: 'phase-blocked' })
+  expect(run(opt, blocked, execute)).toMatchObject({
+    stage: 'done',
+    phase: { next: ['B'] },
+    phaseIssues: [{ result: 'BLOCKED' }],
+  })
+  expect(() => run(opt, { action: 'finish', note: 'wrong' }, execute)).toThrow()
+  expect(() => run(opt, { action: 'reopen', criteria: ['C'], note: 'wrong' }, execute)).toThrow(/队首/)
+  expect(
+    run(
+      opt,
+      { action: 'reopen', criteria: ['B'], requiredSteps: ['solution'], note: 'approved to continue' },
+      execute,
+    ),
+  ).toMatchObject({ stage: 'plan', reviewStep: 'solution', phase: { next: ['C'] } })
+  expect(() => run(opt, { action: 'build', note: 'skip approval' }, execute)).toThrow(/审批/)
+  expect(read().phaseIssues).toHaveLength(1)
+})
+it('explains how to extend a live assignment before reserving another job for the same role', () => {
+  const { execute, send } = scenario({
+    stage: 'build',
+    jobs: { first: { role, ref: 'msg_original', chat, resources: [] } },
+  })
+  expect(() => run(opt, { ...request, job: 'second' }, execute)).toThrow(/first.*原派工/)
+  expect(execute).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
+})
 it('stops an adjacent command when another update lands before the next operation', () => {
   const { p, execute, send } = scenario()
   const other = (cmd: Command) => {
@@ -310,7 +361,10 @@ it('reserves before one question, verifies a new chat by title and persists the 
       ])
       path = argv[argv.indexOf('--body-file') + 1]
       subject = argv[argv.indexOf('--subject') + 1]
-      expect(readFileSync(path, 'utf8')).toContain(request.note)
+      const body = readFileSync(path, 'utf8')
+      expect(body).toContain(request.note)
+      expect(body).toContain('追加消息')
+      expect(body).toContain('question')
       return { messageId: 'msg_design' }
     })
     .mockImplementationOnce(() => ({

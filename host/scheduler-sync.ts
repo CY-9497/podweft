@@ -1,3 +1,5 @@
+import { recordedPhaseBlock } from '../engine/report-phase'
+import { idle } from '../engine/manual-policy'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { any, digest, uid, withDb, writeFileAtomic, type Paths, type Store } from '../engine/store'
@@ -55,16 +57,15 @@ const pendingKey = 'rd-orchestrator.pending'
 // A released slot can be the gap between implementation and retesting.
 // Idle planning cards and requests awaiting a human need no running engine.
 const executing = new Set(['build', 'integrate', 'test', 'diagnose', 'fix'])
-function inUse(db: Store) {
-  return db
-    .tickets()
-    .some(
-      (t) =>
-        any(t.jobs) ||
-        any(t.checkStop) ||
-        !!t.integrationOwner ||
-        (t.run && (executing.has(t.stage) || (t.stage === 'plan' && t.currentPhase))),
-    )
+function inUse(db: Store, cache: string) {
+  return db.tickets().some((t) => {
+    if (any(t.jobs) || any(t.checkStop) || t.integrationOwner) return true
+    if (!t.run) return false
+    // A resumed report may be parked in test with no QA assignment. Require
+    // the recorded blocker and settled chats, not just an empty job list.
+    if (t.stage === 'test' && recordedPhaseBlock(t)) return !idle(cache, t)
+    return executing.has(t.stage) || (t.stage === 'plan' && !!t.currentPhase)
+  })
 }
 const text = (b: Buffer) =>
     b
@@ -156,7 +157,7 @@ export function schedulerSync(
   stopped = () => false,
 ) {
   const scan = () => schedulerFiles(paths.home, bundled)
-  const occupied = () => existsSync(paths.db) && withDb(paths.db, inUse)
+  const occupied = () => existsSync(paths.db) && withDb(paths.db, (db) => inUse(db, paths.cache))
   async function recordInstall() {
     // Keep the last common version of untouched custom files for future comparisons.
     await storage.set(receipt, { ...(await storage.get(receipt)), ...matches(scan()) })
@@ -248,7 +249,7 @@ export function schedulerSync(
     // Keep the assignment check and synchronous replacements in one write
     // transaction so a dispatch cannot acquire a job between them.
     const result = existsSync(paths.db)
-      ? withDb(paths.db, (db) => (inUse(db) ? 'busy' : run()), 'write')
+      ? withDb(paths.db, (db) => (inUse(db, paths.cache) ? 'busy' : run()), 'write')
       : run()
     if (result === 'updated') {
       try {

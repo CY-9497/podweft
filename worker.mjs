@@ -4753,6 +4753,262 @@ import { execFile } from "node:child_process";
 import { stat } from "node:fs/promises";
 import { delimiter, isAbsolute as isAbsolute2, join as join8 } from "node:path";
 
+// engine/report-phase.ts
+function recordedPhaseBlock(t) {
+  const a = t.assessment;
+  return t.mode === "report" && !t.projectId && !!t.currentPhase && (t.stage === "test" || t.stage === "blocked" && t.previous === "test") && !!t.candidate && typeof t.evidence === "string" && !!t.evidence.trim() && a?.result === "BLOCKED" && Number.isSafeInteger(t.version) && a.version === t.version && a.candidate === t.candidate && a.testRef === null && !a.failed?.length && !a.passed?.length && !t.testRef && !t.caseReport && !t.verification && !t.build?.caseDesign && !t.workflow && !t.firstHandoff && !t.approval && !t.workspaceWait && !t.workspace && !t.opsRunning && !t.opsGrant && !t.waitingGrant && !t.changeDraft && !t.integrationOwner && !t.externalClosure && ![t.jobs, t.slotWait, t.accountWait, t.checkStop, t.handoffs, t.recoveryLimit].some(any);
+}
+
+// engine/manual-policy.ts
+import { isDeepStrictEqual } from "node:util";
+
+// engine/queue.ts
+function mirror(db, id) {
+  if (!db.has("native")) return;
+  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
+  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+}
+function workspaceAliases(tickets, roots) {
+  const aliases = /* @__PURE__ */ new Map();
+  const add2 = (p) => {
+    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
+  };
+  for (const root2 of roots) add2(root2);
+  for (const t of tickets) if (t.workspace?.path && !t.workspace.removed) add2(t.workspace.path);
+  return aliases;
+}
+function queueSnapshot(db, tickets, request) {
+  const native = /* @__PURE__ */ new Map();
+  let needsPool = !!request?.[2].pool;
+  for (const t of tickets) {
+    if (!queued(t) && t.item !== request?.[0]) continue;
+    const card = mirror(db, t.item);
+    if (card) native.set(t.item, card);
+    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
+  }
+  return { native, needsPool };
+}
+function planLocalQueue(input) {
+  const roots = /* @__PURE__ */ new Set();
+  for (const t of input.tickets) {
+    if (!t.projectId || !t.workspaceWait && t.stage !== "integrate") continue;
+    const root2 = input.projects.projects?.[t.projectId]?.root;
+    if (root2) roots.add(root2);
+  }
+  return planQueue(input, roots.size ? workspaceAliases(input.tickets, roots) : void 0);
+}
+function available(db, cfg, { tickets, held }) {
+  const { native, needsPool } = queueSnapshot(db, tickets);
+  let pools = /* @__PURE__ */ new Map();
+  if (needsPool) {
+    try {
+      pools = inventory2(cfg["account-pools"]);
+    } catch (e) {
+      if (!(e instanceof Invalid)) throw e;
+    }
+  }
+  return planLocalQueue({
+    native,
+    inventory: pools,
+    tickets,
+    now: Date.now() / 1e3,
+    projects: cfg.projects,
+    held
+  }).ready;
+}
+var pending = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
+function notifications(db, before, after, local) {
+  const records = pending(db), wake = [];
+  const keys = new Set(before.map(canonicalJson)), active = new Set(after.map(canonicalJson));
+  for (const r of records) {
+    const key6 = canonicalJson(r.target);
+    if (!active.has(key6)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
+    keys.add(key6);
+  }
+  for (const target of after) {
+    const key6 = canonicalJson(target);
+    if (!target.coordinatorChat || target.item === local || keys.has(key6)) continue;
+    keys.add(key6);
+    const id = uid();
+    db.put("wake:" + id, { id, target, status: "pending", since: Date.now() / 1e3 });
+    wake.push(target);
+  }
+  return wake;
+}
+
+// engine/manual-policy.ts
+var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
+var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
+function current(db, owner, t) {
+  const found = statusEvents(db, owner, nativeNumber(t));
+  const r = found[0];
+  if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null;
+  return {
+    number: nativeNumber(t),
+    title: t.title,
+    chat: { id: r.chat },
+    owner: { botId: owner },
+    status: r.status,
+    version: r.version,
+    updatedAt: r.updatedAt,
+    event: r.event,
+    at: r.at,
+    manual: r.actor === "owner" && r.status === r.target
+  };
+}
+function idle(cache, t) {
+  const chats = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
+  try {
+    return readSessions(cache, (db) => [...chats].every((c) => !!c && db.lastTurn(c)?.state === "settled"));
+  } catch {
+    return false;
+  }
+}
+function eligible(t) {
+  const w = t.workspace;
+  return w?.kind === "primary" && (w.mode === "write" || w.mode === "read") && !w.removed && !!t.coordinatorChat && !CLOSED.has(t.stage) && !t.externalClosure;
+}
+function matchesOwner(t, card, m) {
+  return !!card?.manual && ["done", "canceled", "planned", "paused"].includes(card.status) && (CLOSED.has(card.status) || t.stage !== "paused" && !!t.startedNative) && card.version >= Math.max(t.nativeVersion ?? 0, m?.nativeVersion ?? 0) && m?.title === t.title && m.chat === t.coordinatorChat && card.at >= Date.parse(t.created ?? "");
+}
+function candidates(db, cache, tasks) {
+  const fallback = ownerOf(db);
+  return withDb(cardPath(cache), (cards) => {
+    const result2 = [];
+    for (const task2 of tasks) {
+      const owner = nativeOwner(task2) ?? fallback;
+      if (!owner || !eligible(task2)) continue;
+      const card = current(cards, owner, task2);
+      if (matchesOwner(task2, card, mirror(db, task2.item))) result2.push({ owner, task: task2, card });
+    }
+    return result2;
+  });
+}
+function releasable(cache, t) {
+  const blockers = [
+    t.jobs,
+    t.checkStop,
+    t.handoffs,
+    t.opsRunning,
+    t.opsGrant,
+    t.opsApproval,
+    t.integrationOwner,
+    t.temporary,
+    t.recoveryLimit,
+    t.approval,
+    t.changeDraft
+  ];
+  return Number.isSafeInteger(t.rev) && !blockers.some(populated) && idle(cache, t);
+}
+function reconcile(db, cache, expected, tasks, options2) {
+  const fallback = ownerOf(db);
+  const result2 = { released: [], held: [], wake: [] };
+  const byId = new Map(tasks.map((t) => [t.item, t]));
+  for (const old of expected) {
+    const item2 = old.task.item;
+    const t = byId.get(item2);
+    const owner = t && (nativeOwner(t) ?? fallback);
+    if (!owner || owner !== old.owner || !t || !isDeepStrictEqual(t, old.task)) continue;
+    const lookup = () => withDb(cardPath(cache), (cards) => current(cards, owner, t));
+    const card = lookup();
+    const m = mirror(db, item2);
+    if (!matchesOwner(t, card, m) || !isDeepStrictEqual(card, old.card)) continue;
+    const token = "manual-state-" + item2 + "-" + card.event;
+    if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
+    const allow = options2.safe(t);
+    if (!isDeepStrictEqual(lookup(), card)) continue;
+    if (allow || card.version > (m?.nativeVersion ?? 0)) options2.importCard(card, item2);
+    if (!allow || t.rev == null) {
+      result2.held.push(item2);
+      continue;
+    }
+    const status2 = card.status;
+    const pause = status2 === "planned" || status2 === "paused";
+    const audit = {
+      op: "manual-state",
+      event: token,
+      item: item2,
+      version: t.version,
+      rev: t.rev,
+      nativeVersion: card.version,
+      nativeEvent: card.event,
+      prior: t.stage,
+      status: status2,
+      source: "owner",
+      head: t.workspace?.head,
+      reviewed: options2.reviewed?.(t) ?? false,
+      ...!pause && { externalClosure: status2 }
+    };
+    delete t.slotWait;
+    delete t.accountWait;
+    delete t.waitingGrant;
+    delete t.workspaceWait;
+    if (pause) {
+      t.pausedWorkspace = t.workspace;
+      delete t.workspace;
+      Object.assign(t, {
+        stage: "paused",
+        previous: "plan",
+        next: "用户已暂停，恢复后重新核对基线并申请工作区"
+      });
+    } else {
+      Object.assign(t, {
+        stage: status2,
+        externalClosure: true,
+        next: "原生事项由用户结束，保留代码与历史，未判验收通过"
+      });
+    }
+    const rev = t.rev + 1;
+    Object.assign(t, {
+      updated: iso(Number(card.updatedAt)),
+      nativeVersion: card.version,
+      rev,
+      synced: rev,
+      owner: LEAD
+    });
+    db.run("UPDATE tickets SET data=? WHERE id=?", options2.encode(t), item2);
+    db.run(
+      "INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)",
+      token,
+      item2,
+      options2.now(),
+      options2.encode(audit)
+    );
+    result2.released.push(item2);
+  }
+  return result2;
+}
+function activeChild(listing, chat, manager = LEAD) {
+  return listing.bot === manager && listing.chats?.some((c) => c.id === chat && !c.closed && !c.home);
+}
+function readyText(t) {
+  const req = t.workspaceWait;
+  const hint = req.branch ? "沿用本单已确认的分支并传 branch 和 reviewed=true。" : "沿用本单已确认分支。";
+  return "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
+}
+function claimWake(db, cache, target, tasks, ready) {
+  const record2 = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual(r.target, target));
+  if (!record2 || !ready.some((d) => isDeepStrictEqual(d, target))) return { error: "stale" };
+  const t = tasks.find((v) => v.item === target.item);
+  const owner = t && (nativeOwner(t) ?? ownerOf(db));
+  if (!t?.workspaceWait || !owner || t.coordinatorChat !== target.coordinatorChat)
+    return { error: "blocked" };
+  const card = withDb(cardPath(cache), (cards) => current(cards, owner, t));
+  if (!card || !["working", "waiting", "in_progress", "in-progress"].includes(card.status) || [t.jobs, t.checkStop, t.approval].some(populated))
+    return { error: "blocked" };
+  if (!idle(cache, t)) return { error: "busy" };
+  const id = record2.id;
+  db.put("wake:" + id, { ...record2, status: "verify" });
+  return { id, text: readyText(t) };
+}
+function accepted(out, chat) {
+  return out.status === "accepted" && out.receipt?.orcaSessionId === chat && hasReference(out.receipt.requestId) ? out.receipt.requestId : void 0;
+}
+function markSent(db, id, requestId) {
+  const record2 = pending(db).find((r) => r.id === id && r.status === "verify");
+  if (record2) db.put("wake:" + id, { ...record2, status: "sent", requestId });
+}
+
 // host/scheduler-sync.ts
 import { existsSync as existsSync6, lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync4, readdirSync, unlinkSync as unlinkSync2 } from "node:fs";
 import { dirname as dirname5, join as join7, relative as relative3 } from "node:path";
@@ -4780,10 +5036,13 @@ var previous = {
 };
 var pendingKey = "rd-orchestrator.pending";
 var executing = /* @__PURE__ */ new Set(["build", "integrate", "test", "diagnose", "fix"]);
-function inUse(db) {
-  return db.tickets().some(
-    (t) => any(t.jobs) || any(t.checkStop) || !!t.integrationOwner || t.run && (executing.has(t.stage) || t.stage === "plan" && t.currentPhase)
-  );
+function inUse(db, cache) {
+  return db.tickets().some((t) => {
+    if (any(t.jobs) || any(t.checkStop) || t.integrationOwner) return true;
+    if (!t.run) return false;
+    if (t.stage === "test" && recordedPhaseBlock(t)) return !idle(cache, t);
+    return executing.has(t.stage) || t.stage === "plan" && !!t.currentPhase;
+  });
 }
 var text4 = (b) => b.toString("utf8").replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
 var fingerprint = (b) => digest(text4(b));
@@ -4845,7 +5104,7 @@ function versionState(r, base) {
 var matches = (rows) => Object.fromEntries(rows.filter((r) => r.status === "match").map((r) => [r.name, r.target]));
 function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped = () => false) {
   const scan = () => schedulerFiles(paths.home, bundled);
-  const occupied2 = () => existsSync6(paths.db) && withDb(paths.db, inUse);
+  const occupied2 = () => existsSync6(paths.db) && withDb(paths.db, (db) => inUse(db, paths.cache));
   async function recordInstall() {
     await storage.set(receipt, { ...await storage.get(receipt), ...matches(scan()) });
   }
@@ -4926,7 +5185,7 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
       if (plan.blocked || !changes.length) return "blocked";
       return replace(changes);
     };
-    const result2 = existsSync6(paths.db) ? withDb(paths.db, (db) => inUse(db) ? "busy" : run(), "write") : run();
+    const result2 = existsSync6(paths.db) ? withDb(paths.db, (db) => inUse(db, paths.cache) ? "busy" : run(), "write") : run();
     if (result2 === "updated") {
       try {
         await recordInstall();
@@ -6754,80 +7013,6 @@ async function openChat(p, item2, chat, run) {
   return !!opened && opened.opened !== false;
 }
 
-// engine/queue.ts
-function mirror(db, id) {
-  if (!db.has("native")) return;
-  const row = db.one("SELECT data,version FROM native WHERE id=?", id);
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
-}
-function workspaceAliases(tickets, roots) {
-  const aliases = /* @__PURE__ */ new Map();
-  const add2 = (p) => {
-    if (!aliases.has(p) && p.includes("~")) aliases.set(p, expandShortPath(p));
-  };
-  for (const root2 of roots) add2(root2);
-  for (const t of tickets) if (t.workspace?.path && !t.workspace.removed) add2(t.workspace.path);
-  return aliases;
-}
-function queueSnapshot(db, tickets, request) {
-  const native = /* @__PURE__ */ new Map();
-  let needsPool = !!request?.[2].pool;
-  for (const t of tickets) {
-    if (!queued(t) && t.item !== request?.[0]) continue;
-    const card = mirror(db, t.item);
-    if (card) native.set(t.item, card);
-    if (!needsPool) needsPool = Object.values({ ...t.slotWait, ...t.accountWait }).some((w) => !!w.pool);
-  }
-  return { native, needsPool };
-}
-function planLocalQueue(input) {
-  const roots = /* @__PURE__ */ new Set();
-  for (const t of input.tickets) {
-    if (!t.projectId || !t.workspaceWait && t.stage !== "integrate") continue;
-    const root2 = input.projects.projects?.[t.projectId]?.root;
-    if (root2) roots.add(root2);
-  }
-  return planQueue(input, roots.size ? workspaceAliases(input.tickets, roots) : void 0);
-}
-function available(db, cfg, { tickets, held }) {
-  const { native, needsPool } = queueSnapshot(db, tickets);
-  let pools = /* @__PURE__ */ new Map();
-  if (needsPool) {
-    try {
-      pools = inventory2(cfg["account-pools"]);
-    } catch (e) {
-      if (!(e instanceof Invalid)) throw e;
-    }
-  }
-  return planLocalQueue({
-    native,
-    inventory: pools,
-    tickets,
-    now: Date.now() / 1e3,
-    projects: cfg.projects,
-    held
-  }).ready;
-}
-var pending = (db) => db.all("SELECT data FROM config WHERE name LIKE 'wake:%'").map((r) => JSON.parse(r.data));
-function notifications(db, before, after, local) {
-  const records = pending(db), wake = [];
-  const keys = new Set(before.map(canonicalJson)), active = new Set(after.map(canonicalJson));
-  for (const r of records) {
-    const key6 = canonicalJson(r.target);
-    if (!active.has(key6)) db.run("DELETE FROM config WHERE name=?", "wake:" + r.id);
-    keys.add(key6);
-  }
-  for (const target of after) {
-    const key6 = canonicalJson(target);
-    if (!target.coordinatorChat || target.item === local || keys.has(key6)) continue;
-    keys.add(key6);
-    const id = uid();
-    db.put("wake:" + id, { id, target, status: "pending", since: Date.now() / 1e3 });
-    wake.push(target);
-  }
-  return wake;
-}
-
 // scheduler/paths.ts
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -6987,7 +7172,7 @@ async function recoverHandoff(p, { item: item2, key: key6, action }, run) {
 // engine/resources.ts
 import { existsSync as existsSync10, readFileSync as readFileSync7, unlinkSync as unlinkSync3 } from "node:fs";
 import { join as join14, isAbsolute as isAbsolute6 } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function resourceView(p) {
   const load = (db) => ({ raw: bytes(p), state: resources(db) });
   const { raw, state: state2 } = existsSync10(p.db) ? withDb(p.db, load) : load();
@@ -7359,12 +7544,12 @@ function saveResources(p, request, write = writeFileAtomic) {
         else if (kind === "pool") editPool(cfg, state2, d, create);
         else if (kind === "account") editAccount(db, cfg, state2, d, create);
         else throw new Invalid("operation_unsupported");
-        const changed = names2.filter((k) => !isDeepStrictEqual(cfg[k], original[k]));
+        const changed = names2.filter((k) => !isDeepStrictEqual2(cfg[k], original[k]));
         for (const t of state2.tickets) {
           if (["done", "canceled"].includes(t.stage)) continue;
           const id = t.projectId;
           requireValid(
-            !changed.includes("projects") || isDeepStrictEqual(original.projects.projects?.[id], cfg.projects.projects?.[id]),
+            !changed.includes("projects") || isDeepStrictEqual2(original.projects.projects?.[id], cfg.projects.projects?.[id]),
             "project_busy",
             t.item
           );
@@ -7377,7 +7562,7 @@ function saveResources(p, request, write = writeFileAtomic) {
         if (["account", "pool"].includes(kind)) inventory2(cfg["account-pools"]);
         state2.meta.generation = uid();
         db.put("podweft:resources", state2.meta);
-        requireValid(isDeepStrictEqual(bytes(p), raw), "file_changed");
+        requireValid(isDeepStrictEqual2(bytes(p), raw), "file_changed");
         for (const k of changed) {
           const content = Buffer.from(JSON.stringify(cfg[k], null, 2) + "\n"), file2 = join14(p.base, k + ".json"), prior = raw[k];
           write(file2, content);
@@ -7403,182 +7588,6 @@ function saveResources(p, request, write = writeFileAtomic) {
 import { existsSync as existsSync11, readFileSync as readFileSync8, realpathSync as realpathSync5, lstatSync as lstatSync4 } from "node:fs";
 import { join as join15, resolve as resolve5, relative as relative6, isAbsolute as isAbsolute7 } from "node:path";
 import { execFileSync } from "node:child_process";
-
-// engine/manual-policy.ts
-import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
-var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
-var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
-function current(db, owner, t) {
-  const found = statusEvents(db, owner, nativeNumber(t));
-  const r = found[0];
-  if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null;
-  return {
-    number: nativeNumber(t),
-    title: t.title,
-    chat: { id: r.chat },
-    owner: { botId: owner },
-    status: r.status,
-    version: r.version,
-    updatedAt: r.updatedAt,
-    event: r.event,
-    at: r.at,
-    manual: r.actor === "owner" && r.status === r.target
-  };
-}
-function idle(cache, t) {
-  const chats = /* @__PURE__ */ new Set([...t.usedChats ?? [], ...Object.values(t.chats ?? {}), t.coordinatorChat]);
-  try {
-    return readSessions(cache, (db) => [...chats].every((c) => !!c && db.lastTurn(c)?.state === "settled"));
-  } catch {
-    return false;
-  }
-}
-function eligible(t) {
-  const w = t.workspace;
-  return w?.kind === "primary" && (w.mode === "write" || w.mode === "read") && !w.removed && !!t.coordinatorChat && !CLOSED.has(t.stage) && !t.externalClosure;
-}
-function matchesOwner(t, card, m) {
-  return !!card?.manual && ["done", "canceled", "planned", "paused"].includes(card.status) && (CLOSED.has(card.status) || t.stage !== "paused" && !!t.startedNative) && card.version >= Math.max(t.nativeVersion ?? 0, m?.nativeVersion ?? 0) && m?.title === t.title && m.chat === t.coordinatorChat && card.at >= Date.parse(t.created ?? "");
-}
-function candidates(db, cache, tasks) {
-  const fallback = ownerOf(db);
-  return withDb(cardPath(cache), (cards) => {
-    const result2 = [];
-    for (const task2 of tasks) {
-      const owner = nativeOwner(task2) ?? fallback;
-      if (!owner || !eligible(task2)) continue;
-      const card = current(cards, owner, task2);
-      if (matchesOwner(task2, card, mirror(db, task2.item))) result2.push({ owner, task: task2, card });
-    }
-    return result2;
-  });
-}
-function releasable(cache, t) {
-  const blockers = [
-    t.jobs,
-    t.checkStop,
-    t.handoffs,
-    t.opsRunning,
-    t.opsGrant,
-    t.opsApproval,
-    t.integrationOwner,
-    t.temporary,
-    t.recoveryLimit,
-    t.approval,
-    t.changeDraft
-  ];
-  return Number.isSafeInteger(t.rev) && !blockers.some(populated) && idle(cache, t);
-}
-function reconcile(db, cache, expected, tasks, options2) {
-  const fallback = ownerOf(db);
-  const result2 = { released: [], held: [], wake: [] };
-  const byId = new Map(tasks.map((t) => [t.item, t]));
-  for (const old of expected) {
-    const item2 = old.task.item;
-    const t = byId.get(item2);
-    const owner = t && (nativeOwner(t) ?? fallback);
-    if (!owner || owner !== old.owner || !t || !isDeepStrictEqual2(t, old.task)) continue;
-    const lookup = () => withDb(cardPath(cache), (cards) => current(cards, owner, t));
-    const card = lookup();
-    const m = mirror(db, item2);
-    if (!matchesOwner(t, card, m) || !isDeepStrictEqual2(card, old.card)) continue;
-    const token = "manual-state-" + item2 + "-" + card.event;
-    if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
-    const allow = options2.safe(t);
-    if (!isDeepStrictEqual2(lookup(), card)) continue;
-    if (allow || card.version > (m?.nativeVersion ?? 0)) options2.importCard(card, item2);
-    if (!allow || t.rev == null) {
-      result2.held.push(item2);
-      continue;
-    }
-    const status2 = card.status;
-    const pause = status2 === "planned" || status2 === "paused";
-    const audit = {
-      op: "manual-state",
-      event: token,
-      item: item2,
-      version: t.version,
-      rev: t.rev,
-      nativeVersion: card.version,
-      nativeEvent: card.event,
-      prior: t.stage,
-      status: status2,
-      source: "owner",
-      head: t.workspace?.head,
-      reviewed: options2.reviewed?.(t) ?? false,
-      ...!pause && { externalClosure: status2 }
-    };
-    delete t.slotWait;
-    delete t.accountWait;
-    delete t.waitingGrant;
-    delete t.workspaceWait;
-    if (pause) {
-      t.pausedWorkspace = t.workspace;
-      delete t.workspace;
-      Object.assign(t, {
-        stage: "paused",
-        previous: "plan",
-        next: "用户已暂停，恢复后重新核对基线并申请工作区"
-      });
-    } else {
-      Object.assign(t, {
-        stage: status2,
-        externalClosure: true,
-        next: "原生事项由用户结束，保留代码与历史，未判验收通过"
-      });
-    }
-    const rev = t.rev + 1;
-    Object.assign(t, {
-      updated: iso(Number(card.updatedAt)),
-      nativeVersion: card.version,
-      rev,
-      synced: rev,
-      owner: LEAD
-    });
-    db.run("UPDATE tickets SET data=? WHERE id=?", options2.encode(t), item2);
-    db.run(
-      "INSERT INTO events(token,item,ts,data) VALUES(?,?,?,?)",
-      token,
-      item2,
-      options2.now(),
-      options2.encode(audit)
-    );
-    result2.released.push(item2);
-  }
-  return result2;
-}
-function activeChild(listing, chat, manager = LEAD) {
-  return listing.bot === manager && listing.chats?.some((c) => c.id === chat && !c.closed && !c.home);
-}
-function readyText(t) {
-  const req = t.workspaceWait;
-  const hint = req.branch ? "沿用本单已确认的分支并传 branch 和 reviewed=true。" : "沿用本单已确认分支。";
-  return "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
-}
-function claimWake(db, cache, target, tasks, ready) {
-  const record2 = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual2(r.target, target));
-  if (!record2 || !ready.some((d) => isDeepStrictEqual2(d, target))) return { error: "stale" };
-  const t = tasks.find((v) => v.item === target.item);
-  const owner = t && (nativeOwner(t) ?? ownerOf(db));
-  if (!t?.workspaceWait || !owner || t.coordinatorChat !== target.coordinatorChat)
-    return { error: "blocked" };
-  const card = withDb(cardPath(cache), (cards) => current(cards, owner, t));
-  if (!card || !["working", "waiting", "in_progress", "in-progress"].includes(card.status) || [t.jobs, t.checkStop, t.approval].some(populated))
-    return { error: "blocked" };
-  if (!idle(cache, t)) return { error: "busy" };
-  const id = record2.id;
-  db.put("wake:" + id, { ...record2, status: "verify" });
-  return { id, text: readyText(t) };
-}
-function accepted(out, chat) {
-  return out.status === "accepted" && out.receipt?.orcaSessionId === chat && hasReference(out.receipt.requestId) ? out.receipt.requestId : void 0;
-}
-function markSent(db, id, requestId) {
-  const record2 = pending(db).find((r) => r.id === id && r.status === "verify");
-  if (record2) db.put("wake:" + id, { ...record2, status: "sent", requestId });
-}
-
-// engine/native.ts
 function baseline(cfg, t) {
   if (!t.projectId || !t.workspace?.path || !t.workspace.head) return false;
   const project2 = cfg.projects.projects?.[t.projectId], env = t.environment || project2?.environment;

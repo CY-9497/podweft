@@ -19,6 +19,7 @@ import { followup } from './followup'
 import * as maintenance from './git_maintenance'
 import * as handoff from './handoff'
 import { authorityHint } from './delegation'
+import { blockHint } from './phases'
 import { next_step } from './next-step'
 import { contextAdvice, contextLoad, thresholds } from './session-policy'
 import { inspectNotification } from './notices'
@@ -114,8 +115,9 @@ function initialHint(t: ActionTask, n: Hints, current: boolean) {
   const step = t.stage,
     jobs = Object.values(t.jobs)
   if (step === 'done' && t.phaseQueue?.length)
-    return '保留失败或阻塞记录，若已授权继续仅 reopen 队首，不重复追加队列'
+    return '本阶段已记录，保留失败或阻塞结论。已获放行才用 act reopen，criteria 取 phase.next，附 note，不重复追加队列。下阶段明确要求人工审批时同时传 requiredSteps。'
   if (step === 'done' && t.synced !== t.rev) return 'finish'
+  if (n.nextAction === 'phase-blocked') return blockHint
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction!
   if (jobs.length) {
     const pending = jobs.filter((j) => !j.ref)

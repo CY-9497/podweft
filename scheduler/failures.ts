@@ -46,11 +46,11 @@ const reasons = {
   event_conflict: ['Another operation already used this event ID.', 'reload'],
   partial_steps: ['Some steps were already applied. Do not replay the batch.', 'reload'],
   assignment_missing: [
-    'No unique active assignment. Check the original message and its chat binding.',
+    'No unique active assignment. Use the original dispatch ID for context, not a follow-up message ID.',
     'verify',
   ],
   assignment_active: [
-    'This assignment is still active. Check next and the original message before dispatching.',
+    'Role already active. Send additions to its assigned chat. Wait or choose another qualified role for independent work.',
     'reload',
   ],
   assignment_duplicate: [

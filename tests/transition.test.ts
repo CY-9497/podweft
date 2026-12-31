@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
+import { status } from '../scheduler/actions-status'
 import { apply, fresh } from '../scheduler/rd'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -251,6 +252,87 @@ describe('stage transitions', () => {
       phaseIssues: [{ version: 1, criteria: ['list'], result: 'BLOCKED' }],
     })
   })
+  it('keeps manual approval mandatory when a non-project report resumes at its next phase', () => {
+    const t = task({
+      mode: 'report',
+      currentPhase: 'one',
+      stage: 'done',
+      phaseQueue: [{ criteria: ['next'] }],
+      review: { steps: [], accepted: {}, mode: 'auto' },
+    })
+    send(t, { op: 'reopen', criteria: ['next'], requiredSteps: ['solution'], note })
+    expect(t.review?.manual).toContain('solution')
+    expect(status({ ...t, updated: stamp })).toMatchObject({
+      nextAction: 'prepare-review',
+      reviewStep: 'solution',
+    })
+    send(t, { op: 'review', step: 'solution', artifact: 'plan.md', note })
+    expect(status({ ...t, updated: stamp })).toMatchObject({
+      stage: 'decision',
+      awaiting: 'user',
+      reviewStep: 'solution',
+    })
+    const request = t.approval!.id
+    send(t, { op: 'answer', request, choice: 'revise', verified: true, replyRef: 'first', note })
+    expect(status({ ...t, updated: stamp })).toMatchObject({
+      nextAction: 'prepare-review',
+      reviewStep: 'solution',
+    })
+  })
+  it.each([false, true])(
+    'retains a blocked isolated phase after a candidate was already recorded (resumed=%s)',
+    (resumed) => {
+      const t = testing({
+        mode: 'report',
+        currentPhase: 'first',
+        testRef: undefined,
+        phaseQueue: [{ criteria: ['second'] }],
+      })
+      const decision = { op: 'verdict', candidate, result: 'BLOCKED', evidence, note } as const
+      const blocked = { op: 'phase-blocked', reviewed: true, evidence, note } as const
+      expect(() => send(structuredClone(t), blocked)).toThrow()
+      send(t, decision)
+      expect(t.stage).toBe('blocked')
+      if (resumed) send(t, { op: 'resume', note })
+      expect(status({ ...t, updated: stamp }).next).toContain('phase-blocked')
+      expect(status({ ...t, updated: stamp })).not.toHaveProperty('dispatch')
+      expect(() => send(structuredClone(t), { op: 'reopen', criteria: ['second'], note })).toThrow(
+        'phase-blocked',
+      )
+      if (resumed) expect(() => send(structuredClone(t), decision)).toThrow('phase-blocked')
+      for (const invalid of [
+        { mode: 'delivery' as const },
+        { projectId: 'real' },
+        { stage: 'paused' as const },
+        { assessment: { ...t.assessment!, candidate: 'earlier' } },
+        { assessment: { ...t.assessment!, version: 0 } },
+        { assessment: { ...t.assessment!, testRef: 'prior' } },
+        { assessment: { ...t.assessment!, result: 'FAIL' } },
+        { slotWait: { worker: { role: developer, resources: [] } } },
+        { jobs: { work: { role: qa, ref, resources: [] } } },
+        {
+          approval: {
+            id: 'a',
+            step: 'solution',
+            prior: 'plan' as const,
+            artifact: 'a',
+            summary: 'review',
+            version: 1,
+          },
+        },
+      ])
+        expect(() => send({ ...structuredClone(t), ...invalid }, blocked)).toThrow()
+      send(t, blocked)
+      expect(t.stage).toBe('done')
+      expect(t.reportGaps).toEqual({ list: 'BLOCKED' })
+      expect(t.phaseIssues).toEqual([{ version: 1, criteria: ['list'], result: 'BLOCKED' }])
+      expect(t.phaseQueue).toEqual([{ criteria: ['second'] }])
+      expect(() => send(t, blocked)).toThrow()
+      send(t, { op: 'reopen', criteria: ['second'], note })
+      expect(t).toMatchObject({ stage: 'plan', version: 2, criteria: ['second'], phaseQueue: [] })
+      expect(t.phaseIssues).toHaveLength(1)
+    },
+  )
   it('keeps waiting work until unqueued and refuses a revision that duplicates the next batch', () => {
     const t = task({
       stage: 'build',

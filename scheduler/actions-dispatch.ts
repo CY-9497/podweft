@@ -36,6 +36,14 @@ export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
     '派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界',
     'note_too_long',
   )
+  const active = Object.entries(t.jobs).find(([, j]) => j.role === role)
+  if (active)
+    throw new ValueError(
+      '岗位在途 · ' +
+        active[0] +
+        '。追加内容沿用原派工 ref 和聊天。独立任务等待释放或改派具备相应能力的空闲岗位。',
+      'assignment_active',
+    )
   checkDispatchNote(note)
   const prior = t.chats?.[role]
   let contextAdvice: string | undefined
@@ -140,7 +148,7 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
     (x.note && x.note.length > 150 ? x.note.slice(0, 120) + '…（摘要）' : x.note) +
     '\n先用本条原消息 ID 执行 ' +
     nodeCommand +
-    ' "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。'
+    ' "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。交付只回原派工一次，自动通知后不另发。追加消息沿用本次派工 ID 查 context。另收到 question 时按其消息 ID 单独简答，不重复登记交付。勿查调度源码或用 next 传消息 ID。'
   if (role === REVIEWER)
     return (
       body +

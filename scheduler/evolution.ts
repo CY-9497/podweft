@@ -415,10 +415,19 @@ export function reopen(t: Reopening, x: Request) {
   }
   if (['workType', 'materials', 'exposure'].some((k) => Object.hasOwn(x, k)))
     t.strategy = route({ ...options(t.strategy ?? {}), ...options(x) })
-  if (t.projectId && (Object.hasOwn(x, 'size') || Object.hasOwn(x, 'reviewMode'))) {
+  const manualReport =
+    !t.projectId &&
+    t.mode === 'report' &&
+    (x.requiredSteps?.length ||
+      x.reviewSteps?.length ||
+      x.reviewMode === 'staged' ||
+      x.reviewMode === 'specified')
+  if (manualReport || (t.projectId && (Object.hasOwn(x, 'size') || Object.hasOwn(x, 'reviewMode')))) {
     const old = t.review
     const { size = old?.size ?? 'M', hasUI = old?.hasUI ?? true } = x
-    const requiredSteps = [...new Set([...(old?.required ?? []), ...(x.requiredSteps ?? [])])]
+    // Adding a manual gate to a report must not remove an earlier review requirement.
+    const inherited = manualReport ? old?.steps : old?.required
+    const requiredSteps = [...new Set([...(inherited ?? []), ...(x.requiredSteps ?? [])])]
     t.review = policy({ ...x, size, hasUI, requiredSteps })
   }
   if (x.independentRequired) t.independentRequired = true

@@ -53,7 +53,7 @@ interface Ticket extends Versioned {
   casePlan?: Versioned & { steps: Record<string, unknown> }
   caseReport?: Receipt
   runtimeProof?: { ref: string; candidate: string; observed: Observation }
-  assessment?: Versioned & { result: string; testRef: string }
+  assessment?: import('../engine/report-phase').PhaseAssessment
   repairAccounting?: { version: number; previous: number; excluded: string[]; reason: string }
 }
 export type { Ticket as FollowupTicket, Observation as RuntimeObservation }

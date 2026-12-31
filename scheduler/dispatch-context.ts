@@ -49,7 +49,7 @@ export function dispatch_context(db: Connection, ref: string) {
   const [t, id] = reference(
     db,
     ref,
-    '未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。',
+    '未找到唯一有效派工。若为追加消息，请用本轮最初的派工 ID，勿重试追加消息 ID。若刚收到首派，等负责人 attach 后按原 ID 核实一次。仍无效回报负责人，不猜引用或重发。',
   )
   const j = t.jobs[id]
   ensure(

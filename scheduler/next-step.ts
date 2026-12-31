@@ -10,6 +10,7 @@ import { pending_tree } from './delivery'
 import { suggest, unfinished } from './devcheck'
 import { assignment, waits } from './assignment'
 import { chatChoice } from './session-policy'
+import { recordedPhaseBlock } from './phases'
 import { isolatedReport } from './handoff'
 
 type Task = TransitionTask & { opsRunning?: { request: string }; opsGrant?: { request: string } }
@@ -34,6 +35,7 @@ export function next_step(t: Task): Step {
   const review: Step = intent(t)
   if (nonempty(review)) return review
   if (held && delegatedStep(t, 'repair')) return { nextAction: 'prepare-review', reviewStep: 'repair' }
+  if (recordedPhaseBlock(t)) return { nextAction: 'phase-blocked' }
   if (held) return {}
   if (nonempty(t.workspaceWait)) return { awaiting: 'workspace' }
   const attention = Object.keys(t.jobs).filter((k) => nonempty(t.jobs[k].attention))

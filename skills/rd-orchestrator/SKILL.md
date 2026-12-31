@@ -21,7 +21,7 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 
 ## 串行批次与交接
 
-独立非项目报告遇到单题无法复现或环境受阻，已核实无在途、未取得候选或仅剩有证据的阻塞项且计划允许继续，才用 act 的 action=phase-blocked，附 reviewed=true、evidence 和 note，不造候选。实测失败仍用 decide FAIL。按 phase.next 用 reopen 续办队首，不重复加入队列，汇总保留 phaseIssues。影响后续的风险或用户要求停下时暂停。
+独立非项目报告因环境受阻且无在途时，按已授权的计划用 act phase-blocked，传 reviewed=true、evidence 和 note，保留未验证结论。未取得候选时不要造候选。已 decide BLOCKED 时先看 next，提示 phase-blocked 可直接登记，不循环 resume、decide。实测失败用 decide FAIL。仅在阶段已记录且获准继续时用 reopen，criteria 取 phase.next，不重复追加队列。下阶段明确要求人工审批时同时传 requiredSteps（如 ["solution"]），审批提交成功后再汇报待审批。汇总保留 phaseIssues，影响后续或要求停下时暂停。
 
 同一事项内，只有用户已放行的独立阶段才登记。已结单先恢复原生卡为进行中，沿用原协调聊天和 Run，用 `rd.cjs act <事项号>` 输入 `{"action":"reopen","criteria":["A"],"note":"本轮范围","phaseQueue":[{"criteria":["B"]},{"criteria":["C"]}]}`。活动单追加用 action=phases，只传新增的 phaseQueue。队列只存编号和可选 label，按当前题读材料、分配资源、登记 checks 和 cases。PASS 自动进入下题 plan，直接 build，勿再次 reopen 或预派后续任务。报告中有失败先保留原证据，按已授权的停止条件决定是否续办队首。到授权边界即汇报并停止。
 
@@ -67,7 +67,7 @@ build 优先传 repository 和完整 baseline，或明确 sessionScope。非项�
 
 ## 先合并可共同交付的小改
 
-同项目、同环境、同权限和交付节奏的小改，默认按一个交付处理。即使第一条只有一个小改，open 或 init 就标 smallBatch=true。Home 先查 mine，已有合适的卡按原号直达其协调聊天。用户在当前协调聊天追加时就地处理。先读 references/routing.md 的合办规则。按岗位汇总派工，复用本单岗位聊天、主工作树和一套运行环境，按岗位和功能分批提交，整批联调验收。每项有可验证标准，不能用部分通过关闭整卡。
+同项目、同环境、同权限和交付节奏的小改，默认按一个交付处理。即使第一条只有一个小改，open 或 init 就标 smallBatch=true。Home 先查 mine，已有合适的卡按原号直达其协调聊天。用户在当前协调聊天追加时就地处理。先读 references/routing.md 的合办规则。先看 next.jobs，同单同岗在途不重复派工。dispatch 的 note 限 1000 字，长材料给路径和必要差异。追加说明发原聊天并标注原派工 ref，仅需要单独回答时才用 question。沿用同一工作树和运行环境，按功能分批提交，整批联调验收。每项有可验证标准，不能用部分通过关闭整卡。
 新增小项由负责人判断并执行 append。本批可纳入则在原岗位补充，不重复派工。已冻结的范围保持不变，下一批仍在同一张卡，按 nextAction=plan 接续。跨项目或需单独交付的目标才另开协调单。用户无需指定调度参数。
 
 ## 在用户提问处回答

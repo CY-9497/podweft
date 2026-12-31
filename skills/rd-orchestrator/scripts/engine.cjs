@@ -3559,10 +3559,12 @@ function reopen(t, x) {
   }
   if (["workType", "materials", "exposure"].some((k) => Object.hasOwn(x, k)))
     t.strategy = route({ ...options3(t.strategy ?? {}), ...options3(x) });
-  if (t.projectId && (Object.hasOwn(x, "size") || Object.hasOwn(x, "reviewMode"))) {
+  const manualReport = !t.projectId && t.mode === "report" && (x.requiredSteps?.length || x.reviewSteps?.length || x.reviewMode === "staged" || x.reviewMode === "specified");
+  if (manualReport || t.projectId && (Object.hasOwn(x, "size") || Object.hasOwn(x, "reviewMode"))) {
     const old = t.review;
     const { size = old?.size ?? "M", hasUI = old?.hasUI ?? true } = x;
-    const requiredSteps = [.../* @__PURE__ */ new Set([...old?.required ?? [], ...x.requiredSteps ?? []])];
+    const inherited = manualReport ? old?.steps : old?.required;
+    const requiredSteps = [.../* @__PURE__ */ new Set([...inherited ?? [], ...x.requiredSteps ?? []])];
     t.review = policy({ ...x, size, hasUI, requiredSteps });
   }
   if (x.independentRequired) t.independentRequired = true;
@@ -6908,7 +6910,14 @@ function applyFailurePolicy(t, event2) {
   }
 }
 
+// engine/report-phase.ts
+function recordedPhaseBlock(t) {
+  const a = t.assessment;
+  return t.mode === "report" && !t.projectId && !!t.currentPhase && (t.stage === "test" || t.stage === "blocked" && t.previous === "test") && !!t.candidate && typeof t.evidence === "string" && !!t.evidence.trim() && a?.result === "BLOCKED" && Number.isSafeInteger(t.version) && a.version === t.version && a.candidate === t.candidate && a.testRef === null && !a.failed?.length && !a.passed?.length && !t.testRef && !t.caseReport && !t.verification && !t.build?.caseDesign && !t.workflow && !t.firstHandoff && !t.approval && !t.workspaceWait && !t.workspace && !t.opsRunning && !t.opsGrant && !t.waitingGrant && !t.changeDraft && !t.integrationOwner && !t.externalClosure && ![t.jobs, t.slotWait, t.accountWait, t.checkStop, t.handoffs, t.recoveryLimit].some(any);
+}
+
 // scheduler/phases.ts
+var blockHint = "已登记当前候选受阻。条件已恢复时补验。若计划允许保留未验证结论，用 act phase-blocked，传 reviewed=true、evidence 和 note。勿重复 decide 或直接 reopen。";
 function recordIssue(t, result3) {
   if (!t.currentPhase && !t.phaseQueue?.length) return;
   (t.phaseIssues ??= []).push({ version: t.version, criteria: [...t.criteria], result: result3 });
@@ -11218,6 +11227,7 @@ function verdict(t, event2) {
 function reopen2(t, event2) {
   ensure(event2.workType !== "maintenance", "Git 维护用独立关联单，无需重开研发任务");
   ensure(!nonempty(t.jobs) && !nonempty(t.checkStop) && !nonempty(waits(t)), "有在途或未核实的结果，先核对");
+  ensure(!recordedPhaseBlock(t), blockHint);
   ensure(t.stage === "done", "只允许重新打开已验收的需求，取消后另建关联需求");
   const previousMode = Object.hasOwn(t, "mode") ? t.mode : "delivery";
   const mode = Object.hasOwn(event2, "mode") ? event2.mode : previousMode;
@@ -11494,7 +11504,13 @@ function advance(t, event2, db) {
       t.stage = event2.op;
       return null;
   }
-  ensure(!HOLD.has(t.stage) || t.stage === "decision" && event2.op === "revise", "请先核实恢复条件");
+  const previousBlock = recordedPhaseBlock(t);
+  if (previousBlock && event2.op === "verdict" && event2.result === "BLOCKED") throw new ValueError(blockHint);
+  const reconcileBlock = event2.op === "phase-blocked" && previousBlock;
+  ensure(
+    reconcileBlock || !HOLD.has(t.stage) || t.stage === "decision" && event2.op === "revise",
+    "请先核实恢复条件"
+  );
   ensure(!nonempty(t.handoffs) || event2.op === "revise", "有未接手的任务，先核实原派工");
   ensure(!nonempty(t.recoveryLimit) || event2.op === "revise", "接管次数已达上限，请转 decision");
   ensure(
@@ -11505,7 +11521,7 @@ function advance(t, event2, db) {
   switch (event2.op) {
     case "phase-blocked": {
       ensure(
-        t.mode === "report" && !t.projectId && t.currentPhase && event2.reviewed === true && !t.verification && ["plan", "build", "test"].includes(t.stage) && !t.approval && !required2(t) && (!t.candidate || !!t.testRef),
+        t.mode === "report" && !t.projectId && t.currentPhase && event2.reviewed === true && !t.verification && (reconcileBlock || ["plan", "build", "test"].includes(t.stage)) && !t.approval && !required2(t) && (reconcileBlock || !t.candidate || !!t.testRef),
         "仅限已核实且无在途的非项目分阶段报告。"
       );
       const missing = t.testRef ? gaps(t) : Object.fromEntries(t.criteria.map((k) => [k, "BLOCKED"]));
@@ -11518,6 +11534,7 @@ function advance(t, event2, db) {
       t.next = val(event2, "note");
       t.reportGaps = missing;
       recordIssue(t, "BLOCKED");
+      delete t.previous;
       t.stage = "done";
       t.owner = "研发总负责人";
       return null;
@@ -11827,6 +11844,7 @@ function next_step(t) {
   const review4 = intent(t);
   if (nonempty(review4)) return review4;
   if (held && delegatedStep(t, "repair")) return { nextAction: "prepare-review", reviewStep: "repair" };
+  if (recordedPhaseBlock(t)) return { nextAction: "phase-blocked" };
   if (held) return {};
   if (nonempty(t.workspaceWait)) return { awaiting: "workspace" };
   const attention = Object.keys(t.jobs).filter((k) => nonempty(t.jobs[k].attention));
@@ -13190,11 +13208,11 @@ var reasons3 = {
   event_conflict: ["Another operation already used this event ID.", "reload"],
   partial_steps: ["Some steps were already applied. Do not replay the batch.", "reload"],
   assignment_missing: [
-    "No unique active assignment. Check the original message and its chat binding.",
+    "No unique active assignment. Use the original dispatch ID for context, not a follow-up message ID.",
     "verify"
   ],
   assignment_active: [
-    "This assignment is still active. Check next and the original message before dispatching.",
+    "Role already active. Send additions to its assigned chat. Wait or choose another qualified role for independent work.",
     "reload"
   ],
   assignment_duplicate: [
@@ -13818,7 +13836,7 @@ function dispatch_context(db, ref) {
   const [t, id] = reference(
     db,
     ref,
-    "未找到唯一有效派工。若刚收件，负责人可能尚未 attach。先读已授权材料，再按原消息 ID 核实一次。仍无效回报负责人，不猜引用或重发。"
+    "未找到唯一有效派工。若为追加消息，请用本轮最初的派工 ID，勿重试追加消息 ID。若刚收到首派，等负责人 attach 后按原 ID 核实一次。仍无效回报负责人，不猜引用或重发。"
   );
   const j = t.jobs[id];
   ensure(
@@ -15851,6 +15869,12 @@ function checkDispatch(home2, t, x) {
     "派工说明超过 1000 字，删去 context 已有的用例、环境和工具模板；只传目标与边界",
     "note_too_long"
   );
+  const active2 = Object.entries(t.jobs).find(([, j]) => j.role === role2);
+  if (active2)
+    throw new ValueError(
+      "岗位在途 · " + active2[0] + "。追加内容沿用原派工 ref 和聊天。独立任务等待释放或改派具备相应能力的空闲岗位。",
+      "assignment_active"
+    );
   checkDispatchNote(note);
   const prior = t.chats?.[role2];
   let contextAdvice2;
@@ -15921,7 +15945,7 @@ function qa_note(t) {
   return msg + '仅按本次原消息关联回复，无需读脚本或登记裁决。按 cases 编号和实际渠道逐项回传 results，status 取 PASS、FAIL、BLOCKED 或 UNTESTED，actual 和 evidence 各限500字，脱敏且不带查询串。如 {"C1":{"via":"ui","status":"PASS","actual":"实际结果","evidence":"可复核证据"}}，按实测填写。';
 }
 function question(t, x, role2, out, subject) {
-  let body = subject + "\n" + (x.note && x.note.length > 150 ? x.note.slice(0, 120) + "…（摘要）" : x.note) + "\n先用本条原消息 ID 执行 " + nodeCommand + ' "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。只回原消息一次，自动通知后不另发。勿查调度源码或用 next 传消息 ID。';
+  let body = subject + "\n" + (x.note && x.note.length > 150 ? x.note.slice(0, 120) + "…（摘要）" : x.note) + "\n先用本条原消息 ID 执行 " + nodeCommand + ' "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。交付只回原派工一次，自动通知后不另发。追加消息沿用本次派工 ID 查 context。另收到 question 时按其消息 ID 单独简答，不重复登记交付。勿查调度源码或用 next 传消息 ID。';
   if (role2 === REVIEWER)
     return body + "按 code-review 技能只读核对 context.codeReview 的差异。用 rd.cjs code-review <原消息ID> 提交本轮证据及问题。禁止改代码、提交、操作环境、代验或裁决。";
   body += !t.projectId && !t.workspace && t.mode === "report" && t.build?.validation !== "runtime" ? "隔离任务不执行 rd.cjs observe、commit 或 workspace。" : "服务有变更或复用时附 services，验收按 cases 回传 results。";
@@ -16205,8 +16229,9 @@ function jobStatus(t) {
 function initialHint(t, n, current4) {
   const step2 = t.stage, jobs = Object.values(t.jobs);
   if (step2 === "done" && t.phaseQueue?.length)
-    return "保留失败或阻塞记录，若已授权继续仅 reopen 队首，不重复追加队列";
+    return "本阶段已记录，保留失败或阻塞结论。已获放行才用 act reopen，criteria 取 phase.next，附 note，不重复追加队列。下阶段明确要求人工审批时同时传 requiredSteps。";
   if (step2 === "done" && t.synced !== t.rev) return "finish";
+  if (n.nextAction === "phase-blocked") return blockHint;
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction;
   if (jobs.length) {
     const pending5 = jobs.filter((j) => !j.ref);

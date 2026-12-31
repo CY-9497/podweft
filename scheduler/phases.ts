@@ -2,6 +2,9 @@ import { ensure } from './collections'
 import { names, val } from './fields'
 import type { TransitionTask } from './transition-types'
 export type Phase = { criteria: string[]; label?: string }
+export { recordedPhaseBlock } from '../engine/report-phase'
+export const blockHint =
+  '已登记当前候选受阻。条件已恢复时补验。若计划允许保留未验证结论，用 act phase-blocked，传 reviewed=true、evidence 和 note。勿重复 decide 或直接 reopen。'
 export function recordIssue(t: TransitionTask, result: 'FAIL' | 'BLOCKED') {
   if (!t.currentPhase && !t.phaseQueue?.length) return
   ;(t.phaseIssues ??= []).push({ version: t.version, criteria: [...t.criteria], result })

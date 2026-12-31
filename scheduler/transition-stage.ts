@@ -1,5 +1,5 @@
 import { decideReview } from './code-review'
-import { enqueue, recordIssue } from './phases'
+import { enqueue, recordIssue, recordedPhaseBlock, blockHint } from './phases'
 import { gaps } from './handoff'
 import { scopeValue, inferScope } from './session-policy'
 import { assignment, waits } from './assignment'
@@ -40,6 +40,7 @@ type StageEvent = TransitionEvent<
 export function reopen(t: TransitionTask, event: TransitionEvent<'reopen'>): null {
   ensure(event.workType !== 'maintenance', 'Git 维护用独立关联单，无需重开研发任务')
   ensure(!nonempty(t.jobs) && !nonempty(t.checkStop) && !nonempty(waits(t)), '有在途或未核实的结果，先核对')
+  ensure(!recordedPhaseBlock(t), blockHint)
   ensure(t.stage === 'done', '只允许重新打开已验收的需求，取消后另建关联需求')
   const previousMode = Object.hasOwn(t, 'mode') ? t.mode : 'delivery'
   const mode = Object.hasOwn(event, 'mode') ? event.mode : previousMode
@@ -359,7 +360,13 @@ export function advance(t: TransitionTask, event: StageEvent, db: Connection | n
       return null
   }
 
-  ensure(!HOLD.has(t.stage) || (t.stage === 'decision' && event.op === 'revise'), '请先核实恢复条件')
+  const previousBlock = recordedPhaseBlock(t)
+  if (previousBlock && event.op === 'verdict' && event.result === 'BLOCKED') throw new ValueError(blockHint)
+  const reconcileBlock = event.op === 'phase-blocked' && previousBlock
+  ensure(
+    reconcileBlock || !HOLD.has(t.stage) || (t.stage === 'decision' && event.op === 'revise'),
+    '请先核实恢复条件',
+  )
   ensure(!nonempty(t.handoffs) || event.op === 'revise', '有未接手的任务，先核实原派工')
   ensure(!nonempty(t.recoveryLimit) || event.op === 'revise', '接管次数已达上限，请转 decision')
   ensure(
@@ -377,10 +384,10 @@ export function advance(t: TransitionTask, event: StageEvent, db: Connection | n
           t.currentPhase &&
           event.reviewed === true &&
           !t.verification &&
-          ['plan', 'build', 'test'].includes(t.stage) &&
+          (reconcileBlock || ['plan', 'build', 'test'].includes(t.stage)) &&
           !t.approval &&
           !casebook.required(t) &&
-          (!t.candidate || !!t.testRef),
+          (reconcileBlock || !t.candidate || !!t.testRef),
         '仅限已核实且无在途的非项目分阶段报告。',
       )
       const missing = t.testRef ? gaps(t) : Object.fromEntries(t.criteria.map((k) => [k, 'BLOCKED']))
@@ -396,6 +403,7 @@ export function advance(t: TransitionTask, event: StageEvent, db: Connection | n
       t.next = val(event, 'note')
       t.reportGaps = missing
       recordIssue(t, 'BLOCKED')
+      delete t.previous
       t.stage = 'done'
       t.owner = '研发总负责人'
       return null
