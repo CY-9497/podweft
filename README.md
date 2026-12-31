@@ -318,6 +318,18 @@ Saving a form updates the local scheduler configuration. Teams share resources o
 
 </details>
 
+## Uninstall and cleanup
+
+To remove Podweft, first disable or uninstall the plugin in Orca. Podweft does not delete local work automatically. Review each path before deleting it.
+
+- Detach Podweft-managed links from `~/.orca/bots/*/skills/<skill-id>` in **Skills → Local mounts**. Remove only links resolving to `~/.agents/skills/<skill-id>`. Leave real directories and links owned by another tool.
+- Remove an unmodified bundled Skill from `~/.agents/skills/<skill-id>` only after all Bot links are detached. This includes executable scheduler files under `~/.agents/skills/rd-orchestrator/`. Keep edited Skills and copy needed text first.
+- Team copies live under `~/.orca-rd/teams/<teamId>/skills/`. Remove a copy only after checking that no Bot uses it and it has no team-only edits.
+- `~/.orca-rd/` also contains the task ledger, resources, pending synchronization state and run records. Do not delete the whole directory when removing Skills.
+- Uninstalling Podweft does not close Orca chats, delete native items, stop Bots or remove external project files.
+
+After cleanup, restart Orca and confirm that no Bot points to a removed Skill.
+
 ## Compatibility and permissions
 
 | Component | Requirements and behavior |

@@ -317,6 +317,18 @@ Orca 或 Codex 重启后，可在负责人主聊天说「把之前没完成的�
 
 </details>
 
+## 卸载与清理
+
+卸载 Podweft 前，先在 Orca 中停用或卸载插件。插件不会自动删除本机工作成果，删除前请逐项核对路径。
+
+- 在「能力中心 → 本机挂载」解除 Podweft 管理的链接。仅删除解析后指向 `~/.agents/skills/<skill-id>` 的链接，真实目录和其他工具创建的链接不要删除。
+- 所有 Bot 链接解除后，才考虑删除 `~/.agents/skills/<skill-id>` 中未修改的内置 Skill，包括 `~/.agents/skills/rd-orchestrator/` 下的调度脚本。包含个人修改的 Skill 请保留并先复制需要的内容。
+- 团队副本位于 `~/.orca-rd/teams/<teamId>/skills/`，确认没有 Bot 使用且没有团队专属修改后才删除。
+- `~/.orca-rd/` 还包含任务台账、资源配置、待同步状态和运行记录。只想删除 Skill 时不要删除整个目录。
+- 卸载 Podweft 不会关闭 Orca 会话、删除原生事项、停止 Bot 或删除项目文件。
+
+清理后重启 Orca，并确认没有 Bot 仍指向已删除的 Skill。
+
 ## 兼容性与本机权限
 
 | 功能 | 运行条件与降级行为 |

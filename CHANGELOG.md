@@ -6,6 +6,13 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ## [Unreleased] · 未发布
 
+## [0.3.2] · 2026-12-31
+
+### Fixed · 修复
+
+- Added documented cleanup steps for Podweft-installed Skills, Bot links and local scheduler data.
+  增加 Podweft 已安装 Skill、Bot 链接和本机调度数据的清理说明。
+
 ## [0.3.1] · 2026-12-31
 
 ### Added · 新增
@@ -80,6 +87,7 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 - Configure teams, role bindings, workflows, decision authority, local resources and shared Skills. Optionally require independent code review and authorize a single push.
   支持配置团队、岗位绑定、流程、决策权限、本机资源和共享 Skill，可选独立代码审查和单次推送授权。
 
-[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.1...main
+[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.2...main
+[0.3.2]: https://github.com/CY-9497/podweft/releases/tag/v0.3.2
 [0.3.1]: https://github.com/CY-9497/podweft/releases/tag/v0.3.1
 [0.3.0]: https://github.com/CY-9497/podweft/releases/tag/v0.3.0
