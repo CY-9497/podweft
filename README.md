@@ -278,6 +278,8 @@ The personal branch must be registered, have an existing remote baseline and all
 
 Podweft includes 16 Skills. **Team matrix** shows the intended configuration. **Local mounts** shows the links in each Bot’s directory. The example has 55 shared links across eight roles. The code review row is empty because this team has not added a reviewer.
 
+Labels use compact GitHub-style pills. Click a team, workflow or Skill label to filter the current view, click the selected label again to clear the filter, and press Enter or a comma while editing to add one. Labels organize candidates and match published rules. They never choose a Bot by themselves. A workflow tag must match a rule published by the selected team, and a required Skill must be mounted on its bound Bot.
+
 ![The Skills panel compares local and bundled scheduler versions and shows shared links for eight Bots.](docs/images/skills-en.png)
 
 <details>
