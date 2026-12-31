@@ -179,7 +179,10 @@ const templates: Team[] = [],
   teams: string[] = []
 
 async function ask<K extends keyof PanelRequests>(key: K, ...args: Parameters<PanelRequests[K]>) {
-  return orca.plugin.request<K>(`pw.${key}`, args[0] ?? {})
+  // The HTML panel bridge requires JSON values even for optional properties.
+  // Omit unset fields (including nested team drafts), retaining explicit nulls.
+  const payload: object = args[0] ? JSON.parse(JSON.stringify(args[0])) : {}
+  return orca.plugin.request<K>(`pw.${key}`, payload)
 }
 const modal = $<HTMLDialogElement>('#modal')
 // Older Chromium builds lack native dialog light dismissal.

@@ -729,7 +729,8 @@ export const messages = {
   暂无说明: 'No description',
   '暂时无法读取本机配置，请检查调度台账和配置文件': 'Check the local ledger and configuration files',
   '操作未完成，请检查本机配置、文件和权限后再试。': 'Check local settings, files and permissions.',
-  '本机台账不可用，请检查本机调度目录和 SQLite 文件。': 'Check the local coordinator folder and SQLite file.',
+  '任务列表加载失败，请刷新重试。若仍失败，请打开安装检查。':
+    'Could not load tasks. Refresh to retry or check the installation if the problem persists.',
   '读取未完成，请点击刷新': 'Refresh to retry',
   '配置保存失败或其他窗口已更新，当前更改未保存。': 'Settings changed elsewhere or failed to save.',
   正在读取本机目录: 'Reading local folders',

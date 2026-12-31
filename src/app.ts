@@ -399,7 +399,7 @@ function receiveList(list: ReturnType<PanelRequests['list']> | null) {
   }
   state.firstTask = list?.first
   state.firstRun = !!list?.missing
-  state.loadNotice = list ? '' : '本机台账不可用，请检查本机调度目录和 SQLite 文件。'
+  state.loadNotice = list ? '' : '任务列表加载失败，请刷新重试。若仍失败，请打开安装检查。'
   if (!list || list.schema || list.missing) {
     state.selected = null
     state.feed = []

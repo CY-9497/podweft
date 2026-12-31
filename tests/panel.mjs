@@ -114,7 +114,17 @@ try {
     window.handlers = {}
     window.orca = {
       on: (key, cb) => (window.handlers[key] = cb),
-      plugin: { on: (key, cb) => (window.handlers[key] = cb), request: window.requestFromTestHost },
+      plugin: {
+        on: (key, cb) => (window.handlers[key] = cb),
+        request: async (key, payload) => {
+          // Playwright preserves undefined. Orca's HTML bridge accepts JSON data only.
+          JSON.stringify(payload, (field, value) => {
+            if (value === undefined) throw Error(key + ' has an undefined property: ' + field)
+            return value
+          })
+          return window.requestFromTestHost(key, payload)
+        },
+      },
     }
   })
   const el = (s) => page.locator(s),
@@ -123,6 +133,12 @@ try {
   await page.goto(new URL('../src/sidebar.html', import.meta.url).href)
   const mark = el('header img[alt="Podweft"]')
   await mark.waitFor()
+  await el('article > .box.pad[role="status"]').waitFor({ state: 'detached' })
+  assert.equal(
+    await el('article [role=alert]').count(),
+    0,
+    'The initial All teams request must work through the HTML bridge',
+  )
   await mark.evaluate((img) => img.decode())
   for (const width of [320, 420]) {
     await page.setViewportSize({ width, height: 800 })
