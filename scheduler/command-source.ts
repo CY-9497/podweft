@@ -1,3 +1,5 @@
+import { LEAD } from '../engine/labels'
+import { address, nativeNumber, nativeOwner } from '../engine/native-address'
 import { botName, matchesBinding } from '../engine/role-binding'
 import { at, ensure, equal, nonempty } from './collections'
 import { type Connection, type FilePath, stdin, parse } from './runtime'
@@ -180,7 +182,8 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
   )
     return { sender, ev }
   ensure(!opt.sandbox, '路由模拟使用离线测试，不访问 Orca')
-  const [me] = coord.identity(opt.orca)
+  const ticket = address(db, item)
+  const [me] = coord.identity(opt.orca, ticket.teamScope?.bots[LEAD])
   sender.actor = me.id
   if (op === 'reserve' || op === 'attach') {
     ensure(!me.home, '主派工仅由本单协调子会话直达岗位子会话，Home 不派工')
@@ -195,8 +198,13 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
     ev.completed === true &&
     db.one("SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.firstHandoff') IS NOT NULL", item)
   if (requiresCard.has(op) || first) {
-    const native: Card = at(coord.cli(opt.orca, 'bot', 'item', 'show', item), 'item')
-    ensure(native.chat?.id === me.id && native.number === item, '原生卡已切换归属')
+    const native: Card = at(coord.cli(opt.orca, 'bot', 'item', 'show', nativeNumber(ticket)), 'item')
+    ensure(
+      native.chat?.id === me.id &&
+        native.number === nativeNumber(ticket) &&
+        (!nativeOwner(ticket) || native.owner?.botId === nativeOwner(ticket)),
+      '原生卡已切换归属',
+    )
     if (first) {
       const t = parse<LedgerTask>(first.data)
       ensure(me.id === t.coordinatorChat && !me.home && t.run, '首次协作仅由原负责人核实回执')

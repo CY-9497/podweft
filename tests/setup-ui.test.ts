@@ -22,8 +22,16 @@ function preview(): SetupPreview {
       { id: 'bot', name: '<Office> & lab', unique: true },
     ],
     rows: [
-      { id: 'r0', name: '研发总负责人', en: 'Lead', state: 'ready', bot: 'lead', purpose: '' },
-      { id: 'r1', name: '架构师', en: 'Architect', state: 'ready', bot: 'bot', purpose: '' },
+      {
+        id: 'r0',
+        name: '研发总负责人',
+        label: '研发总负责人',
+        en: 'Lead',
+        state: 'ready',
+        bot: 'lead',
+        purpose: '',
+      },
+      { id: 'r1', name: '架构师', label: '架构师', en: 'Architect', state: 'ready', bot: 'bot', purpose: '' },
     ],
     pending: false,
     readiness: {
@@ -69,6 +77,12 @@ it('keeps consent available when only item mirroring has restrictions', async ()
   expect(html).toContain('workspace')
   expect(html).toContain('Only status mirroring')
   expect(html).toContain('&lt;Office&gt; &amp; lab')
+  expect(html).toContain('class="setupLead"')
+  expect(html).toContain('class="setupSpecialists"')
+  expect(html).toContain('id="setupName-r0"')
+  expect(html).toContain('value="Lead"')
+  expect(html).toContain('Unsaved')
+  expect(html).not.toContain('Available')
   expect(html).toContain('id="firstRole"')
   expect(html).toContain('id="firstConsent"')
   for (const status of ['missing', 'incompatible'] as const) {

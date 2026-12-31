@@ -305,7 +305,10 @@ export interface PanelRequests {
     profiles?: RoleTemplates
     settings?: Settings<LegacyTeam | Team>
   }
-  save(input: { version: number; settings: Settings }): { version: number } | { conflict: true }
+  save(input: {
+    version: number
+    settings: Settings
+  }): { version: number } | { conflict: true; reason?: 'entry' | 'independent' | 'shared' }
   language(input?: { language: Language }): { language: Language }
   chooseTeam(input: { index: number }): { selected: number }
   setupPreview(): SetupPreview

@@ -174,3 +174,42 @@ it('stops at duplicate inventory entries without starting delivery', () => {
   expect(send).not.toHaveBeenCalled()
   expect(record()).toBeUndefined()
 })
+
+it('isolates same-number recovery across entry bots through notification, takeover and confirmation', () => {
+  const { p, card, inspect, record } = scenario()
+  const entry = { id: 'mobile', name: 'Mobile lead' }
+  const scope = { team: 'Mobile', revision: 1, bots: { 研发总负责人: entry } }
+  withDb(p.db, (db) => db.put('podweft:bindings:Mobile', scope), 'write')
+  insert(p, {
+    ...sample(2, { run: 'run_1', coordinatorChat: chat.id, nativeVersion: 3 }),
+    teamScope: scope,
+    nativeOwner: entry.id,
+    nativeNumber: 1,
+  })
+  expect(inspect(false).items.map((t) => t.item)).toEqual([1])
+  const original = fake.cli.getMockImplementation()!
+  const other = { ...card, owner: { botId: entry.id }, assignee: { kind: 'bot', botId: entry.id } }
+  fake.cli.mockImplementation((exe, ...args) => {
+    if (args[2] === 'list') return { botName: entry.name, botId: entry.id, items: [other] }
+    if (args[2] === 'show') {
+      expect(args[3]).toBe(1)
+      return { item: other }
+    }
+    return original(exe, ...args)
+  })
+  const as = (actor: typeof chat) => fake.identity.mockImplementation(() => [{ ...actor, entry }, live()])
+  as(home)
+  expect(inspect(false).items).toMatchObject([{ item: 2, status: 'inspect' }])
+  const { notice } = inspect().items[0]
+  expect(notice).toBeTruthy()
+  expect(fake.cli.mock.calls.find((args) => args[2] === 'send')).toContain('bot:mobile')
+  expect(record()).toBeUndefined()
+  const args = { orca: null, item: 2, notice, message: 'msg_abc' }
+  as(chat)
+  expect(transition({ ...args, action: 'take' }).status).toBe('checking')
+  expect(transition({ ...args, action: 'finish', outcome: 'waiting' }).status).toBe('reported')
+  fake.identity.mockImplementation(() => [{ ...home, entry: { id: 'lead', name: '研发总负责人' } }, live()])
+  expect(() => transition({ ...args, action: 'confirm' })).toThrow(/入口/)
+  as(home)
+  expect(transition({ ...args, action: 'confirm' }).status).toBe('reported')
+})

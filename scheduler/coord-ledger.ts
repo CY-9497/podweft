@@ -1,3 +1,4 @@
+import { nativeOwner, nativeNumber } from '../engine/native-address'
 import { decodeLedger } from '../engine/codec'
 import { CLOSED } from '../engine/queue-policy'
 import { ensure, int, ValueError } from './collections'
@@ -46,6 +47,7 @@ export interface IntakeInput extends Planning {
   phaseQueue?: { criteria: string[]; label?: string }[]
 }
 export interface Intake {
+  nativeOwner?: string
   intakeId: string
   parentChat: string
   title: string
@@ -132,6 +134,7 @@ export function routes(db: Connection, entry: string | null = null) {
         for (const field of fields) if (Object.hasOwn(t, field)) Object.assign(route, { [field]: t[field] })
         return {
           ...route,
+          ...(t.nativeNumber ? { nativeNumber: t.nativeNumber } : {}),
           ...(t.teamScope ? { team: t.teamScope.team } : {}),
           active: Object.keys(t.jobs).length,
           waiting: Object.keys(waits(t)),
@@ -156,10 +159,14 @@ export function prepare(db: Connection, me: Chat, x: IntakeInput): Intake | Dupl
     title = val(x, 'title', 120),
     ref = x.requestRef
   const old = rows(db).find((t) => t.intakeId === id || t.coordinatorChat === chat)
+  if (old && me.entry && nativeOwner(old))
+    ensure(nativeOwner(old) === me.entry.id, '受理号已被另一入口使用，请换用唯一受理号')
   if (old) return { duplicate: true, item: old.item, coordinatorChat: old.coordinatorChat }
   ensure(!projects.get(db, 'entry:' + chat), '项目入口只用 open')
   if (!ref) claim(db, id, chat, title)
   const record = intake(db, id)
+  if (record.nativeOwner) ensure(record.nativeOwner === me.entry?.id, '请从原入口 Bot 继续受理')
+  if (me.entry) record.nativeOwner = me.entry.id
   if (record.sentRef) ensure(ref === record.sentRef, '原交接消息不符')
   if (hasProjects(db) && !record.nonProject && (ref || x.nonProject !== true)) {
     const pid: string = projects.match(db, x.projectId || record.projectId || x.project)
@@ -211,7 +218,8 @@ export function transfer(db: Connection, me: Chat, live: ReadonlySet<string>, x:
   if (!ticket || !old || old !== x.previous || live.has(old) || x.stopped !== true || me.home)
     throw new ValueError('原协调者仍可用或未确认停止，请恢复原聊天')
   ensure(
-    card.number === item &&
+    card.number === nativeNumber(ticket) &&
+      (!nativeOwner(ticket) || nativeOwner(ticket) === card.owner?.botId) &&
       card.chat?.id === chat &&
       card.title === ticket.title &&
       ['in_progress', 'in-progress', 'waiting', 'planned'].includes(card.status) &&

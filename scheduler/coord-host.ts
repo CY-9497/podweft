@@ -1,3 +1,8 @@
+import { publishedTeams } from '../engine/team-scope'
+import { nativeNumber, nativeOwner, type Address, legacyOwner } from '../engine/native-address'
+import { withDb } from '../engine/store'
+import { LEAD } from '../engine/labels'
+import type { Binding } from '../engine/role-binding'
 import { hasReference } from '../host/cli-contract'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,10 +13,11 @@ import { botName, matchesBinding, type TeamScope } from '../engine/role-binding'
 import { SPECIALISTS } from './roles'
 
 export const HOME = joinPath(Path.home(), '.orca-rd')
-export const MANAGER = '研发总负责人'
+export const MANAGER = LEAD
 export const cli = orca
 export type Executable = string | null
 export interface Chat {
+  entry?: Binding
   id: string
   home: boolean
   title?: string
@@ -35,19 +41,73 @@ function chats(exe: Executable, role: string) {
   return { bot: listing.bot, chats: listing.chats }
 }
 
-export function identity(exe: Executable): [Chat, Set<string>] {
-  const active = chats(exe, MANAGER).chats.filter((c) => !c.closed)
+function entries() {
+  const file = joinPath(joinPath(Path.home(), '.orca-rd'), 'state.sqlite')
+  if (!file.isFile()) return []
+  return withDb(String(file), (db) => {
+    if (!db.has('config')) return []
+    const byId = new Map<string, Binding>()
+    const legacy = legacyOwner(db)
+    if (legacy) byId.set(legacy, { name: MANAGER, id: legacy })
+    // Retain original leads for unfinished work without loading each task's evidence into memory.
+    if (db.has('tickets'))
+      for (const row of db.all(
+        "SELECT DISTINCT json_extract(data,?) AS lead FROM tickets WHERE json_extract(data,'$.stage') NOT IN ('done','canceled') AND json_extract(data,'$.teamScope') IS NOT NULL",
+        '$.teamScope.bots.' + LEAD,
+      )) {
+        if (!row.lead) continue
+        const entry: Binding = JSON.parse(row.lead)
+        byId.set(entry.id, entry)
+      }
+    for (const scope of publishedTeams(db)) {
+      const entry = scope.bots[LEAD]
+      if (entry) byId.set(entry.id, entry)
+    }
+    return [...byId.values()]
+  })
+}
+export function identity(exe: Executable, expected?: Binding): [Chat, Set<string>] {
+  const choices = expected ? [expected] : entries()
+  // A ticket already knows its lead. Ask for that exact ID. For new work, the
+  // current Bot's chat list resolves the calling identity across multiple leads.
+  const multiple = choices.length > 1
+  const listing = multiple ? cli(exe, 'bot', 'chats') : chats(exe, expected?.id ?? choices[0]?.id ?? MANAGER)
+  if (!Array.isArray(listing.chats)) throw new ValueError('未能核实岗位聊天')
+  let entry = choices[0]
+  if (multiple) {
+    const bots = cli(exe, 'bot', 'list').bots ?? []
+    const matches = choices.filter((b) => b.name === listing.bot && matchesBinding(bots, b.name, b.id))
+    ensure(matches.length === 1, '请从已发布团队的入口 Bot 聊天受理', 'wrong_chat')
+    entry = matches[0]
+  } else if (entry && (expected || listing.bot || entry.name !== MANAGER)) {
+    ensure(listing.bot === entry.name, '入口 Bot 已变化，核对并重新发布岗位绑定', 'wrong_chat')
+    if (!expected)
+      ensure(
+        matchesBinding(cli(exe, 'bot', 'list').bots ?? [], entry.name, entry.id),
+        '入口 Bot 已变化，核对并重新发布岗位绑定',
+      )
+  }
+  const active: Chat[] = listing.chats.filter((c: Chat) => !c.closed)
   const me = active.filter((c) => c.self)
-  ensure(me.length === 1, '需从本机研发总负责人自己的聊天使用，不能代入其他会话', 'wrong_chat')
-  return [me[0], new Set(active.map((c) => c.id))]
+  ensure(me.length === 1, '需从本机团队入口 Bot 自己的聊天使用，不能代入其他会话', 'wrong_chat')
+  return [entry ? { ...me[0], entry } : me[0], new Set(active.map((c) => c.id))]
 }
 
-export function verify_chat(exe: Executable, role: string, chat: string, item: number | null = null) {
+export function bareSubject(title: string, manager: string) {
+  return title.startsWith(manager) ? title.slice(manager.length).replace(/^\s*[:：]\s*/, '') : title
+}
+export function verify_chat(
+  exe: Executable,
+  role: string,
+  chat: string,
+  item: number | null = null,
+  manager: string = MANAGER,
+) {
   const listing = chats(exe, role)
   const matches = listing.chats.filter((c) => c.id === chat && !c.home && !c.closed)
   ensure(listing.bot === role && matches.length === 1, '未核实该岗位的独立在用聊天，保留原派工，禁止重复发送')
   if (item !== null) {
-    const label = (matches[0].title || '').replace(new RegExp('^' + MANAGER + '\\s*[:：]\\s*'), '')
+    const label = bareSubject(matches[0].title || '', manager)
     const tag = /^(?:执行\s*)?#(\d+)\b/.exec(label)
     ensure(tag && Number(tag[1]) === item, '首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发')
   }
@@ -78,7 +138,7 @@ export function preflight(exe: Executable, t: Dispatch, ev: DispatchEvent): [str
     const { bots }: { bots?: { id?: string; name: string; paused?: boolean }[] } = cli(exe, 'bot', 'list')
     const name = botName(t, role)
     ensure(
-      name !== MANAGER && matchesBinding(bots ?? [], name, t.teamScope?.bots[role]?.id),
+      name !== botName(t, LEAD) && matchesBinding(bots ?? [], name, t.teamScope?.bots[role]?.id),
       '请先核实本机唯一可用的岗位 Bot 及已发布绑定',
     )
     const target = ev.chat || t.handoffs?.[role]?.chat || t.chats?.[role]
@@ -90,7 +150,7 @@ export function preflight(exe: Executable, t: Dispatch, ev: DispatchEvent): [str
     if (Object.hasOwn(job, 'target')) {
       ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, 'ref')), '需要原始 Bot 派工消息 ID')
       const chat = UUID(val(ev, 'chat').replace(/^orca_session_id:/, ''))
-      verify_chat(exe, botName(t, job.role), chat, job.target === 'new' ? t.item : null)
+      verify_chat(exe, botName(t, job.role), chat, job.target === 'new' ? t.item : null, botName(t, LEAD))
       return [botName(t, job.role), chat]
     }
   }
@@ -120,23 +180,27 @@ interface CardPage {
 }
 export function manager_item(
   exe: Executable,
-  t: { item: number; coordinatorChat?: string },
+  t: Address & { coordinatorChat?: string },
   include_closed = false,
 ): Card {
   const chat = t.coordinatorChat
   if (!chat) throw new ValueError('原生主卡聊天或负责人不符')
-  const args = ['bot', 'item', 'list', '--bot', MANAGER, '--chat', chat, '--limit', '100']
+  const manager = botName(t, LEAD)
+  const args = ['bot', 'item', 'list', '--bot', manager, '--chat', chat, '--limit', '100']
   if (include_closed) args.push('--all')
   const seen = new Set<string>()
   let owner: string | undefined, cursor: string | undefined
   while (true) {
     const page: CardPage = cli(exe, ...args, ...(cursor ? ['--cursor', cursor] : []))
     ensure(
-      page.botName === MANAGER && page.botId && (!owner || page.botId === owner),
+      page.botName === manager &&
+        page.botId &&
+        (!nativeOwner(t) || nativeOwner(t) === page.botId) &&
+        (!owner || page.botId === owner),
       '未能核实原生主卡负责人',
     )
     owner = page.botId
-    const matches = page.items?.filter((c) => c.number === t.item) ?? []
+    const matches = page.items?.filter((c) => c.number === nativeNumber(t)) ?? []
     if (matches.length) {
       const [card] = matches
       ensure(
@@ -158,6 +222,7 @@ export function mail(
   title: string,
   body: string,
   kind = 'handoff',
+  manager: string = MANAGER,
 ): { messageId: string } {
   const folder = temporaryDirectory('rd-message-')
   try {
@@ -170,7 +235,7 @@ export function mail(
       '--type',
       kind,
       '--to',
-      'bot:' + MANAGER,
+      'bot:' + manager,
       '--chat',
       chat,
       '--subject',

@@ -6,7 +6,7 @@ description: Use when Orca 研发团队受理需求、安排多角色协作、�
 
 **固定负责人 Home。** 始终使用现有主聊天受理和汇总。上下文告警、阶段切换、重启或历史压缩均不触发新建、更换或关闭 Home。上下文不全时先用 `node "$HOME/.agents/skills/rd-orchestrator/scripts/coord.cjs" overview` 恢复索引，按原事项、原协调聊天和 Run 继续。仅摘要不授予恢复、重发或下一阶段权限。详见[会话路由](references/routing.md)。
 
-**团队与派工。** 指定团队时在 coord.cjs open 或原地 init 传 team 完整名称。未指定时使用已发布默认团队。原单续办先核对归属。按 next.roles 的调度职能派工，专业 Bot 名称由系统按受理快照解析。遇到缺失、改名、暂停或重名先核对，不能转给其他团队的同名岗。未发布绑定的旧安装保持原有规则。
+**团队与派工。** 指定团队时在 coord.cjs open 或原地 init 传 team 完整名称。独立入口自动匹配团队。多个团队共用入口时使用匹配的默认团队，无法唯一确定时先核实团队。原单续办核对原入口。调度命令沿用台账 item，Orca 原生操作按原入口和 nativeNumber 定位，不跨入口套用同号事项。按 next.roles 的调度职能派工，专业 Bot 名称由系统按受理快照解析。遇到缺失、改名、暂停或重名先核对，不能转给其他团队的同名岗。未发布绑定的旧安装保持原有规则。
 
 **先核实本单决策授权。** 受理时继承已发布的岗位设置。仅用户明确临时授权时按 approval-manager 传 decisionGrant。需要选择方案时优先读 next.authority。L0 例行工作照常，L1 处理低风险可逆取舍，L2 在已委托范围内自主裁决。原岗超限报本单负责人，负责人超限才问用户。技术故障先安排排障，外部条件不足记 waiting，不能以授权放宽验收或环境约束。普通取舍使用 act decision 自动分流，按 approval-manager 记录证据。
 

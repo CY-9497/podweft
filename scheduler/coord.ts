@@ -1,3 +1,4 @@
+import { address, nativeNumber } from '../engine/native-address'
 import { decodeLedger } from '../engine/codec'
 import type { Destination } from '../engine/model'
 import { CLOSED } from '../engine/queue-policy'
@@ -196,7 +197,8 @@ export function main({
     case 'resolve':
       return withLedger((db) => projects.resolve(db, me.id, input))
     case 'recover': {
-      const { item } = cli(orca, 'bot', 'item', 'show', int(input.item))
+      const n = withLedger((db) => nativeNumber(address(db, int(input.item))))
+      const { item } = cli(orca, 'bot', 'item', 'show', n)
       return withLedger((db) => transfer(db, me, live, input, item))
     }
     default:

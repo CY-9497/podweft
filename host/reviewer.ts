@@ -32,7 +32,7 @@ export async function requestReviewer(
   if (!candidate || candidate.bot || !lead?.bot) return 'changed'
   const bots: Bot[] = (await run('bot', 'list')).bots
   if (bots.some((b) => b.name === reviewer.name)) return 'exists'
-  if (!matchesBinding(bots, LEAD, lead.bot)) return 'changed'
+  if (!matchesBinding(bots, bots.find((b) => b.id === lead.bot)?.name ?? '', lead.bot)) return 'changed'
   if (await storage.get(key)) return 'pending'
   const body = [
     '用户通过 Podweft 请求增加独立代码审查岗。只提交这个原生提议，已有同名 Bot 或提议时跳过，不更改项目、其他 Bot 或团队。',

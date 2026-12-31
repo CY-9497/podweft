@@ -501,3 +501,41 @@ it('keeps multiline assignment, receipt and verdict text complete while redactin
   expect(safe.flow[2].note).toContain('完成')
   expect(JSON.stringify(safe.flow)).not.toMatch(/private|Users|example.org/)
 })
+
+it('mirrors the same original number independently and resolves text references within the original owner', () => {
+  const p = sandbox()
+  const first = sample(23, { nativeNumber: 23, nativeOwner: 'a', projectId: 'project' }),
+    second = sample(24, { nativeNumber: 23, nativeOwner: 'b', projectId: 'project' }),
+    follow = sample(25, { nativeNumber: 24, nativeOwner: 'b', projectId: 'project', title: '续 #23' })
+  insert(p, first, second, follow)
+  withDb(
+    p.db,
+    (db) => {
+      for (const i of [23, 24])
+        db.run('INSERT INTO native VALUES(?,?,5)', i, JSON.stringify({ status: 'in-progress' }))
+    },
+    'write',
+  )
+  withDb(
+    join(p.cache, 'bot-items.sqlite'),
+    (db) =>
+      db.db.exec(
+        "CREATE TABLE items(owner_bot_id,number,status,version,updated_at,closed_at);INSERT INTO items VALUES ('a',23,'done',6,1798416000000,NULL),('b',23,'paused',6,1798416000000,NULL)",
+      ),
+    'create',
+  )
+  expect(readCards(p, 'run', 23)).toMatchObject({ nativeNumber: 23, stage: 'done', externalClosure: true })
+  expect(readCards(p, 'run', 24)).toMatchObject({ nativeNumber: 23, stage: 'paused' })
+  expect(
+    progression(
+      new Map([
+        [23, first],
+        [24, second],
+        [25, follow],
+      ]),
+      new Map(),
+      [],
+      25,
+    ).links.map((r) => r.item),
+  ).toEqual([24, 25])
+})

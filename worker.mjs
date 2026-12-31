@@ -1,3 +1,164 @@
+// engine/labels.ts
+var STAGES = {
+  queued: "待安排",
+  plan: "方案",
+  build: "实施",
+  test: "验收",
+  fix: "修复",
+  escalate: "待裁定",
+  diagnose: "定位",
+  integrate: "集成",
+  done: "已完成",
+  decision: "待决定",
+  blocked: "阻塞",
+  canceled: "已取消",
+  paused: "暂停"
+};
+var NATIVE = {
+  done: "done",
+  canceled: "canceled",
+  "in-progress": "native",
+  "needs-you": "decision",
+  planned: "queued",
+  waiting: "blocked",
+  paused: "paused"
+};
+var OPS = {
+  new: "受理需求",
+  "restore-case-definitions": "恢复用例定义",
+  plan: "确定方案",
+  bind: "关联运行",
+  workspace: "绑定工作区",
+  append: "追加小项",
+  change: "登记变更",
+  revise: "修订范围",
+  candidate: "提交候选",
+  review: "提交审批",
+  "workflow-skip": "申请调整流程节点",
+  answer: "记录答复",
+  build: "进入实施",
+  verdict: "验收裁定",
+  attach: "派工",
+  release: "结束执行",
+  escalation: "执行异常",
+  checked: "核实现场",
+  "code-review": "提交代码审查",
+  "review-decision": "裁决审查意见",
+  commit: "本地提交",
+  integrate: "分支集成",
+  transfer: "移交协调",
+  cleanup: "回收工作区",
+  decision: "待决定",
+  paused: "暂停",
+  blocked: "阻塞",
+  resume: "恢复",
+  independent: "转独立验收",
+  ruling: "负责人裁定",
+  route: "确认修复人",
+  cancel: "取消",
+  reopen: "续办",
+  phases: "追加阶段",
+  "phase-blocked": "登记阶段阻塞",
+  handoff: "登记开发交接",
+  checkpoint: "进展",
+  unqueue: "退出排队",
+  priority: "调整优先级",
+  depend: "依赖变化",
+  observe: "运行观测",
+  guides: "更新约定"
+};
+var LEAD = "研发总负责人";
+var ROLES = /* @__PURE__ */ new Set([
+  LEAD,
+  "需求分析师",
+  "架构师",
+  "前端工程师",
+  "后端工程师",
+  "测试工程师",
+  "文档工程师",
+  "实施运维工程师",
+  "代码审查工程师"
+]);
+var valid = (x) => typeof x === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(x);
+function ownership(t) {
+  const links = /* @__PURE__ */ new Map();
+  for (const c of [t.coordinatorChat, ...t.coordinatorHistory || []]) if (valid(c)) links.set(c, LEAD);
+  for (const [role3, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role3);
+  return links;
+}
+function text(s, n = 120, multiline = false) {
+  const v = String(s || "").trim().replace(/\r\n?/g, "\n").replace(multiline ? /[^\S\n]+/g : /\s+/g, " ");
+  if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
+    multiline ? v.replace(/\s+/g, " ") : v
+  ))
+    return "含敏感信息，已省略";
+  return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
+}
+function display(s, n, multiline = false) {
+  return text(s, n, multiline).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+    /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
+    ""
+  );
+}
+var title = (s) => display(s, Infinity).trim().replace(/\s+/g, " ") || "未命名事项";
+function cleanLabel(s, multiline) {
+  return display(s, multiline ? Infinity : 2400, multiline).replace(/[（(]\s*(?:关联|续|来自|源)?\s*#\d+\s*[）)]/g, "").replace(/#\d+|(?<![a-z0-9])AC[-_]?\d+[a-z]?(?:[/、]\d+[a-z]?)*(?![a-z0-9])/gi, "").replace(multiline ? /[^\S\n]+/g : /\s+/g, " ");
+}
+var deliveryText = (s) => cleanLabel(s, true).trim();
+function label(s, n = 160) {
+  const v = cleanLabel(s, false).replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, "");
+  return v.slice(0, n).trimEnd() + (v.length > n ? "…" : "");
+}
+function secs(a, b) {
+  const diff = (Date.parse(b || "") - Date.parse(a || "")) / 1e3;
+  return Number.isFinite(diff) ? Math.max(0, Math.trunc(diff)) : null;
+}
+
+// engine/binding-policy.ts
+var assignmentKey = (r) => r.id === "r0" ? LEAD : r.roleKey || r.name;
+function conflict(role3, others, sameTeam) {
+  if (!role3.bot) return;
+  const key6 = assignmentKey(role3);
+  if (role3.id && role3.id !== "r0" && key6 === LEAD) return "entry";
+  const matching = others.filter((r) => r.bot === role3.bot && r !== role3);
+  if (!matching.length) return;
+  if (matching.some((r) => key6 === LEAD !== (assignmentKey(r) === LEAD))) return "entry";
+  const independent = (fn) => fn === "代码审查工程师" || fn === "测试工程师";
+  if (matching.some(
+    (r) => (sameTeam || key6 !== assignmentKey(r)) && (independent(key6) || independent(assignmentKey(r)))
+  ))
+    return "independent";
+  if (!sameTeam) return;
+  if (key6 === LEAD) return "entry";
+  if ([role3, ...matching].filter((r) => r.allowShared !== true).length > 1) return "shared";
+}
+function issues(templates) {
+  const result2 = /* @__PURE__ */ new Map();
+  const seen = /* @__PURE__ */ new Map();
+  for (const [team2, t] of templates.entries()) {
+    for (const role3 of t.roles ?? []) {
+      if (!role3.bot) continue;
+      const key6 = [team2, role3.id, role3.bot];
+      if (role3.id && role3.id !== "r0" && assignmentKey(role3) === LEAD)
+        result2.set(JSON.stringify(key6), "entry");
+      const previous2 = seen.get(role3.bot) ?? [];
+      for (const p of previous2) {
+        const reason = conflict(role3, [p.role], p.team === team2);
+        if (reason) result2.set(JSON.stringify([...key6, p.team, p.role.id]), reason);
+      }
+      previous2.push({ team: team2, role: role3 });
+      seen.set(role3.bot, previous2);
+    }
+  }
+  return result2;
+}
+function newBindingIssue(templates, prior = []) {
+  const next = issues(templates);
+  if (!next.size) return;
+  const old = issues(prior);
+  for (const [key6, reason] of next) if (old.get(key6) !== reason) return reason;
+}
+
 // node_modules/zod/v4/core/util.js
 function jsonStringifyReplacer(_, value) {
   if (typeof value === "bigint")
@@ -115,8 +276,8 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path2, issues) {
-  return issues.map((iss) => {
+function prefixIssues(path2, issues2) {
+  return issues2.map((iss) => {
     var _a2;
     (_a2 = iss).path ?? (_a2.path = []);
     iss.path.unshift(path2);
@@ -138,10 +299,10 @@ function sizeCaps(defChecks) {
   }
   return caps;
 }
-function attachSchema(issues, start2, inst) {
+function attachSchema(issues2, start2, inst) {
   var _a2;
-  for (let i = start2; i < issues.length; i++) {
-    (_a2 = issues[i]).schema ?? (_a2.schema = inst);
+  for (let i = start2; i < issues2.length; i++) {
+    (_a2 = issues2[i]).schema ?? (_a2.schema = inst);
   }
 }
 function finalizeIssue(iss, ctx, config3) {
@@ -480,21 +641,21 @@ var _safeParse = (_Err) => (schema, value, _ctx) => {
   return result2.issues.length ? failure(_Err, result2.issues, ctx) : { success: true, data: result2.value };
 };
 var safeParse = /* @__PURE__ */ _safeParse($ZodRealError);
-function failure(Err, issues, ctx) {
+function failure(Err, issues2, ctx) {
   let error;
   return {
     success: false,
     get error() {
       if (!error) {
-        error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config())));
-        issues = void 0;
+        error = new Err(issues2.map((iss) => finalizeIssue(iss, ctx, config())));
+        issues2 = void 0;
         ctx = void 0;
       }
       return error;
     },
     set error(e) {
       error = e;
-      issues = void 0;
+      issues2 = void 0;
       ctx = void 0;
     }
   };
@@ -1713,122 +1874,6 @@ function nullable(innerType) {
 var workflowScopes = ["default", "small", "large", "prototype", "api", "verify"];
 var workflowModes = ["smart", "guided", "strict"];
 
-// engine/labels.ts
-var STAGES = {
-  queued: "待安排",
-  plan: "方案",
-  build: "实施",
-  test: "验收",
-  fix: "修复",
-  escalate: "待裁定",
-  diagnose: "定位",
-  integrate: "集成",
-  done: "已完成",
-  decision: "待决定",
-  blocked: "阻塞",
-  canceled: "已取消",
-  paused: "暂停"
-};
-var NATIVE = {
-  done: "done",
-  canceled: "canceled",
-  "in-progress": "native",
-  "needs-you": "decision",
-  planned: "queued",
-  waiting: "blocked",
-  paused: "paused"
-};
-var OPS = {
-  new: "受理需求",
-  "restore-case-definitions": "恢复用例定义",
-  plan: "确定方案",
-  bind: "关联运行",
-  workspace: "绑定工作区",
-  append: "追加小项",
-  change: "登记变更",
-  revise: "修订范围",
-  candidate: "提交候选",
-  review: "提交审批",
-  "workflow-skip": "申请调整流程节点",
-  answer: "记录答复",
-  build: "进入实施",
-  verdict: "验收裁定",
-  attach: "派工",
-  release: "结束执行",
-  escalation: "执行异常",
-  checked: "核实现场",
-  "code-review": "提交代码审查",
-  "review-decision": "裁决审查意见",
-  commit: "本地提交",
-  integrate: "分支集成",
-  transfer: "移交协调",
-  cleanup: "回收工作区",
-  decision: "待决定",
-  paused: "暂停",
-  blocked: "阻塞",
-  resume: "恢复",
-  independent: "转独立验收",
-  ruling: "负责人裁定",
-  route: "确认修复人",
-  cancel: "取消",
-  reopen: "续办",
-  phases: "追加阶段",
-  "phase-blocked": "登记阶段阻塞",
-  handoff: "登记开发交接",
-  checkpoint: "进展",
-  unqueue: "退出排队",
-  priority: "调整优先级",
-  depend: "依赖变化",
-  observe: "运行观测",
-  guides: "更新约定"
-};
-var LEAD = "研发总负责人";
-var ROLES = /* @__PURE__ */ new Set([
-  LEAD,
-  "需求分析师",
-  "架构师",
-  "前端工程师",
-  "后端工程师",
-  "测试工程师",
-  "文档工程师",
-  "实施运维工程师",
-  "代码审查工程师"
-]);
-var valid = (x) => typeof x === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(x);
-function ownership(t) {
-  const links = /* @__PURE__ */ new Map();
-  for (const c of [t.coordinatorChat, ...t.coordinatorHistory || []]) if (valid(c)) links.set(c, LEAD);
-  for (const [role3, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role3);
-  return links;
-}
-function text(s, n = 120, multiline = false) {
-  const v = String(s || "").trim().replace(/\r\n?/g, "\n").replace(multiline ? /[^\S\n]+/g : /\s+/g, " ");
-  if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
-    multiline ? v.replace(/\s+/g, " ") : v
-  ))
-    return "含敏感信息，已省略";
-  return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
-}
-function display(s, n, multiline = false) {
-  return text(s, n, multiline).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
-    /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
-    ""
-  );
-}
-var title = (s) => display(s, Infinity).trim().replace(/\s+/g, " ") || "未命名事项";
-function cleanLabel(s, multiline) {
-  return display(s, multiline ? Infinity : 2400, multiline).replace(/[（(]\s*(?:关联|续|来自|源)?\s*#\d+\s*[）)]/g, "").replace(/#\d+|(?<![a-z0-9])AC[-_]?\d+[a-z]?(?:[/、]\d+[a-z]?)*(?![a-z0-9])/gi, "").replace(multiline ? /[^\S\n]+/g : /\s+/g, " ");
-}
-var deliveryText = (s) => cleanLabel(s, true).trim();
-function label(s, n = 160) {
-  const v = cleanLabel(s, false).replace(/^[ /·，,。；：()（）-]+|[ /·，,。；：()（）-]+$/g, "");
-  return v.slice(0, n).trimEnd() + (v.length > n ? "…" : "");
-}
-function secs(a, b) {
-  const diff = (Date.parse(b || "") - Date.parse(a || "")) / 1e3;
-  return Number.isFinite(diff) ? Math.max(0, Math.trunc(diff)) : null;
-}
-
 // engine/authority.ts
 var LABELS = {
   requirements: "需求范围",
@@ -1937,6 +1982,8 @@ var file = { rev: ref, name: ref };
 var skill = { id: ref, rev: ref };
 var task = object({ item, force: optional(bool) });
 var role = looseObject({
+  roleKey: optional(text2),
+  allowShared: optional(bool),
   id: ref,
   name: text2,
   on: bool,
@@ -2176,10 +2223,10 @@ function runtimeVersion(status2) {
 }
 
 // engine/role-binding.ts
-var roleKey = (role3) => role3.roleKey || role3.name;
 function botName(t, role3) {
   const scope = t.teamScope;
-  if (!scope || role3 === LEAD || role3 === "Worker") return role3;
+  if (!scope || role3 === "Worker") return role3;
+  if (role3 === LEAD) return scope.bots[LEAD]?.name ?? LEAD;
   if (!ROLES.has(role3) || !Object.hasOwn(scope.bots, role3))
     throw new DomainError("当前团队未发布该岗位的 Bot 绑定，请先核实分工");
   return scope.bots[role3].name;
@@ -2212,12 +2259,12 @@ async function requestReviewer(run, storage, config3, input) {
     return "changed";
   const roles = config3.settings.templates[input.team]?.roles ?? [];
   const reviewer = reviewerTemplate(input.language === "en" ? "en" : "zh");
-  const candidate = roles.find((r) => roleKey(r) === reviewer.name && r.on);
-  const lead = roles.find((r) => roleKey(r) === LEAD && r.on);
+  const candidate = roles.find((r) => assignmentKey(r) === reviewer.name && r.on);
+  const lead = roles.find((r) => assignmentKey(r) === LEAD && r.on);
   if (!candidate || candidate.bot || !lead?.bot) return "changed";
   const bots = (await run("bot", "list")).bots;
   if (bots.some((b) => b.name === reviewer.name)) return "exists";
-  if (!matchesBinding(bots, LEAD, lead.bot)) return "changed";
+  if (!matchesBinding(bots, bots.find((b) => b.id === lead.bot)?.name ?? "", lead.bot)) return "changed";
   if (await storage.get(key)) return "pending";
   const body = [
     "用户通过 Podweft 请求增加独立代码审查岗。只提交这个原生提议，已有同名 Bot 或提议时跳过，不更改项目、其他 Bot 或团队。",
@@ -2555,6 +2602,9 @@ function status(db, name) {
 function teamSettings(file2, name) {
   return existsSync2(file2) ? withDb(file2, (db) => status(db, name)) : { revision: 0, error: "missing" };
 }
+function publishedTeams(db) {
+  return db.all("SELECT data FROM config WHERE name LIKE 'podweft:bindings:%'").map((r) => JSON.parse(r.data));
+}
 function publishTeam(file2, config3, input, bots) {
   if (!existsSync2(file2)) return { revision: 0, error: "missing" };
   if (!config3 || input.confirmed !== true || input.version !== config3.version || !Number.isSafeInteger(input.team))
@@ -2568,21 +2618,34 @@ function publishTeam(file2, config3, input, bots) {
       const old = status(db, team2);
       if (old.revision !== input.revision) return { ...old, error: "stale" };
       const bindings = {};
+      const other = publishedTeams(db).filter((t) => t.team !== team2);
+      const running = db.all(
+        "SELECT DISTINCT json_extract(data,'$.teamScope') scope FROM tickets WHERE json_extract(data,'$.stage') NOT IN ('done','canceled') AND json_extract(data,'$.teamScope') IS NOT NULL"
+      ).map((r) => JSON.parse(r.scope));
+      const rolesInUse = [...other, ...running].flatMap(
+        (s) => Object.entries(s.bots).map(([name, b]) => ({ name, bot: b.id, on: true }))
+      );
+      const drafts = config3.settings.templates.flatMap((t, i) => i === input.team ? [] : t.roles ?? []);
+      const legacy = get(db, "bot");
+      if (legacy && db.one(
+        "SELECT 1 FROM tickets WHERE json_extract(data,'$.teamScope') IS NULL AND json_extract(data,'$.stage') NOT IN ('done','canceled') LIMIT 1"
+      ))
+        rolesInUse.push({ name: LEAD, bot: legacy, on: true });
+      for (const r of roles) {
+        const issue2 = conflict(r, roles, true) ?? conflict(r, drafts, false) ?? conflict(r, rolesInUse, false);
+        if (issue2) return { ...old, error: issue2 };
+      }
       for (const role3 of roles) {
         if (!role3.on || !role3.bot) continue;
-        const fn = roleKey(role3);
+        const fn = assignmentKey(role3);
         if (!ROLES.has(fn)) continue;
         const bot = bots.find((b) => b.id === role3.bot);
         if (!bot?.id || !bot.name || !matchesBinding(bots, bot.name, bot.id) || Object.hasOwn(bindings, fn))
           return { ...old, error: "conflict" };
-        if (fn === LEAD !== (bot.name === LEAD)) return { ...old, error: "lead" };
+        if (fn === LEAD && role3.id && role3.id !== "r0") return { ...old, error: "lead" };
         bindings[fn] = { id: bot.id, name: bot.name };
       }
-      const owner = get(db, "bot");
-      if (!bindings[LEAD] || owner && owner !== bindings[LEAD].id) return { ...old, error: "lead" };
-      const reviewer = bindings["代码审查工程师"];
-      if (reviewer && Object.values(bindings).some((b) => b !== reviewer && b.id === reviewer.id))
-        return { ...old, error: "conflict" };
+      if (!bindings[LEAD]) return { ...old, error: "lead" };
       const scope = { team: team2, bots: bindings, revision: old.revision + 1 };
       db.put(key3(team2), scope);
       if (!old.defaultTeam || input.makeDefault === true) db.put(defaultKey, team2);
@@ -2981,6 +3044,15 @@ function roleProfiles(language2) {
   });
 }
 
+// engine/native-address.ts
+var nativeNumber = (t) => t.nativeNumber ?? t.item;
+var nativeOwner = (t) => t.nativeOwner ?? t.teamScope?.bots?.[LEAD]?.id;
+var legacyOwner = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
+function address(db, item2) {
+  const row = db.one("SELECT data FROM tickets WHERE id=?", item2) ?? db.one("SELECT data FROM native WHERE id=?", item2);
+  return row ? JSON.parse(row.data) : { item: item2 };
+}
+
 // engine/authority-store.ts
 import { existsSync as existsSync3 } from "node:fs";
 
@@ -3151,7 +3223,7 @@ function teamAuthority(file2, config3, input, selected) {
         return invalid;
       if (input.enabled !== false) {
         for (const r of template2.roles) {
-          const fn = roleKey(r);
+          const fn = assignmentKey(r);
           if (!ROLES.has(fn) || r.on !== true) continue;
           const a = r.authority === void 0 ? preset(0) : r.authority;
           if (Object.hasOwn(roles, fn) || !validAuthority(a, fn)) return invalid;
@@ -3167,12 +3239,13 @@ function teamAuthority(file2, config3, input, selected) {
   );
 }
 function nativeClosed(p, db, item2) {
-  const owner = db.one("SELECT data FROM config WHERE name='bot'")?.data;
+  const ticket2 = address(db, item2);
+  const owner = nativeOwner(ticket2) ?? legacyOwner(db);
   const mirror2 = db.has("native") ? db.one("SELECT version,json_extract(data,'$.status') as status FROM native WHERE id=?", item2) : null;
   let status2 = mirror2?.status;
   const cache = cardPath(p.cache);
   if (owner && existsSync3(cache)) {
-    const live = withDb(cache, (c) => liveItem(c, owner, item2));
+    const live = withDb(cache, (c) => liveItem(c, owner, nativeNumber(ticket2)));
     if (live && live.version >= (mirror2?.version ?? 0)) status2 = live.status;
   }
   return CLOSED.has(status2) || status2 === "cancelled";
@@ -3533,12 +3606,12 @@ function snapshot(input, saved) {
     if (!row.length) throw Error();
     return row.map(({ owner, label: label2, kind, work, fail, acceptJoint }) => {
       const role3 = config3.roles.find((r) => r.id === owner);
-      if (![0, 1, 2].includes(kind) || ![0, 1, 2].includes(fail) || !valid2(label2) || typeof work !== "string" || kind !== 1 && (!role3?.on || !valid2(role3.name) || !ROLES.has(roleKey(role3))) || kind === 2 && (!role3 || roleKey(role3) !== "测试工程师"))
+      if (![0, 1, 2].includes(kind) || ![0, 1, 2].includes(fail) || !valid2(label2) || typeof work !== "string" || kind !== 1 && (!role3?.on || !valid2(role3.name) || !ROLES.has(assignmentKey(role3))) || kind === 2 && (!role3 || assignmentKey(role3) !== "测试工程师"))
         throw Error();
       return {
         ...acceptJoint === true && kind === 0 ? { acceptJoint: true } : {},
         roleId: kind === 1 ? "user" : owner,
-        role: kind === 1 ? "用户" : roleKey(role3),
+        role: kind === 1 ? "用户" : assignmentKey(role3),
         label: label2,
         kind,
         work,
@@ -3645,11 +3718,18 @@ function workflowNext(flow) {
 
 // host/provision.ts
 var core = roleProfiles("zh").map((p) => [p.name, p.en, p.purpose]);
+function setupIndex(settings3, selected) {
+  if (!settings3) return -1;
+  const index2 = typeof selected === "number" ? selected : 0;
+  return Array.isArray(settings3.templates[index2]?.roles) ? index2 : settings3.templates.findIndex((t) => t.starter && Array.isArray(t.roles));
+}
 function inventory(bots, team2) {
-  return core.map(([name, en, purpose], i) => {
-    const id = "r" + i;
-    const linked2 = team2?.roles.find((r) => r.id === id && roleKey(r) === name)?.bot;
-    const target = linked2 && i > 0 ? bots.find((b) => b.id === linked2)?.name : name;
+  return core.flatMap(([name, en, purpose], i) => {
+    const role3 = team2?.roles.find((r) => assignmentKey(r) === name && r.on) ?? team2?.roles.find((r) => assignmentKey(r) === name);
+    if (team2 && !role3) return [];
+    const id = role3?.id ?? "r" + i;
+    const linked2 = role3?.bot;
+    const target = linked2 ? bots.find((b) => b.id === linked2)?.name : name;
     const matches3 = bots.filter((b) => b.name === target);
     const bot = matches3.length === 1 ? matches3[0] : null;
     return {
@@ -3657,6 +3737,7 @@ function inventory(bots, team2) {
       name,
       en,
       purpose,
+      label: role3?.name ?? name,
       bot: bot?.id || "",
       state: linked2 && linked2 !== bot?.id ? "unavailable" : !matches3.length ? "missing" : !bot ? "ambiguous" : bot.paused ? "paused" : "ready"
     };
@@ -3667,10 +3748,8 @@ async function propose(run, storage, { confirmed: confirmed2, host, missing, ret
   const { bots } = await run("bot", "list");
   const source = bots.find((b) => b.id === host && !b.paused);
   const settings3 = (await storage.get("configuration"))?.settings;
-  const rows = inventory(
-    bots,
-    settings3?.templates.find((t) => t.starter)
-  ).filter((r) => r.state === "missing");
+  const index2 = setupIndex(settings3, await storage.get("selectedTeam"));
+  const rows = inventory(bots, settings3?.templates[index2]).filter((r) => r.state === "missing");
   if (!source || !rows.length || rows.map((r) => r.id).join() !== missing.join()) return { changed: true };
   const key6 = rows.map((r) => r.id);
   const last = await storage.get("setup-pending");
@@ -3679,7 +3758,7 @@ async function propose(run, storage, { confirmed: confirmed2, host, missing, ret
   const body = [
     "这是用户通过 Podweft 发起的建队请求。仅在本机当前 Bot 聊天中，先用 orca bot list 复核同名 Bot，跳过已存在或已提议的岗位。为每个仍缺失的岗位分别执行下面的原生提议命令。不要创建项目顾问，不修改已有 Bot，不派发业务任务，不操作项目文件。回复各项提议是否成功，等待用户在卡片确认。",
     ...rows.map(
-      (r) => 'orca bot create --offer --agent codex --name "' + r.name + '" --purpose "' + profiles2.find((p) => p.id === r.id).purpose + '" --does "' + profiles2.find((p) => p.id === r.id).summary + '" --reports "' + profiles2.find((p) => p.id === r.id).delivery + '" --json'
+      (r) => 'orca bot create --offer --agent codex --name "' + r.name + '" --purpose "' + profiles2.find((p) => p.name === r.name).purpose + '" --does "' + profiles2.find((p) => p.name === r.name).summary + '" --reports "' + profiles2.find((p) => p.name === r.name).delivery + '" --json'
     )
   ].join("\n");
   await storage.set("setup-pending", { key: key6 });
@@ -3710,14 +3789,14 @@ async function installSkills({
   mount,
   confirmed: confirmed2
 }) {
-  if (!confirmed2 || !team2?.starter) throw Error("confirmation required");
+  if (!confirmed2 || !team2?.roles?.length) throw Error("confirmation required");
   const result2 = { installed: 0, linked: 0, existing: 0, failed: [] };
   const ready = inventory(bots, team2).filter((r) => r.state === "ready");
   const seen = /* @__PURE__ */ new Set();
   for (const role3 of team2.roles) {
-    const reviewer = roleKey(role3) === "代码审查工程师" && role3.bot && bots.find((b) => b.id === role3.bot && !b.paused);
-    const row = reviewer && bots.filter((b) => b.name === reviewer.name).length === 1 ? { bot: reviewer.id, name: roleKey(role3) } : ready.find((r) => r.id === role3.id && r.bot === role3.bot);
-    if (!row || !role3.on || row.name !== roleKey(role3)) continue;
+    const reviewer = assignmentKey(role3) === "代码审查工程师" && role3.bot && bots.find((b) => b.id === role3.bot && !b.paused);
+    const row = reviewer && bots.filter((b) => b.name === reviewer.name).length === 1 ? { bot: reviewer.id, name: assignmentKey(role3) } : ready.find((r) => r.id === role3.id && r.bot === role3.bot);
+    if (!row || !role3.on || row.name !== assignmentKey(role3)) continue;
     const bot = bots.find((b) => b.id === row.bot);
     for (const id of new Set(role3.skills)) {
       try {
@@ -3767,12 +3846,12 @@ function checkSessions(cache) {
   try {
     return withDb(file2, (db) => {
       const features = capabilities(db);
-      const issues = Object.entries(features).filter(([, enabled]) => !enabled).map(([name]) => name);
+      const issues2 = Object.entries(features).filter(([, enabled]) => !enabled).map(([name]) => name);
       return {
         features,
         userVersion: Number(db.one("PRAGMA user_version")?.user_version),
-        issues,
-        status: !issues.length ? "ready" : Object.values(features).some(Boolean) ? "limited" : "incompatible"
+        issues: issues2,
+        status: !issues2.length ? "ready" : Object.values(features).some(Boolean) ? "limited" : "incompatible"
       };
     });
   } catch {
@@ -4189,8 +4268,8 @@ function probeSchema(db, kind) {
     const names3 = actual.map((c) => c.name);
     const missing = columns.filter((field2) => !names3.includes(field2));
     for (const field2 of missing) {
-      const issues = optionalColumns?.includes(field2) || name === "item_events" ? limited : required2;
-      issues.push(name + "." + field2);
+      const issues2 = optionalColumns?.includes(field2) || name === "item_events" ? limited : required2;
+      issues2.push(name + "." + field2);
     }
     if (name === "events" && info.wr) required2.push("events.rowid");
     if (!ledger2 || missing.length) continue;
@@ -4392,10 +4471,10 @@ function project(t, h, metrics, now, native = {}, brief = false) {
       }
     }
   const closed = ["done", "canceled"].includes(t.stage), waits = [...values(t.slotWait), ...values(t.accountWait)];
-  const proof = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
-  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
-  if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
-  if (any(t.handoffs)) issues.push("中断已核实，待接管");
+  const proof = proofFor(t), issues2 = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues2.push(text(e.role) + " · 待核实中断现场");
+  if (t.recoveryLimit) issues2.push("已达接管上限，待负责人核实");
+  if (any(t.handoffs)) issues2.push("中断已核实，待接管");
   const cases = (brief ? [] : t.criteria || []).map((k) => ({
     title: label(k, 80),
     needs: t.checks?.[k] || [],
@@ -4441,12 +4520,12 @@ function project(t, h, metrics, now, native = {}, brief = false) {
     resources: resources2,
     candidate: any(t.candidate),
     wait: waits.length + Number(any(t.workspaceWait)),
-    attention: !!issues.length,
-    issues,
+    attention: !!issues2.length,
+    issues: issues2,
     approval: label(t.approval?.summary),
     next: label(t.next, 140),
     verdict: h.outcome,
-    execution: issues.length ? "待核实" : active ? "在途" : jobs.length ? "待派工" : closed ? "已结束" : "无在途岗位",
+    execution: issues2.length ? "待核实" : active ? "在途" : jobs.length ? "待派工" : closed ? "已结束" : "无在途岗位",
     tickets: t.nextBatch?.length || 0,
     rounds: t.rounds || 0,
     batch: t.batches?.length || 0,
@@ -4680,11 +4759,13 @@ import { dirname as dirname5, join as join7, relative as relative3 } from "node:
 var receipt = "rd-orchestrator.installed";
 var previous = {
   "SKILL.md": [
+    "b7b1ace94906edfe2dd49ff7282e53b84dde05b7a7ca674116b9ce5cf2a5a348",
     "bc01263e7727d6080ef0937355993ea0bd36aa7f3bd0ac6ece38221ab77b5468",
     "3d913410aff23ed558d3ae875d451d7dac90cef5e6d35c1dededa026e3fe380a",
     "99f342a910f5bebbb62ed7b9f80e0ccbb281bb44d0d8f1a9db027e8aca3961ac"
   ],
   "scripts/engine.cjs": [
+    "9841dcdb6eefe8ca369e911045c619a63e433f4f8df429a4b393885b44cf538b",
     "507316157f78be1918cb6f8fc2e1a8f14385ece9c95807d3d6713f1a1e562b3f",
     "1460821ba9609ada4f29f2410da1db7ce10ec496cb41601b9e39d3df7cafd1ba"
   ],
@@ -5029,7 +5110,7 @@ async function onboarding(paths, storage, run, skillRoot) {
     diagnostics(paths.home, skillRoot, storage)
   ]);
   const settings3 = saved?.settings;
-  const index2 = settings3?.templates.findIndex((t) => t.starter) ?? -1;
+  const index2 = setupIndex(settings3, await storage.get("selectedTeam"));
   const team2 = settings3?.templates[index2];
   const name = settings3?.teams[index2];
   const rows = inventory(bots, team2);
@@ -5038,10 +5119,9 @@ async function onboarding(paths, storage, run, skillRoot) {
   const details = {};
   const state2 = checkDatabase(paths.db, "state", (db) => {
     if (!db.has("config")) return;
-    details.owner = db.one("SELECT data FROM config WHERE name='bot'")?.data;
     details.first = progress(db);
   });
-  const { owner, first } = details;
+  const { first } = details;
   const ledger2 = state2.status === "ready" || state2.status === "missing" ? state2.status : "unknown";
   const items2 = checkDatabase(cardPath(paths.cache), "items");
   const sessions = checkSessions(paths.cache);
@@ -5052,14 +5132,14 @@ async function onboarding(paths, storage, run, skillRoot) {
   }
   const scope = name && ledger2 === "ready" ? teamSettings(paths.db, name) : void 0;
   const bound = rows.filter(
-    (r) => r.state === "ready" && team2?.roles.some((s) => s.on && s.id === r.id && roleKey(s) === r.name && s.bot === r.bot)
+    (r) => r.state === "ready" && team2?.roles.some((s) => s.on && s.id === r.id && assignmentKey(s) === r.name && s.bot === r.bot)
   );
-  const published2 = !!scope?.scope && bound.length > 0 && bound.every((r) => {
+  const published2 = !!scope?.scope && bound.length > 0 && rows.every((r) => !scope.scope?.bots[r.name] || bound.includes(r)) && bound.every((r) => {
     const bot = scope.scope?.bots[r.name];
     return bot?.id === r.bot && bot?.name === bots.find((b) => b.id === r.bot)?.name;
   });
   const lead = bound.find((r) => r.name === LEAD);
-  const ownerMatches = !owner || !lead || lead.bot === owner;
+  const ownerMatches = !scope?.scope || !!lead && scope.scope.bots[LEAD]?.id === lead.bot;
   const linked2 = (id, skill2) => dirs.some(
     (d) => d.id === id && d.shared.includes(skill2) && d.name === bots.find((b) => b.id === id)?.name
   );
@@ -5144,7 +5224,7 @@ async function firstTask(paths, storage, run, input, skillRoot) {
       "orchestration",
       "send",
       "--to",
-      "bot:" + rows[0].bot,
+      "bot:" + rows.find((r) => r.name === LEAD).bot,
       "--chat",
       "new",
       "--type",
@@ -6328,6 +6408,9 @@ function usage(p, links, closed, focus) {
 function progression(tickets, events, summaries, n) {
   const current2 = tickets.get(n), pid = current2.projectId;
   const team2 = new Map([...tickets].filter(([k, t]) => t.projectId === pid && (pid || k === n)));
+  const byNative = new Map(
+    [...team2].map(([id, t]) => [JSON.stringify([nativeOwner(t), nativeNumber(t)]), id])
+  );
   const versions = /* @__PURE__ */ new Map(), parents = /* @__PURE__ */ new Map(), children = /* @__PURE__ */ new Map();
   for (const id of team2.keys()) {
     versions.set(id, /* @__PURE__ */ new Map());
@@ -6348,7 +6431,10 @@ function progression(tickets, events, summaries, n) {
   for (const [id, t] of team2) {
     if (t.relatedItem) connect(id, t.relatedItem);
     for (const s of [t.title, ...values(t.strategy?.materials)])
-      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) connect(id, +m[1]);
+      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) {
+        const original = byNative.get(JSON.stringify([nativeOwner(t), +m[1]]));
+        if (original !== void 0) connect(id, original);
+      }
     const rows = versions.get(id);
     for (const [at, x] of events.get(id) || []) {
       const v = x.version || 1;
@@ -6439,12 +6525,16 @@ function activeSpan(chats, stats, created, until, live) {
   }
   return { seconds: spans.length ? Math.round(ms / 1e3) : null, partial: partial2 };
 }
-function reflect(p, cards, owner, versions) {
-  if (!owner || !cards.length) return;
+function reflect(p, cards, owner, versions, tickets) {
+  if (!cards.length) return;
   try {
-    const states = nativeStates(p.cache, owner);
+    const cache = /* @__PURE__ */ new Map();
     for (const c of cards) {
-      const v = versions.get(c.item), r = states.get(c.item);
+      const ticket2 = tickets.get(c.item);
+      const lead = nativeOwner(ticket2) ?? owner;
+      if (!lead || !versions.has(c.item)) continue;
+      if (!cache.has(lead)) cache.set(lead, nativeStates(p.cache, lead));
+      const v = versions.get(c.item), r = cache.get(lead)?.get(nativeNumber(ticket2));
       if (v == null || !r || r.version < v) continue;
       const status2 = String(r.status).replaceAll("_", "-").replace(/^cancelled$/, "canceled");
       const terminal = ["done", "canceled"].includes(status2);
@@ -6497,6 +6587,8 @@ function readCards(p, op, item2, capture, onDispatch) {
         if (!tickets.has(r.id))
           tickets.set(r.id, {
             item: r.id,
+            nativeNumber: d.nativeNumber,
+            nativeOwner: d.nativeOwner,
             stage: NATIVE[d.status] || "native",
             title: d.title,
             updated: d.updated,
@@ -6539,7 +6631,7 @@ function readCards(p, op, item2, capture, onDispatch) {
   for (const [id, t2] of tickets)
     if (item2 == null || item2 === id)
       cards.push(project(t2, traces.get(id), stats, now, native.get(id), brief));
-  reflect(p, cards, owner, versions);
+  reflect(p, cards, owner, versions, tickets);
   if (onDispatch)
     for (const c of cards) {
       let next;
@@ -6560,6 +6652,7 @@ function readCards(p, op, item2, capture, onDispatch) {
         return {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
           ...!c.closed && (recoveryTargets(raw, c, native.get(c.item), readAt).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
+          ...raw.nativeNumber ? { nativeNumber: raw.nativeNumber } : {},
           ...raw.teamScope ? { team: raw.teamScope.team } : {},
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...raw.version ? { version: raw.version } : {}
@@ -6574,6 +6667,7 @@ function readCards(p, op, item2, capture, onDispatch) {
   Object.assign(
     card,
     {
+      ...t.nativeNumber ? { nativeNumber: t.nativeNumber } : {},
       ...t.teamScope ? { team: t.teamScope.team } : {},
       authority: authorityView(t.authority, !card.closed && !!t.version)
     },
@@ -7315,11 +7409,11 @@ import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 var ownerOf = (db) => db.one("SELECT data FROM config WHERE name='bot'")?.data;
 var populated = (v) => v && typeof v === "object" ? Object.keys(v).length > 0 : !!v;
 function current(db, owner, t) {
-  const found = statusEvents(db, owner, t.item);
+  const found = statusEvents(db, owner, nativeNumber(t));
   const r = found[0];
   if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null;
   return {
-    number: t.item,
+    number: nativeNumber(t),
     title: t.title,
     chat: { id: r.chat },
     owner: { botId: owner },
@@ -7347,12 +7441,12 @@ function matchesOwner(t, card, m) {
   return !!card?.manual && ["done", "canceled", "planned", "paused"].includes(card.status) && (CLOSED.has(card.status) || t.stage !== "paused" && !!t.startedNative) && card.version >= Math.max(t.nativeVersion ?? 0, m?.nativeVersion ?? 0) && m?.title === t.title && m.chat === t.coordinatorChat && card.at >= Date.parse(t.created ?? "");
 }
 function candidates(db, cache, tasks) {
-  const owner = ownerOf(db);
-  if (!owner) return [];
+  const fallback = ownerOf(db);
   return withDb(cardPath(cache), (cards) => {
     const result2 = [];
     for (const task2 of tasks) {
-      if (!eligible(task2)) continue;
+      const owner = nativeOwner(task2) ?? fallback;
+      if (!owner || !eligible(task2)) continue;
       const card = current(cards, owner, task2);
       if (matchesOwner(task2, card, mirror(db, task2.item))) result2.push({ owner, task: task2, card });
     }
@@ -7376,14 +7470,14 @@ function releasable(cache, t) {
   return Number.isSafeInteger(t.rev) && !blockers.some(populated) && idle(cache, t);
 }
 function reconcile(db, cache, expected, tasks, options2) {
-  const owner = ownerOf(db);
+  const fallback = ownerOf(db);
   const result2 = { released: [], held: [], wake: [] };
-  if (!owner) return result2;
   const byId = new Map(tasks.map((t) => [t.item, t]));
   for (const old of expected) {
     const item2 = old.task.item;
     const t = byId.get(item2);
-    if (owner !== old.owner || !t || !isDeepStrictEqual2(t, old.task)) continue;
+    const owner = t && (nativeOwner(t) ?? fallback);
+    if (!owner || owner !== old.owner || !t || !isDeepStrictEqual2(t, old.task)) continue;
     const lookup = () => withDb(cardPath(cache), (cards) => current(cards, owner, t));
     const card = lookup();
     const m = mirror(db, item2);
@@ -7392,7 +7486,7 @@ function reconcile(db, cache, expected, tasks, options2) {
     if (db.one("SELECT 1 FROM events WHERE token=?", token)) continue;
     const allow = options2.safe(t);
     if (!isDeepStrictEqual2(lookup(), card)) continue;
-    if (allow || card.version > (m?.nativeVersion ?? 0)) options2.importCard(card);
+    if (allow || card.version > (m?.nativeVersion ?? 0)) options2.importCard(card, item2);
     if (!allow || t.rev == null) {
       result2.held.push(item2);
       continue;
@@ -7453,8 +7547,8 @@ function reconcile(db, cache, expected, tasks, options2) {
   }
   return result2;
 }
-function activeChild(listing, chat) {
-  return listing.bot === LEAD && listing.chats?.some((c) => c.id === chat && !c.closed && !c.home);
+function activeChild(listing, chat, manager = LEAD) {
+  return listing.bot === manager && listing.chats?.some((c) => c.id === chat && !c.closed && !c.home);
 }
 function readyText(t) {
   const req = t.workspaceWait;
@@ -7465,7 +7559,7 @@ function claimWake(db, cache, target, tasks, ready) {
   const record2 = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual2(r.target, target));
   if (!record2 || !ready.some((d) => isDeepStrictEqual2(d, target))) return { error: "stale" };
   const t = tasks.find((v) => v.item === target.item);
-  const owner = ownerOf(db);
+  const owner = t && (nativeOwner(t) ?? ownerOf(db));
   if (!t?.workspaceWait || !owner || t.coordinatorChat !== target.coordinatorChat)
     return { error: "blocked" };
   const card = withDb(cardPath(cache), (cards) => current(cards, owner, t));
@@ -7549,9 +7643,17 @@ function sync(p) {
             return false;
           }
         },
-        importCard(card) {
-          const { number: item2, title: title2, status: status2, chat, updatedAt } = card;
-          const data = { item: item2, title: title2, status: status2, chat: chat.id, updated: iso(updatedAt) };
+        importCard(card, item2) {
+          const { number: nativeNumber2, title: title2, status: status2, chat, updatedAt } = card;
+          const data = {
+            item: item2,
+            nativeNumber: nativeNumber2,
+            nativeOwner: card.owner.botId,
+            title: title2,
+            status: status2,
+            chat: chat.id,
+            updated: iso(updatedAt)
+          };
           db.run(
             "INSERT INTO native(id,data,version) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version",
             item2,
@@ -7571,8 +7673,9 @@ function sync(p) {
 async function notify2(p, target, cli) {
   const chat = target.coordinatorChat;
   if (!valid(chat)) return "unavailable";
-  const listing = await cli("bot", "chats", "--bot", LEAD, "--environment", "local");
-  if (!activeChild(listing, chat)) return "unavailable";
+  const manager = withDb(p.db, (db) => botName(address(db, target.item), LEAD));
+  const listing = await cli("bot", "chats", "--bot", manager, "--environment", "local");
+  if (!activeChild(listing, chat, manager)) return "unavailable";
   const claim2 = withDb(
     p.db,
     (db) => {
@@ -8034,6 +8137,8 @@ function start(orca, paths, run) {
       const current2 = await orca.storage.get("configuration");
       if (version2 !== (current2?.version || 0)) return { conflict: true };
       if (settings3.teams.length !== settings3.templates.length) throw Error("invalid settings");
+      const reason = newBindingIssue(settings3.templates, current2?.settings?.templates);
+      if (reason) return { conflict: true, reason };
       const next = { version: version2 + 1, settings: settings3 };
       await orca.storage.set("configuration", next);
       return { version: next.version };

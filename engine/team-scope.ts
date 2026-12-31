@@ -1,3 +1,4 @@
+import { conflict, type RoleBinding } from './binding-policy'
 import { DomainError } from './domain-error'
 import { existsSync } from 'node:fs'
 import { withDb, type Store } from './store'
@@ -10,7 +11,7 @@ type Settings = {
   version: number
   settings: {
     teams: string[]
-    templates: { roles: { on: boolean; bot?: string; name: string; roleKey?: string }[] }[]
+    templates: { roles: RoleBinding[] }[]
   }
 }
 type Publication = { team: number; version: number; confirmed: true; revision: number; makeDefault?: boolean }
@@ -18,7 +19,7 @@ interface TeamStatus {
   scope?: TeamScope
   revision: number
   defaultTeam?: string
-  error?: 'invalid' | 'missing' | 'stale' | 'conflict' | 'lead'
+  error?: 'invalid' | 'missing' | 'stale' | 'conflict' | 'lead' | 'entry' | 'independent' | 'shared'
 }
 function get(db: Store, k: string) {
   return db.one('SELECT data FROM config WHERE name=?', k)?.data
@@ -40,8 +41,18 @@ function status(db: Store, name: string): TeamStatus {
 export function teamSettings(file: string, name: string): TeamStatus {
   return existsSync(file) ? withDb(file, (db) => status(db, name)) : { revision: 0, error: 'missing' }
 }
-// A card number is unique only under one native owner. Specialist bindings can
-// differ by team, but a second native owner needs a different ledger namespace.
+export function publishedTeams(db: Store): TeamScope[] {
+  return db.all("SELECT data FROM config WHERE name LIKE 'podweft:bindings:%'").map((r) => JSON.parse(r.data))
+}
+export function resolveEntry(db: Store, owner: string | undefined, requested?: string) {
+  if (!owner) return resolveTeam(db, requested)
+  const choices = publishedTeams(db).filter((t) => t.bots[LEAD]?.id === owner)
+  if (!requested && !choices.length && !defaultTeam(db) && get(db, 'bot') === owner) return
+  const name = requested ?? (choices.length === 1 ? choices[0].team : defaultTeam(db))
+  const selected = choices.find((s) => s.team === name)
+  if (!selected) throw new DomainError('请从对应团队的入口 Bot 受理，多个团队共用时明确团队名称')
+  return selected
+}
 export function publishTeam(
   file: string,
   config: Settings | undefined,
@@ -66,6 +77,28 @@ export function publishTeam(
       const old = status(db, team)
       if (old.revision !== input.revision) return { ...old, error: 'stale' }
       const bindings: TeamScope['bots'] = {}
+      const other = publishedTeams(db).filter((t) => t.team !== team)
+      const running = db
+        .all(
+          "SELECT DISTINCT json_extract(data,'$.teamScope') scope FROM tickets WHERE json_extract(data,'$.stage') NOT IN ('done','canceled') AND json_extract(data,'$.teamScope') IS NOT NULL",
+        )
+        .map((r): TeamScope => JSON.parse(r.scope))
+      const rolesInUse = [...other, ...running].flatMap((s) =>
+        Object.entries(s.bots).map(([name, b]) => ({ name, bot: b.id, on: true })),
+      )
+      const drafts = config.settings.templates.flatMap((t, i) => (i === input.team ? [] : (t.roles ?? [])))
+      const legacy = get(db, 'bot')
+      if (
+        legacy &&
+        db.one(
+          "SELECT 1 FROM tickets WHERE json_extract(data,'$.teamScope') IS NULL AND json_extract(data,'$.stage') NOT IN ('done','canceled') LIMIT 1",
+        )
+      )
+        rolesInUse.push({ name: LEAD, bot: legacy, on: true })
+      for (const r of roles) {
+        const issue = conflict(r, roles, true) ?? conflict(r, drafts, false) ?? conflict(r, rolesInUse, false)
+        if (issue) return { ...old, error: issue }
+      }
       for (const role of roles) {
         if (!role.on || !role.bot) continue
         const fn = roleKey(role)
@@ -73,14 +106,10 @@ export function publishTeam(
         const bot = bots.find((b) => b.id === role.bot)
         if (!bot?.id || !bot.name || !matchesBinding(bots, bot.name, bot.id) || Object.hasOwn(bindings, fn))
           return { ...old, error: 'conflict' }
-        if ((fn === LEAD) !== (bot.name === LEAD)) return { ...old, error: 'lead' }
+        if (fn === LEAD && role.id && role.id !== 'r0') return { ...old, error: 'lead' }
         bindings[fn] = { id: bot.id, name: bot.name }
       }
-      const owner = get(db, 'bot')
-      if (!bindings[LEAD] || (owner && owner !== bindings[LEAD].id)) return { ...old, error: 'lead' }
-      const reviewer = bindings['代码审查工程师']
-      if (reviewer && Object.values(bindings).some((b) => b !== reviewer && b.id === reviewer.id))
-        return { ...old, error: 'conflict' }
+      if (!bindings[LEAD]) return { ...old, error: 'lead' }
       const scope = { team, bots: bindings, revision: old.revision + 1 }
       db.put(key(team), scope)
       if (!old.defaultTeam || input.makeDefault === true) db.put(defaultKey, team)

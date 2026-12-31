@@ -1,6 +1,6 @@
+import { bindingIssue, type RoleBinding } from '../../engine/binding-policy'
 import { ui, msg } from './i18n'
-import { h, type VNodeChild } from 'vue'
-import { roleKey } from '../../engine/role-binding'
+import { h, defineComponent, reactive, type VNodeChild } from 'vue'
 import { B, chip, teams, templates } from '../shared'
 import { state, Page } from './state'
 import type { SetupPreview } from './contracts'
@@ -104,67 +104,130 @@ export function checks(s: Readiness) {
 
 export function roster(info: SetupPreview) {
   const s = info.readiness
-  const statuses: Record<string, string> = {
-    missing: msg('待创建'),
-    ready: msg('可复用'),
-    paused: msg('已暂停'),
-    ambiguous: msg('同名冲突'),
-    unavailable: msg('绑定失效'),
-  }
   const active = templates[s.index]
-  const rows = info.rows.map((r, i) => {
-    const role = active?.roles.find((v) => v.id === r.id)
-    const locked = !!role?.bot || (!!active && (!role?.on || roleKey(role) !== r.name))
-    const label = ui(r.name, r.en)
-    const good = r.state === 'ready'
-    const matches = info.hosts.filter((b) =>
-      i === 0 ? b.name === r.name && b.unique : b.name !== info.rows[0].name && b.unique,
-    )
-    const status = locked && !role?.on ? msg('未启用') : good && role?.bot ? msg('已绑定') : statuses[r.state]
-    return h('label', { class: 'startRole', key: r.id }, [
-      h('span', label),
+  const hosts = info.hosts.filter((b) => b.unique)
+  const peers = active ? templates.filter((t) => t !== active).map((t) => t.roles) : []
+  const roles: RoleBinding[] = info.rows.map(
+    (r) => active?.roles.find((v) => v.id === r.id) ?? { id: r.id, name: r.name, on: true },
+  )
+  const labels = info.rows.map((r) => (r.label && r.label !== r.name ? r.label : ui(r.name, r.en)))
+  const names = reactive([...labels])
+  const selection = reactive(roles.map((r) => r.bot || ''))
+  const others = active?.roles.filter((v) => !roles.some((r) => r.id === v.id)) ?? []
+  const current = () => [...roles.map((r, i) => ({ ...r, bot: selection[i] })), ...others]
+  const issue = (i: number, bot: string) => bindingIssue({ ...roles[i], on: true, bot }, current(), peers)
+  for (const [i, r] of info.rows.entries()) {
+    if (!active && !selection[i] && roles[i].on && r.state === 'ready' && !issue(i, r.bot))
+      selection[i] = r.bot
+  }
+  const row = (i: number) => {
+    const r = info.rows[i],
+      role = roles[i],
+      label = labels[i]
+    const current = selection[i]
+    const unavailable = !!current && !hosts.some((b) => b.id === current)
+    const invalid = unavailable || !!issue(i, current)
+    const dirty = current !== (role.bot || '') || names[i].trim() !== label
+    const status = !role.on
+      ? msg('未启用')
+      : invalid
+        ? msg('绑定失效')
+        : dirty
+          ? msg('待保存')
+          : current
+            ? msg('已绑定')
+            : msg('未绑定')
+    return h('div', { class: 'startRole', key: r.id, 'data-role-dirty': dirty }, [
+      h('input', {
+        id: 'setupName-' + r.id,
+        type: 'text',
+        required: true,
+        value: names[i],
+        'aria-label': msg('岗位名称') + ' · ' + ui(r.name, r.en),
+        title: msg('调度职能') + ' · ' + ui(r.name, r.en),
+        placeholder: ui(r.name, r.en),
+        onInput: (event: Event) => {
+          if (event.target instanceof HTMLInputElement) names[i] = event.target.value
+        },
+      }),
       h(
         'select',
         {
           id: 'setup-' + r.id,
-          'aria-label': label,
-          disabled: locked || !matches.length,
-          value: good && matches.some((b) => b.id === r.bot) ? r.bot : '',
+          'aria-label': msg('绑定 Orca Bot') + ' · ' + (names[i] || label),
+          disabled: !role.on || (!hosts.length && !current),
+          value: selection[i],
+          onChange: (e: Event) => {
+            if (!(e.target instanceof HTMLSelectElement)) return
+            const id = e.target.value
+            if (id && issue(i, id)) {
+              e.target.value = selection[i]
+              return
+            }
+            selection[i] = id
+          },
         },
         [
-          h('option', { value: '' }, msg('未绑定')),
-          ...matches.map((b) => h('option', { key: b.id, value: b.id }, b.name)),
+          h('option', { value: '' }, msg('暂不绑定')),
+          unavailable ? h('option', { value: current, disabled: true }, msg('原绑定未找到')) : null,
+          ...hosts.map((b) => {
+            const why = issue(i, b.id)
+            const hint =
+              why === 'entry'
+                ? msg('入口 Bot 不能兼任执行岗位')
+                : why === 'independent'
+                  ? msg('独立测试和代码审查须单独绑定')
+                  : why
+                    ? msg('其他岗位已占用，需显式允许兼任')
+                    : ''
+            return h(
+              'option',
+              { key: b.id, value: b.id, disabled: !!why },
+              b.name + (hint ? ' · ' + hint : ''),
+            )
+          }),
         ],
       ),
-      chip(status, good && !!role?.bot ? 'ok' : 'dim'),
+      chip(status, invalid ? 'warn' : dirty ? 'pending' : current && role.on ? 'ok' : 'dim'),
     ])
-  })
+  }
+  const lead = info.rows.findIndex((r) => r.id === 'r0')
+  const jobs = info.rows.map((_, i) => i).filter((i) => i !== lead)
+  const Rows = defineComponent(() => () => [
+    h('section', { class: 'setupLead' }, [
+      h('strong', msg('团队入口')),
+      h('small', msg('接收需求并派工。入口 Bot 不能兼任执行岗位。')),
+      lead < 0 ? warning(msg('请先绑定团队入口')) : row(lead),
+    ]),
+    h('section', { class: 'setupSpecialists' }, [
+      h('strong', msg('专业岗位')),
+      h('small', msg('首单选一个即可，其余可留空。')),
+      ...jobs.map(row),
+    ]),
+  ])
   const linked =
     active?.roles.filter(
       (v) => v.on && v.bot && info.rows.some((r) => r.id === v.id && r.bot === v.bot && r.state === 'ready'),
     ).length ?? 0
-  const save = s.index < 0 ? msg('一键建立团队') : msg('刷新并绑定岗位')
+  const Summary = defineComponent(() => () => {
+    const chosen = selection.filter(
+      (id, i) => roles[i].on && hosts.some((b) => b.id === id) && !issue(i, id),
+    ).length
+    return h('summary', [
+      (teams[s.index] || 'Podweft') + ' · ' + msg('已选择') + ' ' + chosen + ' / ' + info.rows.length,
+      active ? ' · ' + msg('已绑定') + ' ' + linked : null,
+    ])
+  })
+  const save = s.index < 0 ? msg('一键建立团队') : msg('保存修改')
   const switchTeam = s.index >= 0 && state.team !== s.index
   return step(2, msg('绑定已有 Bot'), [
-    h('p', msg('负责人须为唯一启用的「研发总负责人」。再选一个专业岗位即可，例如架构师。其他岗位可留空。')),
+    h('p', msg('左侧可改岗位名称，右侧选择 Orca Bot。改名不会改变调度职能或 Bot 名称。')),
     s.cli
-      ? h('details', { open: linked < 2 }, [
-          h('summary', [
-            teams[s.index] || 'Podweft',
-            ' · ',
-            msg('核心岗位已绑定'),
-            ' ',
-            linked,
-            ' / ',
-            info.rows.length,
-          ]),
-          h('div', { class: 'setupRows' }, rows),
-          h(
-            'p',
-            msg(
-              '仅列出名称唯一且启用的 Bot。保存会补建空台账，首次另建团队与五套流程。已有绑定仅在岗位配置中修改。',
-            ),
-          ),
+      ? h('details', { open: true }, [
+          h(Summary),
+          h('div', { class: 'setupRows' }, [h(Rows)]),
+          h('div', { class: 'setupError', role: 'alert' }),
+          h('p', msg('保存后更新团队配置，发布绑定后新需求生效。')),
           h('div', { class: 'controls' }, [
             s.ledger !== 'unknown' ? B(save, 'starterSave', 'primary') : null,
             active && !switchTeam ? B(msg('编辑岗位'), 'go:' + Page.Roles) : null,
@@ -172,10 +235,8 @@ export function roster(info: SetupPreview) {
         ])
       : h('p', msg('请先恢复 CLI 后重新检查岗位。')),
     switchTeam ? B(msg('切换到建队模板'), 'starterSwitch') : null,
-    s.cli && info.rows[0]?.state !== 'ready'
-      ? warning(msg('在 Orca 的 Bots 页面创建或启用唯一的 Codex Bot「研发总负责人」，然后重新检查。'))
-      : null,
-    !s.ownerMatches ? warning(msg('当前负责人和台账属主不一致，请核对原 Bot。')) : null,
+    s.cli && !hosts.length ? warning(msg('请在 Orca 创建或启用 Bot，再点重新检查。')) : null,
+    !s.ownerMatches ? warning(msg('入口绑定已变化，请重新发布岗位绑定。')) : null,
   ])
 }
 
@@ -255,7 +316,7 @@ function firstTask(info: SetupPreview) {
     .filter((r) => specialists.includes(r.id))
     .map((r) =>
       h('option', { key: r.id, value: r.id }, [
-        ui(r.name, r.en),
+        r.label && r.label !== r.name ? r.label : ui(r.name, r.en),
         ' · ',
         info.hosts.find((b) => b.id === r.bot)?.name,
       ]),
@@ -273,7 +334,7 @@ function firstTask(info: SetupPreview) {
           h('label', [
             h('input', { type: 'checkbox', id: 'firstConsent' }),
             ' ',
-            msg('确认向研发总负责人新聊天发送一次任务，由其派工。可能消耗模型额度。'),
+            msg('确认向本团队入口 Bot 的新聊天发送一次任务，由其派工。可能消耗模型额度。'),
           ]),
           B(msg('发送首次任务'), 'starterTask', 'primary'),
         ]

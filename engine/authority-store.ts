@@ -1,3 +1,4 @@
+import { address, nativeNumber, nativeOwner, legacyOwner } from './native-address'
 import { existsSync } from 'node:fs'
 import { cardPath, liveItem } from '../host/items'
 import { type Store, type Paths, withDb, uid, iso } from './store'
@@ -88,14 +89,15 @@ export function teamAuthority(file: string, config?: Config, input?: Publish, se
 }
 
 function nativeClosed(p: Paths, db: Store, item: number) {
-  const owner = db.one("SELECT data FROM config WHERE name='bot'")?.data
+  const ticket = address(db, item)
+  const owner = nativeOwner(ticket) ?? legacyOwner(db)
   const mirror = db.has('native')
     ? db.one("SELECT version,json_extract(data,'$.status') as status FROM native WHERE id=?", item)
     : null
   let status = mirror?.status
   const cache = cardPath(p.cache)
   if (owner && existsSync(cache)) {
-    const live = withDb(cache, (c) => liveItem(c, owner, item))
+    const live = withDb(cache, (c) => liveItem(c, owner, nativeNumber(ticket)))
     if (live && live.version >= (mirror?.version ?? 0)) status = live.status
   }
   return CLOSED.has(status) || status === 'cancelled'

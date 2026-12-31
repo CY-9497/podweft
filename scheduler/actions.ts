@@ -1,3 +1,4 @@
+import { LEAD } from '../engine/labels'
 import { finalMetrics } from './summary-report'
 import { botName } from '../engine/role-binding'
 import { delegatedStep, consult } from './delegation'
@@ -80,7 +81,7 @@ function resumeNotice(opt: Options, t: ActionTask, x: Fields) {
   const exe = opt.orca ?? null
   const chat: Chat | undefined =
     notice.kind === 'restart'
-      ? coord.identity(exe)[0]
+      ? coord.identity(exe, t.teamScope?.bots[LEAD])[0]
       : coord.cli(exe, 'bot', 'chats', '--bot', botName(t, QA)).chats?.find((c: Chat) => c.self)
   if (!chat || chat.home || chat.closed || chat.id !== notice.from)
     throw new ValueError('仅原会话可续发未发送的通知')

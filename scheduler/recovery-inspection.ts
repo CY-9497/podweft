@@ -1,3 +1,6 @@
+import { nativeOwner, nativeNumber, legacyOwner } from '../engine/native-address'
+import { publishedTeams } from '../engine/team-scope'
+import { LEAD } from '../engine/labels'
 import { isDeepStrictEqual } from 'node:util'
 import { decision, health } from '../engine/health'
 import { decodeLedger } from '../engine/codec'
@@ -48,6 +51,7 @@ export interface Notice {
 }
 type Action = 'hold' | 'review' | 'inspect'
 export interface Inspection {
+  nativeNumber?: number
   item: number
   status: Action | NoticeStatus
   reason: string
@@ -64,14 +68,19 @@ export interface Inspection {
   outcome?: string
 }
 
-export function inventory(exe: Executable): [string, Cards] {
-  const args = ['bot', 'item', 'list', '--bot', MANAGER, '--all', '--limit', '100']
+export function inventory(exe: Executable, name = MANAGER, expected?: string): [string, Cards] {
+  const args = ['bot', 'item', 'list', '--bot', expected ?? name, '--all', '--limit', '100']
   const cards: Cards = {}
   const seen = new Set<string>()
   let owner: string | undefined, cursor: string | undefined
   while (true) {
     const page: Page = cli(exe, ...args, ...(cursor ? ['--cursor', cursor] : []))
-    if (page.botName !== MANAGER || !page.botId || (owner && page.botId !== owner))
+    if (
+      page.botName !== name ||
+      (expected && page.botId !== expected) ||
+      !page.botId ||
+      (owner && page.botId !== owner)
+    )
       throw new ValueError('负责人身份发生变化')
     owner = page.botId
     if (!Array.isArray(page.items)) throw new ValueError('未能核实原生事项列表')
@@ -92,7 +101,13 @@ export function inventory(exe: Executable): [string, Cards] {
 
 export function check_owner(db: Connection, owner: string) {
   const row = db.one("SELECT data FROM config WHERE name='bot'")
-  ensure(!row || row.data === owner, '台账属于其他负责人，请核对本机团队')
+  ensure(
+    !row ||
+      row.data === owner ||
+      publishedTeams(db).some((s) => s.bots[LEAD]?.id === owner) ||
+      rows(db).some((t) => nativeOwner(t) === owner),
+    '台账属于其他负责人，请核对本机团队',
+  )
 }
 export function signature(t: LedgerTask) {
   return [t.coordinatorChat ?? null, t.run, t.version, t.rev] as const
@@ -114,7 +129,8 @@ export function disposition(
   if (CLOSED.has(stage)) return ['review', '本地已结，核对原生状态或待回收工作区']
   if (HOLD.has(stage) || nonempty(t.recoveryLimit)) return ['hold', PHASES[stage] ?? stage]
   if (!Object.hasOwn(PHASES, stage)) return ['review', '阶段未知']
-  if (!card || card.number !== t.item) return ['review', '缺少对应原生卡']
+  if (!card || card.number !== nativeNumber(t) || (nativeOwner(t) && nativeOwner(t) !== owner))
+    return ['review', '缺少对应原生卡']
   if (card.owner?.botId !== owner || card.assignee?.botId !== owner || card.assignee.kind !== 'bot')
     return ['review', '卡片归属或指派不符']
   if (!chat || !live.has(chat) || card.chat?.id !== chat || card.chat.gone)
@@ -153,6 +169,7 @@ export function classify(
   const jobs = Object.values(t.jobs)
   const result: Inspection = {
     item: t.item,
+    ...(nativeNumber(t) !== t.item ? { nativeNumber: nativeNumber(t) } : {}),
     stage: t.stage,
     rev: t.rev,
     status,
@@ -181,6 +198,8 @@ export function classify(
 }
 
 interface Intake {
+  nativeOwner?: string
+  planning?: { team?: string }
   intakeId: string
   delivery?: string
   coordinatorChat?: string
@@ -191,12 +210,17 @@ export function discover(owner: string, cards: Cards, live: ReadonlySet<string>)
     check_owner(db, owner)
 
     const data = rows(db)
-    const known = new Set(data.map((t) => t.item))
+    const legacy = legacyOwner(db)
+    const teams = new Map(publishedTeams(db).map((s) => [s.team, s.bots[LEAD]?.id]))
+    const mine = data.filter((t) => (nativeOwner(t) ?? legacy ?? owner) === owner)
+    const known = new Set(mine.map(nativeNumber))
     const bound = new Set(data.map((t) => t.intakeId))
     const starting: Intake[] = []
     for (const row of db.all("SELECT data FROM config WHERE name LIKE 'intake:%'")) {
       const intake = decodeLedger<Intake>(row.data)
       if (bound.has(intake.intakeId)) continue
+      if ((intake.nativeOwner ?? teams.get(intake.planning?.team ?? '') ?? legacy ?? owner) !== owner)
+        continue
       const entry: Intake = { intakeId: intake.intakeId }
       for (const key of ['delivery', 'coordinatorChat', 'sentRef'] as const)
         if (Object.hasOwn(intake, key)) entry[key] = intake[key]
@@ -204,8 +228,8 @@ export function discover(owner: string, cards: Cards, live: ReadonlySet<string>)
     }
     const items: Inspection[] = []
     let closed = 0
-    for (const t of data) {
-      const card = cards[t.item]
+    for (const t of mine) {
+      const card = cards[nativeNumber(t)]
       const workspace: { kind?: string; removed?: boolean } | undefined = nonempty(t.temporary)
         ? t.temporary
         : t.workspace
@@ -228,7 +252,7 @@ export function discover(owner: string, cards: Cards, live: ReadonlySet<string>)
     const pendingReports = db
       .all('SELECT data FROM config WHERE name LIKE ?', PREFIX + '%')
       .map((r) => decodeLedger<Notice>(r.data))
-      .filter((r) => r.status === 'reported' && !r.confirmed)
+      .filter((r) => r.owner === owner && r.status === 'reported' && !r.confirmed)
       .map(({ item, notice, message, outcome, updated }) => ({ item, notice, message, outcome, updated }))
     return { items, starting, closed, pendingReports }
   })

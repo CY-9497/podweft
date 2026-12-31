@@ -535,7 +535,7 @@ it('reuses registered cases for a linked runtime retest, checking each persisted
     return { rev: ev.rev + 1, queued: ev.op === 'reserve' }
   }
   send.mockReturnValueOnce({
-    item: { title: '测试派工', chat: { id: lead }, status: 'in-progress', version: 4 },
+    item: { number: 10, title: '测试派工', chat: { id: lead }, status: 'in-progress', version: 4 },
   })
   expect(run(opt, retest, apply)).toMatchObject({ rev: 7, queued: true })
   expect(events).toMatchObject([

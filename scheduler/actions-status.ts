@@ -364,6 +364,7 @@ export function status(t: Ticket | ActionTask) {
     ...(t.teamScope ? { team: t.teamScope.team, roles: Object.keys(t.teamScope.bots) } : {}),
     authority,
     item: t.item,
+    ...(t.nativeNumber && t.nativeNumber !== t.item ? { nativeNumber: t.nativeNumber } : {}),
     version: t.version,
     rev: t.rev,
     stage: t.stage,

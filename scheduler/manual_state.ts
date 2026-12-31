@@ -16,6 +16,8 @@ import {
 import type { Destination } from '../engine/model'
 import { cardPath } from '../host/items'
 import { orcaProfile } from '../host/cli'
+import { address } from '../engine/native-address'
+import { botName } from '../engine/role-binding'
 import { cli, MANAGER, type Executable } from './coord-host'
 import { changed_files, file_states, verify_root } from './delivery-workspace'
 import { import_native } from './native-cards'
@@ -113,7 +115,8 @@ export function notify(
   if (dest.step !== 'workspace') return 'skip'
   const cache = String(root ?? source())
   const chat = dest.coordinatorChat
-  if (!chat || !activeChild(cli(exe, 'bot', 'chats', '--bot', MANAGER), chat)) return 'unavailable'
+  const manager = withLedger(home, false, (db) => botName(address(db, dest.item), MANAGER))
+  if (!chat || !activeChild(cli(exe, 'bot', 'chats', '--bot', manager), chat, manager)) return 'unavailable'
   const claim = withLedger(home, true, (db) => {
     const tasks = rows(db)
     return claimWake(db, cache, dest, tasks, available(db, tasks))

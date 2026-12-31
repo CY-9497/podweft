@@ -1,3 +1,4 @@
+import { bindingIssue, assignmentKey, type RoleBinding } from '../../engine/binding-policy'
 import { tr, msg, levelName } from './i18n'
 import { h, Fragment, render, type VNode, type VNodeChild } from 'vue'
 import { skillLabel } from './guides'
@@ -11,11 +12,13 @@ import { authorityEditor } from './authority'
 
 export interface OrganizationState {
   team: Team
+  peerRoles?: RoleBinding[][]
   bots: Bot[]
   skills: Skill[]
   profile: boolean
   chosen: string
   draft: Group | TeamRole
+  refreshRole?: () => void
   onAuthorityChange: (next: Authority) => void
   sub: number
   roles: boolean
@@ -359,6 +362,8 @@ function inspector(s: OrganizationState, i: Index) {
                   if (event.target instanceof HTMLSelectElement) {
                     d.roleKey = event.target.value
                     delete d.authority
+                    if (['测试工程师', '代码审查工程师'].includes(assignmentKey(d))) delete d.allowShared
+                    s.refreshRole?.()
                   }
                 },
               },
@@ -371,6 +376,19 @@ function inspector(s: OrganizationState, i: Index) {
           )
         : null,
       field('绑定 Orca Bot', pick('bot', i.bot(d.bot), 'bot'), true),
+      !lead && !['测试工程师', '代码审查工程师'].includes(assignmentKey(d))
+        ? h('label', { class: 'wide row' }, [
+            h('input', {
+              type: 'checkbox',
+              id: 'allowShared',
+              checked: !!d.allowShared,
+              onChange: (e: Event) => {
+                if (e.target instanceof HTMLInputElement) d.allowShared = e.target.checked
+              },
+            }),
+            msg('允许此 Bot 兼任普通岗位'),
+          ])
+        : null,
       exists && d.on && !d.bot && (d.roleKey || d.name) === '代码审查工程师'
         ? actions(h('button', { 'data-a': 'reviewerOffer', class: 'tiny ghost' }, msg('申请创建审查 Bot')))
         : null,
@@ -402,7 +420,7 @@ function inspector(s: OrganizationState, i: Index) {
       ),
     )
   } else if (s.sub === 3) {
-    const role = d.roleKey || d.name.trim()
+    const role = assignmentKey(d).trim()
     body.push(
       h('div', { class: 'wide roleAuthority' }, [
         !ROLES.has(role)
@@ -580,21 +598,35 @@ export function Organization({ state: s }: { state: OrganizationState }) {
   ])
 }
 
+export function bindingMessage(issue: NonNullable<ReturnType<typeof bindingIssue>>) {
+  return issue === 'entry'
+    ? msg('入口 Bot 不能兼任执行岗位')
+    : issue === 'shared'
+      ? msg('其他岗位已占用，需显式允许兼任')
+      : msg('独立测试和代码审查须单独绑定')
+}
 export function showOptions(s: OrganizationState, id: string, target: HTMLElement, pop: HTMLElement) {
   const i = index(s),
     d = s.draft,
     selected = 'parent' in d ? d.parent : id === 'group' ? d.group : d.bot
   const rect = target.getBoundingClientRect(),
     w = Math.min(innerWidth - 20, Math.max(255, rect.width))
-  const option = (key: string, label: string, depth = 0) =>
+  const option = (key: string, label: string, depth = 0, reason = '') =>
     h(
       'button',
       {
+        disabled: !!reason,
+        title: reason || undefined,
         'data-act': 'set:' + id + ':' + encodeURIComponent(key),
         style: { paddingLeft: Math.min(depth * 16 + 8, 80) + 'px' },
         class: { selected: key === selected },
       },
-      [icon(id === 'bot' ? 'bot' : 'folder'), label, selected === key ? icon('check') : null],
+      [
+        icon(id === 'bot' ? 'bot' : 'folder'),
+        label,
+        reason ? h('small', reason) : null,
+        selected === key ? icon('check') : null,
+      ],
     )
   function paint(value = '') {
     const q = value.trim().toLowerCase()
@@ -609,9 +641,19 @@ export function showOptions(s: OrganizationState, id: string, target: HTMLElemen
     }
     if (id === 'bot') {
       if (!q) results.push(option('', msg('暂不绑定')))
-      for (const b of s.bots)
-        if (b.name.toLowerCase().includes(q))
-          results.push(option(b.id, b.name + (b.paused ? msg(' · 暂停') : '')))
+      if ('bot' in d)
+        for (const b of s.bots) {
+          if (!b.name.toLowerCase().includes(q)) continue
+          const issue = bindingIssue({ ...d, on: true, bot: b.id }, s.team.roles, s.peerRoles ?? [])
+          const reason = b.paused
+            ? msg('已暂停')
+            : s.bots.some((o) => o.id !== b.id && o.name === b.name)
+              ? msg('同名冲突')
+              : issue
+                ? bindingMessage(issue)
+                : ''
+          results.push(option(b.id, b.name, 0, reason))
+        }
     } else {
       if (id === 'parent' && !q) results.push(option('', msg('团队根节点')))
       branch('', 0)

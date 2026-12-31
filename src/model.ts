@@ -1,6 +1,8 @@
+import { assignmentKey } from '../engine/binding-policy'
 import type { LegacyTeam, Team as PanelTeam } from './ui/contracts'
 
 export interface BoardItem {
+  nativeNumber?: number
   team?: string
   version?: number
   authority?: import('../engine/authority').AuthorityView
@@ -30,10 +32,24 @@ interface Group {
 }
 type Team = {
   starter?: boolean
-  roles: { id: string; name: string; group: string; on: boolean; bot: string; skills: string[] }[]
+  roles: {
+    id: string
+    name: string
+    roleKey?: string
+    group: string
+    on: boolean
+    bot: string
+    skills: string[]
+  }[]
   groups: Group[]
 }
-type Incoming = { id: string; name: string; bot: string; state: string }
+type Incoming = {
+  editedName?: string
+  id: string
+  name: string
+  bot: string
+  state: string
+}
 export type FlowEvent = {
   kind: 'send' | 'reply' | 'alert' | 'unknown' | 'stopped' | 'verdict'
   ts: string
@@ -206,9 +222,14 @@ export const Model = {
     }))
     return { ...rest, defs, schema: 2, groups: nodes, roles }
   },
-  starter<T extends Team>(current: { teams: string[]; templates: T[] }, rows: Incoming[], create: () => T) {
+  starter<T extends Team>(
+    current: { teams: string[]; templates: T[] },
+    rows: Incoming[],
+    create: () => T,
+    selected?: number,
+  ) {
     const settings = structuredClone(current)
-    let index = settings.templates.findIndex((t) => t.starter === true)
+    let index = selected ?? settings.templates.findIndex((t) => t.starter === true)
     if (index < 0) {
       const team = create()
       team.starter = true
@@ -223,9 +244,14 @@ export const Model = {
     let bound = 0
     for (const row of rows) {
       const role = roles.find((r) => r.id === row.id)
-      if (!role || row.state !== 'ready' || role.name !== row.name || !role.on) continue
-      if (!role.bot) role.bot = row.bot
-      if (role.bot === row.bot) bound++
+      if (!role || assignmentKey(role) !== row.name) continue
+      if (row.editedName !== undefined) {
+        role.roleKey = row.name
+        role.name = row.editedName
+        if (role.on) role.bot = row.bot
+      } else if (role.on && row.state === 'ready' && !role.bot) role.bot = row.bot
+      if (!role.on || !role.bot) continue
+      if (role.bot === row.bot && row.state === 'ready') bound++
     }
     return { settings, index, bound }
   },

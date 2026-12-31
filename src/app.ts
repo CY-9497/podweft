@@ -1,3 +1,4 @@
+import { bindingMessage } from './ui/organization'
 import { tr, language, setLanguage, ui, msg, type MessageKey } from './ui/i18n'
 import { h, render as renderVue } from 'vue'
 import { confirmPush } from './ui/review-panel'
@@ -46,7 +47,7 @@ import {
   defaults,
 } from './team'
 import { resourceView, resourceAction, resetAccounts } from './resources'
-import { setupAction } from './setup'
+import { setupAction, showSetupProblem } from './setup'
 import { Model } from './model'
 import { paint } from './ui/shell'
 let activeRequest = 0,
@@ -66,7 +67,10 @@ async function persist() {
     .then(async () => {
       if (state.stale) return
       const result = await ask('save', { version: state.version, settings })
-      if ('conflict' in result) throw Error('conflict')
+      if ('conflict' in result) {
+        if (result.reason) toast(bindingMessage(result.reason))
+        throw Error('conflict')
+      }
       state.version = result.version
       state.teamMigrationPending = false
       toast(msg('已保存到插件的团队配置'))
@@ -546,6 +550,13 @@ async function click(e: MouseEvent) {
   const [a, raw, arg] = b.dataset.a.split(':'),
     n = Number(raw)
   if (guard(a === 'language' ? 'refresh' : a)) return
+  if (
+    b.closest('.onboarding') &&
+    ['starterTask', 'starterOffer', 'starterSkills', 'publishScope'].includes(a) &&
+    modal.querySelector('[data-role-dirty="true"]')
+  ) {
+    return showSetupProblem(msg('请先保存岗位名称和 Bot 绑定，再继续。'))
+  }
   if (['setup', 'starterOffer', 'starterSkills', 'starterSave', 'starterTask', 'starterSwitch'].includes(a)) {
     if (!guard('teams')) return setupAction(a)
     return
@@ -569,7 +580,7 @@ async function click(e: MouseEvent) {
         h(
           'p',
           msg(
-            '将向已绑定的研发总负责人新聊天发出一次请求，可能消耗模型额度。请在原生卡确认创建后刷新并绑定岗位。',
+            '将向本团队入口 Bot 的新聊天发出一次请求，可能消耗模型额度。请在原生卡确认创建后刷新并绑定岗位。',
           ),
         ),
         B(msg('确认发送申请'), 'confirmReviewer', 'primary'),
@@ -729,8 +740,13 @@ async function click(e: MouseEvent) {
         h('form', { class: 'stack', id: 'duplicate' }, [
           h('input', { required: true, maxlength: 38, name: 'name', placeholder: msg('新团队名称') }),
           h('button', msg('复制当前团队')),
+          h(
+            'button',
+            { name: 'blank', value: 'true', title: msg('新团队保留岗位、流程和能力配置，清空 Bot 绑定。') },
+            msg('新建空白团队'),
+          ),
         ]),
-        h('p', msg('切换团队只改变编辑对象。新单使用已发布的默认团队或受理时指定的团队。')),
+        h('p', msg('切换团队只改变编辑对象。新单按入口 Bot 匹配团队，共用入口时可指定团队。')),
       ])
     case 'team':
       await ask('chooseTeam', { index: n })
@@ -947,6 +963,8 @@ document.addEventListener('submit', (e) => {
     teams.push(name)
     state.cfg = structuredClone(currentTeam())
     delete state.cfg.starter
+    if (e instanceof SubmitEvent && e.submitter instanceof HTMLButtonElement && e.submitter.name === 'blank')
+      for (const role of state.cfg.roles) role.bot = ''
     templates.push(state.cfg)
     state.team = teams.length - 1
     modal.close()

@@ -169,3 +169,139 @@ it('human confirmation prevents code-writing assignments while a proposal is wai
   expect(() => guard(t, { op: 'reserve', job: 'old', role: '后端工程师' })).toThrow(/流程确认/)
   expect(() => guard(t, { op: 'reconcile-branch' })).toThrow(/流程确认/)
 })
+
+it('supports independent entry bots, renamed leads and shared specialists but never assigns an entry to an execution role', () => {
+  const p = sandbox()
+  const a = { name: 'Engineering lead', id: 'a1' },
+    b = { name: '移动负责人', id: 'b1' },
+    dev = { id: 'shared', name: 'Full stack' }
+  const published = [a, b, dev]
+  const settings = {
+    version: 1,
+    settings: {
+      teams: ['Backend', 'Mobile'],
+      templates: [a, b].map((owner) => ({
+        roles: [
+          { id: 'r0', name: '交付经理', roleKey: lead, bot: owner.id, on: true },
+          { id: 'build', name: 'Dev', roleKey: '后端工程师', bot: dev.id, on: true },
+        ],
+      })),
+    },
+  }
+  const first = publishTeam(p.db, settings, activation(0), published)
+  expect(first.error).toBeUndefined()
+  expect(botName({ teamScope: first.scope }, lead)).toBe(a.name)
+  expect(publishTeam(p.db, settings, activation(1), published).error).toBeUndefined()
+  settings.settings.templates[1].roles[1].bot = a.id
+  expect(publishTeam(p.db, settings, { ...activation(1), revision: 1 }, published).error).toBeTruthy()
+  settings.settings.templates[1].roles[1].bot = dev.id
+  settings.settings.templates[1].roles[0].bot = a.id
+  expect(publishTeam(p.db, settings, { ...activation(1), revision: 1 }, published).error).toBeUndefined()
+})
+it('requires explicit sharing for ordinary jobs and refuses self-acceptance and shared review', () => {
+  const p = sandbox(),
+    team = {
+      ...config,
+      settings: {
+        teams: ['A'],
+        templates: [
+          {
+            roles: [
+              { id: 'r0', name: lead, on: true, bot: 'm' },
+              { id: 'r2', name: '前端工程师', on: true, bot: 'a' },
+              { id: 'r3', name: '后端工程师', on: true, bot: 'a', allowShared: false },
+            ],
+          },
+        ],
+      },
+    }
+  const save = () => publishTeam(p.db, team, activation(0), bots)
+  expect(save().error).toBeTruthy()
+  const r = team.settings.templates[0].roles[2]
+  r.allowShared = true
+  for (const name of ['代码审查工程师', qa, lead]) {
+    r.name = name
+    expect(save().error).toBeTruthy()
+  }
+  r.name = '后端工程师'
+  expect(save().error).toBeUndefined()
+})
+
+it('blocks execution bindings for reserved but unpublished entry bots, including disabled assignments', () => {
+  const p = sandbox(),
+    input = structuredClone(config)
+  input.settings.templates[1].roles[0].bot = 'a'
+  input.settings.templates[0].roles[1].on = false
+  expect(publishTeam(p.db, input, activation(0), bots).error).toBe('entry')
+  expect(teamSettings(p.db, '甲').revision).toBe(0)
+})
+
+it('alternates entry and execution Bots on publish and preserves the previous revision on every refused swap', () => {
+  const p = sandbox()
+  const leadRole = { id: 'r0', name: '交付经理', on: true, bot: 'm' }
+  const developer = {
+    id: 'r2',
+    name: '应用开发',
+    roleKey: '前端工程师',
+    on: true,
+    bot: 'a',
+    allowShared: true,
+  }
+  const cfg = { version: 1, settings: { teams: ['轮换'], templates: [{ roles: [leadRole, developer] }] } }
+  let revision = 0
+  const publish = () => publishTeam(p.db, cfg, { ...activation(0), revision }, bots)
+  for (let turn = 0; turn < 12; turn++) {
+    const current = publish()
+    expect(current.error).toBeUndefined()
+    expect(current.revision).toBe(++revision)
+    expect(current.scope?.bots[lead].id).toBe(leadRole.bot)
+    expect(current.scope?.bots['前端工程师'].id).toBe(developer.bot)
+    const previous = leadRole.bot
+    leadRole.bot = developer.bot
+    expect(publish().error).toBe('entry')
+    expect(teamSettings(p.db, '轮换')).toEqual(current)
+    developer.bot = previous
+  }
+  withDb(
+    p.db,
+    (db) => {
+      db.run(
+        'INSERT INTO tickets VALUES(?,?)',
+        1,
+        JSON.stringify({ item: 1, stage: 'build', teamScope: teamSettings(p.db, '轮换').scope }),
+      )
+    },
+    'write',
+  )
+  expect(publish().error).toBe('entry')
+  expect(teamSettings(p.db, '轮换').revision).toBe(revision)
+})
+it('uses a default only for teams reachable from the calling entry', async () => {
+  const { resolveEntry } = await import('../engine/team-scope')
+  const p = sandbox()
+  const owners = [
+    { id: 'm', name: '甲组入口' },
+    { id: 'a', name: '共用入口' },
+  ]
+  const cfg = {
+    version: 1,
+    settings: {
+      teams: ['甲', '乙', '丙'],
+      templates: ['m', 'a', 'a'].map((bot) => ({ roles: [{ id: 'r0', bot, name: '组长', on: true }] })),
+    },
+  }
+  for (const i of [0, 1, 2]) expect(publishTeam(p.db, cfg, activation(i), owners).error).toBeUndefined()
+  withDb(p.db, (db) => {
+    expect(resolveEntry(db, 'm')?.team).toBe('甲')
+    expect(() => resolveEntry(db, 'a')).toThrow(/明确团队/)
+    expect(resolveEntry(db, 'a', '乙')?.team).toBe('乙')
+    expect(() => resolveEntry(db, 'm', '丙')).toThrow(/入口/)
+  })
+  expect(
+    publishTeam(p.db, cfg, { ...activation(2), revision: 1, makeDefault: true }, owners).defaultTeam,
+  ).toBe('丙')
+  withDb(p.db, (db) => {
+    expect(resolveEntry(db, 'm')?.team).toBe('甲')
+    expect(resolveEntry(db, 'a')?.team).toBe('丙')
+  })
+})

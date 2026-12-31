@@ -43,9 +43,7 @@ export async function scopeDialog(done: () => unknown) {
         ),
         h(
           'p',
-          msg(
-            '发布后仅影响本团队新单。旧单沿用原绑定。原生事项共用研发总负责人，账号、工作区和环境占用全局协调。',
-          ),
+          msg('发布后新单由本团队的入口 Bot 受理。已有事项保留原入口，账号、工作区和环境仍由各团队共享。'),
         ),
         ...roles.map((r) =>
           h('div', { class: 'policySummary' }, [
@@ -58,7 +56,7 @@ export async function scopeDialog(done: () => unknown) {
             h('small', label(roleKey(r))),
           ]),
         ),
-        h('p', msg('未指定团队时使用 ') + (bindings.defaultTeam || name)),
+        h('p', msg('共用入口时优先使用 ') + (makeDefault ? name : bindings.defaultTeam || name)),
         h('label', [
           h('input', {
             type: 'checkbox',
@@ -66,6 +64,7 @@ export async function scopeDialog(done: () => unknown) {
             checked: makeDefault,
             onChange: () => {
               makeDefault = !makeDefault
+              paint()
             },
           }),
           msg('设为默认受理团队'),
@@ -98,10 +97,16 @@ export async function scopeDialog(done: () => unknown) {
       if (out.error) {
         error =
           out.error === 'lead'
-            ? msg('请绑定原生事项所属的研发总负责人')
-            : out.error === 'stale'
-              ? msg('配置已变化，请刷新')
-              : msg('核实岗位职能唯一、Bot 未暂停且无重名，审查岗须独立绑定')
+            ? msg('请先绑定团队入口')
+            : out.error === 'entry'
+              ? msg('入口 Bot 不能兼任执行岗位') + ' · ' + msg('请核对未发布的入口变更、其他团队及在途事项。')
+              : out.error === 'shared'
+                ? msg('其他岗位已占用，需显式允许兼任')
+                : out.error === 'independent'
+                  ? msg('独立测试和代码审查须单独绑定')
+                  : out.error === 'stale'
+                    ? msg('配置已变化，请刷新')
+                    : msg('核实岗位职能唯一、Bot 未暂停且无重名，审查岗须独立绑定')
         return
       }
       if (root.isConnected) {

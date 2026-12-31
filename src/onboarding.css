@@ -43,9 +43,40 @@
   flex-wrap: wrap;
   background: var(--base);
 }
+.onboarding .setupLead,
+.onboarding .setupSpecialists {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+}
+.onboarding .setupLead {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--wash);
+}
+.onboarding .setupLead strong {
+  color: var(--accent);
+}
+.onboarding .setupRows small {
+  line-height: 1.45;
+  color: var(--muted);
+}
+.onboarding .startRole input,
+.onboarding .startRole select {
+  min-width: 0;
+  width: 100%;
+  text-overflow: ellipsis;
+  padding-inline: 7px;
+}
+.onboarding .setupError:not(:empty),
+.onboarding .startRole .pending {
+  color: var(--amber);
+}
 .onboarding .startRole {
   display: grid;
-  grid-template-columns: minmax(88px, 0.65fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(116px, 0.85fr) minmax(0, 1fr) minmax(66px, auto);
   align-items: center;
   gap: 5px;
 }
@@ -75,9 +106,9 @@
 .onboarding button {
   white-space: normal;
 }
-@container (max-width: 350px) {
+@container (max-width: 320px) {
   .onboarding .startRole {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .onboarding .startRole select {
     grid-row: 2;

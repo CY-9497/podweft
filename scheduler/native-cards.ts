@@ -1,3 +1,6 @@
+import { allocateItem, legacyOwner } from '../engine/native-address'
+import { publishedTeams } from '../engine/team-scope'
+import { LEAD } from '../engine/labels'
 import { at, ensure, int, ValueError, isKind } from './collections'
 import { joinPath, Path, entryFile, type Connection, type FilePath } from './runtime'
 import { iso, writeFileAtomic } from '../engine/store'
@@ -53,14 +56,24 @@ export function import_native(db: Connection, x: unknown) {
   if (!x || typeof x !== 'object' || !('items' in x) || !Array.isArray(x.items))
     throw new ValueError('请传原生事项列表')
   const owner = val(x, 'botId')
-  const old = db.one("SELECT data FROM config WHERE name='bot'")
-  ensure(!old || old.data === owner, '负责人不匹配，请核实本机团队')
+  const old = legacyOwner(db)
+  const scopes = publishedTeams(db)
+  ensure(
+    (!old && !scopes.length) ||
+      old === owner ||
+      scopes.some((s) => s.bots[LEAD]?.id === owner) ||
+      db.one("SELECT 1 FROM tickets WHERE json_extract(data,'$.nativeOwner')=? LIMIT 1", owner),
+    '负责人不匹配，请核实本机团队',
+  )
   db.run("INSERT OR IGNORE INTO config VALUES('bot',?)", owner)
   for (const row of x.items) {
     const n = at(row, 'number')
     ensure(isKind(n, 'int') && n > 0 && at(at(row, 'owner'), 'botId') === owner, '事项归属不匹配')
+    const item = allocateItem(db, owner, n)
     const value = {
-      item: n,
+      item,
+      nativeNumber: n,
+      nativeOwner: owner,
       title: val(row, 'title', 500),
       status: val(row, 'status').replaceAll('_', '-'),
       chat: row.chat?.id ?? null,
@@ -68,7 +81,7 @@ export function import_native(db: Connection, x: unknown) {
     }
     db.run(
       'INSERT INTO native VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version',
-      n,
+      item,
       dump(value),
       int(at(row, 'version')),
     )

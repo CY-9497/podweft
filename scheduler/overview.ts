@@ -1,3 +1,4 @@
+import { nativeOwner, legacyOwner } from '../engine/native-address'
 import { CLOSED } from '../engine/queue-policy'
 import { text } from '../engine/labels'
 import { Connection, joinPath, type FilePath } from './runtime'
@@ -17,7 +18,8 @@ export function overview(home: FilePath, me?: Chat) {
   try {
     db.run('BEGIN')
 
-    const tasks = readTasks(db)
+    const legacy = db.has('config') ? legacyOwner(db) : undefined
+    const tasks = readTasks(db).filter((t) => !me?.entry || (nativeOwner(t) ?? legacy) === me.entry.id)
     const data = tasks.filter(
       (t) => !me || me.home || t.coordinatorChat === me.id || t.entryChat === me.id || t.parentChat === me.id,
     )
@@ -55,6 +57,8 @@ export function overview(home: FilePath, me?: Chat) {
         .map(([v]) => Number(v))
       return {
         item: t.item,
+        ...(t.nativeNumber ? { nativeNumber: t.nativeNumber } : {}),
+        ...(t.teamScope ? { team: t.teamScope.team } : {}),
         title: text(t.title, 64),
         project: text(t.projectId || t.project, 40),
         stage: t.stage,
@@ -96,9 +100,14 @@ export function overview(home: FilePath, me?: Chat) {
     const starting = db.has('config')
       ? db
           .all(
-            "SELECT json_extract(data,'$.title') title, json_extract(data,'$.parentChat') parent,json_extract(data,'$.intakeId') id, json_extract(data,'$.delivery') delivery FROM config WHERE name LIKE 'intake:%' AND json_valid(data)",
+            "SELECT json_extract(data,'$.title') title,json_extract(data,'$.nativeOwner') owner, json_extract(data,'$.parentChat') parent,json_extract(data,'$.intakeId') id, json_extract(data,'$.delivery') delivery FROM config WHERE name LIKE 'intake:%' AND json_valid(data)",
           )
-          .filter((x) => !known.has(x.id) && (!me || me.home || x.parent === me.id))
+          .filter(
+            (x) =>
+              !known.has(x.id) &&
+              (!me?.entry || (x.owner ?? legacy) === me.entry.id) &&
+              (!me || me.home || x.parent === me.id),
+          )
           .map((x) => ({
             title: text(x.title, 64),
             status: x.delivery === 'sent' ? '已投递待建卡' : '先核对投递，勿重发',

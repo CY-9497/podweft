@@ -4,11 +4,21 @@ import type { library } from '../library'
 import { roleProfiles } from './profiles'
 import { roleKey } from '../engine/role-binding'
 export const core = roleProfiles('zh').map((p) => [p.name, p.en, p.purpose])
+export function setupIndex(settings?: Settings, selected?: unknown) {
+  if (!settings) return -1
+  const index = typeof selected === 'number' ? selected : 0
+  return Array.isArray(settings.templates[index]?.roles)
+    ? index
+    : settings.templates.findIndex((t) => t.starter && Array.isArray(t.roles))
+}
 export function inventory(bots: Bot[], team?: Template) {
-  return core.map(([name, en, purpose], i) => {
-    const id = 'r' + i
-    const linked = team?.roles.find((r) => r.id === id && roleKey(r) === name)?.bot
-    const target = linked && i > 0 ? bots.find((b) => b.id === linked)?.name : name
+  return core.flatMap(([name, en, purpose], i) => {
+    const role =
+      team?.roles.find((r) => roleKey(r) === name && r.on) ?? team?.roles.find((r) => roleKey(r) === name)
+    if (team && !role) return []
+    const id = role?.id ?? 'r' + i
+    const linked = role?.bot
+    const target = linked ? bots.find((b) => b.id === linked)?.name : name
     const matches = bots.filter((b) => b.name === target)
     const bot = matches.length === 1 ? matches[0] : null
     return {
@@ -16,6 +26,7 @@ export function inventory(bots: Bot[], team?: Template) {
       name,
       en,
       purpose,
+      label: role?.name ?? name,
       bot: bot?.id || '',
       state:
         linked && linked !== bot?.id
@@ -39,10 +50,8 @@ export async function propose(
   const { bots } = await run('bot', 'list')
   const source = bots.find((b: Bot) => b.id === host && !b.paused)
   const settings: Settings | undefined = (await storage.get('configuration'))?.settings
-  const rows = inventory(
-    bots,
-    settings?.templates.find((t) => t.starter),
-  ).filter((r) => r.state === 'missing')
+  const index = setupIndex(settings, await storage.get('selectedTeam'))
+  const rows = inventory(bots, settings?.templates[index]).filter((r) => r.state === 'missing')
   if (!source || !rows.length || rows.map((r) => r.id).join() !== missing.join()) return { changed: true }
   const key = rows.map((r) => r.id)
   const last = await storage.get('setup-pending')
@@ -55,11 +64,11 @@ export async function propose(
         'orca bot create --offer --agent codex --name "' +
         r.name +
         '" --purpose "' +
-        profiles.find((p) => p.id === r.id)!.purpose +
+        profiles.find((p) => p.name === r.name)!.purpose +
         '" --does "' +
-        profiles.find((p) => p.id === r.id)!.summary +
+        profiles.find((p) => p.name === r.name)!.summary +
         '" --reports "' +
-        profiles.find((p) => p.id === r.id)!.delivery +
+        profiles.find((p) => p.name === r.name)!.delivery +
         '" --json',
     ),
   ].join('\n')
@@ -98,7 +107,7 @@ export async function installSkills({
   mount: (m: Mount) => Promise<unknown>
   confirmed: boolean
 }) {
-  if (!confirmed || !team?.starter) throw Error('confirmation required')
+  if (!confirmed || !team?.roles?.length) throw Error('confirmation required')
   const result = { installed: 0, linked: 0, existing: 0, failed: [] as string[] }
   const ready = inventory(bots, team).filter((r) => r.state === 'ready')
   const seen = new Set()

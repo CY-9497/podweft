@@ -443,6 +443,31 @@ export const messages = {
   填写岗位名称: 'Enter role name',
   所属分组: 'Group',
   团队入口: 'Team lead',
+  '入口 Bot 不能兼任执行岗位': 'A team lead cannot also execute tasks',
+  独立测试和代码审查须单独绑定: 'QA and review require dedicated Bots',
+  '其他岗位已占用，需显式允许兼任': 'Already assigned. Enable role sharing first',
+  '允许此 Bot 兼任普通岗位': 'Allow this Bot to cover other ordinary roles',
+  请先绑定团队入口: 'Link a team lead first',
+  '入口可选择任意启用且名称唯一的 Bot。绑定后其他岗位不能选用它。':
+    'Choose any active Bot with a unique name as lead. Other roles cannot use this Bot.',
+  '请在 Orca 创建或启用 Bot，再点重新检查。': 'Create or enable a Bot in Orca, then recheck.',
+  '发布后新单由本团队的入口 Bot 受理。已有事项保留原入口，账号、工作区和环境仍由各团队共享。':
+    'New requests use this team’s lead Bot. Existing requests keep their lead. Accounts, workspaces and environments remain shared.',
+  '入口绑定已变化，请重新发布岗位绑定。': 'The lead changed. Publish the role bindings again.',
+  '当前团队没有可用入口。请先绑定团队入口 Bot。': 'Link a lead Bot to this team first.',
+  '选择有效且不冲突的 Bot 后再保存。': 'Choose eligible Bots without conflicting assignments before saving.',
+  '请核对未发布的入口变更、其他团队及在途事项。':
+    'Check unpublished changes, other teams and active requests.',
+  '确认向本团队入口 Bot 的新聊天发送一次任务，由其派工。可能消耗模型额度。':
+    'Send one request to a new chat of this team’s lead. This may use model credits.',
+  '当前入口没有可用的 Bot，请先在 Orca 创建或启用一个 Bot。':
+    'No available lead. Create or enable a Bot in Orca first.',
+  已选择: 'Selected',
+  新建空白团队: 'Create an unbound team',
+  '新团队保留岗位、流程和能力配置，清空 Bot 绑定。':
+    'The new team keeps roles, workflows and skills with empty Bot links.',
+  '发布前请确认团队入口已挂载调度器。': 'Check that the lead has the scheduler Skill before publishing.',
+
   选择分组: 'Select group',
   '绑定 Orca Bot': 'Link Orca Bot',
   岗位职责: 'Responsibilities',
@@ -763,7 +788,7 @@ export const messages = {
   '编辑后发布岗位绑定 · 在途任务保留原设置': 'Publish role bindings for future requests',
   请先保存岗位: 'Save the role first',
   '申请创建审查 Bot': 'Request reviewer Bot',
-  '将向已绑定的研发总负责人新聊天发出一次请求，可能消耗模型额度。请在原生卡确认创建后刷新并绑定岗位。':
+  '将向本团队入口 Bot 的新聊天发出一次请求，可能消耗模型额度。请在原生卡确认创建后刷新并绑定岗位。':
     'Send one request to a new lead chat. Model charges may apply. Accept the native card, refresh and link the role.',
   确认发送申请: 'Send request',
   '已发申请，请核对原生卡': 'Request sent. Check the native card',
@@ -773,8 +798,8 @@ export const messages = {
   一键组建研发团队: 'Set up team',
   发布岗位绑定: 'Publish role bindings',
   ' · 当前': ' · current',
-  '切换团队只改变编辑对象。新单使用已发布的默认团队或受理时指定的团队。':
-    'Switching changes the editor only. New work uses the published default or the team specified at intake.',
+  '切换团队只改变编辑对象。新单按入口 Bot 匹配团队，共用入口时可指定团队。':
+    'Switching changes the editor only. The lead Bot selects the team. Specify the team if the lead is shared.',
   '以下流程引用此岗位，请先调整流程，或停用岗位。': 'Update these workflows first, or disable this role.',
   '、': ', ',
   岗位职责对比: 'Compare responsibilities',
@@ -853,8 +878,6 @@ export const messages = {
     'Choose a host Bot. Sending one request to a new chat may use model credits. Accept each card in Orca, then refresh bindings here. Cards use summaries. Review and apply full instructions in Roles.',
   '核对过聊天，确认需要重新申请': 'I checked the chat and want to retry',
   发送创建申请: 'Send creation request',
-  '暂无可用 Bot。请在 Orca 的 Bots 页面新建一个名为「研发总负责人」的 Codex Bot 或启用已有 Bot，然后刷新。':
-    'No active Bot. In Orca, create a Codex Bot named 研发总负责人 or enable an existing Bot, then refresh.',
   '正在核对本机 Bot…': 'Checking local Bots…',
   '检查与保存不会发消息。': 'Checks and saves send no messages.',
   重新检查: 'Check again',
@@ -1062,7 +1085,19 @@ export const messages = {
     'Historical boards remain available. The ledger cannot start the first task. Keep the original file and check its schema.',
   '请检查 ~/.orca-rd/state.sqlite 的格式和读取权限。保留原文件。':
     'Check the format and permissions of ~/.orca-rd/state.sqlite. Keep the original file.',
-  可复用: 'Available',
+  待保存: 'Unsaved',
+  '请先保存岗位名称和 Bot 绑定，再继续。': 'Save role names and Bot assignments before continuing.',
+  '共用入口时优先使用 ': 'Default for a shared lead ',
+
+  专业岗位: 'Specialists',
+  '接收需求并派工。入口 Bot 不能兼任执行岗位。':
+    'Receives requests and assigns work. The lead Bot cannot take an execution role.',
+  '首单选一个即可，其余可留空。': 'Choose one for the first task. Leave the rest empty if needed.',
+  '左侧可改岗位名称，右侧选择 Orca Bot。改名不会改变调度职能或 Bot 名称。':
+    'Edit the role name and choose an Orca Bot. Renaming a role keeps its function and the Bot’s name.',
+  '保存后更新团队配置，发布绑定后新需求生效。':
+    'Save to update the team. Publish the bindings to use them for new requests.',
+  '岗位名称不能为空，同一团队内不能重名。': 'Enter a unique name for each role in this team.',
   已暂停: 'Paused',
   同名冲突: 'Ambiguous',
   绑定失效: 'Unavailable',
@@ -1071,18 +1106,10 @@ export const messages = {
   一键建立团队: 'Create team template',
   刷新并绑定岗位: 'Refresh and link roles',
   '绑定已有 Bot': 'Link existing Bots',
-  '负责人须为唯一启用的「研发总负责人」。再选一个专业岗位即可，例如架构师。其他岗位可留空。':
-    'Use one active lead named 研发总负责人 and a specialist such as an architect. Other roles are optional.',
   核心岗位已绑定: 'Core roles linked',
-  '仅列出名称唯一且启用的 Bot。保存会补建空台账，首次另建团队与五套流程。已有绑定仅在岗位配置中修改。':
-    'Only uniquely named active Bots are listed. Saving creates a missing ledger and a separate team with five workflows. Change existing links in Roles.',
   编辑岗位: 'Edit roles',
   '请先恢复 CLI 后重新检查岗位。': 'Restore the CLI and recheck the roster.',
   切换到建队模板: 'Switch to starter team',
-  '在 Orca 的 Bots 页面创建或启用唯一的 Codex Bot「研发总负责人」，然后重新检查。':
-    'Create or enable one Codex Bot named 研发总负责人 in Orca Bots, then check again.',
-  '当前负责人和台账属主不一致，请核对原 Bot。':
-    'The lead differs from the ledger owner. Check the original Bot.',
   挂载能力并发布绑定: 'Link Skills and publish bindings',
   '仅补充缺少的共享 Skill 和目录链接。保留已有文件。挂载影响使用同一 Bot 的所有团队。':
     'Adds missing shared Skills and links. Existing files are kept. Other teams using the same Bot also see these links.',
@@ -1109,8 +1136,6 @@ export const messages = {
   核对派工与回执: 'Review handoff and receipt',
   '请一个岗位计算两天分别收到 17 和 25 张工单的合计并列算式。仅记录真实 Orca 事项、派工与回执，不访问业务项目。':
     'One specialist adds 17 and 25 tickets and shows the arithmetic. Only the Orca task, handoff and receipt are recorded. No project access.',
-  '确认向研发总负责人新聊天发送一次任务，由其派工。可能消耗模型额度。':
-    'Send one request to a new 研发总负责人 chat for assignment. This may use model credits.',
   发送首次任务: 'Send first task',
   '请完成安装、绑定、挂载与发布后重新检查。':
     'Complete installation, linking and publication, then check again.',
@@ -1191,8 +1216,6 @@ export const messages = {
   '已发布版本 ': 'Published version ',
   '流程 ': 'Workflow ',
   '授权版本 ': 'Policy version ',
-  '发布后仅影响本团队新单。旧单沿用原绑定。原生事项共用研发总负责人，账号、工作区和环境占用全局协调。':
-    'Only new work for this team uses these bindings. Native cards use the shared lead. Resources remain shared.',
   '已选，发布时核实': 'Check on publish',
   '未指定团队时使用 ': 'Default intake team ',
   设为默认受理团队: 'Use for new unscoped requests',

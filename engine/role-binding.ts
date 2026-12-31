@@ -9,10 +9,11 @@ export interface TeamScope {
   revision: number
   bots: Record<string, Binding>
 }
-export const roleKey = (role: { name: string; roleKey?: string }) => role.roleKey || role.name
+export { assignmentKey as roleKey } from './binding-policy'
 export function botName(t: { teamScope?: TeamScope }, role: string) {
   const scope = t.teamScope
-  if (!scope || role === LEAD || role === 'Worker') return role
+  if (!scope || role === 'Worker') return role
+  if (role === LEAD) return scope.bots[LEAD]?.name ?? LEAD
   if (!ROLES.has(role) || !Object.hasOwn(scope.bots, role))
     throw new DomainError('当前团队未发布该岗位的 Bot 绑定，请先核实分工')
   return scope.bots[role].name

@@ -40,6 +40,8 @@ export interface Job extends Row {
   resources?: string[]
 }
 export interface Ticket extends Row {
+  nativeNumber?: number
+  nativeOwner?: string
   teamScope?: import('./role-binding').TeamScope
   item: number
   title: string

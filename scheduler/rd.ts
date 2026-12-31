@@ -1,3 +1,4 @@
+import { nativeNumber } from '../engine/native-address'
 import { specialistDecision } from './inputs'
 import { iso, uid, createLedgerTables } from '../engine/store'
 import type { Destination } from '../engine/model'
@@ -115,7 +116,7 @@ function checkProgressTarget(
   )
   const card = coord.manager_item(opt.orca, current, true)
   ensure(
-    card.number === out.item &&
+    card.number === nativeNumber(current) &&
       card.version === live.version &&
       card.title === current.title &&
       live.title === current.title &&
@@ -167,13 +168,13 @@ function afterApply(
   if (live && (out.approval || ev.op === 'answer' || out.scopeUpdate)) {
     try {
       if (out.approval) {
-        approval.ask(coord.cli, opt.orca, ev.item, out.approval, live.version)
+        approval.ask(coord.cli, opt.orca, live.number, out.approval, live.version)
         out.cardUpdate = '已提交原生待确认'
       } else if (
         (ev.op !== 'answer' || ev.choice !== 'hold') &&
         ['in-progress', 'planned', 'canceled'].includes(out.board.status)
       ) {
-        approval.update(coord.cli, opt.orca, live, out)
+        approval.update(coord.cli, opt.orca, live, { ...out, item: live.number })
         out.cardUpdate = '已记录审批结论'
       }
     } catch (error) {
@@ -184,7 +185,7 @@ function afterApply(
   if (live && out.phase) {
     try {
       checkProgressTarget(home, opt, actor, live, out)
-      out.cardUpdate = coord.update_phase(opt.orca, { item: ev.item, phase: out.phase })
+      out.cardUpdate = coord.update_phase(opt.orca, { item: live.number, phase: out.phase })
     } catch (error) {
       if (error instanceof Exit) throw error
       out.cardNotice = '本地已进入下一阶段，原生卡评论待核实，勿重复更新。' + str(error).slice(0, 160)
@@ -192,7 +193,7 @@ function afterApply(
   } else if (live && out.batch && (ev.op === 'append' || out.nextAction === 'plan')) {
     try {
       if (ev.op !== 'append') checkProgressTarget(home, opt, actor, live, out)
-      out.cardUpdate = coord.update_batch(opt.orca, live, { ...out, batch: out.batch }, ev)
+      out.cardUpdate = coord.update_batch(opt.orca, live, { ...out, item: live.number, batch: out.batch }, ev)
     } catch (error) {
       if (error instanceof Exit) throw error
       out.cardNotice = '本地已记录，核实原生卡后仅补缺，不重复追加。' + str(error).slice(0, 160)

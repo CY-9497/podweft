@@ -16,6 +16,9 @@ export interface Wait extends Lease {
   since?: number
 }
 export interface QueueTicket {
+  nativeNumber?: number
+  nativeOwner?: string
+  teamScope?: import('./role-binding').TeamScope
   item: number
   title: string
   stage: string

@@ -128,6 +128,8 @@ export interface TransitionTask
       | 'startedNative'
     > {
   workflow?: import('../engine/workflow').Workflow
+  nativeNumber?: number
+  nativeOwner?: string
   teamScope?: import('../engine/role-binding').TeamScope
   firstHandoff?: { role: string; receipt?: string }
   authority?: import('../engine/authority').AuthorityPolicy

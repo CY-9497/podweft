@@ -21,6 +21,8 @@ const task = z.object({ item, force: z.optional(bool) })
 // Persist additional view settings and legacy team fields during upgrades.
 // Validate the parts used by the worker without projecting away user settings.
 const role = z.looseObject({
+  roleKey: z.optional(text),
+  allowShared: z.optional(bool),
   id: ref,
   name: text,
   on: bool,

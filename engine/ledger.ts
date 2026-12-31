@@ -1,3 +1,4 @@
+import { nativeOwner, nativeNumber } from './native-address'
 import { nativeStates } from '../host/items'
 import { auditSummary } from './audit-summary'
 import { phaseActivity } from './phase-activity'
@@ -36,6 +37,10 @@ export function progression(
   const current = tickets.get(n)!,
     pid = current.projectId
   const team = new Map([...tickets].filter(([k, t]) => t.projectId === pid && (pid || k === n)))
+  // Free text refers to the number shown by Orca, scoped to the original lead.
+  const byNative = new Map(
+    [...team].map(([id, t]) => [JSON.stringify([nativeOwner(t), nativeNumber(t)]), id]),
+  )
   const versions = new Map<number, Map<number, Row>>(),
     parents = new Map<number, Set<number>>(),
     children = new Map<number, Set<number>>()
@@ -58,7 +63,10 @@ export function progression(
   for (const [id, t] of team) {
     if (t.relatedItem) connect(id, t.relatedItem)
     for (const s of [t.title, ...values(t.strategy?.materials)])
-      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) connect(id, +m[1])
+      for (const m of String(s).matchAll(/(?:事项|关联|续|源自|基于|前单)\s*#\s*(\d+)/g)) {
+        const original = byNative.get(JSON.stringify([nativeOwner(t), +m[1]]))
+        if (original !== undefined) connect(id, original)
+      }
     const rows = versions.get(id)!
     for (const [at, x] of events.get(id) || []) {
       const v = x.version || 1
@@ -167,13 +175,23 @@ export function activeSpan(
   return { seconds: spans.length ? Math.round(ms / 1000) : null, partial }
 }
 
-function reflect(p: Paths, cards: Card[], owner: string, versions: Map<number, number>) {
-  if (!owner || !cards.length) return
+function reflect(
+  p: Paths,
+  cards: Card[],
+  owner: string | undefined,
+  versions: Map<number, number>,
+  tickets: Map<number, Ticket>,
+) {
+  if (!cards.length) return
   try {
-    const states = nativeStates(p.cache, owner)
+    const cache = new Map<string, ReturnType<typeof nativeStates>>()
     for (const c of cards) {
+      const ticket = tickets.get(c.item)!
+      const lead = nativeOwner(ticket) ?? owner
+      if (!lead || !versions.has(c.item)) continue
+      if (!cache.has(lead)) cache.set(lead, nativeStates(p.cache, lead))
       const v = versions.get(c.item),
-        r = states.get(c.item)
+        r = cache.get(lead)?.get(nativeNumber(ticket))
       if (v == null || !r || r.version < v) continue
       const status = String(r.status)
         .replaceAll('_', '-')
@@ -255,6 +273,8 @@ export function readCards(
         if (!tickets.has(r.id))
           tickets.set(r.id, {
             item: r.id,
+            nativeNumber: d.nativeNumber,
+            nativeOwner: d.nativeOwner,
             stage: NATIVE[d.status] || 'native',
             title: d.title,
             updated: d.updated,
@@ -305,7 +325,7 @@ export function readCards(
   for (const [id, t] of tickets)
     if (item == null || item === id)
       cards.push(project(t, traces.get(id)!, stats, now, native.get(id), brief))
-  reflect(p, cards, owner, versions)
+  reflect(p, cards, owner, versions, tickets)
   // The worker needs at most one wake-up per visible item. Keep job and
   // message identifiers inside the ledger, never in the panel response.
   if (onDispatch)
@@ -332,6 +352,7 @@ export function readCards(
             ['blocked', 'decision'].includes(raw.codeReview?.status))
             ? { attention: true }
             : {}),
+          ...(raw.nativeNumber ? { nativeNumber: raw.nativeNumber } : {}),
           ...(raw.teamScope ? { team: raw.teamScope.team } : {}),
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...(raw.version ? { version: raw.version } : {}),
@@ -346,6 +367,7 @@ export function readCards(
   Object.assign(
     card,
     {
+      ...(t.nativeNumber ? { nativeNumber: t.nativeNumber } : {}),
       ...(t.teamScope ? { team: t.teamScope.team } : {}),
       authority: authorityView(t.authority, !card.closed && !!t.version),
     },

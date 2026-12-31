@@ -1,14 +1,15 @@
+import { bindingIssue } from '../engine/binding-policy'
 import { tr, language, msg, ui } from './ui/i18n'
 import { highlightLines } from './ui/content'
 import { reviewerTemplate } from './ui/reviewer-template'
 import { state, currentTeam, Page } from './ui/state'
 import type { Team, TeamRole, Group } from './ui/contracts'
 import type { Authority } from '../engine/authority'
-import { $ as required, names, icons, toast, dialog, B, modal, ask, seed } from './shared'
+import { templates, $ as required, names, icons, toast, dialog, B, modal, ask, seed } from './shared'
 import { persist, handleError, upgradeTeam } from './app'
 import { Model } from './model'
 import { render, h } from 'vue'
-import { Organization, drawEdges, showOptions } from './ui/organization'
+import { bindingMessage, Organization, drawEdges, showOptions } from './ui/organization'
 const Org = (() => {
   Object.assign(icons, {
     plus: 'M5 12h14M12 5v14',
@@ -82,11 +83,13 @@ const Org = (() => {
   function props() {
     return {
       team: currentTeam(),
+      peerRoles: templates.filter((t) => t !== currentTeam()).map((t) => t.roles),
       bots: state.botList,
       skills: state.allSkills,
       profile: chosen === 'reviewer' || state.roleTemplates[language].some((p) => p.id === chosen),
       chosen,
       draft,
+      refreshRole: paint,
       onAuthorityChange(next: Authority) {
         if (!('bot' in draft)) return
         if (next.level === 0) delete draft.authority
@@ -132,6 +135,11 @@ const Org = (() => {
     }
     if (arr.some((x) => x.id !== chosen && x.name === d.name)) return toast(msg('名称已存在，请换一个名称'))
 
+    if (!g) {
+      if (chosen === 'r0') d.roleKey = '研发总负责人'
+      const issue = bindingIssue({ ...d, on: true }, currentTeam().roles, props().peerRoles)
+      if (issue) return toast(bindingMessage(issue))
+    }
     if (!g && chosen !== 'r0' && !group(d.group)) return toast(msg('请选择所属分组'))
     if (g && !Model.canMove(currentTeam().groups, d.id, d.parent)) return toast(msg('分组不能移入自身或下级'))
     function upsert<T extends TeamRole | Group>(rows: T[], value: T) {
@@ -310,12 +318,14 @@ const Org = (() => {
     if (a === 'newreviewer') {
       if (dirty()) return toast(msg('请先保存或取消修改'))
       const p = reviewerTemplate(language)
-      const bots = state.botList.filter((b) => b.name === p.name && !b.paused)
+      const bots = state.botList.filter((b) => b.name === p.name)
+      const candidate = bots.length === 1 && !bots[0].paused ? bots[0].id : ''
+      const issue = bindingIssue({ ...p, bot: candidate }, currentTeam().roles, props().peerRoles)
       chosen = 'reviewer'
       draft = {
         ...p,
         group: role('r4')?.group || currentTeam().groups[0]?.id || '',
-        bot: bots.length === 1 ? bots[0].id : '',
+        bot: issue ? '' : candidate,
       }
       sub = 0
       drawer = true
@@ -459,6 +469,7 @@ const Org = (() => {
                 name: old.name + ' 副本',
                 bot: '',
                 roleKey: undefined,
+                allowShared: undefined,
                 authority: undefined,
               }
             : {

@@ -469,3 +469,40 @@ it('accepts omitted Orca bridge data as null only where an empty object is valid
   }
   for (const raw of [false, 0, '', []]) expect(() => decodeRequest('schedulerPreview', raw)).toThrow()
 })
+
+it('rejects saved lead conflicts across teams even for disabled roles, shared roles and stale clients', async () => {
+  const { request, storage } = worker()
+  const role = (id: string, bot: string, name: string) => ({
+    id,
+    bot,
+    name,
+    on: true,
+    group: 'g',
+    icon: '',
+    skills: [],
+    duty: 'test',
+    allowShared: true,
+  })
+  const lead = role('r0', 'a', '负责人'),
+    dev = role('r2', 'b', '前端工程师')
+  const save = (roles: (typeof dev)[], other: (typeof dev)[] = []) =>
+    request('save', { version: 0, settings: { teams: ['A', 'B'], templates: [{ roles }, { roles: other }] } })
+  for (const on of [true, false]) {
+    expect(await save([lead, { ...dev, bot: 'a', on }])).toMatchObject({ conflict: true, reason: 'entry' })
+    expect(await save([lead], [{ ...dev, bot: 'a', on }])).toMatchObject({ conflict: true, reason: 'entry' })
+  }
+  expect(await save([lead, dev, { ...dev, id: 'qa', name: '测试工程师' }])).toMatchObject({
+    conflict: true,
+    reason: 'independent',
+  })
+  expect(await save([lead, { ...dev, roleKey: '研发总负责人' } as typeof dev])).toMatchObject({
+    conflict: true,
+    reason: 'entry',
+  })
+  expect(await save([lead, dev], [{ ...dev, id: 'reviewer', name: '代码审查工程师' }])).toMatchObject({
+    conflict: true,
+    reason: 'independent',
+  })
+  expect(storage.set).not.toHaveBeenCalled()
+  expect(await save([lead, dev], [lead])).toEqual({ version: 1 })
+})

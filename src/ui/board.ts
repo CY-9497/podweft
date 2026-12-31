@@ -99,7 +99,12 @@ function requestList(rows: BoardItem[], s: BoardState) {
           [
             h('span', [
               h('button', { class: 'reqOpen', 'data-a': 'open:' + t.item }, t.title),
-              h('small', (t.team ? t.team + ' · ' : '') + (t.next || t.execution || '—')),
+              h(
+                'small',
+                (t.team ? t.team + ' · ' : '') +
+                  (t.nativeNumber ? '#' + t.nativeNumber + ' · ' : '') +
+                  (t.next || t.execution || '—'),
+              ),
             ]),
             h('span', t.project || '—'),
             h('span', [
@@ -179,7 +184,9 @@ function calendar(rows: BoardItem[], s: BoardState) {
             const a = pos(start(t)),
               b = pos(finish(t)),
               brief = b - a < 32 / s.span
+            const origin = [t.team, t.nativeNumber ? '#' + t.nativeNumber : ''].filter(Boolean).join(' · ')
             const title =
+              (origin ? origin + ' · ' : '') +
               t.title +
               ' · ' +
               phaseText(t) +
@@ -191,7 +198,10 @@ function calendar(rows: BoardItem[], s: BoardState) {
             return h(Fragment, { key: t.item }, [
               h('div', { class: 'taskname taskWithPolicy' }, [
                 h('button', { ...attrs, class: 'timelineOpen' }, [
-                  h('span', [h('b', t.title), h('small', t.project || '—')]),
+                  h('span', [
+                    h('b', t.title),
+                    h('small', [origin, t.project].filter(Boolean).join(' · ') || '—'),
+                  ]),
                 ]),
                 authorityButton(t),
               ]),

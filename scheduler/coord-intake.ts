@@ -22,7 +22,9 @@ import { names, val } from './fields'
 import { checkEncoding } from './transfer'
 import { requireReviewBinding } from './code-review'
 import { checkFirstInput } from './first-task'
-import { resolveTeam } from '../engine/team-scope'
+import { LEAD } from '../engine/labels'
+import { allocateItem, address, nativeOwner, legacyOwner } from '../engine/native-address'
+import { resolveTeam, resolveEntry } from '../engine/team-scope'
 import { validateGrant, ensureGrantRef } from './delegation'
 import { mutate } from './mutation'
 import * as projects from './projects'
@@ -69,14 +71,23 @@ function decision(
     return null
   }
   const target = x.nonProject ? { projectId: null } : resolveNew(db, chat, x)
+  const entry = resolveTeam(db, x.team)?.bots[LEAD]?.id
+  const checkOwner = (item: number) => {
+    const prior = nativeOwner(address(db, item)) ?? legacyOwner(db)
+    ensure(!prior || !entry || prior === entry, '请从原事项的入口 Bot 续办')
+  }
   if ('clarify' in target) return target
   policy.route(x)
   if (x.environment && target.projectId) environments.select(db, target.projectId, x.environment)
   const prior: evolution.Continuation | null = projects.get(db, 'follow:' + id)
-  if (prior) return { duplicate: true, check: prior }
+  if (prior) {
+    checkOwner(prior.continueItem)
+    return { duplicate: true, check: prior }
+  }
   if (projects.get(db, 'intake:' + id)) return { duplicate: true, check: intake(db, id) }
   const follow = evolution.decide(db, target.projectId, x, live, chat)
   if (!follow || !('continueItem' in follow) || follow.action === 'here') return follow
+  checkOwner(follow.continueItem)
   if (!live?.has(follow.coordinatorChat)) return { checkRelated: [follow] }
   if (x.source === 'user' && target.projectId) projects.focus(db, chat, follow.continueItem, 'user')
   projects.put(db, 'follow:' + id, { ...follow, delivery: 'verify' })
@@ -91,7 +102,12 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
   ensure(!(x.nonProject && x.projectId), '非项目单不能同时指定 projectId')
   if (x.decisionGrant) validateGrant(x.decisionGrant)
   if (x.workType === 'maintenance') ensure(!x.nonProject, 'Git 维护须指定已登记项目')
-  const selected = withLedger((db) => resolveTeam(db, x.team))
+  const selected = withLedger((db) => {
+    const existing: Intake | null = projects.get(db, 'intake:' + id)
+    if (existing?.nativeOwner)
+      ensure(existing.nativeOwner === me.entry?.id, '受理号已被另一入口使用，请换用唯一受理号')
+    return resolveEntry(db, me.entry?.id, x.team)
+  })
   if (selected) x = { ...x, team: selected.team }
   const follow =
     x.nonProject && x.relation !== 'continue' ? null : withLedger((db) => decision(db, id, x, me.id, live))
@@ -122,7 +138,7 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
     follow.version +
     '。核对本轮用户授权、原卡和实际版本。仅咨询直接答。已验收的交付需继续时先恢复原生卡，再用 reopen 调整本期范围。未完成的在原单追加或变更。禁止重建原单、另开 Run 或重放派工。按本次消息关联回执，只回结论、边界、待决定项与事项入口，明细留在本单。\n' +
     note
-  const receipt = mail(exe, follow.coordinatorChat, title, body)
+  const receipt = mail(exe, follow.coordinatorChat, title, body, 'handoff', selected?.bots[LEAD]?.id)
   withLedger((db) =>
     projects.put(db, 'follow:' + id, { ...follow, delivery: 'sent', sentRef: receipt.messageId }),
   )
@@ -130,6 +146,7 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
 }
 
 function reserve(db: Connection, me: Chat, x: IntakeInput, id: string, title: string) {
+  resolveEntry(db, me.entry?.id, x.team)
   const target = hasProjects(db) && !x.nonProject ? resolveNew(db, me.id, x) : null
   if (target && 'clarify' in target) return target
   const projectId = target?.projectId
@@ -158,6 +175,7 @@ function reserve(db: Connection, me: Chat, x: IntakeInput, id: string, title: st
   if (!claim(db, id, me.id, title)) return { duplicate: true, check: intake(db, id) }
   const record: Intake = {
     ...intake(db, id),
+    ...(me.entry ? { nativeOwner: me.entry.id } : {}),
     ...target,
     delivery: 'verify',
     nonProject: x.nonProject === true,
@@ -200,7 +218,7 @@ export function start_new(exe: Executable, me: Chat, x: IntakeInput) {
     brief = val(x, 'brief', 6000)
   const result = withLedger((db) => reserve(db, me, x, id, title))
   if (!('record' in result) || !result.record) return result
-  const receipt = mail(exe, 'new', title, message(result.record, x, brief))
+  const receipt = mail(exe, 'new', title, message(result.record, x, brief), 'handoff', me.entry?.id)
   withLedger((db) => {
     const record = intake(db, id)
     record.delivery = 'sent'
@@ -230,7 +248,7 @@ function plan(db: Connection, me: Chat, x: IntakeInput, criteria: string[]) {
   if (configured.decisionGrant)
     ensure(configured.decisionGrant.replyRef !== x.requestRef, '派工消息不能用作用户授权')
   const extra: Planning & Pick<IntakeInput, 'checks' | 'touches'> = { ...configured, ...options }
-  const scope = resolveTeam(db, extra.team)
+  const scope = resolveEntry(db, me.entry?.id, extra.team)
   checkFirstInput(db, x, scope)
   if (scope) extra.team = scope.team
   if (extra.decisionGrant) ensureGrantRef(db, extra.decisionGrant.replyRef)
@@ -292,11 +310,10 @@ export function init(exe: Executable, me: Chat, x: IntakeInput) {
     '请核对原生卡归属和状态，勿重建，核实后用 existing',
   )
   const { title, projectId, intakeId, parentChat, requestRef } = record
-  const item = card.number
+  const number = card.number
   const { decisionGrant, ...planningFields } = extra
   const event = {
     op: 'new' as const,
-    item,
     event: 'intake-' + intakeId,
     intakeId,
     coordinatorChat: me.id,
@@ -311,7 +328,16 @@ export function init(exe: Executable, me: Chat, x: IntakeInput) {
     ...(requestRef ? { parentChat, requestRef } : {}),
   }
   const created = withLedger((db) => {
-    const out = mutate(db, event, me.id)
+    const entry = resolveEntry(db, me.entry?.id, extra.team)?.bots[LEAD]
+    ensure(card.owner?.botId && (!entry || entry.id === card.owner.botId), '原生事项与团队入口不一致')
+    const item = allocateItem(db, card.owner!.botId, number)
+    const out = mutate(db, { ...event, item }, me.id)
+    db.run(
+      "UPDATE tickets SET data=json_set(data,'$.nativeOwner',?,'$.nativeNumber',?) WHERE id=?",
+      card.owner!.botId,
+      number,
+      item,
+    )
     if (decisionGrant && 'rev' in out)
       mutate(
         db,
@@ -324,6 +350,7 @@ export function init(exe: Executable, me: Chat, x: IntakeInput) {
     return out
   })
   if (!('rev' in created)) return created
+  const { item } = created
   const result = cli(exe, 'orchestration', 'run-create', '--objective', '#' + item + ' ' + title)
   const run: string | { runId?: string; id?: string } = result.run ?? result
   const id = typeof run === 'string' ? run : run.runId || run.id
@@ -331,7 +358,13 @@ export function init(exe: Executable, me: Chat, x: IntakeInput) {
   const out = withLedger((db) =>
     mutate(db, { op: 'bind', item, event: 'bind-' + item, version: 1, rev: created.rev, run: id }, me.id),
   )
-  const bound = { ...out, run: id, coordinatorChat: me.id, strategy: policy.route(extra) }
+  const bound = {
+    ...out,
+    nativeNumber: number,
+    run: id,
+    coordinatorChat: me.id,
+    strategy: policy.route(extra),
+  }
   if (!requestRef || x.existing || me.title !== title) return bound
   const label = ('协作 #' + item + ' · ' + title).slice(0, 80)
   try {

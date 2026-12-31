@@ -4,15 +4,17 @@ import { any, digest, uid, withDb, writeFileAtomic, type Paths, type Store } fro
 import type { Storage } from './types'
 
 const receipt = 'rd-orchestrator.installed'
-// Pre-receipt bundles: only exact, normalized versions from 1f8a79e, d1dde03 and v0.3.0.
+// Known bundles without a receipt: exact normalized versions only, through 3d8d25e.
 // Unknown content may be a private customization, even if its timestamp is older.
 const previous: Record<string, string[]> = {
   'SKILL.md': [
+    'b7b1ace94906edfe2dd49ff7282e53b84dde05b7a7ca674116b9ce5cf2a5a348',
     'bc01263e7727d6080ef0937355993ea0bd36aa7f3bd0ac6ece38221ab77b5468',
     '3d913410aff23ed558d3ae875d451d7dac90cef5e6d35c1dededa026e3fe380a',
     '99f342a910f5bebbb62ed7b9f80e0ccbb281bb44d0d8f1a9db027e8aca3961ac',
   ],
   'scripts/engine.cjs': [
+    '9841dcdb6eefe8ca369e911045c619a63e433f4f8df429a4b393885b44cf538b',
     '507316157f78be1918cb6f8fc2e1a8f14385ece9c95807d3d6713f1a1e562b3f',
     '1460821ba9609ada4f29f2410da1db7ce10ec496cb41601b9e39d3df7cafd1ba',
   ],

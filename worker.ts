@@ -1,3 +1,4 @@
+import { newBindingIssue } from './engine/binding-policy'
 import { decodeRequest, type PanelKey, type Payload } from './host/panel-input'
 import { requestReviewer } from './host/reviewer'
 import { previewPush, authorizePush, revokePush } from './engine/publication'
@@ -468,6 +469,8 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       const current = await orca.storage.get('configuration')
       if (version !== (current?.version || 0)) return { conflict: true }
       if (settings.teams.length !== settings.templates.length) throw Error('invalid settings')
+      const reason = newBindingIssue(settings.templates, current?.settings?.templates)
+      if (reason) return { conflict: true, reason }
       const next = { version: version + 1, settings }
       await orca.storage.set('configuration', next)
       return { version: next.version }

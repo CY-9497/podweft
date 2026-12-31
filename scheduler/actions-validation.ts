@@ -1,3 +1,5 @@
+import { nativeNumber, nativeOwner, type Address } from '../engine/native-address'
+import { LEAD } from '../engine/labels'
 import { isDeepStrictEqual } from 'node:util'
 import { requireCoverage } from './case_changes'
 import { load, readLedger } from './actions-ledger'
@@ -97,9 +99,14 @@ export function decide(t: ActionTask, x: Fields) {
   if (!Object.hasOwn(x, 'passed')) x.passed = t.criteria
 }
 
-function show(exe: Executable, item: number): Card {
+function show(exe: Executable, ticket: Address): Card {
+  const item = nativeNumber(ticket)
   const card: Card | undefined = coord.cli(exe, 'bot', 'item', 'show', item).item
   if (!card) throw new ValueError('缺少字段 item')
+  ensure(
+    card.number === item && (!nativeOwner(ticket) || nativeOwner(ticket) === card.owner?.botId),
+    '原生事项入口不符',
+  )
   return card
 }
 
@@ -121,10 +128,10 @@ export function finish(home: FilePath, exe: Executable, t: ActionTask, x: Fields
   )
   ensure(Object.keys(x).length === 1 && Object.hasOwn(x, 'note'), '只传已核实的结单摘要 note')
   const note = safe(summary(t, x.note ?? null), 500)
-  const [me] = coord.identity(exe)
+  const [me] = coord.identity(exe, t.teamScope?.bots[LEAD])
   ensure(me.id === t.coordinatorChat && !me.home, '仅原协调聊天可结单')
-  let card = show(exe, t.item)
-  ensure(card.number === t.item && card.chat?.id === me.id && card.title === t.title, '原卡已变更')
+  let card = show(exe, t)
+  ensure(card.number === nativeNumber(t) && card.chat?.id === me.id && card.title === t.title, '原卡已变更')
   if (card.status !== 'done') {
     ensure(
       ['in-progress', 'in_progress'].includes(card.status) && load(home, t.item).rev === t.rev,
@@ -135,7 +142,7 @@ export function finish(home: FilePath, exe: Executable, t: ActionTask, x: Fields
       'bot',
       'item',
       'set',
-      t.item,
+      nativeNumber(t),
       '--expected-version',
       card.version,
       '--status',
@@ -143,14 +150,14 @@ export function finish(home: FilePath, exe: Executable, t: ActionTask, x: Fields
       '--comment',
       note,
     )
-    card = show(exe, t.item)
+    card = show(exe, t)
     ensure(card.status === 'done', '核对原生卡状态，勿重复写评论')
   }
   return { nativeVersion: card.version }
 }
 
 export function plan(exe: Executable, t: ActionTask, x: Fields) {
-  let card = show(exe, t.item)
+  let card = show(exe, t)
   ensure(card.chat?.id === t.coordinatorChat && card.title === t.title, '已计划，核实原卡身份')
   if (card.status === 'planned' && !t.startedNative) {
     coord.cli(
@@ -158,7 +165,7 @@ export function plan(exe: Executable, t: ActionTask, x: Fields) {
       'bot',
       'item',
       'set',
-      t.item,
+      nativeNumber(t),
       '--expected-version',
       card.version,
       '--status',
@@ -166,7 +173,7 @@ export function plan(exe: Executable, t: ActionTask, x: Fields) {
       '--comment',
       x.note,
     )
-    card = show(exe, t.item)
+    card = show(exe, t)
   }
   if (card.status.replaceAll('_', '-') === 'in-progress') return { nativeVersion: card.version }
 }

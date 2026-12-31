@@ -47,6 +47,8 @@ try {
       return {
         bots: [
           { id: 'lead', name: '研发总负责人' },
+          { id: 'customLead', name: 'Mobile Lead' },
+          { id: 'paused', name: 'Old Lead', paused: true },
           { id: 'cr', name: '代码审查工程师' },
           { id: 'demo', name: '前端工程师' },
         ],
@@ -122,6 +124,55 @@ try {
     await el('#modal [data-a="close"]').click()
   }
   await click('setup')
+  await el('#setup-r0').waitFor()
+  assert.equal(await el('.setupLead #setup-r0').count(), 1)
+  assert.equal(await el('.setupSpecialists .startRole').count(), 7)
+  assert.doesNotMatch(await el('.setupRows').innerText(), /可复用/)
+  assert.match(await el('.setupLead .chip').innerText(), /待保存/)
+  assert.equal(await el('#setupName-r0').inputValue(), '研发总负责人')
+  for (const width of [320, 420, 620]) {
+    await page.setViewportSize({ width, height: 800 })
+    assert.ok(
+      await el('.setupRows input').evaluateAll((nodes) =>
+        nodes.every((n) => n.scrollWidth <= n.clientWidth + 1),
+      ),
+    )
+    assert.ok(await el('.setupRows').evaluate((r) => r.scrollWidth <= r.clientWidth + 1))
+  }
+  await page.setViewportSize({ width: 420, height: 800 })
+  assert.equal(await el('#setup-r0 option[value=customLead]').count(), 1)
+  const selectBot = async (row, id) => {
+    assert.deepEqual(await page.selectOption('#setup-' + row, id), [id])
+    const selected = await el('.setupRows select').evaluateAll((nodes) =>
+      nodes.map((s) => s.value).filter(Boolean),
+    )
+    assert.equal(new Set(selected).size, selected.length)
+  }
+  const disabledBot = async (row, id, disabled = true) =>
+    assert.equal(
+      await el('#setup-' + row + ' option[value="' + id + '"]').evaluate((o) => o.disabled),
+      disabled,
+    )
+  for (let turn = 0; turn < 4; turn++) {
+    await selectBot('r0', 'customLead')
+    await disabledBot('r2', 'customLead')
+    await disabledBot('r2', 'lead', false)
+    await selectBot('r2', 'lead')
+    await disabledBot('r0', 'lead')
+    await selectBot('r0', '')
+    await disabledBot('r2', 'customLead', false)
+    await selectBot('r2', 'customLead')
+    await disabledBot('r0', 'customLead')
+    await selectBot('r0', 'lead')
+    await disabledBot('r2', 'lead')
+    await selectBot('r2', 'demo')
+    await disabledBot('r0', 'demo')
+    await disabledBot('r0', 'customLead', false)
+  }
+  await selectBot('r0', 'customLead')
+  await disabledBot('r1', 'customLead')
+  await disabledBot('r1', 'lead', false)
+  assert.equal(await el('#setup-r0 option[value=paused]').count(), 0)
   await checkInstallation()
   await click('initialize')
   await page.getByText('环境未就绪', { exact: true }).waitFor()
@@ -446,7 +497,7 @@ try {
   await go(2)
   await el('#orgDesign .scene').waitFor()
   assert.match(await el('#orgDesign').innerText(), /8 个岗位/)
-  const org = (action) => page.click('#orgDesign [data-act="' + action + '"]')
+  const org = (action) => page.click('#orgDesign [data-act="' + action + '"]:visible')
   const field = (name) => el('#orgDesign [data-bind="' + name + '"]')
   const groupName = '演练 <项目> & 研发'
   const group = el('#orgDesign .group').filter({ hasText: groupName })
@@ -477,6 +528,76 @@ try {
   await page.fill('#q', '')
   await go(3)
   await el('[data-act="profile"]').waitFor()
+  await org('role:r2')
+  await org('pick:bot')
+  assert.ok(await el('[data-act="set:bot:lead"]').isDisabled())
+  await page.keyboard.press('Escape')
+  await org('role:r0')
+  await org('pick:bot')
+  assert.ok(await el('[data-act="set:bot:demo"]').isDisabled())
+  await page.keyboard.press('Escape')
+  const pickBot = async (role, bot, save = true) => {
+    await org('role:' + role)
+    await org('pick:bot')
+    await org('set:bot:' + bot)
+    await org(save ? 'save' : 'cancel')
+    if (!save) await el('#confirmOrg').click()
+    const { settings } = await request('pw.settings')
+    const roles = settings.templates[0].roles
+    if (save) assert.equal(roles.find((r) => r.id === role).bot, bot)
+    else assert.notEqual(roles.find((r) => r.id === role).bot, bot)
+    const lead = roles.find((r) => r.id === 'r0').bot
+    assert.ok(lead && roles.every((r) => r.id === 'r0' || r.bot !== lead))
+  }
+  const checkLink = async (role, bot) => {
+    await org('role:' + role)
+    await org('pick:bot')
+    assert.ok(await el('[data-act="set:bot:' + bot + '"]').isDisabled())
+    await page.keyboard.press('Escape')
+  }
+  await pickBot('r0', 'customLead', false)
+  await checkLink('r2', 'lead')
+  for (let turn = 0; turn < 2; turn++) {
+    await pickBot('r0', 'customLead')
+    await checkLink('r2', 'customLead')
+    await pickBot('r2', 'lead')
+    await checkLink('r0', 'lead')
+    await pickBot('r0', 'demo')
+    await checkLink('r2', 'demo')
+    await pickBot('r2', 'customLead')
+    await pickBot('r0', 'lead')
+    await pickBot('r2', 'demo')
+    await checkLink('r0', 'demo')
+  }
+  await page.reload()
+  await count.waitFor()
+  await go(3)
+  await checkLink('r2', 'lead')
+  await checkLink('r0', 'demo')
+  await org('role:r3')
+  await org('pick:bot')
+  assert.ok(await el('[data-act="set:bot:demo"]').isDisabled())
+  await page.keyboard.press('Escape')
+  await el('#allowShared').check()
+  await org('pick:bot')
+  assert.ok(await el('[data-act="set:bot:demo"]').isEnabled())
+  assert.ok(await el('[data-act="set:bot:lead"]').isDisabled())
+  await page.keyboard.press('Escape')
+  await page.selectOption('#roleKey', '测试工程师')
+  assert.equal(await el('#allowShared').count(), 0)
+  await org('pick:bot')
+  assert.ok(await el('[data-act="set:bot:demo"]').isDisabled())
+  await page.keyboard.press('Escape')
+  await org('cancel')
+  await el('#confirmOrg').click()
+  // A Bot named after the optional reviewer might already be the lead.
+  await pickBot('r0', 'cr')
+  await org('newreviewer')
+  assert.match(await el('[data-act="pick:bot"]').innerText(), /暂不绑定/)
+  await org('cancel')
+  await el('#confirmOrg').click()
+  await pickBot('r0', 'lead')
+  await org('role:r2')
   await org('newreviewer')
   assert.equal(await field('name').inputValue(), '代码审查工程师')
   await org('save')
@@ -1006,6 +1127,76 @@ try {
   await el('.deliveryEntry').nth(1).locator('.receiptrow').click()
   assert.match(await drawer.locator('.note').innerText(), /回执末行/)
   await click('dismiss')
+  // Exercise a fresh setup separately so earlier legacy panel checks retain their baseline.
+  storage.clear()
+  await page.reload()
+  await el('[data-a="teams"]:visible').click()
+  await el('#modal [data-a="setup"]').click()
+  await el('#setupName-r0').fill('协调人')
+  await el('#setupName-r2').fill('   ')
+  await click('starterSave')
+  await el('.setupError:not(:empty)').waitFor()
+  assert.equal(storage.has('configuration'), false)
+  await el('#setupName-r2').fill('协调人')
+  await selectBot('r0', 'customLead')
+  await click('starterSave')
+  await el('.setupError:not(:empty)').waitFor()
+  assert.equal(storage.has('configuration'), false)
+  await el('#setupName-r2').fill('客户端开发')
+  await el('#setupName-r1').fill('技术设计')
+  await click('starterSave')
+  await el('.setupLead .chip').filter({ hasText: '已绑定' }).waitFor()
+  const setupSettings = storage.get('configuration').settings
+  assert.equal(setupSettings.templates.length, 1)
+  const savedRole = (id) => storage.get('configuration').settings.templates[0].roles.find((r) => r.id === id)
+  assert.equal(savedRole('r0').name, '协调人')
+  assert.equal(savedRole('r0').bot, 'customLead')
+  assert.equal(savedRole('r1').name, '技术设计')
+  assert.equal(savedRole('r2').roleKey, '前端工程师')
+  await page.reload()
+  await el('[data-a="teams"]:visible').click()
+  await el('#modal [data-a="setup"]').click()
+  await el('#setupName-r0').waitFor()
+  assert.equal(await el('#setupName-r0').inputValue(), '协调人')
+  assert.equal(await el('#setupName-r2').inputValue(), '客户端开发')
+  await disabledBot('r2', 'customLead')
+  await selectBot('r2', '')
+  await selectBot('r0', 'demo')
+  await selectBot('r2', 'customLead')
+  await disabledBot('r2', 'demo')
+  await disabledBot('r0', 'customLead')
+  await el('#setupName-r0').fill('移动交付')
+  await el('.onboarding [data-a="publishScope"]').click()
+  await el('.setupError:not(:empty)').waitFor()
+  assert.equal(savedRole('r0').name, '协调人')
+  await click('starterSave')
+  await el('.setupLead .chip').filter({ hasText: '已绑定' }).waitFor()
+  assert.equal(savedRole('r0').bot, 'demo')
+  assert.equal(savedRole('r0').name, '移动交付')
+  assert.equal(savedRole('r2').bot, 'customLead')
+  assert.equal(savedRole('r2').roleKey, '前端工程师')
+  await el('#modal [data-a="close"]').click()
+  await el('[data-a="teams"]:visible').click()
+  await el('#duplicate input').fill('第二团队')
+  await el('#duplicate [name="blank"]').click()
+  await el('header [data-a="teams"]:visible').filter({ hasText: '第二团队' }).waitFor()
+  await el('[data-a="teams"]:visible').click()
+  await el('#modal [data-a="setup"]').click()
+  await el('#setup-r0').waitFor()
+  assert.equal(await el('#setup-r0').inputValue(), '')
+  await disabledBot('r0', 'demo', false)
+  await disabledBot('r2', 'demo')
+  await disabledBot('r0', 'customLead')
+  await selectBot('r0', 'demo')
+  await selectBot('r2', 'customLead')
+  await click('starterSave')
+  await el('.setupLead .chip').filter({ hasText: '已绑定' }).waitFor()
+  const snapshot = storage.get('configuration').settings.templates
+  assert.equal(snapshot.length, 2)
+  for (const t of snapshot) {
+    assert.equal(t.roles.find((r) => r.id === 'r0').bot, 'demo')
+    assert.ok(t.roles.every((r) => r.id === 'r0' || r.bot !== 'demo'))
+  }
   const portable = execFileSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', 'tools/preview.mjs', join(home, 'portable.html')],

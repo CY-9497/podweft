@@ -1,3 +1,4 @@
+import { nativeNumber, nativeOwner } from './native-address'
 import { hasReference } from '../host/cli-contract'
 import { readSessions } from '../host/sessions'
 import { cardPath, statusEvents } from '../host/items'
@@ -63,11 +64,11 @@ const ownerOf = (db: Store): string | undefined => db.one("SELECT data FROM conf
 const populated = (v: unknown) => (v && typeof v === 'object' ? Object.keys(v).length > 0 : !!v)
 
 export function current(db: Store, owner: string, t: ManualTask): Card | null {
-  const found = statusEvents(db, owner, t.item)
+  const found = statusEvents(db, owner, nativeNumber(t))
   const r = found[0]
   if (found.length !== 1 || !r.chat || r.chat !== t.coordinatorChat || r.title !== t.title) return null
   return {
-    number: t.item,
+    number: nativeNumber(t),
     title: t.title,
     chat: { id: r.chat },
     owner: { botId: owner },
@@ -113,12 +114,12 @@ export function matchesOwner(t: ManualTask, card: Card | null, m?: NativeCard): 
 }
 
 export function candidates(db: Store, cache: string, tasks: readonly ManualTask[]) {
-  const owner = ownerOf(db)
-  if (!owner) return []
+  const fallback = ownerOf(db)
   return withDb(cardPath(cache), (cards) => {
     const result: Candidate[] = []
     for (const task of tasks) {
-      if (!eligible(task)) continue
+      const owner = nativeOwner(task) ?? fallback
+      if (!owner || !eligible(task)) continue
       const card = current(cards, owner, task)
       if (matchesOwner(task, card, mirror(db, task.item))) result.push({ owner, task, card })
     }
@@ -146,7 +147,7 @@ export function releasable(cache: string, t: ManualTask) {
 interface ReconcileOptions {
   safe: (t: ManualTask) => boolean
   reviewed?: (t: ManualTask) => boolean
-  importCard: (card: Card) => void
+  importCard: (card: Card, item: number) => void
   encode: (data: unknown) => string
   now: () => string
 }
@@ -160,14 +161,14 @@ export function reconcile(
   tasks: readonly ManualTask[],
   options: ReconcileOptions,
 ): Releases {
-  const owner = ownerOf(db)
+  const fallback = ownerOf(db)
   const result: Releases = { released: [], held: [], wake: [] }
-  if (!owner) return result
   const byId = new Map(tasks.map((t) => [t.item, t]))
   for (const old of expected) {
     const item = old.task.item
     const t = byId.get(item)
-    if (owner !== old.owner || !t || !isDeepStrictEqual(t, old.task)) continue
+    const owner = t && (nativeOwner(t) ?? fallback)
+    if (!owner || owner !== old.owner || !t || !isDeepStrictEqual(t, old.task)) continue
     const lookup = () => withDb(cardPath(cache), (cards) => current(cards, owner, t))
     const card = lookup()
     const m = mirror(db, item)
@@ -176,7 +177,7 @@ export function reconcile(
     if (db.one('SELECT 1 FROM events WHERE token=?', token)) continue
     const allow = options.safe(t)
     if (!isDeepStrictEqual(lookup(), card)) continue
-    if (allow || card.version > (m?.nativeVersion ?? 0)) options.importCard(card)
+    if (allow || card.version > (m?.nativeVersion ?? 0)) options.importCard(card, item)
     if (!allow || t.rev == null) {
       result.held.push(item)
       continue
@@ -242,8 +243,8 @@ interface ChatList {
   bot?: string
   chats?: { id: string; closed?: boolean; home?: boolean }[]
 }
-export function activeChild(listing: ChatList, chat: string) {
-  return listing.bot === LEAD && listing.chats?.some((c) => c.id === chat && !c.closed && !c.home)
+export function activeChild(listing: ChatList, chat: string, manager: string = LEAD) {
+  return listing.bot === manager && listing.chats?.some((c) => c.id === chat && !c.closed && !c.home)
 }
 export function readyText(t: ManualTask) {
   const req = t.workspaceWait!
@@ -273,7 +274,7 @@ export function claimWake(
   const record = pending(db).find((r) => r.status === 'pending' && isDeepStrictEqual(r.target, target))
   if (!record || !ready.some((d) => isDeepStrictEqual(d, target))) return { error: 'stale' } as const
   const t = tasks.find((v) => v.item === target.item)
-  const owner = ownerOf(db)
+  const owner = t && (nativeOwner(t) ?? ownerOf(db))
   if (!t?.workspaceWait || !owner || t.coordinatorChat !== target.coordinatorChat)
     return { error: 'blocked' } as const
   const card = withDb(cardPath(cache), (cards) => current(cards, owner, t))

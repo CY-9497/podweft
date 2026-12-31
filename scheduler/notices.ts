@@ -1,3 +1,4 @@
+import { nativeNumber } from '../engine/native-address'
 import { hasReference } from '../host/cli-contract'
 import { decodeLedger, encodeLedger } from '../engine/codec'
 import { summarize, type Notice, noticeTarget as target, matchesNotice as match } from '../engine/health'
@@ -113,7 +114,7 @@ export function deliverNotice(
         if (!now || now.from !== actor || !n || !match(n, now) || !permits(t, card)) return
         if (
           live &&
-          (live.number !== t.item ||
+          (live.number !== nativeNumber(t) ||
             live.title !== t.title ||
             live.chat?.id !== t.coordinatorChat ||
             !Number.isSafeInteger(live.version) ||

@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Destination } from '../engine/model'
-import { HOME, identity, mail, type Executable } from './coord-host'
+import { address } from '../engine/native-address'
+import { LEAD } from '../engine/labels'
+import { HOME, cli, identity, mail as deliver, type Executable } from './coord-host'
 import { type Connection, transaction } from './runtime'
 import { ValueError } from './collections'
 
@@ -11,13 +13,27 @@ export function signal(
 ) {
   const { coordinatorChat: chat, item, version, job, step } = target
   const [me, live] = identity(exe)
-  if (!chat || !live.has(chat) || chat === me.id) throw new ValueError('目标聊天不在线，先核实原事项')
+  if (!chat || chat === me.id) throw new ValueError('目标聊天不在线，先核实原事项')
   const db = transaction(HOME)
+  let entry: import('../engine/role-binding').Binding | undefined
   try {
+    entry = address(db, item).teamScope?.bots[LEAD]
     if (!ready(db).some((dest) => isDeepStrictEqual(dest, target))) return false
   } finally {
     db.finish(false)
   }
+  if (entry && entry.id !== me.entry?.id) {
+    const listing = cli(exe, 'bot', 'chats', '--bot', entry.id)
+    if (
+      listing.bot !== entry.name ||
+      !listing.chats?.some(
+        (c: { id: string; home?: boolean; closed?: boolean }) => c.id === chat && !c.closed && !c.home,
+      )
+    )
+      throw new ValueError('目标入口已变化')
+  } else if (!live.has(chat)) throw new ValueError('目标聊天不在线，先核实原事项')
+  const mail = (ex: Executable, id: string, subject: string, body: string) =>
+    deliver(ex, id, subject, body, 'handoff', entry?.id ?? me.entry?.id)
   const subject = '#' + item + ' '
   const prefix = '[RD-READY] #' + item + ' v' + version + ' '
   if (step === 'workspace') {

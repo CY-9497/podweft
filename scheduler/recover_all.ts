@@ -1,3 +1,6 @@
+import { nativeOwner, nativeNumber, address } from '../engine/native-address'
+import { publishedTeams } from '../engine/team-scope'
+import type { Binding } from '../engine/role-binding'
 import { isDeepStrictEqual } from 'node:util'
 import { writeFileSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,7 +31,7 @@ import { now, dump } from './task-helpers'
 export { PREFIX, check_owner, classify, discover, disposition, inventory, signature }
 export const OUTCOMES = ['continued', 'running', 'waiting', 'blocked', 'done']
 
-export function send(exe: Executable, n: number, record: Notice) {
+export function send(exe: Executable, n: number, record: Notice, target = MANAGER) {
   const token = record.notice
   const text =
     '[RD-RECOVER] #' +
@@ -44,7 +47,7 @@ export function send(exe: Executable, n: number, record: Notice) {
     'orchestration',
     'send',
     '--to',
-    'bot:' + MANAGER,
+    'bot:' + target,
     '--chat',
     record.signature[0],
     '--type',
@@ -75,9 +78,9 @@ export function notify_one(
   rev: number,
 ): Inspection {
   const [actor, live] = identity(exe)
-  ensure(actor.home && actor.id === home, '入口已变更')
+  ensure(actor.home && actor.id === home && (!actor.entry || actor.entry.id === owner), '入口已变更')
   live.delete(home)
-  const card = show(exe, n)
+  const card = show(exe, listed.number)
   const key = PREFIX + n
   const { row, rec } = withLedger(HOME, true, (db) => {
     check_owner(db, owner)
@@ -102,7 +105,7 @@ export function notify_one(
   if (!rec) return row
   let message: string
   try {
-    message = send(exe, n, rec)
+    message = send(exe, n, rec, actor.entry?.id)
   } catch (error) {
     if (error instanceof Exit) throw error
     return { ...row, status: 'verify', notice: rec.notice, reason: '投递结果未知，先核对原消息，禁止重发' }
@@ -124,24 +127,29 @@ export function notify_one(
 export function inspect_all(exe: Executable, notify: boolean, item: number | null = null) {
   let live: Set<string>
   let home: string | undefined
-  if (notify) {
-    const [me, active] = identity(exe)
+  let entry: Binding | undefined
+  // Without a published team, an offline diagnostic scan can still use the original manager.
+  const scoped = withLedger(HOME, false, (db) => publishedTeams(db).length > 0)
+  const session = notify || scoped ? identity(exe) : undefined
+  if (session) entry = session[0].entry
+  if (notify && session) {
+    const [me, active] = session
     ensure(me.home, '仅研发总负责人 Home 可发起全局恢复')
     home = me.id
     live = active
     live.delete(home)
   } else {
-    const { chats }: { chats?: Chat[] } = cli(exe, 'bot', 'chats', '--bot', MANAGER)
+    const { chats }: { chats?: Chat[] } = cli(exe, 'bot', 'chats', '--bot', entry?.id ?? MANAGER)
     if (!Array.isArray(chats)) throw new ValueError('未能核实岗位聊天')
     live = new Set(chats.filter((c) => !c.closed && !c.home).map((c) => c.id))
   }
-  const [owner, cards] = inventory(exe)
+  const [owner, cards] = inventory(exe, entry?.name, entry?.id)
   const result = discover(owner, cards, live)
   if (home) {
     for (const [i, row] of result.items.entries()) {
       if (row.status !== 'inspect' || row.rev == null || (item !== null && row.item !== item)) continue
       try {
-        result.items[i] = notify_one(exe, row.item, owner, home, cards[row.item], row.rev)
+        result.items[i] = notify_one(exe, row.item, owner, home, cards[row.nativeNumber ?? row.item], row.rev)
       } catch (error) {
         if (error instanceof Exit) throw error
         row.status = 'review'
@@ -181,9 +189,15 @@ export function transition(args: Command) {
     const rec = noticeFor(db, item)
     if (!rec || rec.notice !== args.notice) throw new ValueError('通知已失效或不存在')
     ensure(fromHome ? me.home : !me.home && me.id === rec.signature[0], '非本次恢复所属聊天')
-    return rec
+    const ticket = address(db, item)
+    ensure(
+      (!me.entry || me.entry.id === rec.owner) && (!nativeOwner(ticket) || nativeOwner(ticket) === rec.owner),
+      '仅原入口 Bot 可以核实这条恢复通知',
+    )
+    return { ...rec, number: nativeNumber(ticket) }
   })
-  const card = action === 'take' || (action === 'resolve' && proof === 'stale') ? show(orca, item) : undefined
+  const card =
+    action === 'take' || (action === 'resolve' && proof === 'stale') ? show(orca, prior.number) : undefined
   if (action === 'take') {
     const run = prior.signature[1]
     const response = cli(orca, 'orchestration', 'run-show', '--id', run)
@@ -252,7 +266,10 @@ export function transition(args: Command) {
       if (proof === 'settled') ensure(rec.confirmed, '先核实并确认上轮报告')
       if (proof === 'stale')
         ensure(
-          !unchanged || (card?.number === item && card.version !== rec.nativeVersion),
+          !unchanged ||
+            (card?.number === prior.number &&
+              card.owner?.botId === rec.owner &&
+              card.version !== rec.nativeVersion),
           '通知未失效，请核实真实投递状态',
         )
       rec.status = 'resolved'

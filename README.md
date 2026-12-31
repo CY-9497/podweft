@@ -119,7 +119,7 @@ If the CLI returns `approval_required`, review the requested permissions and fin
 On an empty board, click **Set up and send a first task**, or open **Set up team** from the team menu. You need **one lead and one specialist**. You can skip the project and business accounts for this read-only exercise.
 
 1. **Check the installation.** The wizard checks the local Orca CLI, Node.js, the task ledger and scheduler scripts. You can browse templates and Skills before sending anything.
-2. **Link the Bots.** Create or enable a single Codex Bot named exactly `研发总负责人` (Engineering lead). Keep this name even in English mode. Link one specialist, such as an architect. Specialists can keep their own names. The operations role requires a real project and is unavailable for this exercise.
+2. **Link the Bots.** Choose an active Codex Bot with a unique name as the team lead and link a specialist such as an architect. Edit role names without changing their scheduling functions or renaming Orca Bots. Selections marked **Unsaved** are still drafts. The operations role requires a real project and is unavailable for this exercise.
 3. **Select Create team template.** This creates a separate team, five workflow templates and a local ledger if needed. To request missing Bots, accept their creation cards in Orca, then return and select **Refresh and link roles**.
 4. **Install and link missing Skills**, then **Publish role bindings**. Check which team will handle new requests. Existing scripts are preserved. If versions differ, compare local edits with the bundled guide and scripts in **Skills** before upgrading.
 5. **Send the first task.** Choose a specialist, confirm and click **Send first task**. The lead asks the specialist to total the tickets received over two days. Check the wizard or board for the registered item, assignment and linked reply. The expected answer is **17 + 25 = 42**.
@@ -212,7 +212,9 @@ The scheduler checks whether each step is complete and verifies approvals and ac
 | Add related work | The lead can append acceptance criteria to an existing item and group changes that share a project, environment and delivery schedule. |
 | Develop independent features concurrently | Each request tracks its own replies. Specialists on the same request use the same workspace. Work defaults to the primary Git worktree. Conflicting edits queue unless large requests require concurrent coding and independent verification. |
 
-Teams share the local ledger, native item entry point, accounts and environment reservations. Published teams use their own specialist bindings. Older configurations without published bindings continue to match Bots by name.
+Teams can use separate lead Bots or share one. A dedicated lead routes directly to its team. For a shared lead, specify the team or use the matching default. If the default belongs to another lead, name the team explicitly. Lead Bots cannot fill execution roles on any team. Disabling a role retains its binding. To swap Bots, unlink one role first. Ordinary roles require explicit permission to share a Bot. QA and code review require dedicated Bots.
+
+Teams share the local ledger, accounts, workspaces and environment reservations. Podweft identifies a native item by its lead Bot and original number. Active requests keep their original bindings. Older configurations without published bindings continue to match Bots by name.
 
 ### Decision authority
 

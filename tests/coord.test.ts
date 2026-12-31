@@ -529,3 +529,148 @@ it.each([{}, { ok: false }, { item: { number: 11 } }])(
     expect(orca).toHaveBeenCalledOnce()
   },
 )
+
+it('routes two owners with native #23 through independent intakes, approvals and finish calls', async () => {
+  const { coord, p, run } = await scenario()
+  const { publishTeam } = await import('../engine/team-scope')
+  const { run: act } = await import('../scheduler/actions')
+  const { execute } = await import('../scheduler/rd')
+  const { readCards } = await import('../engine/ledger')
+  const bots = ['Desktop Lead', 'Mobile Lead'].map((name, i) => ({ name, id: 'lead-' + i }))
+  const settings = {
+    version: 1,
+    settings: {
+      teams: ['桌面', '移动'],
+      templates: bots.map((bot) => ({
+        roles: [{ id: 'r0', name: '项目经理', roleKey: '研发总负责人', on: true, bot: bot.id }],
+      })),
+    },
+  }
+  const cards = bots.map((bot, i) => ({
+    ...card,
+    number: 23,
+    owner: { botId: bot.id },
+    chat: { id: randomUUID(), home: false, self: true },
+    title: '相同需求',
+    version: 1,
+    status: 'planned',
+    n: i,
+  }))
+  const homes = bots.map(() => ({ id: randomUUID(), home: true, self: true }))
+  let active = 0,
+    home = true
+  const mail: string[] = []
+  const updates: number[] = []
+  orca.mockImplementation((_exe, args) => {
+    const cmd = args.slice(0, 2).join(' '),
+      v = (k: string) => args[args.indexOf(k) + 1]
+    if (cmd === 'bot list') return { bots }
+    const bot = bots[active],
+      c = cards[active]
+    if (cmd === 'bot chats') {
+      const target = args.includes('--bot') ? bots.find((b) => [b.name, b.id].includes(v('--bot'))) : bot
+      if (!target) throw Error('wrong lead')
+      return {
+        bot: target.name,
+        chats: [
+          { ...homes[active], self: home && target === bot },
+          { ...c.chat, self: !home && target === bot },
+        ],
+      }
+    }
+    if (cmd === 'orchestration send') {
+      mail.push(v('--to'))
+      return { messageId: 'msg_new' + active }
+    }
+    if (cmd === 'orchestration run-create') return { runId: 'run_' + active }
+    if (cmd === 'bot item') {
+      if (args[2] === 'list') return { botName: bot.name, botId: bot.id, items: [c] }
+      if (args[2] !== 'add') expect(args[3]).toBe('23')
+      if (args[2] === 'set') {
+        expect(+v('--expected-version')).toBe(c.version)
+        c.status = v('--status')
+        c.version++
+        updates.push(active)
+      }
+      return { item: { ...c } }
+    }
+    throw Error('unexpected ' + cmd)
+  })
+  const ids: number[] = []
+  for (const team of [0, 1]) {
+    expect(
+      publishTeam(p.db, settings, { team, confirmed: true, version: 1, revision: 0 }, bots).error,
+    ).toBeUndefined()
+  }
+  for (active of [0, 1]) {
+    const x = { ...request, title: cards[active].title, intakeId: 'entry' + active }
+    home = true
+    if (active === 1)
+      expect(JSON.stringify(run('open', { ...x, intakeId: 'entry0' }))).toContain('受理号已被另一入口使用')
+    expect(run('open', x)).toMatchObject([{ sent: true }])
+    expect(run('overview', {})).toMatchObject({ open: [], starting: [{ title: x.title }] })
+    home = false
+    const result = run('init', {
+      ...x,
+      requestRef: 'msg_new' + active,
+      project: 'demo',
+      size: 'M',
+      requiredSteps: ['requirements'],
+      criteria: ['test'],
+      doneMeans: 'ready',
+    }) as { item: number }
+    ids.push(result.item)
+    act({ action: 'act', arg: String(result.item), orca: 'fake' }, { action: 'plan', note: 'start' }, execute)
+    const task = withDb(p.db, (db) => db.tickets().find((t) => t.item === result.item)!)
+    expect(task.teamScope?.team).toBe(settings.settings.teams[active])
+    expect(coord.manager_item('fake', task).number).toBe(23)
+  }
+  expect(mail).toEqual(['bot:lead-0', 'bot:lead-1'])
+  expect(ids[0]).not.toBe(ids[1])
+  expect(updates).toEqual([0, 1])
+  active = 1
+  const opt = { action: 'act', arg: String(ids[1]), orca: 'fake' }
+  const review = act(
+    opt,
+    { action: 'approve', step: 'requirements', artifact: 'scope.md', note: '确认范围' },
+    execute,
+  )
+  expect(cards.map((c) => c.status)).toEqual(['in-progress', 'needs-you'])
+  const approval = withDb(p.db, (db) => db.tickets().find((t) => t.item === ids[1])!.approval)
+  expect(approval).toBeTruthy()
+  expect(review).toMatchObject({ stage: 'decision' })
+  if (!('rev' in review)) throw Error('missing approval revision')
+  execute({
+    action: 'apply',
+    orca: 'fake',
+    sandbox: null,
+    arg: JSON.stringify({
+      op: 'answer',
+      event: 'approved',
+      item: ids[1],
+      version: 1,
+      rev: review.rev,
+      request: approval?.id,
+      choice: 'approve',
+      replyRef: 'user_mobile',
+      verified: true,
+      note: '同意',
+    }),
+  })
+  expect(cards.map((c) => c.status)).toEqual(['in-progress', 'in-progress'])
+  expect((readCards(p, 'list') as { cards: unknown[] }).cards).toHaveLength(2)
+  active = 1
+  expect(() =>
+    act({ action: 'act', arg: String(ids[0]), orca: 'fake' }, { action: 'build', note: 'wrong' }, execute),
+  ).toThrow()
+  withDb(
+    p.db,
+    (db) => db.run("UPDATE tickets SET data=json_set(data,'$.stage','done') WHERE id=?", ids[1]),
+    'write',
+  )
+  expect(
+    act({ action: 'act', arg: String(ids[1]), orca: 'fake' }, { action: 'finish', note: 'done' }, execute),
+  ).toMatchObject({ stage: 'done' })
+  expect(cards.map((c) => c.status)).toEqual(['in-progress', 'done'])
+  expect(updates).toEqual([0, 1, 1, 1, 1])
+})

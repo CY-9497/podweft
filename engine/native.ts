@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process'
 import { type Paths, type Cli, withDb, digest, iso, canonicalJson } from './store'
 import { available, notifications, type Destination } from './queue'
 import { type Config, config, bytes, resources } from './config'
+import { address } from './native-address'
+import { botName } from './role-binding'
 import { LEAD, valid } from './labels'
 import {
   type ManualTask,
@@ -118,9 +120,17 @@ function sync(p: Paths): Releases {
             return false
           }
         },
-        importCard(card) {
-          const { number: item, title, status, chat, updatedAt } = card
-          const data = { item, title, status, chat: chat.id, updated: iso(updatedAt) }
+        importCard(card, item) {
+          const { number: nativeNumber, title, status, chat, updatedAt } = card
+          const data = {
+            item,
+            nativeNumber,
+            nativeOwner: card.owner.botId,
+            title,
+            status,
+            chat: chat.id,
+            updated: iso(updatedAt),
+          }
           db.run(
             'INSERT INTO native(id,data,version) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=excluded.version WHERE excluded.version>=native.version',
             item,
@@ -141,8 +151,9 @@ function sync(p: Paths): Releases {
 async function notify(p: Paths, target: Destination, cli: Cli) {
   const chat = target.coordinatorChat
   if (!valid(chat)) return 'unavailable'
-  const listing = await cli('bot', 'chats', '--bot', LEAD, '--environment', 'local')
-  if (!activeChild(listing, chat)) return 'unavailable'
+  const manager = withDb(p.db, (db) => botName(address(db, target.item), LEAD))
+  const listing = await cli('bot', 'chats', '--bot', manager, '--environment', 'local')
+  if (!activeChild(listing, chat, manager)) return 'unavailable'
   const claim = withDb(
     p.db,
     (db) => {

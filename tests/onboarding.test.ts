@@ -183,133 +183,145 @@ it('preserves the uncertain first delivery when an older ledger is read-only', a
   expect(await start()).toEqual({ sent: false })
   expect(send).toHaveBeenCalledTimes(1)
 })
-it('takes the panel request through real coord init, one assignment, verified reply and native finish', async () => {
-  const { p, bots, start, send, publish, preview } = await fixture()
-  publish()
-  expect(await start()).toEqual({ sent: true })
-  const body = send.mock.calls[0].at(-1)!
-  const spec = JSON.parse(body.split('\n')[2])
-  const assignment = JSON.parse(body.split('\n').at(-1)!)
-  const lead = randomUUID(),
-    chat = randomUUID()
-  const item = {
-    number: 7,
-    title: spec.title,
-    chat: { id: lead },
-    owner: { botId: 'lead' },
-    updatedAt: Date.now(),
-    version: 1,
-    status: 'planned',
-  }
-  const reply = {
-    id: 'msg_answer',
-    run_id: 'run_7',
-    type: 'answer',
-    thread_id: 'msg_question',
-    from_handle: 'orca_session_id:' + chat,
-    to_handle: 'orca_session_id:' + lead,
-    delivered_at: stamp,
-    body: '17 + 25 = 42',
-  }
-  let subject = '',
-    mail: Row[] = [reply]
-  vi.resetModules()
-  const { Path, stdin } = await import('../scheduler/runtime')
-  const host = await import('../host/cli')
-  const home = vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
-  const input = vi.spyOn(stdin, 'read').mockReturnValue(JSON.stringify(spec))
-  const mock = vi.spyOn(host, 'runOrcaSync').mockImplementation((_exe, args): Row => {
-    const value = (key: string) => args[args.indexOf(key) + 1]
-    const sub = args.slice(0, 2).join(' ')
-    if (sub === 'bot list') return { bots }
-    if (sub === 'bot chats') {
-      const bot = value('--bot')
-      return {
-        bot,
-        chats:
-          bot === bots[0].name
-            ? [{ id: lead, home: false, self: true }]
-            : [{ id: chat, home: false, title: subject }],
+it.each(['研发总负责人', 'Delivery lead'])(
+  'takes a request from %s through real coord init, assignment, verified reply and native finish',
+  async (name) => {
+    const { p, bots, start, send, publish, preview } = await fixture()
+    bots[0].name = name
+    writeFileSync(join(p.home, '.orca', 'bots', 'lead', 'bot.json'), JSON.stringify(bots[0]))
+    publish()
+    expect(await start()).toEqual({ sent: true })
+    const body = send.mock.calls[0].at(-1)!
+    const spec = JSON.parse(body.split('\n')[2])
+    const assignment = JSON.parse(body.split('\n').at(-1)!)
+    const lead = randomUUID(),
+      chat = randomUUID()
+    const item = {
+      number: 7,
+      title: spec.title,
+      chat: { id: lead },
+      owner: { botId: 'lead' },
+      updatedAt: Date.now(),
+      version: 1,
+      status: 'planned',
+    }
+    const reply = {
+      id: 'msg_answer',
+      run_id: 'run_7',
+      type: 'answer',
+      thread_id: 'msg_question',
+      from_handle: 'orca_session_id:' + chat,
+      to_handle: 'orca_session_id:' + lead,
+      delivered_at: stamp,
+      body: '17 + 25 = 42',
+    }
+    let subject = '',
+      mail: Row[] = [reply]
+    vi.resetModules()
+    const { Path, stdin } = await import('../scheduler/runtime')
+    const host = await import('../host/cli')
+    const home = vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
+    const input = vi.spyOn(stdin, 'read').mockReturnValue(JSON.stringify(spec))
+    const mock = vi.spyOn(host, 'runOrcaSync').mockImplementation((_exe, args): Row => {
+      const value = (key: string) => args[args.indexOf(key) + 1]
+      const sub = args.slice(0, 2).join(' ')
+      if (sub === 'bot list') return { bots }
+      if (sub === 'bot chats') {
+        const key = args.includes('--bot') ? value('--bot') : bots[0].id
+        const bot = bots.find((b) => b.id === key || b.name === key)?.name
+        if (!bot) throw Error('wrong bot')
+        return {
+          bot,
+          chats:
+            bot === bots[0].name
+              ? [{ id: lead, home: false, self: true }]
+              : [{ id: chat, home: false, title: subject }],
+        }
       }
-    }
-    if (sub === 'bot item') {
-      if (args[2] === 'set') {
-        expect(value('--expected-version')).toBe(String(item.version))
-        item.status = value('--status')
-        item.version++
-      } else expect(['show', 'add']).toContain(args[2])
-      return { item: { ...item } }
-    }
-    if (sub === 'orchestration run-create') return { runId: 'run_7' }
-    if (sub === 'orchestration inbox') return { messages: mail }
-    if (sub === 'orchestration send') {
-      expect(value('--to')).toBe('bot:' + bots[1].name)
-      expect(value('--run')).toBe('run_7')
-      subject = value('--subject')
-      return { messageId: 'msg_question' }
-    }
-    throw Error('unexpected mock Orca call ' + sub)
-  })
-  try {
-    const coord = await import('../scheduler/coord')
-    const { run } = await import('../scheduler/actions')
-    const { execute } = await import('../scheduler/rd')
-    expect(String(coord.HOME)).toBe(p.base)
-    const init = () => coord.main({ action: 'init', orca: 'fake' })
-    const act = (action: string, fields: Row) =>
-      run({ action: 'act', arg: '7', orca: 'fake' }, { action, ...fields }, execute)
-    input.mockReturnValueOnce(JSON.stringify({ ...spec, mode: 'delivery' }))
-    expect(init).toThrow('首次')
-    expect(init()).toMatchObject({ item: 7, run: 'run_7' })
-    expect(init()).toMatchObject({ duplicate: true, item: 7 })
-    expect(act('plan', { note: 'Only the addition' })).toMatchObject({ stage: 'plan' })
-    expect(() => act('finish', { note: 'premature' })).toThrow()
-    expect(() => act('dispatch', { ...assignment, job: 'other', note: 'substitute' })).toThrow('首次')
-    expect(act('dispatch', { ...assignment, note: 'Add 17 and 25, showing the addition.' })).toMatchObject({
-      delivery: { attached: true, ref: 'msg_question', chat },
+      if (sub === 'bot item') {
+        if (args[2] === 'set') {
+          expect(value('--expected-version')).toBe(String(item.version))
+          item.status = value('--status')
+          item.version++
+        } else expect(['show', 'add']).toContain(args[2])
+        return { item: { ...item } }
+      }
+      if (sub === 'orchestration run-create') return { runId: 'run_7' }
+      if (sub === 'orchestration inbox') return { messages: mail }
+      if (sub === 'orchestration send') {
+        expect(value('--to')).toBe('bot:' + bots[1].name)
+        expect(value('--run')).toBe('run_7')
+        subject = bots[0].name + '：' + value('--subject')
+        return { messageId: 'msg_question' }
+      }
+      throw Error('unexpected mock Orca call ' + sub)
     })
-    const review = {
-      job: assignment.job,
-      ref: 'msg_question',
-      receipt: reply.id,
-      confirmed: true,
-      completed: true,
-      reviewed: true,
-      note: reply.body,
-    }
-    for (const mismatch of [
-      { thread_id: 'msg_other' },
-      { run_id: 'run_other' },
-      { from_handle: 'other' },
-      { type: 'status' },
-      { body: '' },
-    ]) {
-      mail = [{ ...reply, ...mismatch }]
+    try {
+      const coord = await import('../scheduler/coord')
+      const { run } = await import('../scheduler/actions')
+      const { execute } = await import('../scheduler/rd')
+      expect(String(coord.HOME)).toBe(p.base)
+      const init = () => coord.main({ action: 'init', orca: 'fake' })
+      const act = (action: string, fields: Row) =>
+        run({ action: 'act', arg: '7', orca: 'fake' }, { action, ...fields }, execute)
+      input.mockReturnValueOnce(JSON.stringify({ ...spec, mode: 'delivery' }))
+      expect(init).toThrow('首次')
+      expect(init()).toMatchObject({ item: 7, run: 'run_7' })
+      expect(init()).toMatchObject({ duplicate: true, item: 7 })
+      expect(act('plan', { note: 'Only the addition' })).toMatchObject({ stage: 'plan' })
+      expect(() => act('finish', { note: 'premature' })).toThrow()
+      expect(() => act('dispatch', { ...assignment, job: 'other', note: 'substitute' })).toThrow('首次')
+      expect(act('dispatch', { ...assignment, note: 'Add 17 and 25, showing the addition.' })).toMatchObject({
+        delivery: { attached: true, ref: 'msg_question', chat },
+      })
+      const review = {
+        job: assignment.job,
+        ref: 'msg_question',
+        receipt: reply.id,
+        confirmed: true,
+        completed: true,
+        reviewed: true,
+        note: reply.body,
+      }
+      for (const mismatch of [
+        { thread_id: 'msg_other' },
+        { run_id: 'run_other' },
+        { from_handle: 'other' },
+        { type: 'status' },
+        { body: '' },
+      ]) {
+        mail = [{ ...reply, ...mismatch }]
+        expect(() => act('review', review)).toThrow('回执')
+      }
+      mail = [reply]
+      item.status = 'paused'
       expect(() => act('review', review)).toThrow('回执')
+      item.status = 'in-progress'
+      expect(() => act('review', { ...review, reviewed: false })).toThrow('回执')
+      expect((await preview()).readiness.first).toMatchObject({ assigned: true, received: false })
+      expect(act('review', review)).toMatchObject({ stage: 'done', next: 'finish' })
+      expect((await preview()).readiness.first).toMatchObject({
+        assigned: true,
+        received: true,
+        closed: false,
+      })
+      expect(act('finish', { note: reply.body })).toMatchObject({ stage: 'done' })
+      expect(act('finish', { note: reply.body })).toMatchObject({ stage: 'done' })
+      expect(item.version).toBe(3)
+      expect(item.status).toBe('done')
+      expect(() => act('dispatch', { ...assignment, job: 'again', note: 'again' })).toThrow()
+      expect((await preview()).readiness.first).toMatchObject({ item: 7, received: true, closed: true })
+      expect(await start()).toEqual({ sent: false })
+      for (const key of ['bot item add', 'orchestration run-create', 'orchestration send'])
+        expect(mock.mock.calls.filter(([, args]) => args.join(' ').startsWith(key))).toHaveLength(1)
+    } finally {
+      mock.mockRestore()
+      home.mockRestore()
+      input.mockRestore()
     }
-    mail = [reply]
-    item.status = 'paused'
-    expect(() => act('review', review)).toThrow('回执')
-    item.status = 'in-progress'
-    expect(() => act('review', { ...review, reviewed: false })).toThrow('回执')
-    expect((await preview()).readiness.first).toMatchObject({ assigned: true, received: false })
-    expect(act('review', review)).toMatchObject({ stage: 'done', next: 'finish' })
-    expect((await preview()).readiness.first).toMatchObject({ assigned: true, received: true, closed: false })
-    expect(act('finish', { note: reply.body })).toMatchObject({ stage: 'done' })
-    expect(act('finish', { note: reply.body })).toMatchObject({ stage: 'done' })
-    expect(item.version).toBe(3)
-    expect(item.status).toBe('done')
-    expect(() => act('dispatch', { ...assignment, job: 'again', note: 'again' })).toThrow()
-    expect((await preview()).readiness.first).toMatchObject({ item: 7, received: true, closed: true })
-    expect(await start()).toEqual({ sent: false })
-    for (const key of ['bot item add', 'orchestration run-create', 'orchestration send'])
-      expect(mock.mock.calls.filter(([, args]) => args.join(' ').startsWith(key))).toHaveLength(1)
-  } finally {
-    mock.mockRestore()
-    home.mockRestore()
-    input.mockRestore()
-  }
-}, 15000)
+  },
+  15000,
+)
 
 it('checks the confirmed team revision before init and never grants the shortcut by job name', async () => {
   const { p, publish, start, send, storage, bots } = await fixture()
@@ -332,4 +344,20 @@ it('checks the confirmed team revision before init and never grants the shortcut
   } finally {
     db.finish(false)
   }
+})
+
+it('uses the selected existing organization instead of inventing an unbound starter team', async () => {
+  const { p, preview, bots, storage, publish, start, send } = await fixture()
+  const saved = (await storage.get('configuration'))!
+  const team = saved.settings.templates[0]
+  team.starter = false
+  bots[0].name = 'Delivery Lead'
+  writeFileSync(join(p.home, '.orca', 'bots', 'lead', 'bot.json'), JSON.stringify(bots[0]))
+  Object.assign(team.roles[0], { name: '产品负责人', roleKey: '研发总负责人' })
+  expect(publish().error).toBeUndefined()
+  const s = await preview()
+  expect(s.rows[0]).toMatchObject({ state: 'ready', bot: 'lead', label: '产品负责人' })
+  expect(s.readiness).toMatchObject({ index: 0, published: true, canStart: true })
+  expect(await start()).toEqual({ sent: true })
+  expect(send.mock.calls[0]).toContain('bot:lead')
 })

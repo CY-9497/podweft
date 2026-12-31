@@ -13,7 +13,7 @@ import { mounts } from '../library'
 import { OPS } from '../scheduler/roles'
 import { diagnostics, nodeVersion, supportedNode } from './diagnostics'
 import { cliIssue, CliShapeError, runtimeVersion } from './cli-contract'
-import { inventory } from './provision'
+import { inventory, setupIndex } from './provision'
 import type { Bot, Settings, Storage } from './types'
 
 export interface FirstTask {
@@ -110,7 +110,7 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
     diagnostics(paths.home, skillRoot, storage),
   ])
   const settings: Settings | undefined = saved?.settings
-  const index = settings?.templates.findIndex((t) => t.starter) ?? -1
+  const index = setupIndex(settings, await storage.get('selectedTeam'))
   const team = settings?.templates[index]
   const name = settings?.teams[index]
   const rows = inventory(bots, team)
@@ -118,13 +118,12 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
     .filter((b) => !b.paused)
     .map(({ name, id }) => ({ name, id, unique: bots.filter((b) => b.name === name).length === 1 }))
   const pending = rows.some((r) => r.state === 'missing' && previous?.key?.includes(r.id))
-  const details: { owner?: string; first?: FirstTask | null } = {}
+  const details: { first?: FirstTask | null } = {}
   const state = checkDatabase(paths.db, 'state', (db) => {
     if (!db.has('config')) return
-    details.owner = db.one("SELECT data FROM config WHERE name='bot'")?.data
     details.first = progress(db)
   })
-  const { owner, first } = details
+  const { first } = details
   const ledger = state.status === 'ready' || state.status === 'missing' ? state.status : 'unknown'
   const items = checkDatabase(cardPath(paths.cache), 'items')
   const sessions = checkSessions(paths.cache)
@@ -143,12 +142,13 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
   const published =
     !!scope?.scope &&
     bound.length > 0 &&
+    rows.every((r) => !scope.scope?.bots[r.name] || bound.includes(r)) &&
     bound.every((r) => {
       const bot = scope.scope?.bots[r.name]
       return bot?.id === r.bot && bot?.name === bots.find((b) => b.id === r.bot)?.name
     })
   const lead = bound.find((r) => r.name === LEAD)
-  const ownerMatches = !owner || !lead || lead.bot === owner
+  const ownerMatches = !scope?.scope || (!!lead && scope.scope.bots[LEAD]?.id === lead.bot)
   const linked = (id: string, skill: string) =>
     dirs.some(
       (d) => d.id === id && d.shared.includes(skill) && d.name === bots.find((b) => b.id === id)?.name,
@@ -277,7 +277,7 @@ export async function firstTask(
       'orchestration',
       'send',
       '--to',
-      'bot:' + rows[0].bot,
+      'bot:' + rows.find((r) => r.name === LEAD)!.bot,
       '--chat',
       'new',
       '--type',
