@@ -6,7 +6,7 @@
 
 从一个 Bot 修复接口，到多个 Bot 并行开发新功能，Podweft 把原始需求、执行会话、交付结果和验收记录关联到同一张事项卡。你可以随时查到改了什么、怎么验证的、哪些问题还没解决。任务中断后，负责人能核对已有结果，从未完成的步骤接着做。
 
-**预览版** · **仅支持 Windows** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT 许可证](LICENSE)
+**预览版** · **Windows · macOS 实验性支持** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT 许可证](LICENSE)
 
 [调度示例](#一次需求如何交付) · [安装](#安装与打开) · [跑通首单](#一键组建研发团队) · [任务看板](#任务看板) · [团队与流程](#配置团队和流程) · [异常续办](#异常续办) · [开发验证](#开发验证)
 
@@ -23,7 +23,7 @@
 > [!IMPORTANT]
 > **首次使用前**
 >
-> 真实研发场景仍在验证中，建议先用非生产项目体验。插件以当前 Windows 用户权限运行，启用前请了解[它能修改哪些内容](SECURITY.md#中文)。岗位调度需要 Node.js ≥ 22.16，仅浏览面板使用 Orca 自带的运行时。
+> 真实研发场景仍在验证中，建议先用非生产项目体验。插件以当前系统用户权限运行，启用前请了解[它能修改哪些内容](SECURITY.md#中文)。岗位调度需要 Node.js ≥ 22.16，仅浏览面板使用 Orca 自带的运行时。
 
 <details>
 <summary><strong>已知限制与版本支持</strong></summary>
@@ -79,10 +79,22 @@
 
 ## 安装与打开
 
-- **支持平台**　当前版本仅支持 Windows。工作区占用检查和进程识别依赖 Windows PowerShell。
-- **桌面端**　需要 Orca 1.4.291 或更高版本，支持 Node SQLite 和本机 Orca CLI。已验证版本为 Orca 1.4.324。
+- **支持平台**　Windows 使用 PowerShell。macOS 使用 zsh、Git 和系统自带的 `ps`、`lsof`，完整的 Mac 端 Orca 派工和回执仍待真机验证。
+- **桌面端**　需要 Orca 1.4.291 或更高版本，支持 Node SQLite 和本机 Orca CLI。Windows 已验证 Orca 1.4.324。
 - **岗位调度**　Bot 的工作环境需要 Node.js 22.16 或更高版本。浏览工作台使用 Orca 自带的运行时，无需单独安装 Python。
 - **安装包**　附带编译好的 Worker、面板和调度器。安装前请核对[本机权限](#兼容性与本机权限)和内置 Skill。
+
+**macOS 试用**　v0.3.0 标签早于此次适配。请使用包含本次改动的本地源码或解压后的插件目录。已安装依赖的源码先执行 `npm run plugin:dir`，进入输出的目录。打开 Orca 后在该目录用 zsh 执行以下命令。安装在个人应用目录时需调整路径。
+
+```zsh
+export ORCA_CLI_COMMAND="/Applications/Orca.app/Contents/Resources/bin/orca"
+"$ORCA_CLI_COMMAND" plugin inspect . --json
+"$ORCA_CLI_COMMAND" plugin install . --json
+```
+
+插件优先使用当前实例。存在多个安装时，在 Bot 的环境中明确指定该实例的 CLI。默认数据目录为 `~/Library/Application Support/Orca`，也识别小写 `orca`。自定义目录请沿用对应实例的 `ORCA_USER_DATA_PATH`。安装检查也会查找 `/opt/homebrew/bin` 和 `/usr/local/bin`，需在 Bot 的 shell 中确认 `node -v` 和 `git --version` 可用。
+
+在已安装依赖的源码目录可运行 `npm run test:cli -- --databases` 只读核对宿主，再按下文用测试团队试跑首单。岗位命令见 [macOS 操作约定](skills/rd-orchestrator/references/macos.md)。进程启动时间精确到秒，文件访问受限或进程占用无法核实时会保留工作树。
 
 以下安装方式任选一种，同一时间只启用一份 Podweft。仓库为私有时，请先确认本机 Git 可以读取该仓库。
 
@@ -298,7 +310,7 @@ Orca 或 Codex 重启后，可在负责人主聊天说「把之前没完成的�
 |---|---|
 | 面板设置 | `storage:own` 保存团队、岗位、流程草稿、语言与个人 Skill 覆盖。 |
 | 会话状态 | 默认不增加权限。可选的 `agent:read` 订阅 `agent.status.changed`，只合并刷新信号。没有该事件时沿用台账、原生事项文件变化通知和手动刷新。单次执行结束不能证明验收成功。 |
-| 本机 CLI | 优先使用当前实例指定的程序及资源目录，在 Windows 上仅使用明确的安装位置。指定路径不可用时不切换到另一个实例。离线时仍可读本机台账。 |
+| 本机 CLI | 优先使用当前实例指定的程序及资源目录，仅使用明确的安装位置。指定路径不可用时不切换到另一个实例。离线时仍可读本机台账。 |
 | 安装检查 | 显示 CLI 运行时版本及三份 SQLite 文件的 `user_version`。以实际命令响应和所需表、列、主键与写入顺序判断兼容性。新版未报告版本号时仍检查字段。 |
 | 调度台账 | `state.sqlite` 缺失时可初始化。旧布局可读取时保留历史和首单状态，写入不兼容时禁用首单。读取失败会提示核对字段或权限，请保留原文件。插件不会自动迁移数据库。 |
 | 原生事项 | `bot-items.sqlite` 缺少事件或关联字段时只能同步可读状态。连基础状态字段都缺少时，请回原生事项核实。仍可设置团队。 |
@@ -334,7 +346,7 @@ Orca 或 Codex 重启后，可在负责人主聊天说「把之前没完成的�
 
 请修改 TypeScript 源码，运行 `npm run build`，把有变化的产物和对应源码一起提交。产物发生合并冲突时，先合并源码，再重新构建，避免手工编辑产物。
 
-`npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 持续集成会检查类型、Prettier 格式、构建一致性、调度规则与面板交互。
+`npm run build:check` 在内存中构建并逐字节比对，不改文件。Windows 和 macOS 持续集成会检查类型、Prettier 格式、构建一致性、调度规则与面板交互。
 
 运行 `npm run lint` 检查 TypeScript 源码与测试。面板和调度器禁止显式使用 `any`。Windows CI 要求整体行覆盖率至少达到 90%。
 

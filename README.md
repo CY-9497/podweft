@@ -6,7 +6,7 @@
 
 Whether one Bot fixes an API or several Bots build a feature in parallel, Podweft links the original request, work chats, deliverables and verification results to one Orca item. You can see what changed, how it was tested and what remains open. If work stops, the lead can review the evidence and resume from the first unfinished step.
 
-**Preview** · **Windows only** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT license](LICENSE)
+**Preview** · **Windows · macOS (experimental)** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT license](LICENSE)
 
 [Example](#follow-a-request) · [Install](#install-podweft) · [First task](#run-your-first-task) · [Task board](#task-board) · [Teams and workflows](#teams-and-workflows) · [Recovery](#recover-a-handoff) · [Development](#development)
 
@@ -23,7 +23,7 @@ Send a request to the **Engineering lead** in Orca. Open Podweft in the native r
 > [!IMPORTANT]
 > **Before your first task**
 >
-> Start with a non-production project. Real-world validation is ongoing. The Worker runs with your Windows account’s permissions. Review [what it can change](SECURITY.md) before enabling it. Bot scheduling requires Node.js ≥ 22.16. Browsing the panel uses Orca’s runtime.
+> Start with a non-production project. Real-world validation is ongoing. The Worker runs with your local account’s permissions. Review [what it can change](SECURITY.md) before enabling it. Bot scheduling requires Node.js ≥ 22.16. Browsing the panel uses Orca’s runtime.
 
 <details>
 <summary><strong>Known limitations and version support</strong></summary>
@@ -79,10 +79,22 @@ QA checks consecutive releases, rollback and the fallback rule. Preview and live
 
 ## Install Podweft
 
-- **Windows only.** Workspace and process checks use Windows PowerShell.
-- **Orca desktop 1.4.291 or later.** The host needs built-in Node SQLite and the local Orca CLI. Tested with Orca 1.4.324.
+- **Windows and experimental macOS support.** Windows uses PowerShell. On macOS use zsh, Git, `ps` and `lsof`. A full task with Orca on a Mac still needs verification.
+- **Orca desktop 1.4.291 or later.** The host needs built-in Node SQLite and the local Orca CLI. Tested with Orca 1.4.324 on Windows.
 - **Node.js 22.16 or later in each Bot’s execution environment** for scheduler commands. The sidebar uses Orca’s bundled runtime. Python is unnecessary.
 - **Prebuilt files included.** The repository ships the Worker, panel and scheduler. Review [local permissions](#compatibility-and-permissions) and the bundled Skills before installing.
+
+**Trying macOS?** The v0.3.0 tag predates Mac support. Use a local checkout or unpacked runtime folder containing this change. From that folder run the following in zsh with the current Orca app open. Adjust the path for a per-user installation.
+
+```zsh
+export ORCA_CLI_COMMAND="/Applications/Orca.app/Contents/Resources/bin/orca"
+"$ORCA_CLI_COMMAND" plugin inspect . --json
+"$ORCA_CLI_COMMAND" plugin install . --json
+```
+
+If dependencies are installed, first export the runtime with `npm run plugin:dir` and switch to the printed folder. The plugin respects the selected instance. When two installations exist, set the CLI path explicitly in the Bot environment. The default profile is under `~/Library/Application Support/Orca` (also checks `orca`). For custom profiles, use the instance's `ORCA_USER_DATA_PATH`. The setup check also looks in `/opt/homebrew/bin` and `/usr/local/bin`. Check `node -v` and `git --version` in the Bot's shell.
+
+With dependencies installed in the source checkout, run `npm run test:cli -- --databases` for a read-only host check. Then try the first task below with a test team. See [macOS scheduler commands](skills/rd-orchestrator/references/macos.md). Process start times have one-second resolution. If file access or process checks are inconclusive, Podweft keeps the worktree.
 
 Choose one installation method and enable only one copy. For a private repository, Git on the Orca host must already have read access.
 
@@ -355,7 +367,7 @@ orca plugin check . --json
 
 For additional read-only checks, run `npm run test:cli -- --bot <name> --item <number> --run <run_id> --databases` with values from an existing test case. This checks chat and item lists, a single item, the selected Run inbox and SQLite capabilities. Empty lists are reported as skipped. Add `--snapshot` to print a sanitized fixture for review. Only known fields and placeholder values are included, along with the Orca version. Keep raw replies local.
 
-Windows CI checks types, lint, formatting, bundle consistency, a 90% overall line coverage floor and browser interactions. It replays the sanitized fixture offline.
+Windows and macOS CI check types, lint, formatting, bundle consistency and browser interactions. Windows enforces a 90% overall line coverage floor. It replays the sanitized fixture offline.
 
 - `worker.ts` handles Orca messages, caching and file events. `host/` and `library.ts` manage role templates, Bot instructions and Skill links.
 - `src/ui/` and `src/model.ts` implement the Vue 3 panel, timeline and replay. Use Vue render functions and pass dynamic content as text. Register fixed labels in `src/ui/i18n.ts` and call `msg` at render time. Use `tr` for dynamic or legacy labels that may need to retain the original text.

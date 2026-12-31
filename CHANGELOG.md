@@ -8,6 +8,9 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Added · 新增
 
+- Experimental macOS support for Orca discovery, scheduler commands, process checks and workspace handling. Full Mac desktop verification is pending.
+  增加 macOS 实验性支持，适配 Orca 路径、调度命令、进程核对和工作区管理，Mac 桌面实测待完成。
+
 - Export a clean plugin folder with `npm run plugin:dir` and share an offline HTML demo with `npm run preview`.
   开发目录支持导出可加载的插件目录。预览页可作为单个 HTML 离线分享。
 - The empty board shows setup and role issues. The timeline, list and delivery records distinguish acceptance from manual closure, failure, blocked checks and missing verdicts.

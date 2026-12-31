@@ -8,7 +8,7 @@ If Podweft discloses private data, changes files outside the intended scope or p
 
 1. Open the repository’s [Security tab](https://github.com/CY-9497/podweft/security). If **Report a vulnerability** is available, submit the report there.
 2. If the button is absent, use an existing private channel with the maintainer or the person who gave you repository access. If you have no private channel, ask only for a private reporting route. Withhold technical details until one is available.
-3. Include the affected Podweft tag or commit, Orca and Windows versions, expected permission boundary, observed impact and minimal steps using fictional data. Mention whether a Bot was already running. State which actions, if any, you took to contain the issue.
+3. Include the affected Podweft tag or commit, Orca and operating system versions, expected permission boundary, observed impact and minimal steps using fictional data. Mention whether a Bot was already running. State which actions, if any, you took to contain the issue.
 
 Never attach credentials, authentication headers, full logs, chat exports, local databases, account pools or real project configuration. If a credential was exposed, revoke or rotate it through its provider. Keep a redacted record of the affected action. Disabling the plugin may not stop a Bot or an external job already in progress.
 
@@ -37,7 +37,7 @@ Maintenance targets the current 0.3.x line. Include the exact affected build eve
 
 1. 查看仓库的 [Security 页面](https://github.com/CY-9497/podweft/security)。如果有 **Report a vulnerability** 按钮，请通过该入口私下提交。
 2. 若页面没有此入口，请通过已有私密渠道联系维护者或邀请你访问仓库的人。没有私密渠道时，只询问如何私下联系，取得渠道后再提供细节。
-3. 请提供 Podweft 标签或提交号、Orca 和 Windows 版本、预期授权范围、实际影响及使用模拟数据的最小复现步骤。注明当时是否有 Bot 在运行，以及已采取的措施。
+3. 请提供 Podweft 标签或提交号、Orca 和操作系统版本、预期授权范围、实际影响及使用模拟数据的最小复现步骤。注明当时是否有 Bot 在运行，以及已采取的措施。
 
 请勿附上凭据、认证头、完整日志、会话导出、数据库、账号池或真实项目配置。若凭据已经暴露，请到对应服务撤销或更换，并保留脱敏的操作记录。停用插件后，已经启动的 Bot 或外部任务仍可能继续运行。
 

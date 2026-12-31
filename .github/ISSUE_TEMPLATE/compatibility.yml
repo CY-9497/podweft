@@ -20,9 +20,9 @@ body:
     validations:
       required: true
   - type: input
-    id: windows
+    id: platform
     attributes:
-      label: Windows version · Windows 版本
+      label: Operating system and version · 操作系统及版本
     validations:
       required: true
   - type: dropdown

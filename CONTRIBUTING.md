@@ -14,7 +14,7 @@ The 0.3.x series prioritizes fixes, host compatibility, maintenance and regressi
 
 ## Run locally
 
-Use Windows, Git, PowerShell and Node.js 22.16 or later. From the repository root, install the locked dependencies and generate a read-only preview with sample data. Open the local URL printed by the command. This preview does not require Orca or live Bots.
+Use Windows with PowerShell or macOS with zsh (experimental), Git and Node.js 22.16 or later. From the repository root, install the locked dependencies and generate a read-only preview with sample data. Open the local URL printed by the command. This preview does not require Orca or live Bots.
 
 ```powershell
 npm ci
@@ -70,7 +70,7 @@ Commit regenerated `worker.mjs`, `src/panel.js` and `skills/rd-orchestrator/scri
 
 ### 在本机验证
 
-1. 使用 Windows、Git、PowerShell 和 Node.js 22.16 及以上版本。在仓库根目录执行 `npm ci` 和 `npm run preview`，打开输出的本机地址。预览使用模拟数据，无需连接 Orca。
+1. 使用 Windows 与 PowerShell 或 macOS 与 zsh（实验性支持），准备 Git 和 Node.js 22.16 及以上版本。在仓库根目录执行 `npm ci` 和 `npm run preview`，打开输出的本机地址。预览使用模拟数据，无需连接 Orca。
 2. 宿主联调需要 Orca ≥ 1.4.291、Node SQLite 和本机 CLI。已验证版本为 1.4.324。使用隔离配置，避开真实任务、共享账号池和生产服务。遇到 2,000 条目限制，可在 Git 工作区构建后执行 `npm run plugin:dir`，用[新目录](#inspect-a-clean-export)检查。导出包含当前构建和 Git 跟踪的 Skill，可能含本地修改，分享前先核对。新目录不会跟随源码热更新。
 3. 页面改动需兼顾中英文，用户输入按文本渲染。调度改动请覆盖正常交接、证据缺失和重复投递。使用临时数据，不提交个人配置、路径、会话或凭据。
 4. 按[构建与验证步骤](#edit-and-verify)执行构建、检查和面板测试。首次运行浏览器测试前安装 Chromium。纯文档改动核对链接、示例和相关契约测试即可。
