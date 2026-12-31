@@ -275,7 +275,7 @@ button:focus-visible {
   aside .ico {
     width: 16px !important;
   }
-  aside .brand svg {
+  aside .brand img {
     width: 26px;
   }
   article {
@@ -424,6 +424,13 @@ body[data-sidebar] header {
   flex-wrap: wrap;
   height: auto;
   padding: 9px 12px;
+}
+header .sidebarMark {
+  display: none;
+}
+body[data-sidebar] header .sidebarMark {
+  display: block;
+  flex: none;
 }
 body[data-sidebar] header .pathtext {
   display: none;

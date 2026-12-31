@@ -1,17 +1,5 @@
 import { h } from 'vue'
 const path = (d: string, attrs: Record<string, string | number> = {}) => h('path', { d, ...attrs })
-export function logo() {
-  return h('div', { class: 'row brand' }, [
-    h('svg', { viewBox: '0 0 48 44', fill: 'none', 'aria-hidden': 'true' }, [
-      path('M3 9c13-1 17 7 22 16C29 12 33 5 46 4c-1 14-8 20-19 23L22 40l-8-2 6-11C8 25 4 19 3 9Z', {
-        fill: '#68e1cd',
-      }),
-      path('M1 21c7 0 17 12 29 0C40 11 43 14 47 13c-7 3-10 12-17 16C17 36 10 24 1 26Z', { fill: '#8aaaff' }),
-      path('M5 30c11 0 16 12 33-1-8 13-22 10-33 1Z', { fill: '#fff' }),
-    ]),
-    h('b', 'Podweft'),
-  ])
-}
 export const themes = ['#7492ff', '#9670ec', '#4c84ee', '#11b59c', '#ed9b44', '#bc79ea', '#51bcdf', '#dc84bd']
 export function face(r: number) {
   const c = themes[r] ?? themes[0],

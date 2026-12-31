@@ -197,7 +197,7 @@ aside {
   padding: 3px 8px 22px;
   gap: 9px;
 }
-.brand svg {
+.brand img {
   width: 36px;
 }
 .brand small {
@@ -939,11 +939,6 @@ body:not(.dark) aside .foot {
 .brand {
   gap: 10px;
   padding-top: 5px;
-}
-.brand svg {
-  background: #1d2f5a;
-  border-radius: 11px;
-  padding: 3px;
 }
 .primary {
   background: #525ade;

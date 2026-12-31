@@ -31,6 +31,7 @@ const panel = await build({
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
   },
   platform: 'browser',
+  loader: { '.svg': 'dataurl' },
   format: 'iife',
   target: 'chrome120',
   minify: true,

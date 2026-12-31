@@ -25,6 +25,14 @@ it('exports only the required plugin files to a fresh directory and keeps existi
         'LICENSE',
       ]),
     )
+    const manifest = JSON.parse(readFileSync(join(target, 'orca-plugin.json'), 'utf8'))
+    expect(manifest.contributes.panels[0].icon.path).toMatch(/^M/)
+    expect(files).toContain(manifest.icon)
+    const icon = readFileSync(join(target, manifest.icon))
+    expect(icon.toString('ascii', 1, 4)).toBe('PNG')
+    expect(icon.readUInt32BE(16)).toBe(icon.readUInt32BE(20))
+    expect(icon.readUInt32BE(16)).toBeGreaterThanOrEqual(128)
+    expect(icon.length).toBeLessThanOrEqual(256 * 1024)
     expect(files.length).toBeLessThanOrEqual(2000)
     expect(files.some((f) => /^(node_modules|tests|\.git|coverage|docs|tools)\b|\.ts$/.test(f))).toBe(false)
     const html = readFileSync(join(target, 'src/sidebar.html'), 'utf8')

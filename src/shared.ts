@@ -1,5 +1,5 @@
 import { h, render, Fragment, type VNodeChild } from 'vue'
-import { logo as brand, face, docIcon, themes } from './ui/graphics'
+import { face, docIcon, themes } from './ui/graphics'
 import { state } from './ui/state'
 import { msg, tr, language } from './ui/i18n'
 import type { LegacyTeam, Team, PanelRequests } from './ui/contracts'
@@ -281,7 +281,6 @@ export {
   templates,
   icons,
   seed,
-  brand,
   groups,
   grants,
 }

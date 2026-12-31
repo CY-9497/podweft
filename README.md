@@ -1,4 +1,4 @@
-# Podweft
+# <img src="src/podweft.svg" alt="" width="36" height="36" align="absmiddle"> Podweft
 
 **English** · [简体中文](README.zh-CN.md)
 

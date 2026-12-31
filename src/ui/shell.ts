@@ -1,4 +1,5 @@
 import { tr, msg, type MessageKey } from './i18n'
+import mark from '../podweft.svg'
 import metadata from '../../orca-plugin.json'
 import { defineComponent, h, Fragment, render, type VNodeChild, type PropType } from 'vue'
 import { Board, type BoardState } from './board'
@@ -20,7 +21,6 @@ interface PanelState {
   notice: MessageKey | ''
   schema?: import('../../engine/schema').DbProbe
   symbol: (name: string) => VNodeChild
-  brand: VNodeChild
   skills: number
   board?: BoardState
   run?: ReplayState
@@ -36,7 +36,7 @@ function navigation(s: PanelState) {
     h('button', { class: cls, 'data-a': 'teams' }, [tr(s.team), s.symbol('chev')])
   return {
     aside: h('aside', [
-      s.brand,
+      h('div', { class: 'row brand' }, [h('img', { src: mark, alt: '' }), h('b', 'Podweft')]),
       teamButton('team'),
       ...items.flatMap((i) => {
         const { section, icon: symbol } = pages[i]
@@ -63,6 +63,7 @@ function navigation(s: PanelState) {
     ]),
     header: h('header', { class: 'bar line' }, [
       h('div', { class: 'row' }, [
+        h('img', { class: 'sidebarMark', src: mark, alt: 'Podweft', width: 26, height: 26 }),
         teamButton('ghost'),
         h('span', { class: 'pathtext' }, ' / ' + msg(pages[s.page].title)),
       ]),

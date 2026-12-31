@@ -2,6 +2,7 @@
   "manifestVersion": 2,
   "id": "podweft",
   "name": "Podweft",
+  "icon": "icon.png",
   "author": {
     "name": "CY-9497",
     "url": "https://github.com/CY-9497"
@@ -34,7 +35,11 @@
       {
         "id": "podweft",
         "title": "Podweft",
-        "icon": "branch",
+        "icon": {
+          "path": "M6 20V14.6 M6 9V7.5Q6 4 9.5 4H14A6 6 0 0 1 14 16H10.8 M3 11.8H6.9C9.9 11.8 10.3 8.3 13.3 8.3 M14.9 8.3A1.1 1.1 0 1 1 12.7 8.3A1.1 1.1 0 1 1 14.9 8.3Z",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
         "entry": "src/sidebar.html",
         "whenHidden": "keep"
       }
