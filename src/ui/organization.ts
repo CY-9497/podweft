@@ -1,5 +1,5 @@
 import { bindingIssue, assignmentKey, type RoleBinding } from '../../engine/binding-policy'
-import { tr, msg, levelName } from './i18n'
+import { tr, msg, levelName, ui } from './i18n'
 import { h, Fragment, render, type VNode, type VNodeChild } from 'vue'
 import { skillLabel } from './guides'
 import { icons } from '../shared'
@@ -368,8 +368,12 @@ function inspector(s: OrganizationState, i: Index) {
                 },
               },
               [
-                h('option', { value: '' }, msg('按岗位名匹配')),
-                ...[...ROLES].slice(1).map((value) => h('option', { value }, tr(value))),
+                !s.team.general ? h('option', { value: '' }, msg('按岗位名匹配')) : null,
+                ...(s.team.general ? [h('option', { value: 'custom' }, msg('自定义执行岗'))] : []),
+                ...[...ROLES]
+                  .slice(1)
+                  .filter(() => !s.team.general)
+                  .map((value) => h('option', { value }, tr(value))),
               ],
             ),
             true,
@@ -416,6 +420,17 @@ function inspector(s: OrganizationState, i: Index) {
             h('input', { type: 'checkbox', 'data-skill': skill.id, checked: d.skills.includes(skill.id) }),
             skillLabel(skill),
           ]),
+        ),
+      ),
+    )
+  } else if (s.sub === 3 && s.team.general && !lead) {
+    body.push(
+      h(
+        'p',
+        { class: 'wide' },
+        ui(
+          '执行岗按已发布的流程节点接单。业务决策交给团队负责人，人工确认节点由用户本人处理。',
+          'Contributors follow published steps. The lead handles decisions. Human approvals remain with the user.',
         ),
       ),
     )
@@ -547,8 +562,8 @@ export function Organization({ state: s }: { state: OrganizationState }) {
     h('div', { class: 'bar headline' }, [
       h('small', summary),
       h('div', { class: 'row' }, [
-        !s.roles ? btn('', 'resetGroups', 'ghost', 'reset', '恢复默认分组') : null,
-        s.roles && !s.team.roles.some((r) => (r.roleKey || r.name) === '代码审查工程师')
+        !s.team.general && !s.roles ? btn('', 'resetGroups', 'ghost', 'reset', '恢复默认分组') : null,
+        !s.team.general && s.roles && !s.team.roles.some((r) => (r.roleKey || r.name) === '代码审查工程师')
           ? btn(msg('加入审查岗'), 'newreviewer', '', 'plus')
           : null,
         s.roles ? h('button', { 'data-a': 'publishScope', class: 'ghost' }, msg('发布绑定')) : null,

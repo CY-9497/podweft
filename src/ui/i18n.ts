@@ -4,6 +4,19 @@ export function setLanguage(next?: string) {
   language = next === 'en' ? 'en' : 'zh'
 }
 export const messages = {
+  未发布: 'Unpublished',
+  选择要编辑的团队: 'Choose a team to edit',
+  团队标签: 'Team tags',
+  用逗号分隔标签: 'Comma-separated tags',
+  新建通用团队: 'New general team',
+  '新增团队 Skill': 'New team Skill',
+  应用到团队岗位: 'Apply to team Bots',
+  流程标签: 'Workflow tags',
+  通用协作: 'Collaboration',
+  研发: 'Engineering',
+  团队副本: 'Team copy',
+  自定义执行岗: 'Custom contributor',
+  业务流程: 'Business workflow',
   'Podweft 加载失败，请检查 Orca 插件权限和本机依赖。':
     'Podweft failed to load. Check Orca permissions and local dependencies.',
   设置决策授权: 'Set decision authority',
@@ -184,7 +197,7 @@ export const messages = {
   '保存团队的目标岗位与现有 Bot 绑定': 'Map roles to existing Bots',
   '编辑团队流程模板 · 不触发实际派工': 'Edit templates without dispatching tasks',
   '团队配置、本机挂载和内置 Skill 版本': 'Team access, local mounts and bundled Skills',
-  '本机项目、账号池与资源占用': 'Projects, accounts and allocations',
+  '全局共享 · 项目、账号池与资源占用': 'Shared globally · Projects, accounts and allocations',
   按真实派工与本机可归属用量统计: 'Usage linked to recorded assignments',
   跨项目查看任务状态与执行时间: 'Track work and timing across projects',
   暂无选择: 'No request selected',
@@ -587,7 +600,7 @@ export const messages = {
   核对挂载差异: 'Compare mounts',
   '搜索能力或 Skill 名称': 'Search Skills',
   搜索能力: 'Find Skill',
-  配置只保存在本团队: 'Team settings only',
+  仅本团队矩阵: 'Team matrix only',
   共享能力: 'Shared Skills',
   共享: 'Shared',
   本地: 'Local',
@@ -1133,7 +1146,7 @@ export const messages = {
   '已登记，等待派工': 'Registered. Awaiting assignment.',
   '请求已发送，等待台账登记': 'Request sent. Awaiting registration.',
   '发送结果未确认，请先核对负责人聊天': 'Delivery unconfirmed. Check the lead chat.',
-  '每个台账只发一次。重新检查可读取最新记录。': 'One request per ledger. Recheck to read the latest records.',
+  '每个团队只发一次。重新检查可读取最新记录。': 'One request per team. Recheck to read the latest records.',
   核对派工与回执: 'Review handoff and receipt',
   '请一个岗位计算两天分别收到 17 和 25 张工单的合计并列算式。仅记录真实 Orca 事项、派工与回执，不访问业务项目。':
     'One specialist adds 17 and 25 tickets and shows the arithmetic. Only the Orca task, handoff and receipt are recorded. No project access.',

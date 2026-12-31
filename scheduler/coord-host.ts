@@ -1,10 +1,14 @@
+import { writeFileSync, readFileSync, realpathSync } from 'node:fs'
+import { check as checkSkill, valid as bundledSkill, skillId } from '../engine/skill-contract'
+import { workflowTask, type Workflow } from '../engine/workflow'
+import { customBinding } from '../engine/role-binding'
 import { publishedTeams } from '../engine/team-scope'
 import { nativeNumber, nativeOwner, type Address, legacyOwner } from '../engine/native-address'
 import { withDb } from '../engine/store'
 import { LEAD } from '../engine/labels'
 import type { Binding } from '../engine/role-binding'
 import { hasReference } from '../host/cli-contract'
-import { writeFileSync } from 'node:fs'
+
 import { join } from 'node:path'
 import { Path, joinPath, UUID, orca, temporaryDirectory } from './runtime'
 import { ensure, Exit, ValueError, CliError } from './collections'
@@ -115,6 +119,7 @@ export function verify_chat(
 }
 
 interface Dispatch {
+  workflow?: Workflow
   teamScope?: TeamScope
   item: number
   jobs: Record<string, { role: string; target?: string; ref?: string }>
@@ -134,13 +139,48 @@ export function preflight(exe: Executable, t: Dispatch, ev: DispatchEvent): [str
   if (ev.op === 'reserve') {
     const role = val(ev, 'role')
     if (role === 'Worker') return null
-    ensure(SPECIALISTS.has(role), '仅向团队在用岗位派工，评审和裁决由本单负责人负责')
+    ensure(
+      SPECIALISTS.has(role) || customBinding(t, role),
+      '仅向团队在用岗位派工，评审和裁决由本单负责人负责',
+    )
     const { bots }: { bots?: { id?: string; name: string; paused?: boolean }[] } = cli(exe, 'bot', 'list')
     const name = botName(t, role)
     ensure(
       name !== botName(t, LEAD) && matchesBinding(bots ?? [], name, t.teamScope?.bots[role]?.id),
       '请先核实本机唯一可用的岗位 Bot 及已发布绑定',
     )
+    const skill = t.workflow?.business ? workflowTask(t.workflow, role)?.skill : undefined
+    if (skill) {
+      const team = t.teamScope,
+        bot = team?.bots[role]
+      if (!team || !bot || !team.capabilities?.[role]?.includes(skill) || !skillId(skill))
+        throw new ValueError('请核实当前节点所需的团队能力')
+      let mounted = false
+      try {
+        for (const entry of Path(join(String(Path.home()), '.orca', 'bots')).glob('*/bot.json')) {
+          let info
+          try {
+            info = JSON.parse(entry.readText())
+          } catch {
+            continue
+          }
+          if (info.id !== bot.id || info.name !== bot.name) continue
+          const path = realpathSync.native(join(String(entry.parent), 'skills', skill, 'SKILL.md'))
+          const allowed = bundledSkill(skill)
+            ? [join(String(Path.home()), '.agents', 'skills', skill, 'SKILL.md')]
+            : []
+          if (team.teamId) allowed.push(join(String(HOME), 'teams', team.teamId, 'skills', skill, 'SKILL.md'))
+          if (allowed.includes(path)) {
+            checkSkill(skill, readFileSync(path, 'utf8'), true)
+            mounted = true
+          }
+          break
+        }
+      } catch {
+        /* The lead can inspect and repair mounts in the team matrix. */
+      }
+      ensure(mounted, '未核实本节点所需的 Skill 挂载，请在能力中心应用后重试 · ' + skill)
+    }
     const target = ev.chat || t.handoffs?.[role]?.chat || t.chats?.[role]
     if (target && target !== 'new') verify_chat(exe, name, UUID(target.replace(/^orca_session_id:/, '')))
   } else if (ev.op === 'attach') {

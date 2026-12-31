@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { firstJob, firstTaskKey, type FirstRequest } from '../engine/first-task'
+import { firstJob, firstKey, firstTaskKey, type FirstRequest } from '../engine/first-task'
 import type { TeamScope } from '../engine/role-binding'
 import { ensure, nonempty } from './collections'
 import type { LedgerTask, LedgerEvent } from './commands'
@@ -12,7 +12,8 @@ import type { Connection } from './runtime'
 // A role name or the sample job name alone never enables the short path.
 function reservation(db: Connection, id?: string, scope?: TeamScope) {
   if (!id) return
-  const request = get<FirstRequest>(db, firstTaskKey)
+  const request =
+    (scope && get<FirstRequest>(db, firstKey(scope.team))) ?? get<FirstRequest>(db, firstTaskKey)
   if (request?.intakeId !== id || !request.spec) return
   ensure(
     scope?.team === request.team && scope.revision === request.revision && scope.bots[request.role]?.id,
@@ -28,6 +29,7 @@ export function checkFirstInput(db: Connection, input: IntakeInput, scope?: Team
   // supply the number of the existing card instead of creating another one.
   const { existing: _existing, ...spec } = input
   ensure(isDeepStrictEqual(first.spec, spec), '首次协作只使用原始只读请求，勿另建任务')
+  return true
 }
 
 export function bindFirst(db: Connection, t: LedgerTask) {
@@ -90,7 +92,7 @@ type Reply = {
 // Read the inbox before the write transaction. A progress message, unrelated
 // turn or missing reply cannot release the specialist as successful.
 export function firstReceipt(t: LedgerTask, event: object, messages?: Reply[]) {
-  const job = t.jobs[firstJob]
+  const job = t.jobs[t.workflow?.business ? val(event, 'job') : firstJob]
   const id = val(event, 'receipt')
   const matches =
     Array.isArray(messages) &&

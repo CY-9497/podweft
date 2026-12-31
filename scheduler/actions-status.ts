@@ -362,6 +362,14 @@ export function status(t: Ticket | ActionTask) {
       }[f.action]
     if (f.action !== 'return') delete n.suggestedRoles
   }
+  if (
+    t.workflow?.business &&
+    t.stage === 'plan' &&
+    workflow?.tasks.length &&
+    !workflow.reviewStep &&
+    !nonempty(t.jobs)
+  )
+    hint = '按 workflow.tasks 指定的 role 派工，核对原消息对应的 receipt 后 review，完成全部节点再 finish。'
   return {
     ...(t.teamScope ? { team: t.teamScope.team, roles: Object.keys(t.teamScope.bots) } : {}),
     authority,
@@ -391,7 +399,7 @@ export function status(t: Ticket | ActionTask) {
             '用户已放行续办时先确认原生卡为进行中，再 act reopen，传 note、criteria，有后续才加 phaseQueue。',
         }
       : {}),
-    ...(t.stage === 'plan' && (!t.projectId || t.workspace?.mode === 'write')
+    ...(!t.workflow?.business && t.stage === 'plan' && (!t.projectId || t.workspace?.mode === 'write')
       ? {
           buildHint:
             t.workspace?.mode === 'write'

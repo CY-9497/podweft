@@ -307,6 +307,8 @@ interface Check extends Note, Receipt {
 interface TransitionFields {
   'workflow-skip': Note & { role: string; workflowIndex: number }
   new: import('../engine/workflow-policy').IntakeProfile & {
+    projectId?: string
+    independentRequired?: boolean
     title?: string
     project?: string
     criteria?: string[]

@@ -96,11 +96,25 @@ export function mutate(
     policy.begin(t, x)
     const scope = resolveTeam(db, x.team)
     if (scope) t.teamScope = scope
-    bindWorkflow(db, t, x)
-    t.authority = snapshotAuthority(db, scope?.team)
     if (['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data)
     }
+    if (scope?.general) {
+      bindFirst(db, t)
+      if (!t.firstHandoff) {
+        ensure(
+          !x.projectId &&
+            !x.smallBatch &&
+            !x.independentRequired &&
+            !x.phaseQueue &&
+            t.strategy?.exposure !== 'high' &&
+            ['delivery', 'research'].includes(t.strategy?.workType ?? 'delivery'),
+          '通用流程不接管研发项目',
+        )
+        bindWorkflow(db, t, x)
+      }
+    } else bindWorkflow(db, t, x)
+    t.authority = snapshotAuthority(db, scope?.team)
     projects.assign(db, t, x, data)
     if (t.projectId)
       requireReviewBinding(t.teamScope, projects.registry(db, t.projectId).codeReview, {
@@ -111,7 +125,8 @@ export function mutate(
       ensure(nonempty(t.projectId) && nonempty(t.coordinatorChat), '维护需绑定项目和负责人')
     }
     evolution.link(db, t, x)
-    if (nonempty(t.projectId) || Object.hasOwn(x, 'size')) {
+    // General workflows carry their own human steps, regardless of the size of the assignment.
+    if (!t.workflow?.business && (nonempty(t.projectId) || Object.hasOwn(x, 'size'))) {
       t.review = approval.policy(x)
     }
     if (nonempty(x.smallBatch)) {
@@ -131,7 +146,25 @@ export function mutate(
   } else if (!t || at(t, 'rev') !== x.rev || at(t, 'version') !== x.version) {
     throw new ValueError('事项不存在或已变更，先重读 show，再判断回执归属', 'stale_request')
   }
-  if (op === 'new') bindFirst(db, t)
+  if (op === 'new' && !t.teamScope?.general) bindFirst(db, t)
+  if (t.workflow?.business) {
+    ensure(
+      ![
+        'build',
+        'candidate',
+        'verdict',
+        'workspace',
+        'commit',
+        'integrate',
+        'review-decision',
+        'workflow-skip',
+        'phase-blocked',
+      ].includes(op),
+      '按通用流程的当前节点交付和确认',
+    )
+    if (op === 'release' && x.completed)
+      ensure(x.reviewed === true && !!observedRef && x.receipt === observedRef, '须核实本次业务岗位回执')
+  }
   checkFirstAction(t, x)
   checkMutation(db, t, x, data, actor, observedRef)
   let signal: ReturnType<typeof efficiency.observe> | ReturnType<typeof efficiency.progress_hint> = null
@@ -281,7 +314,7 @@ export function mutate(
     if (tracked && (op === 'release' || op === 'checked')) {
       const result =
         tracked.role === REVIEWER ? { op, reviewStatus: x.completed ? t.codeReview?.status : undefined } : x
-      completePinned(t.workflow, result, tracked)
+      if (!t.workflow.business || op === 'release') completePinned(t.workflow, result, tracked)
     }
     if (op === 'review-decision' && t.codeReview) {
       const { status, flowRevision, flowStage } = t.codeReview
@@ -290,6 +323,22 @@ export function mutate(
     if (op === 'reopen' || (op === 'verdict' && x.result === 'PASS' && t.stage === 'plan'))
       restartWorkflow(t.workflow)
     else if (op === 'plan' || op === 'verdict') recordStep(t.workflow, x)
+  }
+  if (
+    t.workflow?.business &&
+    ['release', 'answer'].includes(op) &&
+    t.workflow.current === t.workflow.stages.length &&
+    t.stage === 'plan' &&
+    !t.approval &&
+    !nonempty(t.jobs) &&
+    !nonempty(t.checkStop) &&
+    !nonempty(t.handoffs) &&
+    !nonempty(t.slotWait) &&
+    !nonempty(t.accountWait)
+  ) {
+    t.stage = 'done'
+    t.evidence = val(x, 'note', 500)
+    t.next = '业务流程已完成，请核实原卡并结单'
   }
   if (t.workflow?.failure && ['verdict', 'answer', 'review-decision'].includes(op)) applyFailurePolicy(t, x)
   task_graph.record(t, x, tracked)

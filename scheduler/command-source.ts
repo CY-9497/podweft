@@ -196,7 +196,10 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
   const first =
     op === 'release' &&
     ev.completed === true &&
-    db.one("SELECT data FROM tickets WHERE id=? AND json_extract(data,'$.firstHandoff') IS NOT NULL", item)
+    db.one(
+      "SELECT data FROM tickets WHERE id=? AND (json_extract(data,'$.firstHandoff') IS NOT NULL OR json_extract(data,'$.workflow.business')=1)",
+      item,
+    )
   if (requiresCard.has(op) || first) {
     const native: Card = at(coord.cli(opt.orca, 'bot', 'item', 'show', nativeNumber(ticket)), 'item')
     ensure(

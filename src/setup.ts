@@ -3,9 +3,9 @@ import { language, msg, ui } from './ui/i18n'
 import { h, render as renderVue } from 'vue'
 import { state, Page } from './ui/state'
 import { modal, templates, dialog, ask, B, $, find, teams, seed, toast } from './shared'
-import { getBots, getCatalog, render, upgradeTeam, refresh } from './app'
-import { defaults, showFlow } from './team'
-import { Org } from './organization'
+import { switchWorkspace, getBots, getCatalog, render, upgradeTeam } from './app'
+import { defaults } from './team'
+
 import { Model } from './model'
 import { checks, roster, continueSetup } from './ui/onboarding'
 import type { SetupPreview } from './ui/contracts'
@@ -55,7 +55,7 @@ function offer(info: SetupPreview) {
 async function setupTeam(message = '', fallback = '') {
   const title = msg('安装检查与首次协作')
   dialog(title, msg('正在核对本机 Bot…'))
-  const info = await ask('setupPreview')
+  const info = await ask('setupPreview', { team: state.team })
   if (!modal.open) return
   setupInfo = info
   dialog(
@@ -98,12 +98,7 @@ async function setupAction(action: string) {
     if (action === 'starterSwitch') {
       const index = starterIndex()
       if (index < 0) return await setupTeam()
-      await ask('chooseTeam', { index })
-      state.team = index
-      state.cfg = templates[index]
-      Org.sync()
-      showFlow(0)
-      render()
+      await switchWorkspace(index)
       return await setupTeam()
     }
     if (action === 'starterTask') {
@@ -139,6 +134,8 @@ async function setupAction(action: string) {
       if (info.pending && !retry) return await setupTeam(msg('请先核对已有申请'))
       const host = $<HTMLSelectElement>('#setupHost').value
       const out = await ask('setupOffer', {
+        team: state.team,
+        version: state.version,
         host,
         language: templates[starterIndex()]?.profileLanguage || language,
         missing: info.rows.filter((r) => r.state === 'missing').map((r) => r.id),
@@ -179,7 +176,7 @@ async function setupAction(action: string) {
     const allNames = [...otherNames, ...labels]
     if (labels.some((label) => !label) || new Set(allNames).size !== allNames.length)
       return showSetupProblem(msg('岗位名称不能为空，同一团队内不能重名。'))
-    const latest = await ask('setupPreview')
+    const latest = await ask('setupPreview', { team: state.team })
     if (
       !latest.readiness.cli ||
       latest.readiness.version !== state.version ||
@@ -227,13 +224,8 @@ async function setupAction(action: string) {
     state.teamMigrationPending = false
     templates.splice(0, templates.length, ...next.settings.templates)
     teams.splice(0, teams.length, ...next.settings.teams)
-    state.team = next.index
-    await ask('chooseTeam', { index: state.team }).catch(() => {})
-    state.cfg = templates[state.team]
-    Org.sync()
-    showFlow(0)
     state.page = Page.Board
-    await refresh(true)
+    await switchWorkspace(next.index, false, false)
     await setupTeam(msg('已保存团队。已绑定核心岗位 ') + next.bound + ' / ' + latest.rows.length)
   } catch {
     dialog(msg('团队设置未完成'), msg('请检查 Orca CLI 和配置版本，刷新后重试。'))

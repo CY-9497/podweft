@@ -240,7 +240,15 @@ export function roster(info: SetupPreview) {
   const save = s.index < 0 ? msg('一键建立团队') : msg('保存修改')
   const switchTeam = s.index >= 0 && state.team !== s.index
   return step(2, msg('绑定已有 Bot'), [
-    h('p', msg('左侧可改岗位名称，右侧选择 Orca Bot。改名不会改变调度职能或 Bot 名称。')),
+    h(
+      'p',
+      active?.general
+        ? ui(
+            '左侧填写岗位名称，右侧选择 Orca Bot。执行岗改名后需重新发布岗位绑定和相关流程。',
+            'Choose a role name and an Orca Bot. Republish the bindings and affected workflows after renaming contributors.',
+          )
+        : msg('左侧可改岗位名称，右侧选择 Orca Bot。改名不会改变调度职能或 Bot 名称。'),
+    ),
     s.cli
       ? h('details', { open: true }, [
           h(Summary),
@@ -270,7 +278,13 @@ export function continueSetup(info: SetupPreview) {
   )
   return [
     step(3, msg('挂载能力并发布绑定'), [
-      h('p', msg('仅补充缺少的共享 Skill 和目录链接。保留已有文件。挂载影响使用同一 Bot 的所有团队。')),
+      h(
+        'p',
+        ui(
+          '只补充独用 Bot 缺少的共享链接。请到能力中心单独应用团队草稿。',
+          'Only missing shared links on dedicated Bots are installed. Apply custom team drafts in Skills.',
+        ),
+      ),
       h('div', { class: 'controls' }, [
         linked && s.cli ? B(msg('安装并挂载缺失能力'), 'starterSkills') : null,
         linked && s.cli && s.ledger === 'ready' ? B(msg('发布岗位绑定'), 'publishScope') : null,
@@ -290,16 +304,27 @@ export function continueSetup(info: SetupPreview) {
         : null,
       mismatch ? warning(msg('请在能力中心查看版本详情。')) : null,
     ]),
-    step(4, msg('配置项目（可跳过）'), [
-      h('p', [
-        msg('已登记项目'),
-        ' · ',
-        s.projects ?? '—',
-        ' · ',
-        msg('实际研发先添加环境，再配置工作区与分支。只读首单可跳过。'),
-      ]),
-      B(msg('配置资源'), 'go:' + Page.Resources),
-    ]),
+    templates[s.index]?.general
+      ? step(4, msg('业务流程'), [
+          h(
+            'p',
+            ui(
+              '在流程编排中发布默认流程或标签规则。首次只读任务可以跳过这一步。',
+              'Publish a default or tagged workflow in Workflows. The first read-only task can skip this step.',
+            ),
+          ),
+          B(msg('流程编排'), 'go:' + Page.Workflows),
+        ])
+      : step(4, msg('配置项目（可跳过）'), [
+          h('p', [
+            msg('已登记项目'),
+            ' · ',
+            s.projects ?? '—',
+            ' · ',
+            msg('实际研发先添加环境，再配置工作区与分支。只读首单可跳过。'),
+          ]),
+          B(msg('配置资源'), 'go:' + Page.Resources),
+        ]),
     step(5, msg('首次只读任务'), firstTask(info)),
   ]
 }
@@ -323,7 +348,7 @@ function firstTask(info: SetupPreview) {
               : msg('发送结果未确认，请先核对负责人聊天')
     return [
       h('b', { role: 'status' }, (first.item ? '#' + first.item + ' · ' : '') + status),
-      h('p', [first.team, ' · ', msg('每个台账只发一次。重新检查可读取最新记录。')]),
+      h('p', [first.team, ' · ', msg('每个团队只发一次。重新检查可读取最新记录。')]),
       h('div', { class: 'controls' }, [
         first.item ? B(msg('核对派工与回执'), 'open:' + first.item, 'primary') : null,
         board,

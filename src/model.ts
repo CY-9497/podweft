@@ -3,6 +3,7 @@ import type { LegacyTeam, Team as PanelTeam } from './ui/contracts'
 
 export interface BoardItem {
   nativeNumber?: number
+  teamId?: string
   team?: string
   version?: number
   authority?: import('../engine/authority').AuthorityView
@@ -246,7 +247,7 @@ export const Model = {
       const role = roles.find((r) => r.id === row.id)
       if (!role || assignmentKey(role) !== row.name) continue
       if (row.editedName !== undefined) {
-        role.roleKey = row.name
+        if (role.roleKey !== 'custom') role.roleKey = row.name
         role.name = row.editedName
         if (role.on) role.bot = row.bot
       } else if (role.on && row.state === 'ready' && !role.bot) role.bot = row.bot

@@ -1,8 +1,9 @@
+import { teamKey } from './team-skills'
 import { cardPath } from './items'
 import { checkSessions } from './sessions'
 import { existsSync } from 'node:fs'
 import { bytes, config } from '../engine/config'
-import { firstTaskKey as key, firstJob, type FirstRequest } from '../engine/first-task'
+import { firstTaskKey, firstKey, firstJob, type FirstRequest } from '../engine/first-task'
 import { LEAD } from '../engine/labels'
 import { roleKey } from '../engine/role-binding'
 import { checkDatabase } from '../engine/schema'
@@ -25,11 +26,13 @@ export interface FirstTask {
   received?: boolean
   stopped?: boolean
 }
-function progress(db: Store): FirstTask | null {
-  const value = db.one('SELECT data FROM config WHERE name=?', key)
+function progress(db: Store, selected?: string): FirstTask | null {
+  const lookup = (key: string) => db.one('SELECT data FROM config WHERE name=?', key)
+  const value = (selected && lookup(firstKey(selected))) || lookup(firstTaskKey)
   if (!value) return null
   const request: FirstRequest = JSON.parse(value.data)
   const { delivery, role, intakeId, team, revision } = request
+  if (selected && team !== selected) return null
   const rows = db.all("SELECT id,data FROM tickets WHERE json_extract(data,'$.intakeId')=?", intakeId)
   if (rows.length !== 1) return { delivery, team }
   const item = rows[0].id
@@ -64,10 +67,10 @@ function progress(db: Store): FirstTask | null {
   }
 }
 
-export function firstProgress(paths: Paths) {
+export function firstProgress(paths: Paths, selected?: string) {
   if (!existsSync(paths.db)) return
   try {
-    return withDb(paths.db, progress)
+    return withDb(paths.db, (db) => progress(db, selected))
   } catch {
     return
   }
@@ -100,7 +103,13 @@ async function checkCli(run: Cli): Promise<{ cli: CliProbe; bots: Bot[] }> {
   }
 }
 
-export async function onboarding(paths: Paths, storage: Storage, run: Cli, skillRoot: string) {
+export async function onboarding(
+  paths: Paths,
+  storage: Storage,
+  run: Cli,
+  skillRoot: string,
+  requested?: number,
+) {
   const [{ cli, bots }, dirs, saved, previous, node, parity] = await Promise.all([
     checkCli(run),
     mounts(paths.home),
@@ -110,18 +119,19 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
     diagnostics(paths.home, skillRoot, storage),
   ])
   const settings: Settings | undefined = saved?.settings
-  const index = setupIndex(settings, await storage.get('selectedTeam'))
+  const index = setupIndex(settings, requested ?? (await storage.get('selectedTeam')))
   const team = settings?.templates[index]
   const name = settings?.teams[index]
   const rows = inventory(bots, team)
   const hosts = bots
     .filter((b) => !b.paused)
     .map(({ name, id }) => ({ name, id, unique: bots.filter((b) => b.name === name).length === 1 }))
-  const pending = rows.some((r) => r.state === 'missing' && previous?.key?.includes(r.id))
+  const offers = name ? await storage.get('setup-pending.' + name) : previous
+  const pending = rows.some((r) => r.state === 'missing' && offers?.key?.includes(r.id))
   const details: { first?: FirstTask | null } = {}
   const state = checkDatabase(paths.db, 'state', (db) => {
     if (!db.has('config')) return
-    details.first = progress(db)
+    details.first = progress(db, name)
   })
   const { first } = details
   const ledger = state.status === 'ready' || state.status === 'missing' ? state.status : 'unknown'
@@ -151,7 +161,11 @@ export async function onboarding(paths: Paths, storage: Storage, run: Cli, skill
   const ownerMatches = !scope?.scope || (!!lead && scope.scope.bots[LEAD]?.id === lead.bot)
   const linked = (id: string, skill: string) =>
     dirs.some(
-      (d) => d.id === id && d.shared.includes(skill) && d.name === bots.find((b) => b.id === id)?.name,
+      (d) =>
+        d.id === id &&
+        (d.shared.includes(skill) ||
+          !!(name && settings && d.privateSkills?.[skill] === teamKey(settings, name))) &&
+        d.name === bots.find((b) => b.id === id)?.name,
     )
   const leadLinked = !!lead && linked(lead.bot, 'rd-orchestrator')
   // Operations requires an actual project and environment in transition-reserve.
@@ -210,7 +224,7 @@ export async function firstTask(
   skillRoot: string,
 ) {
   if (input?.confirmed !== true) throw Error('confirmation required')
-  const { rows, readiness: s } = await onboarding(paths, storage, run, skillRoot)
+  const { rows, readiness: s } = await onboarding(paths, storage, run, skillRoot, input.team)
   const saved = await storage.get('configuration')
   const specialist = rows.find((r) => r.id === input.role)
   if (
@@ -262,10 +276,11 @@ export async function firstTask(
     delivery: 'uncertain',
   }
   // Reserve before sending, even across panel instances or worker restarts.
+  const key = firstKey(spec.team)
   const claimed = withDb(
     paths.db,
     (db) => {
-      if (resolveTeam(db, record.team)?.revision !== record.revision) return 0
+      if (resolveTeam(db, record.team)?.revision !== record.revision || progress(db, spec.team)) return 0
       return db.run('INSERT OR IGNORE INTO config(name,data) VALUES(?,?)', key, JSON.stringify(record))
         .changes
     },

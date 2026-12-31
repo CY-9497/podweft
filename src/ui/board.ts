@@ -5,6 +5,7 @@ export interface BoardState {
   cards: BoardItem[]
   team?: string
   teams?: string[]
+  scoped?: boolean
   mode: number
   query: string
   project: string
@@ -265,7 +266,7 @@ export const Board = defineComponent({
         ...s.cards.map((c) => c.team).filter((name): name is string => !!name),
       ])
       return h(Fragment, [
-        names.size > 1 || s.cards.some((c) => c.team)
+        !s.scoped && (names.size > 1 || s.cards.some((c) => c.team))
           ? h('div', { class: 'bar line', style: { marginBottom: '8px' } }, [
               h('small', msg('本机共享台账 · 筛选历史')),
               h(

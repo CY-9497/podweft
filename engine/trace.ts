@@ -1,3 +1,4 @@
+import { customBinding } from './role-binding'
 import { type Row, type Ticket, type EventRow, any, entries, values } from './store'
 import { LEAD, STAGES, ROLES, OPS, valid, text, title, label, deliveryText, secs, ownership } from './labels'
 interface Slot {
@@ -233,13 +234,16 @@ export function project(
           role: text(role, 26),
           chat,
           openable:
-            !!chat && ROLES.has(role) && owners.get(chat) === role && !t.coordinatorHistory?.includes(chat),
+            !!chat &&
+            (ROLES.has(role) || customBinding(t, role)) &&
+            owners.get(chat) === role &&
+            !t.coordinatorHistory?.includes(chat),
           state: running.some((j) => any(j.attention))
             ? '待核实'
             : running.length
               ? '在途'
               : m.state || '历史派工',
-          retired: !ROLES.has(role) && role !== 'Worker',
+          retired: !customBinding(t, role) && !ROLES.has(role) && role !== 'Worker',
           usage: u ?? null,
           activity: m.activity ?? null,
           gap: u ? '' : m.gap || (chat ? '无法读取 Orca 会话记录' : '未关联会话'),

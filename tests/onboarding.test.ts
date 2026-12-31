@@ -361,3 +361,23 @@ it('uses the selected existing organization instead of inventing an unbound star
   expect(await start()).toEqual({ sent: true })
   expect(send.mock.calls[0]).toContain('bot:lead')
 })
+
+it('reserves one first handoff per published team without replacing legacy progress', async () => {
+  const { p, bots, publish, start, storage, preview, send, run } = await fixture()
+  publish()
+  expect(await start()).toEqual({ sent: true })
+  const saved = await storage.get('configuration')
+  const b = structuredClone(saved!.settings.templates[0])
+  saved!.settings.teams.push('B')
+  saved!.settings.templates.push(b)
+  expect(publishTeam(p.db, saved, { team: 1, version: 1, revision: 0, confirmed: true }, bots).revision).toBe(
+    1,
+  )
+  const other = { ...storage, get: async (k: string) => (k === 'selectedTeam' ? 1 : storage.get(k)) }
+  const second = () => firstTask(p, other, run, { ...input, team: 1 }, root)
+  expect((await Promise.all([second(), second()])).filter((r) => r.sent)).toHaveLength(1)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect((await preview()).readiness.first?.team).toBe('Podweft')
+  expect((await onboarding(p, other, run, root)).readiness.first?.team).toBe('B')
+  expect(await start()).toEqual({ sent: false })
+})

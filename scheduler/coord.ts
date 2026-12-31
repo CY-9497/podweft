@@ -1,3 +1,5 @@
+import { publishedTeams } from '../engine/team-scope'
+import { businessRoutes } from '../engine/workflow'
 import { address, nativeNumber } from '../engine/native-address'
 import { decodeLedger } from '../engine/codec'
 import type { Destination } from '../engine/model'
@@ -6,7 +8,7 @@ import { overview } from './overview'
 import { contextAdvice, contextLoad, thresholds } from './session-policy'
 import { ensure, Exit, int, ValueError } from './collections'
 import type { Command } from './commands'
-import { HOME, cli, identity, type Chat, type Executable } from './coord-host'
+import { HOME, MANAGER, cli, identity, type Chat, type Executable } from './coord-host'
 import { init, resolveNew, start } from './coord-intake'
 import { routes, transfer, withLedger, type IntakeInput, type TransferInput } from './coord-ledger'
 import { signal as notify } from './coord-signal'
@@ -58,8 +60,14 @@ function mine(db: Connection, me: Chat) {
   const limit = context && context.level !== 'watch' ? Math.min(3, cap) : cap
   const open = result.routes.filter((r) => !CLOSED.has(r.stage))
   const closed = result.routes.filter((r) => CLOSED.has(r.stage)).sort((a, b) => b.item - a.item)
+  const general = me.entry
+    ? publishedTeams(db)
+        .filter((t) => t.general && t.bots[MANAGER]?.id === me.entry?.id)
+        .map((t) => businessRoutes(db, t))
+    : []
   return {
     ...result,
+    ...(general.length ? { businessTeams: general } : {}),
     ...(context ? { context } : {}),
     routes: [...open, ...closed.slice(0, limit)],
     ...(closed.length > limit ? { moreClosed: { count: closed.length - limit, full: 'rd.cjs routes' } } : {}),

@@ -17,6 +17,7 @@ export interface IntakeProfile {
   smallBatch?: boolean
   size?: string
   hasUI?: boolean
+  workflowTag?: string
   workflowKind?: WorkflowKind
 }
 export function matchScope(workType: string, profile: IntakeProfile, highRisk: boolean): WorkflowScope {

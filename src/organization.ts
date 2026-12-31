@@ -137,6 +137,7 @@ const Org = (() => {
 
     if (!g) {
       if (chosen === 'r0') d.roleKey = '研发总负责人'
+      else if (currentTeam().general) d.roleKey = 'custom'
       const issue = bindingIssue({ ...d, on: true }, currentTeam().roles, props().peerRoles)
       if (issue) return toast(bindingMessage(issue))
     }
@@ -468,7 +469,7 @@ const Org = (() => {
                 id: chosen,
                 name: old.name + ' 副本',
                 bot: '',
-                roleKey: undefined,
+                roleKey: currentTeam().general ? 'custom' : undefined,
                 allowShared: undefined,
                 authority: undefined,
               }
@@ -478,6 +479,7 @@ const Org = (() => {
                 group: b || currentTeam().groups[0].id,
                 bot: '',
                 duty: '',
+                ...(currentTeam().general ? { roleKey: 'custom' } : {}),
                 skills: [],
                 icon: 'bot',
                 on: true,

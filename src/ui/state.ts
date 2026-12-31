@@ -52,7 +52,7 @@ export const pages: Record<PageId, PageDefinition> = {
   [Page.Skills]: { title: '能力中心', subtitle: '团队配置、本机挂载和内置 Skill 版本', icon: 'skill' },
   [Page.Resources]: {
     title: '资源中心',
-    subtitle: '本机项目、账号池与资源占用',
+    subtitle: '全局共享 · 项目、账号池与资源占用',
     icon: 'res',
     section: '管理',
   },
@@ -64,7 +64,12 @@ export const among = (id: PageId, ...others: PageId[]) => others.includes(id)
 export const state = {
   page: Page.Board as PageId,
   team: 0,
+  allTeams: false,
+  restoreItem: 0,
+  skillTags: '',
+  skillTagFilter: '',
   flow: 0,
+  flowTag: '',
   flowMode: 'guided' as import('../../engine/workflow-policy').WorkflowMode,
   flowScope: 'default' as import('../../engine/workflow-policy').WorkflowScope,
   workflow: null as WorkflowStatus | null,

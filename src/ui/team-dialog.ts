@@ -22,7 +22,9 @@ export async function scopeDialog(done: () => unknown) {
   if (bindings.error) return toast(msg('请先创建本机调度台账'))
   dialog(msg('发布岗位绑定'), h('div', { id: 'scopeDialog', class: 'policyContent' }))
   const root = modal.querySelector<HTMLElement>('#scopeDialog')!
-  const roles = currentTeam().roles.filter((r) => r.on && ROLES.has(roleKey(r)))
+  const roles = currentTeam().roles.filter(
+    (r) => r.on && (ROLES.has(roleKey(r)) || (currentTeam().general && r.roleKey === 'custom')),
+  )
   let makeDefault = !bindings.defaultTeam || bindings.defaultTeam === name,
     busy = false,
     error = ''
@@ -33,10 +35,17 @@ export async function scopeDialog(done: () => unknown) {
         h(
           'p',
           msg('流程 ') +
-            (workflowScopes
-              .filter((scope) => activeRule(workflow, scope) !== undefined)
-              .map((s) => ruleText(workflow, s))
-              .join(' / ') || msg('智能调度')) +
+            (currentTeam().general
+              ? [
+                  workflow.active?.name,
+                  ...Object.entries(workflow.tagged ?? {}).map(([tag, v]) => tag + ' · ' + v.name),
+                ]
+                  .filter(Boolean)
+                  .join(' / ') || msg('未发布')
+              : workflowScopes
+                  .filter((scope) => activeRule(workflow, scope) !== undefined)
+                  .map((s) => ruleText(workflow, s))
+                  .join(' / ') || msg('智能调度')) +
             ' · ' +
             msg('授权版本 ') +
             authority.revision,
@@ -53,7 +62,10 @@ export async function scopeDialog(done: () => unknown) {
               state.botList.find((bot) => bot.id === r.bot)?.name ??
                 (r.bot ? msg('已选，发布时核实') : msg('未绑定')),
             ),
-            h('small', label(roleKey(r))),
+            h(
+              'small',
+              currentTeam().general ? msg(r.id === 'r0' ? '团队入口' : '自定义执行岗') : label(roleKey(r)),
+            ),
           ]),
         ),
         h('p', msg('共用入口时优先使用 ') + (makeDefault ? name : bindings.defaultTeam || name)),

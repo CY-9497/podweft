@@ -1,3 +1,4 @@
+import { customBinding } from './role-binding'
 import { nativeOwner, nativeNumber } from './native-address'
 import { nativeStates } from '../host/items'
 import { auditSummary } from './audit-summary'
@@ -353,7 +354,7 @@ export function readCards(
             ? { attention: true }
             : {}),
           ...(raw.nativeNumber ? { nativeNumber: raw.nativeNumber } : {}),
-          ...(raw.teamScope ? { team: raw.teamScope.team } : {}),
+          ...(raw.teamScope ? { team: raw.teamScope.team, teamId: raw.teamScope.teamId } : {}),
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...(raw.version ? { version: raw.version } : {}),
         }
@@ -368,7 +369,7 @@ export function readCards(
     card,
     {
       ...(t.nativeNumber ? { nativeNumber: t.nativeNumber } : {}),
-      ...(t.teamScope ? { team: t.teamScope.team } : {}),
+      ...(t.teamScope ? { team: t.teamScope.team, teamId: t.teamScope.teamId } : {}),
       authority: authorityView(t.authority, !card.closed && !!t.version),
     },
     decisionReport(
@@ -459,7 +460,8 @@ export async function openChat(p: Paths, item: number, chat: string, run: Cli) {
     if (!row) return
     const t: Ticket = JSON.parse(row.data)
     const fn = ownership(t).get(chat)
-    if (fn && ROLES.has(fn) && !t.coordinatorHistory?.includes(chat)) return botName(t, fn)
+    if (fn && (ROLES.has(fn) || customBinding(t, fn)) && !t.coordinatorHistory?.includes(chat))
+      return botName(t, fn)
   })
   if (!role) return false
   const list = await run('bot', 'chats', '--bot', role, '--environment', 'local')

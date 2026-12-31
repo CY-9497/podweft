@@ -151,10 +151,7 @@ const Panel = defineComponent({
                       msg('切换需求'),
                     ])
                   : s.page === Page.Skills
-                    ? h('span', { class: 'chip ok' }, [
-                        h('i', { class: 'light' }),
-                        s.skills + msg(' 个内置 Skill'),
-                      ])
+                    ? h('span', { class: 'chip ok' }, [h('i', { class: 'light' }), s.skills + msg(' 项能力')])
                     : null,
               ]),
             ]),

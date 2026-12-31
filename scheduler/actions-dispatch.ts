@@ -1,3 +1,4 @@
+import { customBinding } from '../engine/role-binding'
 import { nodeCommand, rdCommand } from './command-examples'
 import { hasReference } from '../host/cli-contract'
 import { LEAD } from '../engine/labels'
@@ -25,7 +26,8 @@ import type { ActionTask, Applied, Apply, Fields } from './actions-types'
 
 export function checkDispatch(home: FilePath, t: ActionTask, x: Fields) {
   const { role, job, note } = x
-  if (!role || !SPECIALISTS.has(role)) throw new ValueError('请用在用岗位', 'role_invalid')
+  if (!role || (!SPECIALISTS.has(role) && !customBinding(t, role)))
+    throw new ValueError('请用在用岗位', 'role_invalid')
   ensure(
     !(role === QA && ['build', 'fix'].includes(t.stage) && !t.verification),
     '独立测试先 verify 确定候选再 dispatch，未发送',
@@ -155,6 +157,11 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
     '\n先用本条原消息 ID 执行 ' +
     nodeCommand +
     ' "$HOME/.agents/skills/rd-orchestrator/scripts/rd.cjs" context <原消息ID>，完整范围和限制见 instruction。未取得时先核实，不按摘要执行。交付只回原派工一次，自动通知后不另发。追加消息沿用本次派工 ID 查 context。另收到 question 时按其消息 ID 单独简答，不重复登记交付。勿查调度源码或用 next 传消息 ID。'
+  if (customBinding(t, role))
+    return (
+      body +
+      '按 context.workflowTask 和本次材料执行。指定 requiredSkill 时使用该 Skill，否则按需使用本岗已挂载的能力。仅在原问题中回复成果与证据。不得更改代码、部署、操作账号或代替用户确认。'
+    )
   if (role === REVIEWER)
     return (
       body +

@@ -1,3 +1,5 @@
+import { check, skillId, valid, normalize } from './engine/skill-contract'
+export { catalog, check, skillId } from './engine/skill-contract'
 import type { Storage, Input, Mount } from './host/types'
 import {
   readFile,
@@ -16,28 +18,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('./skills/', import.meta.url))
-export const catalog = {
-  'rd-orchestrator': '研发调度',
-  'context-manager': '上下文管理',
-  'resource-manager': '资源管理',
-  'requirement-manager': '需求管理',
-  'approval-manager': '审批管理',
-  'architecture-design': '架构设计',
-  'implementation-plan': '实施计划',
-  'prototype-design': '原型设计',
-  'project-onboarding': '项目接手',
-  'code-review': '代码审查',
-  'quality-gate': '质量验收',
-  'environment-diagnosis': '环境诊断',
-  'fault-diagnosis': '故障诊断',
-  'task-recovery': '任务恢复',
-  'progress-report': '进度汇报',
-  'opensource-integration': '开源集成',
-}
+export const skillRoot = root
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
-const normalize = (text: string) => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n')
 const pathFor = (folder: string, id: string) => join(folder, id, 'SKILL.md')
-const valid = (id: unknown) => typeof id === 'string' && Object.hasOwn(catalog, id)
 async function maybe(f: string) {
   try {
     return normalize(await readFile(f, 'utf8'))
@@ -45,21 +28,6 @@ async function maybe(f: string) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw e
   }
-}
-export function check(id: string, raw: unknown) {
-  if (!valid(id) || typeof raw !== 'string' || raw.length > 58000) throw Error('invalid skill')
-  const text = normalize(raw)
-  const parts = /^---\n([\s\S]*?)\n---\n([\s\S]+)$/.exec(text)
-  if (
-    !parts ||
-    !parts[2].trim() ||
-    parts[1].match(/^name:[ \t]*(.+)$/m)?.[1].trim() !== id ||
-    !/^description:[ \t]+\S/m.test(parts[1]) ||
-    parts[1].match(/^name:/gm)?.length !== 1 ||
-    parts[1].match(/^description:/gm)?.length !== 1
-  )
-    throw Error('invalid metadata')
-  return text
 }
 export async function mounts(home: string) {
   const dir = join(home, '.orca', 'bots'),
@@ -72,14 +40,32 @@ export async function mounts(home: string) {
       if (!bot.name || !bot.id) continue
       const skills = [],
         shared = []
-      for (const id of Object.keys(catalog)) {
+      const privateSkills: Record<string, string> = {}
+      const installed = await readdir(join(base, 'skills')).catch(() => [])
+      for (const id of installed.filter((name) => valid(name) || skillId(name))) {
         const m = await realpath(pathFor(join(base, 'skills'), id)).catch(() => null)
         if (!m) continue
+        const rel = relative(join(home, '.orca-rd', 'teams'), m).split(/[\\/]/)
+        if (
+          rel.length === 4 &&
+          /^[a-f0-9]{32}$/.test(rel[0]) &&
+          rel[1] === 'skills' &&
+          rel[2] === id &&
+          rel[3] === 'SKILL.md'
+        )
+          privateSkills[id] = rel[0]
+        else if (!valid(id)) continue
         skills.push(id)
         if (m === (await realpath(pathFor(join(home, '.agents', 'skills'), id)).catch(() => null)))
           shared.push(id)
       }
-      rows.push({ name: bot.name, id: bot.id, skills, shared })
+      rows.push({
+        name: bot.name,
+        id: bot.id,
+        skills,
+        shared,
+        ...(Object.keys(privateSkills).length ? { privateSkills } : {}),
+      })
     } catch {
       /* Missing or unreadable local descriptor. */
     }
@@ -162,26 +148,11 @@ export function library(home: string, storage: Storage, onSchedulerInstall?: () 
 export async function setMount(home: string, { botId, id, attach, confirmed }: Mount) {
   if (!valid(id) || confirmed !== true || typeof attach !== 'boolean' || typeof botId !== 'string')
     throw Error('invalid request')
-  const agents = join(home, '.orca', 'bots')
-  const roots = []
-  for (const entry of await readdir(agents, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const root = join(agents, entry.name)
-    try {
-      if (JSON.parse(await readFile(join(root, 'bot.json'), 'utf8')).id === botId) roots.push(root)
-    } catch {
-      /* Unrelated Bot */
-    }
-  }
-  if (roots.length !== 1) throw Error('unknown Bot')
-  const dir = join(roots[0], 'skills'),
-    local = join(home, '.agents', 'skills', id),
+  const dir = await botSkills(home, botId, attach)
+  const local = join(home, '.agents', 'skills', id),
     link = join(dir, id)
-  if ((await realpath(roots[0])) !== roots[0] || (await realpath(local)) !== local)
-    throw Error('unexpected path')
+  if ((await realpath(local)) !== local) throw Error('unexpected path')
   if (!(await maybe(join(local, 'SKILL.md')))) throw Error('missing skill')
-  if (attach) await mkdir(dir, { recursive: true })
-  if ((await realpath(dir)) !== dir) throw Error('redirected directory')
   const stat = await lstat(link).catch((e) => {
     if (e.code !== 'ENOENT') throw e
   })
@@ -193,4 +164,23 @@ export async function setMount(home: string, { botId, id, attach, confirmed }: M
     await unlink(link)
   }
   return { changed: true }
+}
+
+export async function botSkills(home: string, botId: string, create = false) {
+  const agents = join(home, '.orca', 'bots')
+  const roots: string[] = []
+  for (const entry of await readdir(agents, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const base = join(agents, entry.name)
+    try {
+      if (JSON.parse(await readFile(join(base, 'bot.json'), 'utf8')).id === botId) roots.push(base)
+    } catch {
+      /* unrelated Bot */
+    }
+  }
+  if (roots.length !== 1 || (await realpath(roots[0])) !== roots[0]) throw Error('unknown Bot')
+  const dir = join(roots[0], 'skills')
+  if (create) await mkdir(dir, { recursive: true })
+  if ((await realpath(dir)) !== dir) throw Error('redirected directory')
+  return dir
 }

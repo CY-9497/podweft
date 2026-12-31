@@ -1,3 +1,7 @@
+import { skillId } from './skill-contract'
+import { customRole } from './binding-policy'
+import { DomainError } from './domain-error'
+import type { TeamScope } from './role-binding'
 import { configFailure, type ConfigCode } from './config-errors'
 import { existsSync } from 'node:fs'
 import { withDb, digest, canonicalJson, type Store, type Ticket } from './store'
@@ -17,6 +21,7 @@ import { roleKey } from './role-binding'
 import { policyRow, putPolicy } from './team-scope'
 export const activeKey = 'podweft:workflow'
 interface Node {
+  skill?: string
   acceptJoint?: boolean
   label: string
   role: string
@@ -26,6 +31,8 @@ interface Node {
   fail: 0 | 1 | 2
 }
 interface Template {
+  tags?: string[]
+  business?: boolean
   mode?: Exclude<WorkflowMode, 'smart'>
   name: string
   team: string
@@ -40,11 +47,13 @@ export interface Workflow extends Template {
   failure?: { action: 'return' | 'decide' | 'hold'; role: string; label: string; index: number }
 }
 interface Config {
+  tagged?: Record<string, Template>
   routes?: Routes<Template>
   revision: string
   active: Template | null
 }
 interface Activation {
+  tag?: string
   scope?: WorkflowScope
   mode?: WorkflowMode
   version: number
@@ -55,6 +64,7 @@ interface Activation {
   confirmed: boolean
 }
 interface Definition {
+  skill?: string
   acceptJoint?: boolean
   owner: string
   label: string
@@ -67,8 +77,9 @@ interface Configuration {
   settings: {
     teams: string[]
     templates: {
-      roles: { id: string; name: string; roleKey?: string; on: boolean }[]
-      defs: { name: string; steps: Definition[][] }[]
+      general?: boolean
+      roles: { id: string; name: string; roleKey?: string; skills?: string[]; on: boolean }[]
+      defs: { name: string; tags?: string[]; steps: Definition[][] }[]
     }[]
   }
 }
@@ -82,20 +93,27 @@ function snapshot(input: Activation, saved: Configuration): Template {
   if (!valid(team) || !valid(flow?.name) || !flow.steps?.length) throw Error()
   const stages = flow.steps.map((row) => {
     if (!row.length) throw Error()
-    return row.map(({ owner, label, kind, work, fail, acceptJoint }) => {
+    return row.map(({ owner, label, kind, work, fail, acceptJoint, skill }) => {
       const role = config.roles.find((r) => r.id === owner)
       if (
+        (skill && (!config.general || kind !== 0 || !role?.skills?.includes(skill) || !skillId(skill))) ||
         ![0, 1, 2].includes(kind) ||
         ![0, 1, 2].includes(fail) ||
         !valid(label) ||
         typeof work !== 'string' ||
-        (kind !== 1 && (!role?.on || !valid(role.name) || !ROLES.has(roleKey(role)))) ||
+        (kind !== 1 &&
+          (!role?.on ||
+            !valid(role.name) ||
+            !(config.general
+              ? role.roleKey === 'custom' && customRole(roleKey(role))
+              : ROLES.has(roleKey(role))))) ||
         (kind === 2 && (!role || roleKey(role) !== '测试工程师'))
       )
         throw Error()
       // A template describes the expected work. Only the existing role and
       // host checks may turn it into a real assignment or an approval.
       return {
+        ...(skill ? { skill } : {}),
         ...(acceptJoint === true && kind === 0 ? { acceptJoint: true } : {}),
         roleId: kind === 1 ? 'user' : owner,
         role: kind === 1 ? '用户' : roleKey(role!),
@@ -106,8 +124,21 @@ function snapshot(input: Activation, saved: Configuration): Template {
       }
     })
   })
-  const mode = input.mode === 'strict' ? ('strict' as const) : ('guided' as const)
-  const data = { name: flow.name, team, stages, mode }
+  if (
+    config.general &&
+    (!stages.flat().some((n) => n.kind === 0) ||
+      stages.some((row) => row.some((n) => n.kind === 1) && row.length !== 1))
+  )
+    throw Error()
+  const mode = config.general || input.mode === 'strict' ? ('strict' as const) : ('guided' as const)
+  const data = {
+    name: flow.name,
+    team,
+    stages,
+    mode,
+    ...(config.general ? { business: true } : {}),
+    ...(flow.tags?.length ? { tags: flow.tags } : {}),
+  }
   return { ...data, revision: digest(canonicalJson(data)).slice(0, 12) }
 }
 function settings(db: Store, team?: string): Config {
@@ -116,10 +147,13 @@ function settings(db: Store, team?: string): Config {
 function summary(t: Template | null): WorkflowRule | null {
   return t ? { name: t.name, team: t.team, revision: t.revision, mode: t.mode ?? 'guided' } : null
 }
-function display({ active, revision, routes }: Config, error?: ConfigCode) {
+function display({ active, revision, routes, tagged }: Config, error?: ConfigCode) {
   return {
     revision,
     active: summary(active),
+    ...(tagged
+      ? { tagged: Object.fromEntries(Object.entries(tagged).map(([k, t]) => [k, summary(t)])) }
+      : {}),
     ...(routes && Object.keys(routes).length
       ? { routes: Object.fromEntries(Object.entries(routes).map(([key, t]) => [key, summary(t)])) }
       : {}),
@@ -183,7 +217,24 @@ export function workflowSettings(file: string, saved?: Configuration, input?: Ac
         }
       }
       const next: Config = { ...current, revision: String(Number(current.revision) + 1) }
-      if (scope === 'default') next.active = active
+      if (input.tag !== undefined) {
+        const tag = input.tag.trim()
+        if (
+          !tag ||
+          tag !== input.tag ||
+          tag.length > 32 ||
+          !saved?.settings.templates[input.team].general ||
+          input.version !== saved.version ||
+          Object.hasOwn(Object.prototype, tag)
+        )
+          return display(current, 'workflow_stale')
+        const tagged = { ...current.tagged }
+        if (input.enabled) {
+          if (!active?.tags?.includes(tag)) return display(current, 'workflow_roles')
+          tagged[tag] = active
+        } else delete tagged[tag]
+        next.tagged = tagged
+      } else if (scope === 'default') next.active = active
       else {
         const routes = { ...current.routes }
         if (input.enabled) routes[scope] = active
@@ -196,7 +247,44 @@ export function workflowSettings(file: string, saved?: Configuration, input?: Ac
     writing ? 'write' : 'read',
   )
 }
+export function businessRoutes(db: Store, team: TeamScope) {
+  const config = settings(db, team.team)
+  return {
+    team: team.team,
+    tags: team.tags,
+    default: config.active?.name,
+    workflowTags: Object.fromEntries(Object.entries(config.tagged ?? {}).map(([k, t]) => [k, t.name])),
+  }
+}
+export function businessFlow(db: Store, team: TeamScope, tag?: string) {
+  const config = settings(db, team.team)
+  const selected =
+    tag === undefined
+      ? config.active
+      : typeof tag === 'string' && config.tagged && Object.hasOwn(config.tagged, tag)
+        ? config.tagged[tag]
+        : null
+  if (
+    !selected?.business ||
+    selected.team !== team.team ||
+    !selected.stages
+      .flat()
+      .every(
+        (n) =>
+          n.kind === 1 ||
+          (Object.hasOwn(team.bots, n.role) && (!n.skill || team.capabilities?.[n.role]?.includes(n.skill))),
+      )
+  )
+    throw new DomainError('请核对本团队已发布的业务流程、标签和岗位绑定')
+  return selected
+}
 export function bindWorkflow(db: Store, t: Ticket, profile: IntakeProfile = {}) {
+  if (t.teamScope?.general) {
+    const selected = businessFlow(db, t.teamScope, profile.workflowTag)
+    t.workflow = { ...selected, current: 0, completed: [] }
+    return
+  }
+  if (profile.workflowTag !== undefined) throw new DomainError('流程标签匹配仅用于通用团队')
   const work = t.strategy?.workType ?? 'delivery'
   if (work !== 'verify' && (t.mode !== 'delivery' || !['delivery', 'amend'].includes(work))) return
   const config = settings(db, t.teamScope?.team)
@@ -204,7 +292,8 @@ export function bindWorkflow(db: Store, t: Ticket, profile: IntakeProfile = {}) 
   const override = scope !== 'default' && Object.hasOwn(config.routes ?? {}, scope)
   // Reports never inherit a production delivery template.
   const selected = override ? config.routes?.[scope] : work === 'verify' ? null : config.active
-  if (selected)
+  // A general template can be saved before any bindings exist. Never apply it to legacy engineering work.
+  if (selected && !selected.business)
     t.workflow = {
       ...selected,
       mode: selected.mode ?? 'guided',
@@ -232,6 +321,28 @@ export function workflowNext(flow?: Workflow) {
     ...(flow.failure ? { failure: flow.failure } : {}),
     ...(human ? { reviewStep: 'workflow' } : {}),
   }
+}
+// Approval stays on the current stage while the original contributors revise their work.
+// Reuse that stage's instructions and requirements without recording another completion.
+export function revisionTasks(flow?: Workflow): Node[] {
+  if (flow?.failure?.role !== '用户') return []
+  for (let i = flow.current; i >= 0; i--) {
+    const tasks = flow.stages[i].filter(
+      (n) =>
+        n.kind === 0 &&
+        !isCheck(n) &&
+        n.role !== LEAD &&
+        !flow.skipped?.some((s) => s.stage === i && s.role === n.role),
+    )
+    if (tasks.length) return tasks
+  }
+  return []
+}
+export function workflowTask(flow: Workflow, role: string) {
+  return (
+    workflowNext(flow)?.tasks.find((n) => n.role === role) ??
+    (flow.business ? revisionTasks(flow).find((n) => n.role === role) : undefined)
+  )
 }
 type StepResult = {
   op: string

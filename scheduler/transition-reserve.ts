@@ -1,3 +1,4 @@
+import { customBinding } from '../engine/role-binding'
 import { assignment, waits } from './assignment'
 import { inferScope } from './session-policy'
 import { check_chat, key, names, val } from './fields'
@@ -375,7 +376,21 @@ export function reserve(
     if (inferred) t.sessionScope = inferred
   }
   if (t.coordinatorChat) {
-    ensure(SPECIALISTS.has(role) || role === 'Worker', '仅向团队在用岗位派工，评审及裁决由本单负责人完成')
+    if (customBinding(t, role))
+      ensure(
+        (t.workflow?.business || t.firstHandoff) &&
+          !t.projectId &&
+          !event.accountPool &&
+          !event.environmentMode &&
+          !event.buildTool &&
+          !event.dataMode &&
+          !event.resources &&
+          !event.system &&
+          !event.parentRef,
+        '通用岗位仅执行本团队业务流程',
+      )
+    else
+      ensure(SPECIALISTS.has(role) || role === 'Worker', '仅向团队在用岗位派工，评审及裁决由本单负责人完成')
   }
   const first = firstCheck(t)
   if (first && (role === QA || role === REVIEWER)) ensure(role === first, '当前流程须先派' + first)

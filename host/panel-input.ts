@@ -16,8 +16,8 @@ const assignment = { team: index, role: ref, botId: ref, version: index }
 
 const authority = z.object({ level: z.literal([0, 1, 2]), scopes: z.array(z.literal(scopes)) })
 const file = { rev: ref, name: ref }
-const skill = { id: ref, rev: ref }
-const task = z.object({ item, force: z.optional(bool) })
+const skill = { id: ref, rev: ref, selected: z.optional(ref) }
+const task = z.object({ item, force: z.optional(bool), selected: z.optional(ref) })
 // Persist additional view settings and legacy team fields during upgrades.
 // Validate the parts used by the worker without projecting away user settings.
 const role = z.looseObject({
@@ -34,6 +34,7 @@ const role = z.looseObject({
   authority: z.optional(authority),
 })
 const step = z.looseObject({
+  skill: z.optional(ref),
   acceptJoint: z.optional(bool),
   label: text,
   owner: z.union([text, index]),
@@ -42,37 +43,50 @@ const step = z.looseObject({
   fail: index,
 })
 const template = z.looseObject({
+  general: z.optional(bool),
+  teamId: z.optional(ref),
+  tags: z.optional(z.array(ref)),
   roles: z.optional(z.array(role)),
   owners: z.optional(z.array(z.nullable(text))),
-  defs: z.optional(z.array(z.looseObject({ name: text, steps: z.array(z.array(step)) }))),
+  defs: z.optional(
+    z.array(z.looseObject({ name: text, tags: z.optional(z.array(ref)), steps: z.array(z.array(step)) })),
+  ),
   groups: z.optional(
     z.array(z.union([index, z.looseObject({ id: ref, name: text, parent: text, color: text })])),
   ),
 })
 const settings = z.looseObject({ teams: z.array(text), templates: z.array(template) })
-const optionalRead = z.object({ force: z.optional(bool) })
 const settingsQuery = { selected: z.optional(text) }
 // Old webviews submit {} for reads. A mixed read/write payload must never
 // fall through to a different operation on the same endpoint.
 export const inputs = {
-  setupPreview: empty,
+  setupPreview: z.object({ team: z.optional(index) }),
   initialize: empty,
   directory: empty,
   shared: empty,
   diagnostics: empty,
   schedulerPreview: empty,
-  catalog: empty,
+  catalog: z.object(settingsQuery),
+  createSkill: z.object({ selected: ref, id: ref, description: ref }),
   settings: empty,
   resources: empty,
   studio: empty,
-  list: optionalRead,
+  list: z.object({ ...settingsQuery, force: z.optional(bool) }),
   run: task,
   detail: task,
   bots: z.object({ refresh: z.optional(bool) }),
   teamView: z.object({ section: z.literal(['organization', 'roles', 'skills', 'metrics']) }),
   firstTask: z.object({ ...publication, role: ref, language }),
   reviewerOffer: z.object({ ...team, name: ref, language }),
-  setupOffer: z.object({ confirmed, host: ref, missing: z.array(ref), retry: z.optional(bool), language }),
+  setupOffer: z.object({
+    team: z.optional(index),
+    version: z.optional(index),
+    confirmed,
+    host: ref,
+    missing: z.array(ref),
+    retry: z.optional(bool),
+    language,
+  }),
   setupSkills: z.object(team),
   recovery: z.object({ item, key: ref, action: z.literal(['verify', 'inbox', 'sender', 'coordinator']) }),
   'resource-save': z.object({
@@ -86,9 +100,9 @@ export const inputs = {
   schedulerReset: z.object({ ...file, confirmed }),
   schedulerApply: z.object({ rev: ref, confirmed, defer: z.optional(bool) }),
   schedulerCancel: z.object({ id: ref }),
-  read: z.object({ id: ref }),
+  read: z.object({ id: ref, ...settingsQuery }),
   update: z.union([
-    z.object({ ...skill, op: z.literal('save'), text }),
+    z.object({ ...skill, op: z.literal('save'), text, tags: z.optional(z.array(ref)) }),
     z.object({ ...skill, op: z.literal('reset'), text: z.optional(z.null()) }),
   ]),
   apply: z.object({ ...skill, confirmed, missingOnly: z.optional(bool), op: z.optional(z.literal('apply')) }),
@@ -117,6 +131,7 @@ export const inputs = {
       flow: index,
       enabled: bool,
       mode: z.optional(z.literal(workflowModes)),
+      tag: z.optional(ref),
       scope: z.optional(z.literal(workflowScopes)),
     }),
   ]),
@@ -124,7 +139,7 @@ export const inputs = {
     z.object({ ...assignment, action: z.literal('preview') }),
     z.object({ ...assignment, action: z.literal('apply'), rev: ref, confirmed }),
   ]),
-  chooseTeam: z.object({ index }),
+  chooseTeam: z.object({ index, all: z.optional(bool) }),
   save: z.object({ version: index, settings }),
   chat: z.object({ item, chat: text }),
 } satisfies Record<string, z.ZodMiniType>

@@ -1,3 +1,4 @@
+import { otherOwners, teamLibrary, validateIds, teamKey } from './host/team-skills'
 import { newBindingIssue } from './engine/binding-policy'
 import { decodeRequest, type PanelKey, type Payload } from './host/panel-input'
 import { requestReviewer } from './host/reviewer'
@@ -160,7 +161,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       () => {
         if (stopped || dispatchTimers.get(item)?.timer !== timer) return
         dispatchTimers.delete(item)
-        reads.delete('list')
+        for (const key of reads.keys()) if (key === 'list' || key.startsWith('list:')) reads.delete(key)
         void readRun(item, true)
           .catch(() => orca.log('派工状态暂时无法读取，请刷新后核对原事项。'))
           .finally(() => {
@@ -176,11 +177,11 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       readCards(paths, 'run', item, undefined, watchDispatch),
     )
   }
-  handle('setupPreview', () => onboarding(paths, orca.storage, run, skillRoot))
+  handle('setupPreview', ({ team }) => onboarding(paths, orca.storage, run, skillRoot, team))
   handle('firstTask', (input) =>
     serial(async () => {
       const result = await firstTask(paths, orca.storage, run, input, skillRoot)
-      reads.delete('list')
+      for (const key of reads.keys()) if (key === 'list' || key.startsWith('list:')) reads.delete(key)
       notify('pw.changed', {})
       return result
     }),
@@ -198,7 +199,14 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
         throw Error('refresh required')
       if (!available()) return { busy: true }
       const [{ bots }, dirs] = await Promise.all([run('bot', 'list'), mounts(home)])
+      const selected = saved.settings.teams[input.team]
+      const lib = await teamLibrary(paths, orca.storage, selected)
       const result = await installSkills({
+        sharedAllowed: async (bot, id) => {
+          if (otherOwners(paths, saved.settings, selected, bot).length) return false
+          const draft = await lib.read(id, false)
+          return !draft.custom && !draft.extra
+        },
         team: saved.settings.templates[input.team],
         bots: bots.map((b: Bot) => ({ ...b, skills: dirs.find((d) => d.id === b.id)?.skills || [] })),
         api,
@@ -219,7 +227,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     }),
   )
   handle('list', (input) =>
-    cached('list', !!input.force, async () => {
+    cached(input.selected ? 'list:' + input.selected : 'list', !!input.force, async () => {
       let list
       try {
         list = readCards(paths, 'list', undefined, undefined, watchDispatch)
@@ -230,12 +238,20 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
         if (schema.status === 'incompatible' || schema.status === 'limited') return { cards: [], schema }
         throw Error('本机台账读取失败，请保留原文件，在安装检查中核对权限、格式和记录。')
       }
-      const first = firstProgress(paths)
+      if (input.selected && list && 'cards' in list && list.cards) {
+        const cards = list.cards.filter((card) => 'team' in card && card.team === input.selected)
+        return { ...list, cards, first: firstProgress(paths, input.selected) }
+      }
+      const first = firstProgress(paths, input.selected)
       return first ? { ...list, first } : list
     }),
   )
-  handle('run', ({ item, force }) => readRun(item, !!force))
-  handle('detail', ({ item }) => readCards(paths, 'detail', checkItem(item), undefined, watchDispatch))
+  const scopedCard = (card: unknown, team?: string) =>
+    team && (!card || typeof card !== 'object' || !('team' in card) || card.team !== team) ? null : card
+  handle('run', async ({ item, force, selected }) => scopedCard(await readRun(item, !!force), selected))
+  handle('detail', ({ item, selected }) =>
+    scopedCard(readCards(paths, 'detail', checkItem(item), undefined, watchDispatch), selected),
+  )
   handle('recovery', (input) =>
     serial(async () => {
       checkItem(input?.item)
@@ -286,6 +302,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
           known: !!mapped,
           skills: mapped?.skills || [],
           shared: mapped?.shared || [],
+          ...(mapped?.privateSkills ? { privateSkills: mapped.privateSkills } : {}),
         }
       })
       checkedAt = Date.now()
@@ -320,28 +337,51 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     }),
   )
   handle('schedulerCancel', ({ id }) => serial(() => scheduler.cancel(id)))
-  handle('catalog', async () =>
-    Promise.all(
-      Object.entries(catalog).map(async ([id, name]) => {
+  const scoped = (selected: string) => teamLibrary(paths, orca.storage, selected)
+  handle('createSkill', ({ id, selected, description }) =>
+    serial(async () => (await scoped(selected)).create(id, description)),
+  )
+  handle('catalog', async ({ selected }) => {
+    const lib = selected ? await scoped(selected) : null
+    return Promise.all(
+      (lib?.ids ?? Object.keys(catalog)).map(async (id) => {
+        const name = Object.hasOwn(catalog, id) ? catalog[id as keyof typeof catalog] : id
         try {
-          const value = await api.read(id)
+          const value = lib ? await lib.read(id, false) : await api.read(id)
           return {
             id,
             name,
             custom: value.custom,
+            ...('tags' in value ? { tags: value.tags, extra: value.extra } : {}),
             local: value.local === null ? '缺失' : value.text === value.local ? '一致' : '有差异',
           }
         } catch {
           return { id, name, local: '待核实' }
         }
       }),
+    )
+  })
+  handle('read', async ({ id, selected }) => (selected ? (await scoped(selected)).read(id) : api.read(id)))
+  handle('update', (payload) =>
+    serial(async () =>
+      payload.selected
+        ? (await scoped(payload.selected)).update(payload)
+        : (await orca.storage.get('configuration'))?.settings?.teams?.length > 1
+          ? { conflict: true }
+          : api.update(payload),
     ),
   )
-  handle('read', ({ id }) => api.read(id))
-  handle('update', (payload) => serial(() => api.update(payload)))
   handle('apply', (payload) =>
     serial(async () => {
       if (payload.id === 'rd-orchestrator' ? scheduler.occupied() : !available()) return { busy: true }
+      if (payload.selected) {
+        const lib = await scoped(payload.selected)
+        const result = await lib.apply(payload.id, payload.rev)
+        botCache = null
+        reads.delete('directory')
+        return result
+      }
+      if ((await orca.storage.get('configuration'))?.settings?.teams?.length > 1) return { conflict: true }
       return api.apply(payload)
     }),
   )
@@ -372,7 +412,15 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       if (!available()) return { busy: true }
       const native = await run('bot', 'list')
       if (!native.bots.some((b: Bot) => b.id === payload.botId && !b.paused)) throw Error('unknown bot')
-      const result = await setMount(home, payload)
+      const selected = saved.settings.teams[payload.team]
+      if (otherOwners(paths, saved.settings, selected, payload.botId).length) return { conflict: true }
+      const lib = await scoped(selected)
+      const item = await lib.read(payload.id)
+      if (payload.attach && (item.custom || item.extra)) return { conflict: true }
+      const result =
+        !payload.attach && (await lib.detach(payload.botId, payload.id))
+          ? { changed: true }
+          : await setMount(home, payload)
       botCache = null
       reads.delete('directory')
       return result
@@ -396,14 +444,21 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   )
   handle('teamSettings', async ({ name }) => teamSettings(paths.db, name))
   handle('publishScope', (input) =>
-    serial(async () =>
-      publishTeam(
-        paths.db,
-        await orca.storage.get('configuration'),
-        input,
-        (await run('bot', 'list')).bots ?? [],
-      ),
-    ),
+    serial(async () => {
+      const saved = await orca.storage.get('configuration')
+      const team = saved?.settings?.teams?.[input.team]
+      if (team) {
+        const roles: Role[] = saved.settings.templates[input.team].roles ?? []
+        for (const row of await mounts(home)) {
+          if (
+            roles.some((r) => r.on && r.bot === row.id) &&
+            Object.values(row.privateSkills ?? {}).some((id) => id !== teamKey(saved.settings, team))
+          )
+            return { revision: input.revision, error: 'conflict' }
+        }
+      }
+      return publishTeam(paths.db, saved, input, (await run('bot', 'list')).bots ?? [])
+    }),
   )
   handle('teamAuthority', (input) =>
     serial(async () =>
@@ -436,11 +491,19 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       )
     }),
   )
-  handle('settings', async () => ({
-    profiles: { zh: roleProfiles('zh'), en: roleProfiles('en') },
-    ...((await orca.storage.get('configuration')) || { version: 0 }),
-    selected: (await orca.storage.get('selectedTeam')) ?? 0,
-  }))
+  handle('settings', async () => {
+    const saved = structuredClone(await orca.storage.get('configuration'))
+    // Resolve the same legacy key as the Skill editor without migrating files on read.
+    if (saved?.settings)
+      for (const [i, name] of saved.settings.teams.entries())
+        saved.settings.templates[i].teamId ??= teamKey(saved.settings, name)
+    return {
+      profiles: { zh: roleProfiles('zh'), en: roleProfiles('en') },
+      ...(saved ?? { version: 0 }),
+      selected: (await orca.storage.get('selectedTeam')) ?? 0,
+      all: await orca.storage.get('allTeams'),
+    }
+  })
   handle('roleDuty', (input) =>
     serial(async () => {
       const saved = await orca.storage.get('configuration')
@@ -457,10 +520,13 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       const bot = bots.find((b) => b.id === input.botId)
       if (!bot) throw Error('unknown bot')
       if (writing && !available()) return { busy: true }
+      if (writing && otherOwners(paths, saved.settings, saved.settings.teams[input.team], input.botId).length)
+        return { conflict: true }
       return syncDuty(home, bot, { ...input, duty: role?.duty })
     }),
   )
-  handle('chooseTeam', async ({ index }) => {
+  handle('chooseTeam', async ({ index, all }) => {
+    await orca.storage.set('allTeams', !!all)
     await orca.storage.set('selectedTeam', index)
     return { selected: index }
   })
@@ -471,6 +537,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       if (settings.teams.length !== settings.templates.length) throw Error('invalid settings')
       const reason = newBindingIssue(settings.templates, current?.settings?.templates)
       if (reason) return { conflict: true, reason }
+      if (!validateIds(settings, current?.settings)) return { conflict: true }
       const next = { version: version + 1, settings }
       await orca.storage.set('configuration', next)
       return { version: next.version }

@@ -19,6 +19,7 @@ export function withLedger<T>(work: (db: Connection) => T): T {
 }
 
 export interface Planning extends RoutingOptions {
+  workflowTag?: string
   team?: string
   decisionGrant?: import('./commands').UserGrant
   environment?: string
@@ -47,6 +48,7 @@ export interface IntakeInput extends Planning {
   phaseQueue?: { criteria: string[]; label?: string }[]
 }
 export interface Intake {
+  business?: boolean
   nativeOwner?: string
   intakeId: string
   parentChat: string

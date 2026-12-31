@@ -1,3 +1,4 @@
+import { valid as bundledSkill } from '../engine/skill-contract'
 import { bindingMessage } from './ui/organization'
 import { tr, language, setLanguage, ui, msg, type MessageKey } from './ui/i18n'
 import { h, render as renderVue } from 'vue'
@@ -50,6 +51,30 @@ import { resourceView, resourceAction, resetAccounts } from './resources'
 import { setupAction, showSetupProblem } from './setup'
 import { Model } from './model'
 import { paint } from './ui/shell'
+const isReport = () => among(state.page, Page.Board, Page.Run, Page.Metrics)
+const selectedTeam = () => teams[state.team]
+const reportTeam = () => (state.allTeams ? undefined : selectedTeam())
+const workspaceKey = () => (state.allTeams ? '*' : (currentTeam().teamId ?? 'team:' + selectedTeam()))
+const belongs = (t: import('./model').BoardItem) =>
+  state.allTeams ||
+  (t.teamId && currentTeam().teamId ? t.teamId === currentTeam().teamId : t.team === selectedTeam())
+const view = () => ({
+  item: state.selected?.item ?? state.restoreItem,
+  query: state.query,
+  statusFilter: state.statusFilter,
+  week: state.week,
+  span: state.span,
+  mode: state.mode,
+  view: state.view,
+  filterTeam: state.filterTeam,
+  filterProject: state.filterProject,
+  flow: state.flow,
+  capTab: state.capTab,
+  positions: [...positions],
+  scroll: window.scrollY,
+  page: state.page,
+})
+const views = new Map<string, ReturnType<typeof view>>()
 let activeRequest = 0,
   pendingRefresh = false
 async function persist() {
@@ -121,7 +146,8 @@ function render() {
       ? {
           cards: state.data,
           teams,
-          team: state.filterTeam,
+          scoped: !state.allTeams,
+          team: state.allTeams ? state.filterTeam : '',
           mode: state.mode,
           query: state.query,
           project: state.filterProject,
@@ -143,6 +169,9 @@ function render() {
           language,
           capTab: state.capTab,
           capabilityQuery: state.capabilityQuery,
+          skillTags: state.skillTags,
+          skillTagFilter: state.skillTagFilter,
+          teamId: currentTeam().teamId,
           skillDetail: state.skillDetail,
           skillDraft: state.skillDraft,
           allSkills: state.allSkills,
@@ -158,7 +187,12 @@ function render() {
   paint($('#app'), {
     page: state.page,
     language,
-    team: teams[state.team],
+    team:
+      state.page === Page.Resources
+        ? ui('全局共享', 'Shared globally')
+        : state.allTeams && isReport()
+          ? msg('全部团队')
+          : selectedTeam(),
     ...pageHeading(),
     stale: state.stale,
     notice: state.loadNotice,
@@ -168,7 +202,7 @@ function render() {
     skills: state.allSkills.length,
     board,
     firstTask:
-      state.page === Page.Board && !loading && state.firstTask?.team === teams[state.team]
+      state.page === Page.Board && !state.allTeams && !loading && state.firstTask?.team === teams[state.team]
         ? state.firstTask
         : undefined,
     body,
@@ -236,7 +270,7 @@ function getBots(force = false): Promise<void> {
         state.sharedMounts = bots
         if (initial && !state.version && !state.saving) {
           const defaults = defaultOwners()
-          for (const t of templates) for (const r of t.roles) r.bot = defaults[Number(r.id.slice(1))] || ''
+          for (const r of templates[0].roles) r.bot = defaults[Number(r.id.slice(1))] || ''
         }
       })
       .finally(() => (botsPromise = null))
@@ -258,13 +292,17 @@ let mountCheck: Promise<boolean> | null = null,
   catalogPending: Promise<void> | null = null
 function getCatalog(force = false) {
   if (!force && state.allSkills.length) return Promise.resolve()
-  if (!catalogPending)
-    catalogPending = ask('catalog')
-      .then((rows) => {
-        state.allSkills = rows
-      })
-      .finally(() => (catalogPending = null))
-  return catalogPending
+  if (catalogPending) return catalogPending
+  const selected = selectedTeam()
+  const pending = ask('catalog', { selected })
+    .then((rows) => {
+      if (selected === selectedTeam()) state.allSkills = rows
+    })
+    .finally(() => {
+      if (catalogPending === pending) catalogPending = null
+    })
+  catalogPending = pending
+  return pending
 }
 function checkRoster(force = false) {
   if (mountCheck) return mountCheck
@@ -317,9 +355,13 @@ async function openTicket(id: number, force = false, seq = ++activeRequest, live
     }
   }
   try {
-    const c = await ask(state.page === Page.Metrics ? 'detail' : 'run', { item: id, force }).catch(() => null)
+    const c = await ask(state.page === Page.Metrics ? 'detail' : 'run', {
+      item: id,
+      force,
+      selected: reportTeam(),
+    }).catch(() => null)
     if (seq !== activeRequest) return
-    if (!c || c.item !== id) {
+    if (!c || c.item !== id || !belongs(c)) {
       state.selected = null
       state.feed = []
       state.loadNotice = '暂时无法读取当前事项，请刷新或重新选择'
@@ -349,7 +391,12 @@ async function openTicket(id: number, force = false, seq = ++activeRequest, live
 // In particular, a schema error is neither a fresh install nor an empty ledger.
 function receiveList(list: ReturnType<PanelRequests['list']> | null) {
   state.schema = list?.schema
-  state.data = list?.cards ?? []
+  state.data = (list?.cards ?? []).filter(belongs)
+  if (state.selected && !state.data.some((t) => t.item === state.selected?.item)) {
+    stop()
+    state.selected = null
+    state.feed = []
+  }
   state.firstTask = list?.first
   state.firstRun = !!list?.missing
   state.loadNotice = list ? '' : '本机台账不可用，请检查本机调度目录和 SQLite 文件。'
@@ -362,7 +409,7 @@ function receiveList(list: ReturnType<PanelRequests['list']> | null) {
 // Only empty ledgers need an installation probe. Do not delay populated
 // boards, or carry an old probe across navigation and newer requests.
 async function boardReadiness(seq: number) {
-  const info = await ask('setupPreview').catch(() => null)
+  const info = await ask('setupPreview', { team: state.team }).catch(() => null)
   if (seq === activeRequest && state.page === Page.Board)
     state.boardSetup = info
       ? { readiness: info.readiness, available: info.hosts.filter((h) => h.unique).map((h) => h.id) }
@@ -390,7 +437,7 @@ async function flushLive() {
   const seq = activeRequest
   const current = () => seq === activeRequest && target === state.page
   try {
-    const list = await ask('list').catch(() => null)
+    const list = await ask('list', { force: false, selected: reportTeam() }).catch(() => null)
     if (!current()) return
     receiveList(list)
     if (list && !list.schema && !list.missing && state.selected) {
@@ -420,7 +467,7 @@ async function flushBoard() {
   boardDirty = false
   const seq = activeRequest
   try {
-    const list = await ask('list', { force: true }).catch(() => null)
+    const list = await ask('list', { force: true, selected: reportTeam() }).catch(() => null)
     if (state.page !== Page.Board || seq !== activeRequest) return
     if (document.querySelector('dialog[open]') || document.activeElement?.tagName === 'INPUT') {
       boardDirty = true
@@ -450,7 +497,7 @@ async function refresh(force = true) {
   liveDirty = false
   if (among(target, Page.Run, Page.Metrics, Page.Board)) {
     if (force || !state.data.length || target === Page.Board) {
-      const list = await ask('list', { force }).catch(() => null)
+      const list = await ask('list', { force, selected: reportTeam() }).catch(() => null)
       if (!current()) return
       receiveList(list)
       if (target === Page.Board && needsProbe()) {
@@ -461,10 +508,12 @@ async function refresh(force = true) {
     if (among(target, Page.Run, Page.Metrics)) {
       const id =
         state.selected?.item ||
+        state.data.find((t) => t.item === state.restoreItem)?.item ||
         state.data.find((t) => t.active)?.item ||
         state.data.find((t) => t.attempts)?.item ||
         state.data[0]?.item
       if (id) {
+        state.restoreItem = 0
         await openTicket(id, force, seq)
         if (!current()) return
       }
@@ -496,11 +545,15 @@ async function refresh(force = true) {
     if (current() && state.capTab === 1) checkRoster(force)
     if (!current()) return
     loading = false
-    if (state.capTab === 2 && state.allSkills.length && !dirtySkill() && (force || !state.skillDetail))
+    if (state.capTab === 2 && state.allSkills.length && !dirtySkill())
       return loadSkill(
         Math.max(
           0,
-          state.allSkills.findIndex((s) => s.id === state.skillDetail?.id),
+          state.allSkills.findIndex((s) =>
+            state.skillTagFilter && !state.skillDetail?.tags?.includes(state.skillTagFilter)
+              ? s.tags?.includes(state.skillTagFilter)
+              : s.id === state.skillDetail?.id,
+          ),
         ),
       )
   } else if (among(target, Page.Organization, Page.Roles)) {
@@ -511,6 +564,58 @@ async function refresh(force = true) {
   render()
   if (liveDirty) void flushLive()
   if (target === Page.Board && boardDirty) void flushBoard()
+}
+async function switchWorkspace(index: number, all = false, remember = true) {
+  if (!templates[index] || state.formBusy || state.workflowBusy) return
+  if (remember) views.set(workspaceKey(), view())
+  const seq = ++activeRequest
+  ++state.readSeq
+  stop()
+  if (modal.open) modal.close()
+  await state.saveQueue
+  if (seq !== activeRequest || state.stale) return
+  await ask('chooseTeam', { index, all })
+  if (seq !== activeRequest) return
+  Org.sync()
+  state.team = index
+  state.allTeams = all
+  state.cfg = templates[index]
+  if (all && !isReport() && state.page !== Page.Resources) state.page = Page.Board
+  const v = views.get(workspaceKey())
+  state.restoreItem = v?.item ?? 0
+  state.query = v?.query ?? ''
+  state.statusFilter = v?.statusFilter ?? -1
+  state.filterTeam = v?.filterTeam ?? ''
+  state.filterProject = v?.filterProject ?? ''
+  state.week = v?.week ?? 0
+  state.span = v?.span ?? 7
+  state.mode = v?.mode ?? 0
+  state.view = v?.view ?? 0
+  positions.clear()
+  for (const [k, n] of v?.positions ?? []) positions.set(k, n)
+  state.selected = null
+  state.feed = []
+  state.data = []
+  state.firstTask = undefined
+  state.boardSetup = null
+  state.full = false
+  state.workflow = null
+  state.flowMode = 'guided'
+  state.flowScope = 'default'
+  state.capTab = v?.capTab ?? 0
+  state.skillDetail = null
+  state.skillDraft = ''
+  state.skillTags = ''
+  state.skillTagFilter = ''
+  state.capabilityQuery = ''
+  state.allSkills = []
+  catalogPending = null
+  showFlow(v && currentTeam().defs[v.flow] ? v.flow : 0)
+  loading = true
+  render()
+  await refresh(true)
+  if (state.team === index && state.allTeams === all)
+    window.scrollTo(0, v?.page === state.page ? v.scroll : 0)
 }
 function guard(action: string) {
   if (Org.dirty() && ['team', 'teams', 'go', 'refresh'].includes(action)) {
@@ -661,6 +766,16 @@ async function click(e: MouseEvent) {
       return refresh()
     case 'go':
       if (!isPage(n)) return
+      if (
+        state.allTeams &&
+        !among(n, Page.Board, Page.Run, Page.Metrics, Page.Resources) &&
+        teams.length > 1
+      ) {
+        return dialog(
+          msg('选择要编辑的团队'),
+          teams.map((name, i) => B(name, 'editTeam:' + i + ':' + n)),
+        )
+      }
       ++state.readSeq
       state.full = false
       if (state.page !== n) Org.sync()
@@ -727,40 +842,79 @@ async function click(e: MouseEvent) {
       return refresh(true)
     case 'teams':
       return dialog(msg('团队配置'), [
-        B(msg('一键组建研发团队'), 'setup', 'primary', 'tree'),
+        B(
+          currentTeam().general ? msg('安装检查与首次协作') : msg('一键组建研发团队'),
+          'setup',
+          'primary',
+          'tree',
+        ),
         B(msg('发布岗位绑定'), 'publishScope'),
+        B(msg('全部团队'), 'teamAll', state.allTeams ? 'pick' : '', 'board'),
+        B(msg('团队标签'), 'editTeamTags'),
+        h(
+          'small',
+          ui(
+            '标签用于分类，实际派工依照已发布的绑定。',
+            'Tags organize teams. Published bindings control assignments.',
+          ),
+        ),
         ...teams.map((name, i) =>
           B(
-            tr(name) + (state.team === i ? msg(' · 当前') : ''),
+            [tr(name), ...(templates[i].tags ?? [])].join(' · ') +
+              (!state.allTeams && state.team === i ? msg(' · 当前') : ''),
             'team:' + i,
-            state.team === i ? 'pick' : '',
+            !state.allTeams && state.team === i ? 'pick' : '',
             'tree',
           ),
         ),
         h('form', { class: 'stack', id: 'duplicate' }, [
           h('input', { required: true, maxlength: 38, name: 'name', placeholder: msg('新团队名称') }),
           h('button', msg('复制当前团队')),
+          h('button', { name: 'general', value: 'true' }, msg('新建通用团队')),
+          h(
+            'small',
+            ui(
+              '通用团队仅预选负责人调度和业务岗上下文管理。复制团队时，专属 Skill 需在新团队重新配置。',
+              'General teams start with coordination and context management. Configure private Skills again when copying a team.',
+            ),
+          ),
           h(
             'button',
             { name: 'blank', value: 'true', title: msg('新团队保留岗位、流程和能力配置，清空 Bot 绑定。') },
             msg('新建空白团队'),
           ),
         ]),
-        h('p', msg('切换团队只改变编辑对象。新单按入口 Bot 匹配团队，共用入口时可指定团队。')),
+        h(
+          'p',
+          ui(
+            '切换后看板、运行记录和效能分析跟随团队。资源全局共享。新单按已发布的入口 Bot 分配。',
+            'Board, runs and metrics follow the team. Resources are shared. Published lead Bots route new work.',
+          ),
+        ),
       ])
-    case 'team':
-      await ask('chooseTeam', { index: n })
-      state.team = n
-      state.flowMode = 'guided'
-      state.flowScope = 'default'
-      state.cfg = templates[n]
+    case 'editTeamTags':
+      return dialog(msg('团队标签') + ' · ' + selectedTeam(), [
+        h('input', {
+          id: 'teamTags',
+          maxlength: 160,
+          value: currentTeam().tags?.join(', '),
+          placeholder: msg('用逗号分隔标签'),
+        }),
+        B(msg('保存修改'), 'saveTeamTags', 'primary'),
+      ])
+    case 'saveTeamTags':
+      currentTeam().tags = parseTags($<HTMLInputElement>('#teamTags').value)
       modal.close()
-      showFlow(0)
-      if (state.page === Page.Workflows) {
-        state.workflow = null
-        return refresh()
-      }
+      await persist()
       break
+    case 'editTeam':
+      if (!isPage(+arg)) return
+      state.page = +arg as typeof state.page
+      return switchWorkspace(n)
+    case 'teamAll':
+      return switchWorkspace(state.team, true)
+    case 'team':
+      return switchWorkspace(n)
     case 'axis':
       state.fullAxis = !!n
       break
@@ -843,7 +997,7 @@ async function click(e: MouseEvent) {
       render()
       return refresh(false)
     case 'skill':
-      if (b.closest('.syncOwner')) modal.close()
+      if (b.closest('.syncOwner') || b.closest('#modal')) modal.close()
       if (state.capTab !== 2) loadMountNames()
       return loadSkill(n)
     case 'reviewMount':
@@ -875,9 +1029,13 @@ async function click(e: MouseEvent) {
         confirmation('确认恢复', 'resetMatrixYes'),
       ])
     case 'resetMatrixYes':
-      Model.reset(currentTeam(), grants)
+      if (currentTeam().general) {
+        for (const r of currentTeam().roles)
+          if (r.id === 'r0' || r.id === 'contributor')
+            r.skills = [r.id === 'r0' ? 'rd-orchestrator' : 'context-manager']
+      } else Model.reset(currentTeam(), grants)
       modal.close()
-      persist()
+      await persist()
       break
     case 'compare':
       return compareSkill()
@@ -896,8 +1054,45 @@ async function click(e: MouseEvent) {
       if (state.skillDetail?.local != null) state.skillDraft = state.skillDetail.local
       break
     case 'discard':
-      if (state.skillDetail) state.skillDraft = state.skillDetail.text
+      if (state.skillDetail) {
+        state.skillDraft = state.skillDetail.text
+        state.skillTags = state.skillDetail.tags?.join(', ') ?? ''
+      }
       break
+    case 'newSkill':
+      if (dirtySkill()) return toast(msg('请先保存或放弃编辑'))
+      return dialog(msg('新增团队 Skill'), [
+        h('input', {
+          id: 'newSkillId',
+          maxlength: 60,
+          placeholder: ui('英文标识，例如 content-editor', 'ID, e.g. content-editor'),
+        }),
+        h('input', {
+          id: 'newSkillDescription',
+          maxlength: 240,
+          placeholder: ui('用一句话说明何时使用', 'When to use this Skill'),
+        }),
+        B(msg('确认'), 'createSkill', 'primary'),
+      ])
+    case 'createSkill': {
+      const id = $<HTMLInputElement>('#newSkillId').value.trim()
+      const result = await ask('createSkill', {
+        selected: selectedTeam(),
+        id,
+        description: $<HTMLInputElement>('#newSkillDescription').value.trim(),
+      })
+      if (!result.created)
+        return toast(
+          ui(
+            '使用未占用的小写英文标识和非空描述，可含数字和短横线',
+            'Use an available lowercase slug and a nonempty description',
+          ),
+        )
+      modal.close()
+      state.skillTagFilter = ''
+      await getCatalog(true)
+      return loadSkill(state.allSkills.findIndex((s) => s.id === id))
+    }
     case 'saveSkill':
       return editSkill('save')
     case 'resetSkill':
@@ -906,10 +1101,10 @@ async function click(e: MouseEvent) {
         h(
           'p',
           ui(
-            '仅还原插件内的 ' +
+            '仅还原当前团队的 ' +
               state.skillDetail.id +
-              '，将丢弃该项自定义内容及未保存编辑。本机共享文件和其他 Skill 不变。',
-            'Reset this plugin Skill and discard unsaved edits? Local files remain unchanged.',
+              '，将丢弃当前团队的编辑。已挂载内容需再次应用才会更新。',
+            'Reset this team’s draft? Apply separately to update mounted copies.',
           ),
         ),
         confirmation('确认恢复', 'restore'),
@@ -919,32 +1114,18 @@ async function click(e: MouseEvent) {
       return editSkill('reset')
     case 'applySkill':
       if (dirtySkill()) return toast(msg('请先保存或放弃编辑'))
-      await loadMountNames()
       if (!state.skillDetail) return
-      if (!state.sharedMounts) return toast(msg('未能读取共享目录，请刷新后重试'))
-      return dialog(msg('应用到本机共享目录'), [
+      return dialog(msg('应用到团队岗位'), [
+        h('b', selectedTeam() + ' · ' + state.skillDetail.id),
         h(
           'p',
           ui(
-            '将写入 ~/.agents/skills/' +
-              state.skillDetail.id +
-              '/SKILL.md。' +
-              (state.skillDetail.local === null
-                ? '首次安装还会复制配套文件。'
-                : '原文件内容会替换，配套脚本保持原状。'),
-            'Write ~/.agents/skills/' +
-              state.skillDetail.id +
-              '/SKILL.md? First installation copies supporting files. Existing scripts are preserved.',
+            '仅更新以下独用 Bot 的团队副本。已有会话可能需要重新载入。',
+            'Update team copies for these dedicated Bots. Existing chats may need to reload.',
           ),
         ),
-        h(
-          'p',
-          ui(
-            '当前已识别的共享岗位为 ' + tr(affectedBots()) + '。后续派工需核对指南版本。',
-            'Linked Bots · ' + tr(affectedBots()),
-          ),
-        ),
-        confirmation('确认写入共享目录', 'writeLocal'),
+        h('p', state.skillDetail.targets?.join('、')),
+        confirmation('确认', 'writeLocal'),
       ])
     case 'writeLocal':
       modal.close()
@@ -960,26 +1141,85 @@ document.addEventListener('submit', (e) => {
   if (e.target.id === 'duplicate') {
     const name = String(new FormData(e.target).get('name') || '').trim()
     if (!name || teams.includes(name)) return
+    views.set(workspaceKey(), view())
     teams.push(name)
     state.cfg = structuredClone(currentTeam())
+    state.cfg.teamId = crypto.randomUUID().replaceAll('-', '')
+    // A copy must not depend on whether the source catalog is loaded. Keep node
+    // requirements visible so a copied flow cannot silently drop a required Skill.
+    for (const r of state.cfg.roles) r.skills = r.skills.filter(bundledSkill)
+    delete state.cfg.tags
+    if (
+      e instanceof SubmitEvent &&
+      e.submitter instanceof HTMLButtonElement &&
+      e.submitter.name === 'general'
+    ) {
+      const t = state.cfg
+      const leader = t.roles.find((r) => r.id === 'r0')!
+      const group = t.groups[0] ?? { id: 'roles', color: '#347d72' }
+      t.groups = [{ ...group, name: ui('执行岗位', 'Contributors'), parent: '' }]
+      t.roles = [
+        {
+          ...leader,
+          authority: undefined,
+          allowShared: undefined,
+          delivery: undefined,
+          roleKey: '研发总负责人',
+          name: ui('团队负责人', 'Team lead'),
+          bot: '',
+          skills: ['rd-orchestrator'],
+          peers: [],
+          duty: ui(
+            '按已发布的业务流程协调交付，核实原消息回执。',
+            'Coordinate the published workflow and verify replies.',
+          ),
+        },
+        {
+          id: 'contributor',
+          name: ui('业务专员', 'Contributor'),
+          roleKey: 'custom',
+          group: group.id,
+          bot: '',
+          icon: 'doc',
+          on: true,
+          skills: ['context-manager'],
+          duty: ui(
+            '按流程节点交付成果并回复本次原消息。',
+            'Deliver the assigned work and reply to the original question.',
+          ),
+        },
+      ]
+      t.general = true
+      t.roles[0].on = true
+      if (t.roles[0]) t.roles[0].group = group.id
+      t.defs = [
+        {
+          name: ui('业务协作', 'Business workflow'),
+          tags: ['business'],
+          steps: [
+            [
+              {
+                label: ui('交付成果', 'Deliver'),
+                kind: 0,
+                owner: 'contributor',
+                work: ui('提交本次成果和核对依据', 'Submit work and evidence'),
+                fail: 1,
+              },
+            ],
+            [{ label: ui('确认成果', 'Approve'), kind: 1, owner: 'user', work: '', fail: 0 }],
+          ],
+        },
+      ]
+    }
     delete state.cfg.starter
     if (e instanceof SubmitEvent && e.submitter instanceof HTMLButtonElement && e.submitter.name === 'blank')
       for (const role of state.cfg.roles) role.bot = ''
     templates.push(state.cfg)
-    state.team = teams.length - 1
+    const copyIndex = teams.length - 1
     modal.close()
-    showFlow(0)
-    if (state.page === Page.Workflows) state.workflow = null
-    const copyIndex = state.team
     persist()
-      .then(() => {
-        if (!state.stale && state.team === copyIndex) {
-          if (state.page === Page.Workflows) void refresh()
-          return ask('chooseTeam', { index: copyIndex })
-        }
-      })
+      .then(() => switchWorkspace(copyIndex, false, false))
       .catch(handleError)
-    render()
   }
 })
 document.addEventListener('compositionend', (e) => {
@@ -994,6 +1234,7 @@ document.addEventListener('input', (e) => {
     render()
     return
   }
+  if (el.id === 'skillTags') state.skillTags = el.value
   if (el.id === 'skillText') state.skillDraft = el.value
   if (el.id === 'pickSearch') {
     state.pickQuery = el.value
@@ -1015,6 +1256,20 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target
   if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return
+  if (el.id === 'skillTagFilter') {
+    if (dirtySkill()) {
+      el.value = state.skillTagFilter
+      toast(msg('请先保存或放弃编辑'))
+      return
+    }
+    state.skillTagFilter = el.value
+    if (state.capTab === 2 && el.value && !state.skillDetail?.tags?.includes(el.value)) {
+      const i = state.allSkills.findIndex((skill) => skill.tags?.includes(el.value))
+      if (i >= 0) void loadSkill(i)
+    }
+    render()
+    return
+  }
   if (el.id === 'filterTeam') {
     state.filterTeam = el.value
     state.filterProject = ''
@@ -1059,6 +1314,16 @@ async function boot() {
   for (const team of templates) if (upgradeIntegration(team)) state.teamMigrationPending = true
   state.team = saved.selected >= 0 && saved.selected < templates.length ? saved.selected : 0
   state.cfg = templates[state.team]
+  state.allTeams = saved.all ?? teams.length === 1
+  ++state.readSeq
+  state.skillDetail = null
+  state.skillDraft = ''
+  state.skillTags = ''
+  state.allSkills = []
+  catalogPending = null
+  state.data = []
+  state.selected = null
+  state.feed = []
   showFlow(0)
   loading = true
   render()
@@ -1170,4 +1435,13 @@ init().catch(async (err) => {
   $('#app').replaceChildren()
   renderVue(h('div', { role: 'alert' }, msg('Podweft 加载失败，请检查 Orca 插件权限和本机依赖。')), $('#app'))
 })
-export { render, persist, refresh, handleError, upgradeTeam, getBots, getCatalog }
+export const parseTags = (value: string) =>
+  [
+    ...new Set(
+      value
+        .split(/[,，]/)
+        .map((s) => s.trim().slice(0, 32))
+        .filter(Boolean),
+    ),
+  ].slice(0, 12)
+export { switchWorkspace, render, persist, refresh, handleError, upgradeTeam, getBots, getCatalog }

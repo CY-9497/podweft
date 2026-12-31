@@ -25,7 +25,7 @@ import {
   teams,
   templates,
 } from './shared'
-import { render, persist, refresh } from './app'
+import { render, persist, refresh, parseTags, getCatalog } from './app'
 import { skillLabel } from './ui/guides'
 const field = (s: string, c: VNode) => h('label', { class: 'field' }, [tr(s), c])
 const descriptions = [
@@ -73,6 +73,7 @@ let xRow = 0,
   xCol = 0
 const curr = () => state.draft || currentTeam().defs[state.flow]
 function showFlow(i: number) {
+  state.flowTag = ''
   state.flow = i
   state.draft = null
   xRow = xCol = 0
@@ -105,7 +106,9 @@ function beginFlow(copy: boolean) {
           ),
         ),
       ),
-      h('p', msg('保留 5 个默认模板。自定义流程可自由增删步骤、设置并行岗位和人工确认。')),
+      currentTeam().general
+        ? null
+        : h('p', msg('保留 5 个默认模板。自定义流程可自由增删步骤、设置并行岗位和人工确认。')),
       h('div', { class: 'endrow' }, [h('button', { class: 'primary', type: 'submit' }, msg('开始编排'))]),
       h(FlowAlert),
     ]),
@@ -123,7 +126,18 @@ function openFlow() {
     name,
     steps:
       base < 0
-        ? [[{ ...makeStep(0, 'r0'), label: '首个任务', work: '' }]]
+        ? [
+            [
+              {
+                ...makeStep(
+                  0,
+                  currentTeam().general ? (currentTeam().roles.find((r) => r.id !== 'r0')?.id ?? '') : 'r0',
+                ),
+                label: '首个任务',
+                work: '',
+              },
+            ],
+          ]
         : structuredClone(currentTeam().defs[base].steps),
     idx: -1,
   }
@@ -140,7 +154,15 @@ function workflowPage(): WorkflowState {
     index: state.draft?.idx ?? state.flow,
     row: xRow,
     column: xCol,
-    defaultCount: scenarios.length,
+    defaultCount: currentTeam().general ? 0 : scenarios.length,
+    tag: state.flowTag,
+    selectTag(tag) {
+      state.flowTag = tag
+      render()
+    },
+    editTags(text) {
+      if (state.draft) state.draft.tags = parseTags(text)
+    },
     workflow: state.workflow,
     ready: state.workflowReady,
     scope: state.flowScope,
@@ -156,7 +178,10 @@ function workflowPage(): WorkflowState {
     update(patch, title) {
       if (!state.draft) return
       if (title != null) state.draft.name = title
-      if ('kind' in patch || 'owner' in patch) delete state.draft.steps[xRow][xCol].acceptJoint
+      if ('kind' in patch || 'owner' in patch) {
+        delete state.draft.steps[xRow][xCol].acceptJoint
+        delete state.draft.steps[xRow][xCol].skill
+      }
       Object.assign(state.draft.steps[xRow][xCol], patch)
       if ('kind' in patch || 'owner' in patch || 'label' in patch) render()
     },
@@ -169,25 +194,36 @@ function confirmWorkflow(enabled: boolean) {
   if (!state.workflow || state.workflowBusy || state.stale || state.draft) return
   const { team, flow, workflow } = state
   const template = curr()
-  const { flowMode: mode, flowScope: scope } = state
-  const active = activeRule(workflow, scope)
+  const tag = state.flowTag,
+    mode = currentTeam().general ? 'strict' : state.flowMode,
+    scope = state.flowScope
+  const active = tag ? workflow.tagged?.[tag] : activeRule(workflow, scope)
   if (!enabled && active === undefined) return
-  const title = enabled
-    ? mode === 'smart'
-      ? msg('设为智能调度')
-      : msg('启用后续交付流程')
-    : scope === 'default'
-      ? msg('停用交付流程')
-      : msg('移除场景规则')
+  const title = currentTeam().general
+    ? enabled
+      ? ui('发布业务流程', 'Publish business workflow')
+      : ui('移除业务规则', 'Remove business rule')
+    : enabled
+      ? mode === 'smart'
+        ? msg('设为智能调度')
+        : msg('启用后续交付流程')
+      : scope === 'default'
+        ? msg('停用交付流程')
+        : msg('移除场景规则')
   const effect = enabled
     ? msg('只影响本团队新受理的匹配需求。在途任务保留原流程，既有审批与验收要求继续生效。')
-    : scope === 'default'
-      ? msg('停用默认流程后，已有场景规则仍然生效。')
-      : msg('移除后按默认交付处理。专项测试独立匹配，不继承默认交付。')
+    : currentTeam().general
+      ? ui(
+          '只移除此条匹配规则，在途任务继续使用原版本。',
+          'Remove this rule only. Existing requests keep their version.',
+        )
+      : scope === 'default'
+        ? msg('停用默认流程后，已有场景规则仍然生效。')
+        : msg('移除后按默认交付处理。专项测试独立匹配，不继承默认交付。')
   const targets = [
-    active !== undefined ? ruleText(workflow, scope) : '',
+    tag ? tag + ' · ' + (active?.name ?? '') : active !== undefined ? ruleText(workflow, scope) : '',
     enabled
-      ? [teams[team], scopeText(scope), modeText(mode), mode === 'smart' ? '' : tr(template.name)]
+      ? [teams[team], tag || scopeText(scope), modeText(mode), mode === 'smart' ? '' : tr(template.name)]
           .filter(Boolean)
           .join(' / ')
       : '',
@@ -225,7 +261,8 @@ function confirmWorkflow(enabled: boolean) {
         team !== state.team ||
         flow !== state.flow ||
         curr() !== template ||
-        state.flowMode !== mode ||
+        (!currentTeam().general && state.flowMode !== mode) ||
+        state.flowTag !== tag ||
         state.flowScope !== scope ||
         state.workflow !== workflow ||
         state.draft
@@ -234,6 +271,7 @@ function confirmWorkflow(enabled: boolean) {
       state.workflow = await ask('workflow', {
         version: state.version,
         revision: workflow.revision,
+        ...(tag ? { tag } : {}),
         mode,
         scope,
         team,
@@ -280,7 +318,7 @@ function flowAction(a: string, n: number, col: number) {
         B(msg('确认删除'), 'confirmDrop', 'bad'),
       ])
     case 'confirmDrop':
-      if (state.flow >= scenarios.length) {
+      if (currentTeam().general ? currentTeam().defs.length > 1 : state.flow >= scenarios.length) {
         currentTeam().defs.splice(state.flow, 1)
         showFlow(0)
         persist()
@@ -309,7 +347,7 @@ function flowAction(a: string, n: number, col: number) {
         return toast(msg('请重新选择执行岗位'))
       if (draft.steps.flat().some((o) => !o.label)) return toast(msg('请补全所有节点名称'))
       state.flow = draft.idx < 0 ? currentTeam().defs.length : draft.idx
-      currentTeam().defs[state.flow] = { name: draft.name, steps: draft.steps }
+      currentTeam().defs[state.flow] = { name: draft.name, steps: draft.steps, tags: draft.tags }
       state.draft = null
       persist()
       break
@@ -317,6 +355,7 @@ function flowAction(a: string, n: number, col: number) {
     case 'peerStep':
     case 'addStep': {
       const peer = { label: '新增任务', owner: 'r0', kind: 0, work: '', fail: 1 }
+      if (currentTeam().general) peer.owner = currentTeam().roles.find((r) => r.id !== 'r0')?.id ?? ''
       if (a === 'peerStep') {
         g.push(peer)
         xCol = g.length - 1
@@ -376,15 +415,21 @@ function affectedBots() {
   )
 }
 function dirtySkill() {
-  return state.capTab === 2 && state.skillDetail && state.skillDraft !== state.skillDetail.text
+  return (
+    state.capTab === 2 &&
+    state.skillDetail &&
+    (state.skillDraft !== state.skillDetail.text ||
+      state.skillTags !== (state.skillDetail.tags?.join(', ') ?? ''))
+  )
 }
 
 async function loadSkill(i: number) {
   const seq = ++state.readSeq
-  const s = await ask('read', { id: state.allSkills[i].id })
+  const s = await ask('read', { id: state.allSkills[i].id, selected: teams[state.team] })
   if (seq !== state.readSeq || state.page !== Page.Skills || dirtySkill()) return
   state.skillDetail = s
   state.skillDraft = s.text
+  state.skillTags = s.tags?.join(', ') ?? ''
   state.capTab = 2
   render()
 }
@@ -392,9 +437,12 @@ function compareSkill() {
   const s = state.skillDetail
   if (!s) return
   const versions = [
-    ['内置版本', s.builtin],
+    [
+      s.extra ? ui('初始内容', 'Original') : s.inherited ? ui('继承版本', 'Inherited') : '内置版本',
+      s.builtin,
+    ],
     ['当前编辑', state.skillDraft],
-    ['本机共享文件', s.local ?? '未安装'],
+    ...(s.extra ? [] : [['本机共享文件', s.local ?? '未安装']]),
   ]
   const compare = (body: string) => {
     const rows = body.split('\n'),
@@ -432,22 +480,35 @@ async function editSkill(op: 'save' | 'reset' | 'apply') {
     (!state.skillDraft.includes('name: ' + id + '\n') || !/^description:[ \t]+\S/m.test(state.skillDraft))
   )
     return toast(msg('请保留文件顶部的 Skill 原名和描述。'))
-  const submitted = state.skillDraft
+  const submitted = state.skillDraft,
+    selected = teams[state.team],
+    submittedTags = state.skillTags
+  await state.saveQueue
+  if (state.stale || selected !== teams[state.team]) return
   const local = op === 'apply'
   if (local && dirtySkill()) return toast(msg('请先保存修改，再应用到本机'))
   const s = local
-    ? await ask('apply', { id, rev, confirmed: true })
-    : await ask('update', op === 'save' ? { id, rev, op, text: submitted } : { id, rev, op })
+    ? await ask('apply', { id, rev, confirmed: true, selected })
+    : await ask(
+        'update',
+        op === 'save'
+          ? { id, rev, op, text: submitted, tags: parseTags(submittedTags), selected }
+          : { id, rev, op, selected },
+      )
+  if (selected !== teams[state.team]) return
   if ('busy' in s) return toast(msg('有岗位正在执行，未更新共享文件。请在派工结束后再应用。'))
   if ('conflict' in s) return toast(msg('内容已在其他窗口改变，请保留修改并刷新后再试。'))
   if (state.skillDetail?.id === s.id) {
     state.skillDetail = s
     if (state.skillDraft === submitted) state.skillDraft = s.text
+    if (state.skillTags === submittedTags) state.skillTags = s.tags?.join(', ') ?? ''
   }
-  state.allSkills = await ask('catalog')
+  await getCatalog(true)
+  if (state.skillTagFilter && !state.allSkills.some((s) => s.tags?.includes(state.skillTagFilter)))
+    state.skillTagFilter = ''
   if (local) state.diagnostics = await ask('diagnostics').catch(() => null)
   render()
-  toast(local ? '已更新本机共享 Skill' : op === 'reset' ? '已还原该 Skill 的内置版本' : '已保存到插件')
+  toast(local ? ui('已应用到团队岗位', 'Applied to team Bots') : ui('已更新本团队草稿', 'Team draft updated'))
 }
 const syncWarnings = {
   queued: '已安排空闲后同步，可在能力中心取消。',
@@ -512,15 +573,17 @@ function showMounts() {
       )
         continue
       seen.add(bot.id + ':' + s.id)
-      const external = has && !bot.shared?.includes(s.id)
+      const external = has && !bot.shared?.includes(s.id) && !bot.privateSkills?.[s.id]
       requests.push(
         h('div', { class: 'bar line pad15' }, [
           h('div', [h('b', bot.name), h('p', skillLabel(s) + ' · ' + tr(want ? '未挂载' : '已挂载'))]),
-          external
-            ? chip(msg('独立目录，保留'), 'dim')
-            : s.local === '缺失' || s.local === '待核实'
-              ? chip(msg('先核实共享文件'), 'warn')
-              : B(want ? '挂载' : '解除链接', 'mount:' + r + ':' + i, 'tiny'),
+          (s.extra || s.custom) && want
+            ? B(msg('应用到团队岗位'), 'skill:' + i, 'tiny')
+            : external
+              ? chip(msg('独立目录，保留'), 'dim')
+              : want && (s.local === '缺失' || s.local === '待核实')
+                ? chip(msg('先核实共享文件'), 'warn')
+                : B(want ? '挂载' : '解除链接', 'mount:' + r + ':' + i, 'tiny'),
         ]),
       )
     }
@@ -528,8 +591,9 @@ function showMounts() {
   dialog(msg('已绑定岗位的挂载差异'), [
     h(
       'p',
-      msg(
-        '同一 Bot 绑定多个启用岗位时按能力并集核对。逐项操作影响使用该 Bot 的所有团队。停用、暂停、未绑定或无法读取的岗位不参与核对。不会删除 Skill 文件。',
+      ui(
+        '同团队内按 Bot 合并启用岗位的能力。跨团队共用的 Bot 保留原挂载。团队自定义内容请在 Skill 管理中应用。',
+        'Skills are combined per Bot in this team. Shared Bots keep existing links. Apply team drafts in Manage Skills.',
       ),
     ),
     requests.length ? requests : empty(msg('可核对的岗位暂无差异')),
@@ -541,6 +605,10 @@ function confirmMount(r: number, i: number) {
     attach = currentTeam().roles[r].skills.includes(s.id)
   if (!bot) return toast(msg('请刷新后重新核对当前岗位。'))
   const owners = teams.filter((name, idx) => templates[idx].roles.some((r) => r.bot === bot.id))
+  if (owners.length > 1)
+    return toast(
+      ui('该 Bot 由多个团队使用，请先分开绑定。', 'This Bot is shared. Bind a dedicated Bot first.'),
+    )
   dialog(msg('确认修改本机挂载'), [
     h(
       'p',
@@ -549,7 +617,7 @@ function confirmMount(r: number, i: number) {
           bot.name +
           (attach ? ' 挂载 ' : ' 解除 ') +
           s.id +
-          ' 的共享目录链接。此操作对同一 Bot 的所有会话生效。已启动的会话可能要下次启动才会发现变更。',
+          ' 的目录链接。同一 Bot 的已有会话可能需要重新加载。',
         (attach ? 'Link ' : 'Unlink ') +
           s.id +
           ' for ' +

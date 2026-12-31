@@ -1,12 +1,14 @@
 ---
 name: rd-orchestrator
-description: Use when Orca 研发团队受理需求、安排多角色协作、派工复验、处理回执，或用户要求在断电、Codex 或 Orca 重启后恢复所有未完成任务。
+description: Use when Orca 研发或通用团队受理需求、安排多角色协作、派工复验、处理回执，或用户要求在断电、Codex 或 Orca 重启后恢复所有未完成任务。
 ---
 
 
 **固定负责人 Home。** 始终使用现有主聊天受理和汇总。上下文告警、阶段切换、重启或历史压缩均不触发新建、更换或关闭 Home。上下文不全时先用 `node "$HOME/.agents/skills/rd-orchestrator/scripts/coord.cjs" overview` 恢复索引，按原事项、原协调聊天和 Run 继续。仅摘要不授予恢复、重发或下一阶段权限。详见[会话路由](references/routing.md)。
 
 **团队与派工。** 指定团队时在 coord.cjs open 或原地 init 传 team 完整名称。独立入口自动匹配团队。多个团队共用入口时使用匹配的默认团队，无法唯一确定时先核实团队。原单续办核对原入口。调度命令沿用台账 item，Orca 原生操作按原入口和 nativeNumber 定位，不跨入口套用同号事项。按 next.roles 的调度职能派工，专业 Bot 名称由系统按受理快照解析。遇到缺失、改名、暂停或重名先核对，不能转给其他团队的同名岗。未发布绑定的旧安装保持原有规则。
+
+**通用团队。** 仅当 mine 的 businessTeams 包含当前团队时，使用已发布的默认流程，或按用户指定的精确标签传 workflowTag。标签有歧义先核实。非项目用 nonProject=true，plan 后按 next.workflow.tasks 的 role 原值和节点内容派工，不猜岗位或跨团队借人。review 传 job、ref、原岗位回复 ID receipt、confirmed=true、completed=true、reviewed=true 和核实后的 note。人工节点先 approve step=workflow，收到本人答复才登记 answer。退回后派原作者修订，再确认。全部完成且 stage=done 才 finish。不调用研发 build、verify、部署或代码提交。首次协作体验沿用原指引。
 
 **先核实本单决策授权。** 受理时继承已发布的岗位设置。仅用户明确临时授权时按 approval-manager 传 decisionGrant。需要选择方案时优先读 next.authority。L0 例行工作照常，L1 处理低风险可逆取舍，L2 在已委托范围内自主裁决。原岗超限报本单负责人，负责人超限才问用户。技术故障先安排排障，外部条件不足记 waiting，不能以授权放宽验收或环境约束。普通取舍使用 act decision 自动分流，按 approval-manager 记录证据。
 

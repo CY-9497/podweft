@@ -3,6 +3,7 @@ export type Bot = {
   id: string
   name: string
   paused?: boolean
+  privateSkills?: Record<string, string>
   known?: boolean
   skills?: string[]
   shared?: string[]
@@ -40,6 +41,12 @@ export type Role = {
   skills: string[]
   duty: string
 }
-export type Template = { roles: Role[]; starter?: boolean }
+export type Template = {
+  teamId?: string
+  general?: boolean
+  tags?: string[]
+  roles: Role[]
+  starter?: boolean
+}
 export type Settings = { teams: string[]; templates: Template[] }
 export type Input = { id: string; rev: string; confirmed: boolean; missingOnly?: boolean }

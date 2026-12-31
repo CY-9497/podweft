@@ -1256,6 +1256,120 @@ try {
     assert.equal(t.roles.find((r) => r.id === 'r0').bot, 'demo')
     assert.ok(t.roles.every((r) => r.id === 'r0' || r.bot !== 'demo'))
   }
+  await el('#modal [data-a="close"]').click()
+  const selectTeam = async (n) => {
+    await el('[data-a="teams"]:visible').click()
+    await click(n === 'all' ? 'teamAll' : 'team:' + n)
+    await el('#modal').waitFor({ state: 'hidden' })
+    await el('article > .box.pad[role="status"]').waitFor({ state: 'detached' })
+  }
+  await el('[data-a="teams"]:visible').click()
+  await el('#duplicate input').fill('内容运营')
+  await el('#duplicate [name="general"]').click()
+  await el('header [data-a="teams"]:visible').filter({ hasText: '内容运营' }).waitFor()
+  await go(3)
+  await el('#orgDesign').getByText('业务专员', { exact: true }).first().waitFor()
+  await go(4)
+  await el('#flowTag').waitFor()
+  await click('editFlow')
+  await el('#flowTags').fill('文案, 周报')
+  await el('#flowTags').blur()
+  await click('saveFlow')
+  await el('#flowTag').selectOption('周报')
+  await click('activateFlow')
+  await click('confirmActivateFlow')
+  await el('[data-a="deactivateFlow"]').waitFor()
+  assert.equal((await request('pw.workflow', { selected: '内容运营' })).tagged['周报'].name, '业务协作')
+  await go(5)
+  await click('capTab:2')
+  await el('#skillText').waitFor()
+  await click('newSkill')
+  await el('#newSkillId').fill('weekly-editor')
+  await el('#newSkillDescription').fill('整理周报')
+  await click('createSkill')
+  await page.waitForFunction(() => document.querySelector('#skillText')?.value.includes('weekly-editor'))
+  await el('#skillTags').fill('运营, 周报')
+  await click('saveSkill')
+  await el('#skillTagFilter').selectOption('周报')
+  assert.equal(await el('.skillmenu [data-a^="skill:"]:visible').count(), 1)
+  assert.match(await el('.skillmain').innerText(), /团队专属/)
+  await click('capTab:0')
+  await el('.capGrid input[aria-label="业务专员 weekly-editor"]').check()
+  await go(4)
+  await click('editFlow')
+  await el('#nodeSkill').selectOption('weekly-editor')
+  await click('saveFlow')
+  await el('#nodeSkill:disabled').waitFor()
+  assert.equal(await el('#nodeSkill').inputValue(), 'weekly-editor')
+  await go(5)
+  await click('capTab:2')
+  await el('#skillText').waitFor()
+  await selectTeam(0)
+  await el('.capGrid').waitFor()
+  await click('capTab:2')
+  await el('#skillText').waitFor()
+  assert.equal(await el('.skillmenu button').filter({ hasText: 'weekly-editor' }).count(), 0)
+  await selectTeam(2)
+  await el('.skillmenu button').filter({ hasText: 'weekly-editor' }).first().waitFor()
+  const scopeDb = new DatabaseSync(paths.db)
+  try {
+    const add = scopeDb.prepare('INSERT INTO tickets VALUES(?,?)')
+    for (const [idx, title] of [
+      [0, '研发专属任务'],
+      [2, '运营专属任务'],
+    ]) {
+      const cfg = storage.get('configuration').settings
+      add.run(
+        110 + idx,
+        JSON.stringify({
+          item: 110 + idx,
+          stage: 'build',
+          title,
+          project: 'demo',
+          created: now,
+          updated: now,
+          jobs: {},
+          rev: 1,
+          version: 1,
+          teamScope: { team: cfg.teams[idx], teamId: cfg.templates[idx].teamId, revision: 1, bots: {} },
+        }),
+      )
+    }
+  } finally {
+    scopeDb.close()
+  }
+  await go(8)
+  await click('refresh')
+  await el('.tally').waitFor()
+  await click('mode:1')
+  await el('[data-a="open:112"]').first().waitFor()
+  assert.equal(await el('[data-a="open:110"]').count(), 0)
+  await el('#findTask').fill('运营专属')
+  await el('[data-a="open:112"]').first().click()
+  await el('.intro h1').filter({ hasText: '运营专属任务' }).waitFor()
+  await selectTeam(0)
+  await el('.intro h1').filter({ hasText: '研发专属任务' }).waitFor()
+  await go(7)
+  await selectTeam(2)
+  await el('.intro h1').filter({ hasText: '运营专属任务' }).waitFor()
+  await go(8)
+  assert.equal(await el('#findTask').inputValue(), '运营专属')
+  await selectTeam('all')
+  await el('#filterTeam').waitFor()
+  await el('#filterTeam').selectOption('legacy')
+  assert.equal(await el('[data-a="open:112"]').count(), 0)
+  // Copy from the board before the catalog has loaded. Preserve the requirement
+  // without linking the source team's private Skill.
+  await selectTeam(2)
+  await el('[data-a="teams"]:visible').click()
+  await el('#duplicate input').fill('运营副本')
+  await el('#duplicate [name="blank"]').click()
+  await el('header [data-a="teams"]:visible').filter({ hasText: '运营副本' }).waitFor()
+  const copy = storage.get('configuration').settings.templates.at(-1)
+  assert.ok(copy.roles.every((r) => !r.skills.includes('weekly-editor')))
+  assert.equal(copy.defs[0].steps[0][0].skill, 'weekly-editor')
+  await go(4)
+  await el('#nodeSkill option:checked').filter({ hasText: '需重新配置' }).waitFor({ state: 'attached' })
   const portable = execFileSync(
     process.execPath,
     ['--disable-warning=ExperimentalWarning', 'tools/preview.mjs', join(home, 'portable.html')],

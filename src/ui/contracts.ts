@@ -18,6 +18,8 @@ export interface Skill {
   id: string
   name: string
   custom?: boolean
+  tags?: string[]
+  extra?: boolean
   local: string
 }
 export interface SkillDetail {
@@ -27,11 +29,18 @@ export interface SkillDetail {
   text: string
   local: string | null
   custom: boolean
+  extra?: boolean
+  inherited?: boolean
+  tags?: string[]
+  targets?: string[]
+  conflicts?: string[]
+  applied?: boolean
 }
 
 export type TeamRole = Role & { delivery?: string; peers?: string[] }
 export type Group = { id: string; name: string; parent: string; color: string }
 export interface Step<Owner = string> {
+  skill?: string
   acceptJoint?: boolean
   label: string
   owner: Owner
@@ -40,10 +49,14 @@ export interface Step<Owner = string> {
   fail: number
 }
 export interface Workflow<Owner = string> {
+  tags?: string[]
   name: string
   steps: Step<Owner>[][]
 }
 export interface Team {
+  general?: boolean
+  teamId?: string
+  tags?: string[]
   schema: 2
   starter?: boolean
   profileLanguage?: Language
@@ -236,7 +249,7 @@ export interface RunCard extends BoardItem, RunStatus {
 }
 
 type SkillWrite = SkillDetail | { conflict: true } | { busy: true }
-type SkillInput = { id: string; rev: string }
+type SkillInput = { id: string; rev: string; selected?: string }
 type DutyInput = { team: number; role: string; botId: string; version: number } & (
   | { action: 'preview' }
   | { action: 'apply'; rev: string; confirmed: true }
@@ -253,9 +266,10 @@ type ResourceInput = {
   rev: string
   confirmed: true
 }
-type Selection = { item: number; force: boolean }
+type Selection = { item: number; force: boolean; selected?: string }
 
 export interface WorkflowStatus extends Partial<ConfigError> {
+  tagged?: Record<string, import('../../engine/workflow-policy').WorkflowRule>
   revision: string
   active: null | import('../../engine/workflow-policy').WorkflowRule
   routes?: import('../../engine/workflow-policy').Routes<import('../../engine/workflow-policy').WorkflowRule>
@@ -293,6 +307,7 @@ export interface PanelRequests {
           revision: string
           team: number
           flow: number
+          tag?: string
           scope?: import('../../engine/workflow-policy').WorkflowScope
           mode?: import('../../engine/workflow-policy').WorkflowMode
           confirmed: true
@@ -301,6 +316,7 @@ export interface PanelRequests {
   ): WorkflowStatus
   settings(): {
     version: number
+    all?: boolean
     selected: number
     profiles?: RoleTemplates
     settings?: Settings<LegacyTeam | Team>
@@ -310,10 +326,12 @@ export interface PanelRequests {
     settings: Settings
   }): { version: number } | { conflict: true; reason?: 'entry' | 'independent' | 'shared' }
   language(input?: { language: Language }): { language: Language }
-  chooseTeam(input: { index: number }): { selected: number }
-  setupPreview(): SetupPreview
+  chooseTeam(input: { index: number; all?: boolean }): { selected: number }
+  setupPreview(input?: { team?: number }): SetupPreview
   firstTask(input: import('../../host/onboarding').FirstInput): { sent: boolean }
   setupOffer(input: {
+    team?: number
+    version?: number
     host: string
     language: Language
     missing: string[]
@@ -335,7 +353,7 @@ export interface PanelRequests {
   bots(input: { refresh: boolean }): Bot[]
   directory(): Bot[]
   shared(): Pick<Bot, 'name' | 'shared'>[]
-  list(input?: { force: boolean }): {
+  list(input?: { force: boolean; selected?: string }): {
     schema?: import('../../engine/schema').DbProbe
     cards: BoardItem[]
     missing?: boolean
@@ -349,9 +367,10 @@ export interface PanelRequests {
   ): import('../../engine/recovery').RecoveryResult
   resources(): Resources | ConfigError
   'resource-save'(input: ResourceInput): { saved: true } | ConfigError
-  catalog(): Skill[]
-  read(input: { id: string }): SkillDetail
-  update(input: SkillInput & ({ op: 'save'; text: string } | { op: 'reset' })): SkillWrite
+  catalog(input?: { selected?: string }): Skill[]
+  createSkill(input: { selected: string; id: string; description: string }): { created: boolean }
+  read(input: { id: string; selected?: string }): SkillDetail
+  update(input: SkillInput & ({ op: 'save'; text: string; tags?: string[] } | { op: 'reset' })): SkillWrite
   apply(input: SkillInput & { confirmed: true }): SkillWrite
   mount(input: Mount & { confirmed: true; team: number; role: string; version: number }): {
     changed?: boolean

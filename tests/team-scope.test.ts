@@ -305,3 +305,88 @@ it('uses a default only for teams reachable from the calling entry', async () =>
     expect(resolveEntry(db, 'a')?.team).toBe('丙')
   })
 })
+
+it('keeps two identical tag and role names scoped and freezes the workflow and Bot at intake', () => {
+  const p = sandbox()
+  const names = ['运营', '编辑部']
+  const cfg = {
+    version: 1,
+    settings: {
+      teams: names,
+      templates: names.map((team, i) => ({
+        teamId: (i + 1).toString().repeat(32),
+        general: true,
+        tags: ['文章'],
+        roles: [
+          { id: 'r0', name: '入口', bot: 'm', on: true },
+          {
+            id: 'writer',
+            name: '编辑',
+            roleKey: 'custom',
+            bot: i ? 'b' : 'a',
+            skills: ['weekly-editor'],
+            on: true,
+          },
+        ],
+        defs: [
+          {
+            name: team + '周报',
+            tags: ['周报'],
+            steps: [
+              [
+                {
+                  label: '写作',
+                  owner: 'writer',
+                  skill: 'weekly-editor',
+                  work: team,
+                  kind: 0 as const,
+                  fail: 0 as const,
+                },
+              ],
+            ],
+          },
+        ],
+      })),
+    },
+  }
+  const publish = (team: number, revision: string) =>
+    workflowSettings(p.db, cfg, { ...activation(team), enabled: true, tag: '周报', flow: 0, revision })
+  for (const i of [0, 1]) {
+    expect(publishTeam(p.db, cfg, activation(i), bots).revision).toBe(1)
+    expect(publish(i, '0').error).toBeUndefined()
+  }
+  const create = (team: string, item: number) => {
+    const db = new Connection(p.db)
+    try {
+      mutate(db, {
+        op: 'new',
+        team,
+        workflowTag: '周报',
+        event: 'issue' + item,
+        title: '周报',
+        project: '内容',
+        criteria: ['稿件'],
+        item,
+      })
+    } finally {
+      db.finish(false)
+    }
+  }
+  create('运营', 1)
+  create('编辑部', 2)
+  cfg.settings.templates[0].defs[0].name = '运营新版'
+  expect(publish(0, '1').error).toBeUndefined()
+  create('运营', 3)
+  expect(
+    withDb(p.db, (db) =>
+      db
+        .tickets()
+        .sort((a, b) => a.item - b.item)
+        .map((t) => [t.workflow.name, botName(t, 'custom:编辑')]),
+    ),
+  ).toEqual([
+    ['运营周报', '验收甲'],
+    ['编辑部周报', '验收乙'],
+    ['运营新版', '验收甲'],
+  ])
+})

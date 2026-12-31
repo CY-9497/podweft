@@ -33,6 +33,7 @@ export interface Planning {
   operation?: string
   branch?: string
   newBranch?: string
+  workflowTag?: string
   workflowKind?: import('../engine/workflow-policy').WorkflowKind
   smallBatch?: boolean
   independentRequired?: boolean

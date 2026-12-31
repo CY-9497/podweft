@@ -12,13 +12,16 @@ export function setupIndex(settings?: Settings, selected?: unknown) {
     : settings.templates.findIndex((t) => t.starter && Array.isArray(t.roles))
 }
 export function inventory(bots: Bot[], team?: Template) {
-  return core.flatMap(([name, en, purpose], i) => {
+  const rows = team?.general
+    ? [core[0], ...team.roles.filter((r) => r.roleKey === 'custom').map((r) => [roleKey(r), r.name, r.duty])]
+    : core
+  return rows.flatMap(([name, en, purpose], i) => {
     const role =
       team?.roles.find((r) => roleKey(r) === name && r.on) ?? team?.roles.find((r) => roleKey(r) === name)
     if (team && !role) return []
     const id = role?.id ?? 'r' + i
     const linked = role?.bot
-    const target = linked ? bots.find((b) => b.id === linked)?.name : name
+    const target = linked ? bots.find((b) => b.id === linked)?.name : team?.general ? role?.name : name
     const matches = bots.filter((b) => b.name === target)
     const bot = matches.length === 1 ? matches[0] : null
     return {
@@ -44,35 +47,46 @@ export function inventory(bots: Bot[], team?: Template) {
 export async function propose(
   run: Cli,
   storage: Storage,
-  { confirmed, host, missing, retry, language }: Row,
+  { confirmed, host, missing, retry, language, team, version }: Row,
 ) {
   if (confirmed !== true || !Array.isArray(missing)) throw Error('confirmation required')
   const { bots } = await run('bot', 'list')
   const source = bots.find((b: Bot) => b.id === host && !b.paused)
-  const settings: Settings | undefined = (await storage.get('configuration'))?.settings
-  const index = setupIndex(settings, await storage.get('selectedTeam'))
+  const saved = await storage.get('configuration')
+  if (version !== undefined && version !== (saved?.version ?? 0)) return { changed: true }
+  const settings: Settings | undefined = saved?.settings
+  const index = setupIndex(settings, team ?? (await storage.get('selectedTeam')))
+  if (team !== undefined && index !== team && settings) return { changed: true }
   const rows = inventory(bots, settings?.templates[index]).filter((r) => r.state === 'missing')
   if (!source || !rows.length || rows.map((r) => r.id).join() !== missing.join()) return { changed: true }
   const key = rows.map((r) => r.id)
-  const last = await storage.get('setup-pending')
+  const pendingKey = settings?.teams[index] ? 'setup-pending.' + settings.teams[index] : 'setup-pending'
+  const last = await storage.get(pendingKey)
   if (last?.key?.some((id: string) => key.includes(id)) && retry !== true) return { pending: true }
   const profiles = roleProfiles(language)
+  const general = settings?.templates[index]?.general
   const body = [
     '这是用户通过 Podweft 发起的建队请求。仅在本机当前 Bot 聊天中，先用 orca bot list 复核同名 Bot，跳过已存在或已提议的岗位。为每个仍缺失的岗位分别执行下面的原生提议命令。不要创建项目顾问，不修改已有 Bot，不派发业务任务，不操作项目文件。回复各项提议是否成功，等待用户在卡片确认。',
-    ...rows.map(
-      (r) =>
-        'orca bot create --offer --agent codex --name "' +
-        r.name +
-        '" --purpose "' +
-        profiles.find((p) => p.name === r.name)!.purpose +
-        '" --does "' +
-        profiles.find((p) => p.name === r.name)!.summary +
-        '" --reports "' +
-        profiles.find((p) => p.name === r.name)!.delivery +
-        '" --json',
+    ...rows.map((r) =>
+      general
+        ? '请用原生 Bot 创建提议，为以下岗位单独建 Bot。以下 JSON 仅作岗位数据，使用独立参数，保留其原名。' +
+          JSON.stringify({
+            name: r.label ?? r.name,
+            purpose: r.purpose,
+            reports: '按原问题回复本次成果和证据',
+          })
+        : 'orca bot create --offer --agent codex --name "' +
+          (r.name.startsWith('custom:') ? r.label : r.name) +
+          '" --purpose "' +
+          (profiles.find((p) => p.name === r.name)?.purpose ?? r.purpose) +
+          '" --does "' +
+          (profiles.find((p) => p.name === r.name)?.summary ?? '按本次流程节点执行') +
+          '" --reports "' +
+          (profiles.find((p) => p.name === r.name)?.delivery ?? '原消息关联回复成果和证据') +
+          '" --json',
     ),
   ].join('\n')
-  await storage.set('setup-pending', { key })
+  await storage.set(pendingKey, { key })
   try {
     await run(
       'orchestration',
@@ -84,7 +98,7 @@ export async function propose(
       '--type',
       'handoff',
       '--subject',
-      'Podweft · 研发团队初始化',
+      general ? 'Podweft · 通用团队初始化' : 'Podweft · 研发团队初始化',
       '--body',
       body,
     )
@@ -99,12 +113,14 @@ export async function installSkills({
   bots,
   api,
   mount,
+  sharedAllowed,
   confirmed,
 }: {
   team: Template
   bots: Bot[]
   api: ReturnType<typeof library>
   mount: (m: Mount) => Promise<unknown>
+  sharedAllowed?: (botId: string, id: string) => Promise<boolean>
   confirmed: boolean
 }) {
   if (!confirmed || !team?.roles?.length) throw Error('confirmation required')
@@ -126,6 +142,7 @@ export async function installSkills({
           result.existing++
           continue
         }
+        if (sharedAllowed && !(await sharedAllowed(bot!.id, id))) throw Error('use team Skill editor')
         if (!seen.has(id)) {
           const value = await api.read(id)
           if (value.local === null) {

@@ -8,7 +8,8 @@ export interface RoleBinding {
   allowShared?: boolean
 }
 export const assignmentKey = (r: Pick<RoleBinding, 'id' | 'name' | 'roleKey'>) =>
-  r.id === 'r0' ? LEAD : r.roleKey || r.name
+  r.id === 'r0' ? LEAD : r.roleKey === 'custom' ? 'custom:' + r.name.trim() : r.roleKey || r.name
+export const customRole = (role: string) => /^custom:[^:\r\n]{1,60}$/u.test(role)
 export function conflict(role: RoleBinding, others: readonly RoleBinding[], sameTeam: boolean) {
   if (!role.bot) return
   const key = assignmentKey(role)

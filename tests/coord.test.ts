@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, symlinkSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { withDb } from '../engine/store'
@@ -714,4 +714,287 @@ it('refreshes a named lead across pages only after verifying the complete invent
   } finally {
     process.exitCode = code
   }
+})
+
+it.each([true, false])(
+  'routes general work to its own contributor and checks the reply (use tag and approval: %s)',
+  async (tagged) => {
+    const { coord, p, run } = await scenario()
+    const { publishTeam } = await import('../engine/team-scope')
+    const { workflowSettings } = await import('../engine/workflow')
+    const { run: act } = await import('../scheduler/actions')
+    const { execute, dispatch_context } = await import('../scheduler/rd')
+    const { readLedger } = await import('../scheduler/actions-ledger')
+    const { Path } = await import('../scheduler/paths')
+    const bots = [
+      { id: 'm', name: '内容负责人' },
+      { id: 'editor', name: '编辑 Bot' },
+    ]
+    const settings = {
+      version: 1,
+      settings: {
+        teams: ['运营'],
+        templates: [
+          {
+            general: true,
+            teamId: 'e'.repeat(32),
+            roles: [
+              { id: 'r0', name: '总编', on: true, bot: 'm' },
+              {
+                id: 'edit',
+                name: '文案',
+                roleKey: 'custom',
+                on: true,
+                bot: 'editor',
+                skills: ['article-editor'],
+              },
+            ],
+            defs: [
+              {
+                name: '审稿',
+                tags: ['文章'],
+                steps: [
+                  [
+                    {
+                      label: '提交稿件',
+                      kind: 0 as const,
+                      owner: 'edit',
+                      skill: 'article-editor',
+                      work: '提交文字',
+                      fail: 0 as const,
+                    },
+                  ],
+                  [{ label: '用户确认', kind: 1 as const, owner: 'user', work: '确认', fail: 1 as const }],
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    }
+    if (!tagged) settings.settings.templates[0].defs[0].steps.pop()
+    const activation = { version: 1, revision: 0, team: 0, confirmed: true as const }
+    expect(publishTeam(p.db, settings, activation, bots).revision).toBe(1)
+    expect(
+      workflowSettings(p.db, settings, {
+        ...activation,
+        flow: 0,
+        revision: '0',
+        enabled: true,
+        ...(tagged ? { tag: '文章' } : {}),
+      }).error,
+    ).toBeUndefined()
+    const lead = randomUUID(),
+      editor = randomUUID()
+    const c = { ...card, number: 1, owner: { botId: 'm' }, chat: { id: lead }, version: 1 }
+    let subject = '',
+      thread = 'other'
+    const sent: string[] = []
+    orca.mockImplementation((_exe, args) => {
+      const cmd = args.slice(0, 2).join(' '),
+        arg = (k: string) => args[args.indexOf(k) + 1]
+      if (cmd === 'bot list') return { bots }
+      if (cmd === 'bot chats') {
+        if (args[2] === 'open') return { opened: true }
+        if (arg('--bot') === '编辑 Bot')
+          return { bot: '编辑 Bot', chats: [{ id: editor, home: false, title: subject }] }
+        return { bot: '内容负责人', chats: [{ id: lead, home: false, self: true }] }
+      }
+      if (cmd === 'bot item') {
+        if (args[2] === 'list') return { botName: '内容负责人', botId: 'm', items: [c] }
+        if (args[2] === 'set') {
+          c.status = arg('--status')
+          c.version++
+        }
+        return { item: { ...c } }
+      }
+      if (cmd === 'orchestration run-create') return { runId: 'run_edit' }
+      if (cmd === 'orchestration send') {
+        sent.push(arg('--to'))
+        subject = arg('--subject')
+        return { messageId: sent.length === 1 ? 'msg_editor' : 'msg_fix' }
+      }
+      if (cmd === 'orchestration inbox')
+        return {
+          messages: [
+            {
+              id: thread === 'msg_fix' ? 'msg_revised' : 'msg_done',
+              run_id: 'run_edit',
+              thread_id: thread,
+              type: 'answer',
+              from_handle: 'orca_session_id:' + editor,
+              to_handle: 'orca_session_id:' + lead,
+              delivered_at: Date.now(),
+              body: '已交付',
+            },
+          ],
+        }
+      throw Error(cmd)
+    })
+    const x = {
+      ...request,
+      project: '运营',
+      criteria: ['文章'],
+      ...(tagged ? { workflowTag: '文章' } : {}),
+      doneMeans: '确认稿件',
+      workType: 'research',
+      size: 'L',
+    }
+    expect(() => run('init', { ...x, workflowTag: '不存在', intakeId: 'wrong' })).toThrow()
+    expect(() => run('init', { ...x, workflowTag: ['文章'], intakeId: 'malformed' })).toThrow()
+    expect(() => run('init', { ...x, requiredSteps: ['solution'], intakeId: 'dev-review' })).toThrow(
+      /研发评审/,
+    )
+    expect(run('init', x)).toMatchObject({ item: 1, run: 'run_edit' })
+    const opt = { action: 'act', arg: '1', orca: 'fake' }
+    const read = () => withDb(p.db, (db) => db.tickets()[0])
+    expect(read().workflow.name).toBe('审稿')
+    expect(sent).toEqual([])
+    expect(read().review?.steps ?? []).toEqual([])
+    act(opt, { action: 'plan', note: '择稿' }, execute)
+    expect(() =>
+      act(opt, { action: 'dispatch', role: '前端工程师', job: 'bad', note: '错误替换' }, execute),
+    ).toThrow()
+    expect(() =>
+      act(opt, { action: 'dispatch', role: 'custom:文案', job: 'article', note: '写作' }, execute),
+    ).toThrow(/Skill/)
+    expect(sent).toEqual([])
+    const folder = join(p.home, '.orca', 'bots', 'editor')
+    const skillFolder = join(p.base, 'teams', 'e'.repeat(32), 'skills', 'article-editor')
+    mkdirSync(join(folder, 'skills'), { recursive: true })
+    mkdirSync(skillFolder, { recursive: true })
+    writeFileSync(join(folder, 'bot.json'), JSON.stringify(bots[1]))
+    symlinkSync(
+      skillFolder,
+      join(folder, 'skills', 'article-editor'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
+    writeFileSync(
+      join(skillFolder, 'SKILL.md'),
+      '---\nname: wrong-editor\ndescription: test\n---\nUse for editorial work',
+    )
+    expect(() =>
+      act(opt, { action: 'dispatch', role: 'custom:文案', job: 'article', note: '写作' }, execute),
+    ).toThrow(/Skill/)
+    expect(sent).toEqual([])
+    writeFileSync(
+      join(skillFolder, 'SKILL.md'),
+      '---\nname: article-editor\ndescription: test\n---\nUse for editorial work',
+    )
+    expect(
+      act(opt, { action: 'dispatch', role: 'custom:文案', job: 'article', note: '写作' }, execute),
+    ).toMatchObject({ delivery: { attached: true } })
+    expect(sent).toEqual(['bot:编辑 Bot'])
+    expect(readLedger(Path(p.base), (db) => dispatch_context(db, 'msg_editor'))).toMatchObject({
+      workflowTask: { work: '提交文字', requiredSkill: 'article-editor', skills: ['article-editor'] },
+    })
+    const receipt = {
+      action: 'review',
+      ref: 'msg_editor',
+      job: 'article',
+      receipt: 'msg_done',
+      confirmed: true,
+      completed: true,
+      reviewed: true,
+      note: '已交稿',
+    }
+    expect(() => act(opt, receipt, execute)).toThrow(/回执/)
+    thread = 'msg_editor'
+    act(opt, receipt, execute)
+    expect(read().workflow.current).toBe(1)
+    if (!tagged) {
+      expect(read().stage).toBe('done')
+      expect(act(opt, { action: 'finish', note: '完成' }, execute)).toMatchObject({ stage: 'done' })
+      expect(c.status).toBe('done')
+      return
+    }
+    expect(() => act(opt, { action: 'finish', note: '尚未确认' }, execute)).toThrow()
+    act(opt, { action: 'approve', step: 'workflow', artifact: '稿件', note: '请审阅' }, execute)
+    const t = read()
+    expect(t.stage).toBe('decision')
+    execute({
+      action: 'apply',
+      orca: 'fake',
+      sandbox: null,
+      arg: JSON.stringify({
+        op: 'answer',
+        item: 1,
+        event: 'revise',
+        version: 1,
+        rev: t.rev,
+        request: t.approval.id,
+        choice: 'revise',
+        verified: true,
+        replyRef: 'user_revise',
+        note: '调整结尾',
+      }),
+    })
+    expect(
+      act(opt, { action: 'dispatch', role: 'custom:文案', job: 'polish', note: '调整结尾' }, execute),
+    ).toMatchObject({ delivery: { attached: true } })
+    expect(readLedger(Path(p.base), (db) => dispatch_context(db, 'msg_fix'))).toMatchObject({
+      team: '运营',
+      workflowTask: { work: '提交文字', requiredSkill: 'article-editor' },
+    })
+    thread = 'msg_fix'
+    act(opt, { ...receipt, receipt: 'msg_revised', job: 'polish', ref: thread, note: '已调整结尾' }, execute)
+    expect(read().workflow.current).toBe(1)
+    act(opt, { action: 'approve', step: 'workflow', artifact: '二稿', note: '请再次确认' }, execute)
+    const second = read()
+    execute({
+      action: 'apply',
+      orca: 'fake',
+      sandbox: null,
+      arg: JSON.stringify({
+        op: 'answer',
+        item: 1,
+        event: 'confirm',
+        version: 1,
+        rev: second.rev,
+        request: second.approval.id,
+        choice: 'approve',
+        verified: true,
+        replyRef: 'user_approved',
+        note: '同意',
+      }),
+    })
+    expect(read().stage).toBe('done')
+    expect(act(opt, { action: 'finish', note: '用户确认' }, execute)).toMatchObject({ stage: 'done' })
+    expect(c.status).toBe('done')
+    expect(String(coord.HOME)).toBe(p.base)
+  },
+)
+
+it('retains the Home selection on handoff when a shared lead owns neither the global default nor a unique team', async () => {
+  const { coord, p } = await scenario()
+  const { publishTeam } = await import('../engine/team-scope')
+  const bots = [
+    { id: 'one', name: '默认负责人' },
+    { id: 'two', name: '共用负责人' },
+  ]
+  const settings = {
+    version: 1,
+    settings: {
+      teams: ['默认', '二组', '三组'],
+      templates: ['one', 'two', 'two'].map((bot) => ({
+        roles: [{ id: 'r0', name: '负责人', on: true, bot }],
+      })),
+    },
+  }
+  for (const team of [0, 1, 2])
+    expect(
+      publishTeam(p.db, settings, { team, confirmed: true, version: 1, revision: 0 }, bots).revision,
+    ).toBe(1)
+  orca.mockReturnValueOnce({ messageId: 'msg_open' })
+  expect(coord.start('fake', { ...entry, entry: bots[1] }, { ...request, team: '三组' })).toMatchObject({
+    sent: true,
+  })
+  const me = { ...owner, entry: bots[1] }
+  expect(() => coord.init('fake', me, { ...init, team: '二组' })).toThrow()
+  orca
+    .mockReturnValueOnce({ item: { ...card, owner: { botId: 'two' } } })
+    .mockReturnValueOnce({ runId: 'run_10' })
+    .mockReturnValueOnce({})
+  expect(coord.init('fake', me, init)).toMatchObject({ run: 'run_10' })
+  expect(withDb(p.db, (db) => db.tickets()[0].teamScope?.team)).toBe('三组')
 })

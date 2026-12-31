@@ -1,3 +1,4 @@
+import { businessFlow } from '../engine/workflow'
 import { isDeepStrictEqual } from 'node:util'
 import { encodeLedger } from '../engine/codec'
 import { CLOSED } from '../engine/queue-policy'
@@ -42,6 +43,7 @@ export function intake_options(x: IntakeInput): Planning {
     'environment',
     'topic',
     'workflowKind',
+    'workflowTag',
     'team',
     'relatedItem',
     'independentRequired',
@@ -93,6 +95,14 @@ function decision(
   projects.put(db, 'follow:' + id, { ...follow, delivery: 'verify' })
   return follow
 }
+function checkBusinessReview(plan: Planning) {
+  ensure(
+    !plan.requiredSteps?.length &&
+      !plan.reviewSteps?.length &&
+      !['staged', 'specified'].includes(plan.reviewMode ?? ''),
+    '请在通用团队流程中设置人工确认节点，不能套用研发评审',
+  )
+}
 export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlySet<string> | null = null) {
   const title = val(x, 'title', 120),
     brief = val(x, 'brief', 6000),
@@ -108,6 +118,19 @@ export function start(exe: Executable, me: Chat, x: IntakeInput, live: ReadonlyS
       ensure(existing.nativeOwner === me.entry?.id, '受理号已被另一入口使用，请换用唯一受理号')
     return resolveEntry(db, me.entry?.id, x.team)
   })
+  if (selected?.general) {
+    checkBusinessReview(x)
+    ensure(
+      !x.projectId &&
+        !x.smallBatch &&
+        !x.independentRequired &&
+        x.exposure !== 'high' &&
+        (!x.workType || ['delivery', 'research'].includes(x.workType)),
+      '通用团队只处理非项目业务，请将研发需求交给研发团队',
+    )
+    if (x.relation !== 'continue') withLedger((db) => businessFlow(db, selected, x.workflowTag))
+    x = { ...x, nonProject: true }
+  } else ensure(x.workflowTag === undefined, '当前团队未启用业务标签')
   if (selected) x = { ...x, team: selected.team }
   const follow =
     x.nonProject && x.relation !== 'continue' ? null : withLedger((db) => decision(db, id, x, me.id, live))
@@ -181,6 +204,7 @@ function reserve(db: Connection, me: Chat, x: IntakeInput, id: string, title: st
     nonProject: x.nonProject === true,
     smallBatch: x.smallBatch === true,
     planning: planning(x),
+    ...(resolveEntry(db, me.entry?.id, x.team)?.general ? { business: true } : {}),
   }
   projects.put(db, 'intake:' + id, record)
   if (projectId && x.source === 'user') projects.put(db, 'focus:' + me.id, { projectId, intakeId: id })
@@ -195,7 +219,10 @@ function message(record: Intake, x: IntakeInput, brief: string) {
     record.intakeId +
     '。本聊天协调此单，不再分流。已给项目 ID 则按 references/actions.md 直接 coord.cjs init，非项目按 routing.md。维护原卡和 Run。用 rd.cjs act dispatch 派真实岗位子会话并保留可见结论，勿用 Worker 顶替。相邻步骤用 steps，核实回执，缺证回原岗，不重复跑命令。原卡已有阶段评论不重复写。按原消息回一次结论、边界和事项链接，必要决策或重大阻塞提前报。用户在此提问直接答。用户目标和边界如下。\n' +
     brief
-  if (x.mode === 'report' && !record.projectId)
+  if (record.business)
+    body +=
+      '\n按已发布的团队默认流程或登记的 workflowTag 受理。非研发业务按原流程的 workflow.tasks 逐项派工，review 传原回复 receipt 和 reviewed=true，人工确认时等待用户。'
+  else if (x.mode === 'report' && !record.projectId)
     body +=
       '\n非项目隔离报告按实际渠道冻结用例，按授权的当前阶段执行。结构化回执用 review → decide，阶段统计用 rd.cjs summary。'
   else if (x.mode === 'report' && x.workType === 'verify')
@@ -207,7 +234,7 @@ function message(record: Intake, x: IntakeInput, brief: string) {
       '\n本地 Git 维护独立关联原卡。按 actions.md 维护示例 plan、workspace、dispatch、review、finish。不重开原需求，不改项目登记。'
   if (record.planning && Object.keys(record.planning).length) {
     body += '\n本单计划参数 ' + dump(record.planning)
-    if (x.workType !== 'maintenance') body += '。按 approval-manager 在原卡处理。'
+    if (!record.business && x.workType !== 'maintenance') body += '。按 approval-manager 在原卡处理。'
   }
   return body
 }
@@ -230,6 +257,9 @@ export function start_new(exe: Executable, me: Chat, x: IntakeInput) {
 }
 
 function plan(db: Connection, me: Chat, x: IntakeInput, criteria: string[]) {
+  // A handoff already recorded its scope in Home. Resolve it after merging the original plan.
+  if (!x.requestRef && !x.projectId && !x.nonProject && resolveEntry(db, me.entry?.id, x.team)?.general)
+    x = { ...x, nonProject: true }
   const record = prepare(db, me, x)
   if ('duplicate' in record) return { record, extra: {} as Planning }
   const configured = 'planning' in record ? (record.planning ?? {}) : {}
@@ -249,7 +279,21 @@ function plan(db: Connection, me: Chat, x: IntakeInput, criteria: string[]) {
     ensure(configured.decisionGrant.replyRef !== x.requestRef, '派工消息不能用作用户授权')
   const extra: Planning & Pick<IntakeInput, 'checks' | 'touches'> = { ...configured, ...options }
   const scope = resolveEntry(db, me.entry?.id, extra.team)
-  checkFirstInput(db, x, scope)
+  const first = checkFirstInput(db, x, scope)
+  if (scope?.general && !first) {
+    checkBusinessReview(extra)
+    ensure(
+      !record.projectId &&
+        !x.projectId &&
+        !x.smallBatch &&
+        !extra.independentRequired &&
+        extra.exposure !== 'high' &&
+        !x.phaseQueue &&
+        (!extra.workType || ['delivery', 'research'].includes(extra.workType)),
+      '通用团队仅处理非项目业务',
+    )
+    businessFlow(db, scope, extra.workflowTag)
+  } else if (!scope?.general) ensure(extra.workflowTag === undefined, '当前团队未启用业务标签')
   if (scope) extra.team = scope.team
   if (extra.decisionGrant) ensureGrantRef(db, extra.decisionGrant.replyRef)
   if (extra.mode === 'report') val(extra, 'scopeReason')

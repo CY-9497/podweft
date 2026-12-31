@@ -7,7 +7,7 @@ import {
 import { activeRule, modeText, scopeText, ruleText } from './workflow-labels'
 import { roleKey } from '../../engine/role-binding'
 import { configErrorText } from '../../engine/config-errors'
-import { tr, msg } from './i18n'
+import { ui, tr, msg } from './i18n'
 import { defineComponent, h, type PropType, type VNode, type VNodeChild } from 'vue'
 import type { Language, Team, Step, Workflow, WorkflowStatus } from './contracts'
 
@@ -23,6 +23,9 @@ export interface WorkflowState {
   workflow: WorkflowStatus | null
   ready: boolean
   mode: WorkflowMode
+  tag: string
+  selectTag: (s: string) => void
+  editTags: (s: string) => void
   scope: WorkflowScope
   selectRule: (mode: WorkflowMode, scope: WorkflowScope) => void
   busy: boolean
@@ -49,6 +52,40 @@ const input = (set: (value: string) => void) => (event: Event) => {
 
 function workflowStatus(s: WorkflowState) {
   const policy = s.workflow
+  if (s.team.general) {
+    const selected = s.tag ? policy?.tagged?.[s.tag] : policy?.active
+    const labels = [...new Set([...(s.current.tags ?? []), ...Object.keys(policy?.tagged ?? {})])]
+    return h('section', { class: 'workflowStatus line' }, [
+      h('div', { role: 'status' }, [
+        h('b', msg('业务流程')),
+        h(
+          'p',
+          ui(
+            '按当前节点派工。仅在受理时明确指定的标签精确匹配，未指定时使用默认流程。',
+            'Only current nodes can run. Explicit tags match exactly. Untagged requests use the default.',
+          ),
+        ),
+        h('span', ui('默认 · ', 'Default · ') + (policy?.active?.name ?? ui('未设置', 'Unset'))),
+        ...Object.entries(policy?.tagged ?? {}).map(([tag, rule]) => h('span', tag + ' · ' + rule.name)),
+        policy?.error ? h('p', { role: 'alert' }, configErrorText(policy, s.language)) : null,
+      ]),
+      s.editing
+        ? null
+        : controls([
+            h('select', { id: 'flowTag', value: s.tag, onChange: input(s.selectTag) }, [
+              h('option', { value: '' }, ui('默认流程', 'Default workflow')),
+              ...labels.map((tag) => h('option', { value: tag }, tag)),
+            ]),
+            button(
+              msg('启用当前流程'),
+              'activateFlow',
+              'tiny primary',
+              !policy || s.busy || (!!s.tag && !s.current.tags?.includes(s.tag)),
+            ),
+            selected ? button(msg('停用流程'), 'deactivateFlow', 'tiny', s.busy) : null,
+          ]),
+    ])
+  }
   const current = policy ? activeRule(policy, s.scope) : undefined
   const rules = policy ? workflowScopes.filter((k) => activeRule(policy, k) !== undefined) : []
   const smart = s.mode === 'smart'
@@ -160,6 +197,17 @@ function header(s: WorkflowState) {
         h('i', { class: 'light' }),
         tr(editing ? '编辑中' : preset ? '默认模板' : '自定义'),
       ]),
+      editing
+        ? h('input', {
+            id: 'flowTags',
+            maxlength: 160,
+            placeholder: msg('流程标签') + ' · ' + msg('用逗号分隔标签'),
+            value: current.tags?.join(', '),
+            onChange: input(s.editTags),
+          })
+        : current.tags?.length
+          ? h('span', { class: 'chip' }, current.tags.join(' · '))
+          : null,
       h('small', current.steps.length + msg(' 个阶段')),
     ]),
     editing
@@ -170,7 +218,7 @@ function header(s: WorkflowState) {
       : controls([
           button(msg('复制为新流程'), 'cloneFlow', preset ? 'primary' : ''),
           preset ? null : button(msg('编辑流程'), 'editFlow', 'primary'),
-          preset ? null : button(msg('删除'), 'dropFlow', 'ghost bad'),
+          preset || s.team.defs.length === 1 ? null : button(msg('删除'), 'dropFlow', 'ghost bad'),
         ]),
   ])
 }
@@ -225,7 +273,9 @@ function settings(s: WorkflowState) {
         value: String(step[key]),
         onChange: input((v) => s.update({ [key]: Number(v) })),
       },
-      options.map((label, i) => h('option', { value: i }, tr(label))),
+      options.map((label, i) =>
+        h('option', { value: i, disabled: s.team.general && key === 'kind' && i === 2 }, tr(label)),
+      ),
     )
   return h('div', { class: 'setting' }, [
     h('div', { class: 'bar' }, [h('h2', msg('节点设置')), h('small', msg('阶段 ') + (s.row + 1))]),
@@ -255,12 +305,37 @@ function settings(s: WorkflowState) {
             s.team.roles.map((role) =>
               h(
                 'option',
-                { key: role.id, value: role.id },
+                { key: role.id, value: role.id, disabled: s.team.general && role.id === 'r0' },
                 tr(role.name) + (role.on ? '' : ' · ' + msg('已停用')),
               ),
             ),
           ),
         ),
+    s.team.general && step.kind === 0 && owner
+      ? field(
+          ui('本节点需要的 Skill', 'Required Skill'),
+          h(
+            'select',
+            {
+              id: 'nodeSkill',
+              disabled,
+              value: step.skill ?? '',
+              onChange: input((value) => s.update({ skill: value || undefined })),
+            },
+            [
+              h('option', { value: '' }, ui('使用岗位已挂载能力', 'Use mounted role Skills')),
+              step.skill && !owner.skills.includes(step.skill)
+                ? h(
+                    'option',
+                    { value: step.skill, disabled: true },
+                    step.skill + ui(' · 需重新配置', ' · Configure for this role'),
+                  )
+                : null,
+              ...owner.skills.map((id) => h('option', { value: id }, id)),
+            ],
+          ),
+        )
+      : null,
     step.kind === 0 && owner && ['前端工程师', '后端工程师'].includes(roleKey(owner))
       ? h('label', { class: 'row' }, [
           h('input', {

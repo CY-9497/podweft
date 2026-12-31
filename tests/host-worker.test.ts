@@ -506,3 +506,35 @@ it('rejects saved lead conflicts across teams even for disabled roles, shared ro
   expect(storage.set).not.toHaveBeenCalled()
   expect(await save([lead, dev], [lead])).toEqual({ version: 1 })
 })
+
+it('filters workspace cards and refuses a stale team detail even after warming a different workspace', async () => {
+  const { paths, request } = worker()
+  await request('initialize')
+  insert(
+    paths,
+    sample(1, { teamScope: { team: 'A', revision: 1, bots: {} } }),
+    sample(2, { teamScope: { team: 'B', revision: 1, bots: {} } }),
+    sample(3),
+  )
+  expect(await request('list', { selected: 'A' })).toMatchObject({ cards: [{ item: 1 }] })
+  expect(await request('list', { selected: 'B' })).toMatchObject({ cards: [{ item: 2 }] })
+  expect(await request('list')).toMatchObject({
+    cards: expect.arrayContaining([expect.objectContaining({ item: 3 })]),
+  })
+  for (const k of ['run', 'detail']) {
+    expect(await request(k, { item: 1, selected: 'A' })).toMatchObject({ team: 'A' })
+    expect(await request(k, { item: 1, selected: 'B' })).toBeNull()
+  }
+})
+
+it('resolves stable team IDs for old panels without rewriting existing settings', async () => {
+  const { storage, request } = worker()
+  const settings = { teams: ['研发团队'], templates: [{ roles: [] }] }
+  storage.get.mockImplementation(async (key) =>
+    key === 'configuration' ? { settings, version: 3 } : undefined,
+  )
+  const view = (await request('settings')) as { settings: { templates: { teamId: string }[] } }
+  expect(view.settings.templates[0].teamId).toMatch(/^[a-f0-9]{32}$/)
+  expect(settings.templates[0]).not.toHaveProperty('teamId')
+  expect(storage.set).not.toHaveBeenCalled()
+})

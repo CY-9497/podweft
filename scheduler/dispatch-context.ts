@@ -16,7 +16,7 @@ import { now, dump } from './task-helpers'
 import { HOLD, CLOSED } from '../engine/queue-policy'
 import { rows, reference } from './queries'
 import { ensure, nonempty, at } from './collections'
-import { workflowNext } from '../engine/workflow'
+import { workflowTask } from '../engine/workflow'
 // Run only after the owning chat has reconciled a closed native card.
 export function close_tree(db: Connection, t: import('./commands').LedgerTask) {
   const n = t.item,
@@ -91,6 +91,7 @@ export function dispatch_context(db: Connection, ref: string) {
     if (nonempty(upstream)) info.upstream = upstream
     out.runtime = info
   }
+  if (t.teamScope) out.team = t.teamScope.team
   out.role = j.role
   out.authority = {
     ...effective(t.authority, j.role),
@@ -185,9 +186,23 @@ export function dispatch_context(db: Connection, ref: string) {
     out.cleanup =
       '有临时副本才传 temporary。仅回收本岗本轮创建、已确认可丢弃的临时副本，记录 removed。须留证或仍被使用填 retained。归属不明或清理受阻填 pending 并说明原因。不得删除原目录、已有副本或共享缓存。'
   }
-  if (t.workflow && j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision) {
-    const task = workflowNext(t.workflow)?.tasks.find((n) => n.role === j.role)
-    if (task) out.workflowTask = { label: task.label, work: task.work }
+  if (
+    t.workflow &&
+    (t.workflow.business || (j.flowStage === t.workflow.current && j.flowRevision === t.workflow.revision))
+  ) {
+    const task = workflowTask(t.workflow, j.role)
+    if (task)
+      out.workflowTask = {
+        label: task.label,
+        work: task.work,
+        ...(t.workflow.business
+          ? {
+              skills: t.teamScope?.capabilities?.[j.role] ?? [],
+              tags: t.workflow.tags,
+              requiredSkill: task.skill,
+            }
+          : {}),
+      }
   }
   if (j.role === REVIEWER && t.codeReview) {
     const { base, head, candidate, recheck, reason } = t.codeReview

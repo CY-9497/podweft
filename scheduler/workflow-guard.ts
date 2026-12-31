@@ -1,4 +1,11 @@
-import { finishNode, isCheck, recordStep, workflowNext, type Workflow } from '../engine/workflow'
+import {
+  revisionTasks,
+  finishNode,
+  isCheck,
+  recordStep,
+  workflowNext,
+  type Workflow,
+} from '../engine/workflow'
 import { LEAD } from '../engine/labels'
 import { ensure, nonempty, ValueError } from './collections'
 import { val } from './fields'
@@ -16,20 +23,7 @@ const remaining = (flow: Workflow) =>
 // After a rejected approval, only the authors of the material can revise it.
 // This does not rewind the stage or count a revision as the user's approval.
 export function revisionRoles(flow?: Workflow) {
-  if (flow?.failure?.role !== '用户') return []
-  for (let i = flow.current; i >= 0; i--) {
-    const roles = flow.stages[i]
-      .filter(
-        (n) =>
-          n.kind === 0 &&
-          n.role !== REVIEWER &&
-          n.role !== LEAD &&
-          !flow.skipped?.some((s) => s.stage === i && s.role === n.role),
-      )
-      .map((n) => n.role)
-    if (roles.length) return roles
-  }
-  return []
+  return revisionTasks(flow).map((n) => n.role)
 }
 // The original SOP still owns evidence, code review and recovery. A template
 // can add constraints but cannot substitute for any of those checks.
@@ -51,6 +45,16 @@ export function requireWorkflow(t: TransitionTask, event: TransitionEvent) {
   }
   if (event.op !== 'reserve') return
   const role = val(event, 'role')
+  if (flow.business) {
+    ensure(
+      !event.restartFor &&
+        !event.parentRef &&
+        !event.jointCheck &&
+        (tasks.some((n) => n.kind === 0 && n.role === role) || revisionRoles(flow).includes(role)),
+      '只能派给当前业务节点或原修订岗位',
+    )
+    return
+  }
   if (
     (role === 'Worker' && event.parentRef) ||
     event.restartFor ||

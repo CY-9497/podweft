@@ -171,6 +171,19 @@ function afterApply(
         approval.ask(coord.cli, opt.orca, live.number, out.approval, live.version)
         out.cardUpdate = '已提交原生待确认'
       } else if (
+        ev.op === 'answer' &&
+        ev.choice === 'approve' &&
+        out.board.status === 'done' &&
+        projects.tickets(db)[ev.item]?.workflow?.business
+      ) {
+        // The last human step releases the native hold. Only finish closes the original card.
+        approval.update(coord.cli, opt.orca, live, {
+          ...out,
+          item: live.number,
+          board: { ...out.board, status: 'in-progress' },
+        })
+        out.cardUpdate = '已记录审批结论'
+      } else if (
         (ev.op !== 'answer' || ev.choice !== 'hold') &&
         ['in-progress', 'planned', 'canceled'].includes(out.board.status)
       ) {
