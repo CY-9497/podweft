@@ -642,6 +642,8 @@ function guard(action: string) {
       'reloadConfig',
       'schedulerPreview',
       'schedulerApply',
+      'installScheduler',
+      'confirmSchedulerInstall',
     ].includes(action)
   ) {
     toast(msg('当前 Skill 还有修改。请先保存或放弃本次编辑。'))
@@ -1061,6 +1063,52 @@ async function click(e: MouseEvent) {
       break
     case 'compare':
       return compareSkill()
+    case 'installScheduler':
+      return dialog(ui('安装完整调度器', 'Install scheduler bundle'), [
+        h(
+          'p',
+          ui(
+            '将内置指南、可执行脚本及参考文档安装到本机共享目录。不会覆盖已有目录、应用团队草稿、挂载 Bot 或发送消息。',
+            'Install the bundled guide, executable scripts and references in the shared directory. This leaves existing directories, team drafts and Bot links untouched and sends no messages.',
+          ),
+        ),
+        h('code', '~/.agents/skills/rd-orchestrator/'),
+        h('div', { class: 'endrow' }, [
+          B(msg('取消'), 'close'),
+          B(ui('确认安装', 'Confirm installation'), 'confirmSchedulerInstall', 'primary'),
+        ]),
+      ])
+    case 'confirmSchedulerInstall': {
+      const id = 'rd-orchestrator'
+      modal.close()
+      const result = await ask('read', { id })
+        .then(({ rev }) => ask('apply', { id, rev, confirmed: true, missingOnly: true }))
+        .catch(() => null)
+      await refresh(true)
+      if (result && 'busy' in result)
+        return toast(msg('有岗位正在执行，未更新共享文件。请在派工结束后再应用。'))
+      const d = state.diagnostics
+      if (
+        !result ||
+        'conflict' in result ||
+        !d ||
+        d.skill !== 'match' ||
+        d.scripts !== 'match' ||
+        d.references !== 'match'
+      )
+        return toast(
+          ui(
+            '未确认完整安装。请检查共享目录、已有自定义文件及写入权限。',
+            'Installation not verified. Check the shared directory, custom files and write permissions.',
+          ),
+        )
+      return toast(
+        ui(
+          '调度器已安装并复检。下一步请在首次协作中绑定 Bot 并挂载能力。',
+          'Installation verified. Link Bots and mount Skills in setup.',
+        ),
+      )
+    }
     case 'schedulerPreview':
       return previewScheduler()
     case 'schedulerApply':

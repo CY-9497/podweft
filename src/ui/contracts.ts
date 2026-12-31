@@ -371,7 +371,7 @@ export interface PanelRequests {
   createSkill(input: { selected: string; id: string; description: string }): { created: boolean }
   read(input: { id: string; selected?: string }): SkillDetail
   update(input: SkillInput & ({ op: 'save'; text: string; tags?: string[] } | { op: 'reset' })): SkillWrite
-  apply(input: SkillInput & { confirmed: true }): SkillWrite
+  apply(input: SkillInput & { confirmed: true; missingOnly?: boolean }): SkillWrite
   mount(input: Mount & { confirmed: true; team: number; role: string; version: number }): {
     changed?: boolean
     busy?: boolean

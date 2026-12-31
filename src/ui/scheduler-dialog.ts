@@ -1,6 +1,6 @@
 import { defineComponent, h, ref, type PropType } from 'vue'
 import type { SyncPlan, SchedulerContent } from '../../host/scheduler-sync'
-import { msg } from './i18n'
+import { msg, ui } from './i18n'
 import { versionTag } from './scheduler-status'
 import { SchedulerDiff } from './scheduler-diff'
 import { schedulerFileLabels } from './guides'
@@ -69,7 +69,7 @@ export const SchedulerDialog = defineComponent({
       const note = props.pending
         ? '当前任务或待同步安排结束后才能恢复。'
         : uninstalled
-          ? '请先在 Skill 管理中选择 rd-orchestrator 并应用到本机。'
+          ? '指南、脚本和参考文档可一起安装，无需先绑定 Bot。'
           : plan.blocked
             ? '本机脚本包含未识别的改动或有文件无法核对。请先手动核对，本次不会写入。'
             : canSync
@@ -86,6 +86,9 @@ export const SchedulerDialog = defineComponent({
             : null,
           msg(note),
         ]),
+        uninstalled && !props.pending && !plan.busy
+          ? B(ui('安装完整调度器', 'Install scheduler bundle'), 'installScheduler', 'primary')
+          : null,
         ...plan.files.map((f) => {
           const tag = versionTag(
             plan.conflicts.includes(f.name)

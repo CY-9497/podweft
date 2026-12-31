@@ -133,8 +133,10 @@ If the CLI returns `approval_required`, review the requested permissions and fin
 On an empty board, click **Set up and send a first task**, or open **Set up team** from the team menu. You need **one lead and one specialist**. You can skip the project and business accounts for this read-only exercise.
 
 1. **Check the installation.** The wizard checks the local Orca CLI, Node.js, the task ledger and scheduler scripts. You can browse templates and Skills before sending anything.
+   On a new device, click **+** next to **Bots** in Orca to create a Codex Bot, then refresh the Bot list. Save its lead binding before requesting other Bots. Saving alone never creates a Bot. Orca manages `bot-items.sqlite`. If absent, recheck after your first native item. The bundled guide, engine and references install together in step 4 below. To install them before creating a Bot, open **Skills → Scheduler version → View details → Install scheduler bundle**. You still need to link the Skills to Bots.
+
 2. **Link the Bots.** Choose an active Codex Bot with a unique name as the team lead and link a specialist such as an architect. Edit role names without changing their scheduling functions or renaming Orca Bots. Selections marked **Unsaved** are still drafts. The operations role requires a real project and is unavailable for this exercise.
-3. **Select Create team template.** This creates a separate team, five workflow templates and a local ledger if needed. To request missing Bots, accept their creation cards in Orca, then return and select **Refresh and link roles**.
+3. **Select Create team template.** This creates a separate team, five workflow templates and a local ledger if needed. To request missing Bots, accept their creation cards in Orca, then return and select **Recheck**, link the new Bots and save.
 4. **Install and link missing Skills**, then **Publish role bindings**. Check which team will handle new requests. Existing scripts are preserved. If versions differ, compare local edits with the bundled guide and scripts in **Skills** before upgrading.
 5. **Send the first task.** Choose a specialist, confirm and click **Send first task**. The lead asks the specialist to total the tickets received over two days. Check the wizard or board for the registered item, assignment and linked reply. The expected answer is **17 + 25 = 42**.
 
@@ -320,7 +322,7 @@ Saving a form updates the local scheduler configuration. Teams share resources o
 
 ## Uninstall and cleanup
 
-To remove Podweft, first disable or uninstall the plugin in Orca. Podweft does not delete local work automatically. Review each path before deleting it.
+Detach any managed Bot links in Skills before disabling or uninstalling Podweft in Orca. Podweft does not delete local work automatically. Review each path before deleting it.
 
 - Detach Podweft-managed links from `~/.orca/bots/*/skills/<skill-id>` in **Skills → Local mounts**. Remove only links resolving to `~/.agents/skills/<skill-id>`. Leave real directories and links owned by another tool.
 - Remove an unmodified bundled Skill from `~/.agents/skills/<skill-id>` only after all Bot links are detached. This includes executable scheduler files under `~/.agents/skills/rd-orchestrator/`. Keep edited Skills and copy needed text first.

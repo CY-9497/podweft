@@ -374,6 +374,11 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   handle('apply', (payload) =>
     serial(async () => {
       if (payload.id === 'rd-orchestrator' ? scheduler.occupied() : !available()) return { busy: true }
+      if (!payload.selected && payload.id === 'rd-orchestrator' && payload.missingOnly) {
+        const skill = await api.read(payload.id)
+        if (scheduler.status() || skill.local !== null || skill.custom) return { conflict: true }
+        return api.apply(payload)
+      }
       if (payload.selected) {
         const lib = await scoped(payload.selected)
         const result = await lib.apply(payload.id, payload.rev)

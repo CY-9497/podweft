@@ -1074,8 +1074,8 @@ export const messages = {
     'Only listed updates and additions will be applied. Customizations stay local. All linked teams share these files. Existing chats may need to reload.',
   '本机脚本包含未识别的改动或有文件无法核对。请先手动核对，本次不会写入。':
     'An executable has local changes or a file could not be verified. Review it manually before syncing.',
-  '请先在 Skill 管理中选择 rd-orchestrator 并应用到本机。':
-    'Select rd-orchestrator in Skill management and apply it locally first.',
+  '指南、脚本和参考文档可一起安装，无需先绑定 Bot。':
+    'The guide, scripts and reference files install together. No Bot is required.',
   '已同步并复检，调度器与内置版本一致。': 'Sync verified. All scheduler files match the bundle.',
   '已同步并复检，仍有差异，请核对保留的本机文件。':
     'Sync verified with differences. Review the retained local files.',

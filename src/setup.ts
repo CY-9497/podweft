@@ -18,46 +18,42 @@ const starterIndex = () => setupInfo?.readiness.index ?? -1
 function offer(info: SetupPreview) {
   const missing = info.rows.filter((r) => r.state === 'missing')
   if (!missing.length || !info.readiness.cli) return null
-  const { hosts } = info
+  const hosts = info.hosts.filter((b) => b.unique)
+  if (!hosts.length) return null
   const host = hosts.find((b) => b.id === info.rows.find((r) => r.id === 'r0')?.bot) ?? hosts[0]
-  return h('details', { class: 'startOffer' }, [
+  return h('details', { class: 'startOffer', open: hosts.length === 1 && !info.pending }, [
     h('summary', msg('可选 · 申请缺少的 Bot')),
-    h(
-      'div',
-      { class: 'stack' },
-      host
-        ? [
-            h('h3', msg('申请创建缺少的 Bot')),
-            h(
-              'p',
-              msg(
-                '选择发起 Bot。点击后会向其新聊天发送一次建队请求，可能消耗模型额度。请在 Orca 逐张确认创建卡，再回来刷新绑定。卡片使用摘要，完整规范可在岗位配置中对比后应用。',
-              ),
-            ),
-            h(
-              'select',
-              { id: 'setupHost', 'aria-label': 'Bot', value: host.id },
-              hosts.map((b) => h('option', { key: b.id, value: b.id }, b.name)),
-            ),
-            info.pending
-              ? h('label', [
-                  h('input', { type: 'checkbox', id: 'retryOffers' }),
-                  msg('核对过聊天，确认需要重新申请'),
-                ])
-              : null,
-            B(msg('发送创建申请') + ' · ' + missing.length, 'starterOffer'),
-          ]
-        : [h('div', { class: 'rule' }, msg('当前入口没有可用的 Bot，请先在 Orca 创建或启用一个 Bot。'))],
-    ),
+    h('div', { class: 'stack' }, [
+      h('h3', msg('申请创建缺少的 Bot')),
+      h(
+        'p',
+        msg(
+          '选择发起 Bot。点击后会向其新聊天发送一次建队请求，可能消耗模型额度。请在 Orca 逐张确认创建卡，再回来刷新绑定。卡片使用摘要，完整规范可在岗位配置中对比后应用。',
+        ),
+      ),
+      h(
+        'select',
+        { id: 'setupHost', 'aria-label': 'Bot', value: host.id },
+        hosts.map((b) => h('option', { key: b.id, value: b.id }, b.name)),
+      ),
+      info.pending
+        ? h('label', [
+            h('input', { type: 'checkbox', id: 'retryOffers' }),
+            msg('核对过聊天，确认需要重新申请'),
+          ])
+        : null,
+      B(msg('发送创建申请') + ' · ' + missing.length, 'starterOffer'),
+    ]),
   ])
 }
 
-async function setupTeam(message = '', fallback = '') {
+async function setupTeam(message = '', fallback = '', afterSave = false) {
   const title = msg('安装检查与首次协作')
   dialog(title, msg('正在核对本机 Bot…'))
   const info = await ask('setupPreview', { team: state.team })
   if (!modal.open) return
   setupInfo = info
+  const needsBot = info.readiness.cli && !info.hosts.some((b) => b.unique)
   dialog(
     title,
     h('div', { class: 'onboarding stack' }, [
@@ -65,13 +61,22 @@ async function setupTeam(message = '', fallback = '') {
         h('p', msg('检查与保存不会发消息。')),
         B(msg('重新检查'), 'setup', 'tiny'),
       ]),
-      message ? h('div', { class: 'rule', role: 'status' }, message) : null,
-      checks(info.readiness),
-      roster(info),
+      message && !afterSave ? h('div', { class: 'rule', role: 'status' }, message) : null,
+      needsBot ? roster(info) : null,
+      checks(
+        info.readiness,
+        info.readiness.cli &&
+          info.readiness.index === state.team &&
+          !!templates[state.team]?.roles.some(
+            (r) => r.on && r.id === 'r0' && r.bot && info.hosts.some((b) => b.unique && b.id === r.bot),
+          ),
+      ),
+      needsBot ? null : roster(info),
+      afterSave ? h('div', { class: 'rule savedBindings', role: 'status' }, message) : null,
       offer(info),
       fallback ? h('p', msg('仅在确认未送达后复制到 Bot 聊天。')) : null,
       fallback ? h('textarea', { readonly: true, value: fallback }) : null,
-      ...continueSetup(info),
+      ...(needsBot ? [] : continueSetup(info)),
     ]),
   )
   modal.scrollTop = 0
@@ -139,7 +144,7 @@ async function setupAction(action: string) {
         host,
         language: templates[starterIndex()]?.profileLanguage || language,
         missing: info.rows.filter((r) => r.state === 'missing').map((r) => r.id),
-        retry,
+        retry: retry === true,
         confirmed: true,
       })
       return await setupTeam(
@@ -169,6 +174,9 @@ async function setupAction(action: string) {
       )
     }
     if (action !== 'starterSave') return
+    const lead = info.rows.findIndex((r) => r.id === 'r0')
+    if (lead >= 0 && !selected[lead] && !templates[starterIndex()]?.roles.some((r) => r.id === 'r0' && r.bot))
+      return showSetupProblem(ui('先选择团队入口 Bot，再保存绑定。', 'Select a lead Bot before saving.'))
     const otherNames =
       templates[starterIndex()]?.roles
         .filter((v) => !info.rows.some((r) => r.id === v.id))
@@ -226,7 +234,17 @@ async function setupAction(action: string) {
     teams.splice(0, teams.length, ...next.settings.teams)
     state.page = Page.Board
     await switchWorkspace(next.index, false, false)
-    await setupTeam(msg('已保存团队。已绑定核心岗位 ') + next.bound + ' / ' + latest.rows.length)
+    const nextStep = !selected[lead]
+      ? ui('请选择团队入口。', 'Select the team lead.')
+      : next.bound === 1
+        ? ui('请绑定一个专业 Bot，或申请创建缺少的 Bot。', 'Link a specialist or request missing Bots.')
+        : ui('请在第 3 步核对能力并发布绑定。', 'Check Skills and publish bindings in step 3.')
+    await setupTeam(
+      msg('已保存团队。已绑定核心岗位 ') + next.bound + ' / ' + latest.rows.length + ' · ' + nextStep,
+      '',
+      true,
+    )
+    if (modal.open) modal.querySelector('.savedBindings')?.scrollIntoView({ block: 'start' })
   } catch {
     dialog(msg('团队设置未完成'), msg('请检查 Orca CLI 和配置版本，刷新后重试。'))
   } finally {

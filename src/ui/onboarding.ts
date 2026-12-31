@@ -11,7 +11,7 @@ const step = (n: number, title: string, body: VNodeChild[]) =>
   h('section', { class: 'startStep' }, [h('h3', [h('b', n), title]), ...body])
 const warning = (text: string) => h('p', { class: 'startWarn' }, text)
 
-export function checks(s: Readiness) {
+export function checks(s: Readiness, linkedLead = false) {
   const ready = msg('就绪')
   const labels = {
     ready,
@@ -30,6 +30,13 @@ export function checks(s: Readiness) {
       chip(value, tone),
     ])
   const database = (name: string, probe: Readiness['compatibility']['state'], file = '') => {
+    if (probe.status === 'missing' && file)
+      return check(
+        name,
+        file === 'state.sqlite' ? msg('待创建') : ui('未检测到', 'Not detected'),
+        'dim',
+        file,
+      )
     const meta = [file, probe.userVersion == null ? '' : 'user_version ' + probe.userVersion].filter(Boolean)
     return check(
       name,
@@ -106,13 +113,33 @@ export function checks(s: Readiness) {
         ? warning(msg('请检查当前 Orca 实例的 CLI 和权限，确认 orca bot list --json 可用后重新检查。'))
         : null,
     !s.nodeReady ? warning(msg('安装或升级 Node.js，确认 node --version 后重启 Orca。')) : null,
-    items && items.status !== 'ready'
-      ? warning(
-          items.status === 'limited'
-            ? msg('事项库仅支持同步状态。可以继续设置团队。')
-            : msg('无法从事项库同步状态。可以继续设置团队。'),
+    s.parity.skill === 'missing'
+      ? h(
+          'p',
+          ui(
+            '核心指南、调度引擎和参考文档随 rd-orchestrator 一起安装。保存入口绑定后，在第 3 步安装并挂载。',
+            'The guide, scheduler and references come with rd-orchestrator. Save the lead binding, then install in step 3.',
+          ),
         )
       : null,
+    linkedLead && s.parity.skill === 'missing'
+      ? h('div', { class: 'controls' }, [B(msg('安装并挂载缺失能力'), 'starterSkills', 'primary')])
+      : null,
+    items?.status === 'missing'
+      ? h(
+          'p',
+          ui(
+            '事项库由 Orca 管理，不影响建队。创建首个原生事项后重新检查。若仍未检测到，事项状态暂时无法同步。',
+            'Orca manages the item database. Continue setup and recheck after creating an Orca item. Item sync is unavailable until detected.',
+          ),
+        )
+      : items && items.status !== 'ready'
+        ? warning(
+            items.status === 'limited'
+              ? msg('事项库仅支持同步状态。可以继续设置团队。')
+              : msg('无法从事项库同步状态。可以继续设置团队。'),
+          )
+        : null,
     ledger?.status === 'limited'
       ? warning(msg('仍可查看历史看板。当前台账不支持首次任务，请保留原文件并核对台账结构。'))
       : s.ledger === 'unknown'
@@ -237,6 +264,36 @@ export function roster(info: SetupPreview) {
       active ? ' · ' + msg('已绑定') + ' ' + linked : null,
     ])
   })
+  if (s.cli && !hosts.length)
+    return h('section', { class: 'startStep' }, [
+      h('h3', ui('先准备入口 Bot', 'Set up the first Bot')),
+      h('div', { class: 'firstBot stack' }, [
+        h(
+          'strong',
+          info.hosts.length
+            ? ui('Bot 名称重复，请先在 Orca 改为唯一名称。', 'Rename duplicate Bots in Orca first.')
+            : ui('当前没有可绑定的 Bot', 'No active Bot is available'),
+        ),
+        h(
+          'p',
+          ui(
+            '在 Orca 左侧「Bots」旁点击「＋」，创建一个 Codex Bot，或启用已有 Bot。建议命名为「研发总负责人」。',
+            'Click + next to Bots in Orca to create a Codex Bot, or enable an existing one. Use a unique name.',
+          ),
+        ),
+        h(
+          'p',
+          ui(
+            '返回这里刷新，选择团队入口并保存。之后可由入口 Bot 申请其他岗位，逐张确认创建卡。',
+            'Refresh here, select the lead and save. You can then request other Bots through the lead and accept their cards in Orca.',
+          ),
+        ),
+        s.index >= 0
+          ? h('p', ui('已保留团队配置，刷新不会重复建队。', 'Your saved team will be reused.'))
+          : null,
+        B(ui('已准备好，刷新 Bot 列表', 'Refresh Bot list'), 'setup', 'primary'),
+      ]),
+    ])
   const save = s.index < 0 ? msg('一键建立团队') : msg('保存修改')
   const switchTeam = s.index >= 0 && state.team !== s.index
   return step(2, msg('绑定已有 Bot'), [
@@ -262,7 +319,15 @@ export function roster(info: SetupPreview) {
         ])
       : h('p', msg('请先恢复 CLI 后重新检查岗位。')),
     switchTeam ? B(msg('切换到建队模板'), 'starterSwitch') : null,
-    s.cli && !hosts.length ? warning(msg('请在 Orca 创建或启用 Bot，再点重新检查。')) : null,
+    s.cli && !linked
+      ? h(
+          'p',
+          ui(
+            '请至少选择团队入口。保存只绑定已有 Bot，不会自动创建 Bot。',
+            'Choose a lead. Saving links existing Bots only.',
+          ),
+        )
+      : null,
     !s.ownerMatches ? warning(msg('入口绑定已变化，请重新发布岗位绑定。')) : null,
   ])
 }
@@ -302,7 +367,7 @@ export function continueSetup(info: SetupPreview) {
       !s.specialists.length
         ? h('p', msg('专业岗位需要挂载 context-manager。实施运维岗位需要真实项目，不能用于此任务。'))
         : null,
-      mismatch ? warning(msg('请在能力中心查看版本详情。')) : null,
+      mismatch && s.parity.skill !== 'missing' ? warning(msg('请在能力中心查看版本详情。')) : null,
     ]),
     templates[s.index]?.general
       ? step(4, msg('业务流程'), [

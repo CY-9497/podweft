@@ -11,6 +11,7 @@ if (args.length && (args.length !== 2 || args[0] !== '--out' || !args[1].trim())
   throw Error('npm run plugin:dir -- [--out <new directory>]')
 const manifest = JSON.parse(readFileSync(join(root, 'orca-plugin.json'), 'utf8'))
 const names = new Set(['orca-plugin.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md', manifest.main, manifest.icon])
+for (const asset of [manifest.cover, ...manifest.screenshots]) names.add(asset.path)
 function source(name) {
   const path = resolve(root, name)
   const rel = relative(root, path)

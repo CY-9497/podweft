@@ -32,6 +32,16 @@ it('exports only the required plugin files to a fresh directory and keeps existi
     expect(button.icon).toBeUndefined()
     expect(manifest.contributes.panels[0].icon.path).toMatch(/^M/)
     expect(files).toContain(manifest.icon)
+    expect(manifest.screenshots).toHaveLength(6)
+    const images = [manifest.cover, ...manifest.screenshots]
+    expect(new Set(images.map((asset) => asset.path)).size).toBe(7)
+    for (const asset of images) {
+      expect(asset.alt.trim()).toBeTruthy()
+      expect(files).toContain(asset.path)
+      const bytes = readFileSync(join(target, asset.path))
+      expect(bytes.toString('ascii', 8, 12)).toBe('WEBP')
+      expect(bytes.length).toBeLessThanOrEqual(asset === manifest.cover ? 1048576 : 1572864)
+    }
     const icon = readFileSync(join(target, manifest.icon))
     expect(icon.toString('ascii', 1, 4)).toBe('PNG')
     expect(icon.readUInt32BE(16)).toBe(icon.readUInt32BE(20))

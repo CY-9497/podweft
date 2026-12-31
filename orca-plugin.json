@@ -3,12 +3,39 @@
   "id": "podweft",
   "name": "Podweft",
   "icon": "icon.png",
+  "cover": { "path": "marketplace/cover.webp", "alt": "Podweft · Bot team orchestration" },
+  "screenshots": [
+    {
+      "path": "marketplace/runs.webp",
+      "alt": "Replay assignments and replies between Bots"
+    },
+    {
+      "path": "marketplace/board.webp",
+      "alt": "Track tasks across a shared timeline"
+    },
+    {
+      "path": "marketplace/organization.webp",
+      "alt": "Organize teams and configure individual roles"
+    },
+    {
+      "path": "marketplace/workflow.webp",
+      "alt": "Customize handoffs and approval steps"
+    },
+    {
+      "path": "marketplace/skills.webp",
+      "alt": "Manage Skill assignments by role"
+    },
+    {
+      "path": "marketplace/deliveries.webp",
+      "alt": "Review deliverables and verification records"
+    }
+  ],
   "author": {
     "name": "CY-9497",
     "url": "https://github.com/CY-9497"
   },
-  "version": "0.3.2",
-  "description": "研发团队的任务看板、协作回放、共享 Skill 与流程配置。",
+  "version": "0.3.3",
+  "description": "自定义 Bot 团队、岗位、Skill 与流程，在任务看板追踪派工、回执和验收，从中断处继续协作。",
   "engines": {
     "orca": ">=1.4.291"
   },

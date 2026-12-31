@@ -466,8 +466,17 @@ function compareSkill() {
       versions.map(([label, body]) =>
         h('div', [
           h('h3', tr(label)),
-          h('small', tr(body === state.skillDraft ? '与编辑内容相同' : '与编辑内容不同')),
-          h('pre', compare(body)),
+          label === '本机共享文件' && s.local === null
+            ? h('div', { class: 'stack' }, [
+                h('small', ui('本机尚未安装，无文件可对比。', 'No local file is installed for comparison.')),
+                s.id === 'rd-orchestrator' && !dirtySkill()
+                  ? B(ui('安装完整调度器', 'Install scheduler bundle'), 'installScheduler', 'primary')
+                  : null,
+              ])
+            : [
+                h('small', tr(body === state.skillDraft ? '与编辑内容相同' : '与编辑内容不同')),
+                h('pre', compare(body)),
+              ],
         ]),
       ),
     ),

@@ -27,7 +27,9 @@ const handlers = new Map(),
   errors = []
 mkdirSync(cache)
 let browser, page
-try {
+let freshBots,
+  proposals = 0
+async function runPanel() {
   start(
     {
       storage,
@@ -43,7 +45,13 @@ try {
     async (...args) => {
       if (args[0] === 'status')
         return { app: { running: true }, runtime: { appVersion: '1.4.324' }, target: { kind: 'local' } }
+      if (freshBots && args[0] === 'orchestration') {
+        assert.equal(args[3], 'bot:freshLead')
+        proposals++
+        return { messageId: 'msg_test' }
+      }
       assert.deepEqual(args, ['bot', 'list'])
+      if (freshBots) return { bots: freshBots }
       return {
         bots: [
           { id: 'lead', name: '研发总负责人' },
@@ -187,6 +195,70 @@ try {
       assert.ok(await installation.evaluate((box) => box.scrollWidth <= box.clientWidth + 1))
     }
     await page.setViewportSize({ width: 420, height: 800 })
+  }
+  if (process.argv.includes('--install')) {
+    freshBots = []
+    await go(5)
+    await click('capTab:2')
+    await el('#skillText').waitFor()
+    await click('compare')
+    await el('#modal [data-a="installScheduler"]').click()
+    await el('#modal [data-a="close"]').last().click()
+    await click('schedulerPreview')
+    await el('#modal [data-a="installScheduler"]').click()
+    await click('confirmSchedulerInstall')
+    await el('.skillVersions').filter({ hasText: '已是最新' }).waitFor()
+    const dir = join(home, '.agents', 'skills', 'rd-orchestrator')
+    for (const name of ['SKILL.md', 'scripts/engine.cjs', 'references/actions.md'])
+      assert.deepEqual(readFileSync(join(dir, name)), readFileSync(join('skills', 'rd-orchestrator', name)))
+    assert.equal(proposals, 0)
+    assert.deepEqual(errors, [])
+    console.log('PASS · scheduler installation before creating any Bot')
+    return
+  }
+  if (process.argv.includes('--fresh')) {
+    freshBots = []
+    await click('setup')
+    await el('.firstBot').waitFor()
+    assert.equal(await el('[data-a="starterSave"]').count(), 0)
+    assert.equal(await el('.setupRows').count(), 0)
+    assert.match(await installation.innerText(), /待创建/)
+    const addBot = (id, name) => {
+      const dir = join(home, '.orca', 'bots', id)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'bot.json'), JSON.stringify({ id, name }))
+      freshBots.push({ id, name })
+    }
+    addBot('freshLead', '研发总负责人')
+    await el('.firstBot button').click()
+    await el('#setup-r0').waitFor()
+    assert.equal(await el('#setup-r0').inputValue(), 'freshLead')
+    await click('starterSave')
+    await el('.setupLead .chip').filter({ hasText: '已绑定' }).waitFor()
+    assert.equal(proposals, 0)
+    await click('starterOffer')
+    await el('#retryOffers').waitFor({ state: 'attached' })
+    assert.equal(proposals, 1)
+    addBot('freshDev', '前端工程师')
+    await el('.onboarding .bar [data-a="setup"]').first().click()
+    await el('#setup-r2 option[value=freshDev]').waitFor({ state: 'attached' })
+    await page.selectOption('#setup-r2', 'freshDev')
+    await click('starterSave')
+    await el('.setupSpecialists .chip').filter({ hasText: '已绑定' }).waitFor()
+    await el('.startStep [data-a="starterSkills"]').first().click()
+    await el('.startChecks').filter({ hasText: '已是最新' }).waitFor()
+    assert.equal(await el('.startChecks').getByText('已是最新').count(), 3)
+    assert.equal(proposals, 1)
+    await page.reload()
+    await el('[data-a="teams"]:visible').click()
+    await el('#modal [data-a="setup"]').click()
+    await el('#setup-r0').waitFor()
+    assert.equal(await el('#setup-r0').inputValue(), 'freshLead')
+    assert.equal(await el('#setup-r2').inputValue(), 'freshDev')
+    assert.equal(await el('.startChecks').getByText('已是最新').count(), 3)
+    await el('#modal [data-a="close"]').click()
+    console.log('PASS · fresh installation · first Bot · offer · bind · install')
+    return
   }
   sampleChecks = true
   await click('setup')
@@ -1460,6 +1532,9 @@ try {
   console.log(
     'PASS · eight pages · 45 seed cards · 12 rounds · workflow reload · Skill reset · env save · 4 widths · theme/language · empty board · closure vs acceptance · offline preview',
   )
+}
+try {
+  await runPanel()
 } catch (e) {
   console.error('Panel errors', errors)
   console.error('Current page:', (await page?.locator('body').innerText())?.slice(0, 380))

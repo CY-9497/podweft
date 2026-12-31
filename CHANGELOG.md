@@ -6,6 +6,13 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ## [Unreleased] · 未发布
 
+## [0.3.3] · 2026-12-31
+
+- Install the shared scheduler from its version dialog before linking any Bots.
+- 尚未创建 Bot 时，可直接从版本弹窗安装共享调度器。
+- Added a marketplace cover and six screenshots. Fresh installs now guide users through creating the first Bot, linking roles and installing scheduler files. Fixed first-time Bot requests through the JSON bridge.
+- 新增市场封面和六张截图。首次安装引导用户创建入口 Bot、绑定岗位和安装调度文件，修复首次申请 Bot 时参数无法传输的问题。
+
 ## [0.3.2] · 2026-12-31
 
 ### Fixed · 修复
@@ -87,7 +94,8 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 - Configure teams, role bindings, workflows, decision authority, local resources and shared Skills. Optionally require independent code review and authorize a single push.
   支持配置团队、岗位绑定、流程、决策权限、本机资源和共享 Skill，可选独立代码审查和单次推送授权。
 
-[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.2...main
+[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.3...main
+[0.3.3]: https://github.com/CY-9497/podweft/releases/tag/v0.3.3
 [0.3.2]: https://github.com/CY-9497/podweft/releases/tag/v0.3.2
 [0.3.1]: https://github.com/CY-9497/podweft/releases/tag/v0.3.1
 [0.3.0]: https://github.com/CY-9497/podweft/releases/tag/v0.3.0

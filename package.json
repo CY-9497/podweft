@@ -1,6 +1,6 @@
 {
   "name": "podweft",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "type": "module",
   "author": "CY-9497",
@@ -16,7 +16,7 @@
     "status-events": "node tools/status-events.mjs",
     "preview": "node tools/preview.mjs",
     "plugin:dir": "node tools/plugin-dir.mjs",
-    "test:panel": "node tests/panel.mjs",
+    "test:panel": "node tests/panel.mjs --install && node tests/panel.mjs --fresh && node tests/panel.mjs",
     "lint": "eslint worker.ts library.ts src engine host scheduler tests --max-warnings=0",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run build:check && npm test",
     "format:check": "prettier --check \"scheduler/**/*.ts\" \"engine/**/*.ts\" \"host/**/*.ts\" \"src/**/*.ts\" \"tests/**/*.{ts,mjs}\" \"tools/*.mjs\" worker.ts library.ts worker.test.mjs eslint.config.mjs",

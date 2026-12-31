@@ -8409,6 +8409,11 @@ function start(orca, paths, run) {
     "apply",
     (payload) => serial(async () => {
       if (payload.id === "rd-orchestrator" ? scheduler.occupied() : !available2()) return { busy: true };
+      if (!payload.selected && payload.id === "rd-orchestrator" && payload.missingOnly) {
+        const skill2 = await api.read(payload.id);
+        if (scheduler.status() || skill2.local !== null || skill2.custom) return { conflict: true };
+        return api.apply(payload);
+      }
       if (payload.selected) {
         const lib = await scoped(payload.selected);
         const result2 = await lib.apply(payload.id, payload.rev);
