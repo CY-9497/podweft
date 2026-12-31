@@ -8,6 +8,9 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Added · 新增
 
+- Team workspaces, individual first handoffs, team Skill drafts and mounts, and tagged non-project workflows with custom contributors and human approval.
+  支持团队工作空间、分团队首次协作、Skill 草稿和独立挂载。通用团队可以发布带标签的业务流程，自定义执行岗并设置人工确认。
+
 - Experimental macOS support for Orca discovery, scheduler commands, process checks and workspace handling. Full Mac desktop verification is pending.
   增加 macOS 实验性支持，适配 Orca 路径、调度命令、进程核对和工作区管理，Mac 桌面实测待完成。
 

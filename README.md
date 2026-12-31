@@ -31,7 +31,7 @@ Send a request to the **Engineering lead** in Orca. Open Podweft in the native r
 | Area | What to expect |
 | --- | --- |
 | Host | Verified on Orca 1.4.324. The minimum declared version is 1.4.291. Changes to the CLI or local SQLite layout can affect synchronization and usage reporting. Check the installation wizard after an upgrade. |
-| Teams | Each team can publish a default workflow and scenario overrides. Teams share the local ledger, account pools and environments. Changing a shared Bot or Skill affects all teams using it. |
+| Teams | Each team can publish a default workflow and scenario overrides. Teams share the local ledger, account pools and environments. Skill drafts belong to one team. Applying a private copy requires a dedicated Bot. |
 | Recovery | When delivery is uncertain, check the original chat before resending. Deleted chats may be unavailable. A closed item alone does not prove acceptance. |
 | Metrics | In the development version, phase totals exclude tokens from chats shared across phases. Check **All phases** for the full recorded total. A reply to a direct assignment is not an acceptance decision. |
 | Updates | Updating Podweft leaves installed Skills in place. Review changes in **Skills** before syncing. Existing chats may need to reload their instructions. |
@@ -136,7 +136,7 @@ On an empty board, click **Set up and send a first task**, or open **Set up team
 4. **Install and link missing Skills**, then **Publish role bindings**. Check which team will handle new requests. Existing scripts are preserved. If versions differ, compare local edits with the bundled guide and scripts in **Skills** before upgrading.
 5. **Send the first task.** Choose a specialist, confirm and click **Send first task**. The lead asks the specialist to total the tickets received over two days. Check the wizard or board for the registered item, assignment and linked reply. The expected answer is **17 + 25 = 42**.
 
-Bot creation requests and the first task can start real chats and consume model credits. The wizard sends this exercise once per ledger. If delivery is uncertain, [check the original chat](#recover-a-handoff) before taking further action.
+Bot creation requests and the first task can start real chats and consume model credits. The wizard sends this exercise once per team. If delivery is uncertain, [check the original chat](#recover-a-handoff) before taking further action.
 
 For real development, add an environment under **Resources → Environments**, then configure the repository, personal branch and integration branch under **Projects**. Add a pool and accounts if testing requires a login.
 
@@ -178,7 +178,7 @@ The default team has eight roles. An engineering lead coordinates a requirements
 
 In a wide panel, drag roles or groups to move them. Use Ctrl and the mouse wheel to zoom. Narrow panels open in list view. Before deleting a group, choose where its roles should move. Child groups move up one level. Resetting the groups moves custom roles to **Unassigned**.
 
-Under **Roles**, you can add, duplicate, disable and remove roles. Duplicates start without a Bot binding. Update any workflow that references a role before removing it. Map each custom role to a supported scheduler role. Each scheduler role accepts one active Bot. Independent acceptance testing uses the QA role.
+Under **Roles**, you can add, duplicate, disable and remove roles. Duplicates start without a Bot binding. Update any workflow that references a role before removing it. Engineering teams map each custom role to a supported scheduler role. General teams name their own contributors and republish bindings and workflows after renaming them. Each scheduler role accepts one active Bot. Independent acceptance testing uses the QA role.
 
 In this example, the QA engineer’s **Collaboration** tab specifies which rule versions to compare, what to retest and who should help.
 
@@ -188,7 +188,7 @@ In this example, the QA engineer’s **Collaboration** tab specifies which rule 
 | --- | --- |
 | Use role template | Loads responsibilities, delivery criteria and collaborators in the current language. Keeps Bot bindings and Skill selections. |
 | Import from Bot | Loads the Bot’s instructions into the editor. Choose **Save changes** to keep them in the team template. |
-| Compare → Apply to Bot | After confirmation, replaces the introduction in the local `SOUL.md` between the title and the first section. Later sections stay intact. Every team sharing that Bot sees the change. |
+| Compare → Apply to Bot | After confirmation, replaces the introduction in the local `SOUL.md` between the title and the first section. Later sections stay intact. Use a dedicated Bot before applying role changes. |
 
 Changing languages preserves saved responsibilities, Bot names and Skill instructions. Orca creation cards show a short summary. To use the full role template, load it, compare it with the Bot and confirm the update. Existing chats may need to reload.
 
@@ -218,7 +218,7 @@ The scheduler checks whether each step is complete and verifies approvals and ac
 
 | Action | What changes |
 | --- | --- |
-| Switch teams in the header | Changes which roles and templates you edit. Filter history separately on the board. |
+| Switch teams in the header | Board, Runs, delivery records and Efficiency follow the team. Switching back in the same panel restores filters and the recent request. All teams includes unassigned history. |
 | Publish role bindings | New requests use the published roles and Bots. The first publication sets the default team. Older items without a team appear under **Unassigned**. |
 | Start a regular chat with the lead | That chat can coordinate the first independent request directly, without creating another lead chat. |
 | Add related work | The lead can append acceptance criteria to an existing item and group changes that share a project, environment and delivery schedule. |
@@ -227,6 +227,15 @@ The scheduler checks whether each step is complete and verifies approvals and ac
 Teams can use separate lead Bots or share one. A dedicated lead routes directly to its team. For a shared lead, specify the team or use the matching default. If the default belongs to another lead, name the team explicitly. Lead Bots cannot fill execution roles on any team. Disabling a role retains its binding. To swap Bots, unlink one role first. Ordinary roles require explicit permission to share a Bot. QA and code review require dedicated Bots.
 
 Teams share the local ledger, accounts, workspaces and environment reservations. Podweft identifies a native item by its lead Bot and original number. Active requests keep their original bindings. Older configurations without published bindings continue to match Bots by name.
+
+### Run a non-project workflow
+
+1. Choose **New general team** in the team menu. Bind the lead and contributor to separate Bots. Team tags are for organization. Existing engineering teams keep their development procedures.
+2. Create a team Skill such as `weekly-editor`, describe its purpose and tag it with “writing” and “weekly”. Assign it in the team matrix, apply it to the contributor and publish the role bindings. Skill tags filter the catalog.
+3. Edit the workflow. Choose the contributor, optionally require a specific Skill, and place each human approval in its own stage. Save, then publish a default workflow or an exact tag rule. Each tag selects one workflow within the team.
+4. The lead can inspect `businessTeams` with `coord.cjs mine`. Use `nonProject: true` at intake and `workflowTag: "weekly"` when explicitly requested. Untagged work uses the team default. An unknown tag or a missing required mount stops the assignment. The lead verifies the reply to the original message and records human approval before closing the item. These workflows do not run Git, QA or deployment steps.
+
+Each team has its own first handoff. Workspaces organize local records. The same OS user can still view all teams. The machine coordinates project, account, environment and concurrency reservations.
 
 ### Decision authority
 
@@ -275,9 +284,9 @@ Podweft includes 16 Skills. **Team matrix** shows the intended configuration. **
 <summary>Compare mounts, edit instructions and reset one Skill</summary>
 
 - **Team matrix** saves your selections in plugin storage. Resetting the matrix only affects the current team. Bot bindings, custom workflows and Skill contents stay intact.
-- **Local mounts** reads local directories first and checks Orca status in the background. If a Bot holds several roles, Podweft combines their required Skills. Use **Compare mounts** to check missing links. A link change affects every team using that Bot. Podweft preserves independent local copies and skips unverified directories.
-- **Manage Skills** edits the selected `SKILL.md`. Keep its `name` and `description` metadata. Saving creates a plugin-wide override. Compare the bundled, edited and local versions. **Reset to bundled version** clears only that override. Use **Load local copy** first to keep any local edits.
-- **Apply locally** requires confirmation before writing to `~/.agents/skills/<name>/SKILL.md`. For a new directory it installs the supporting references and scripts too. Existing scripts are preserved. Check for active assignments and version conflicts first. Existing chats may need to reload the Skill.
+- **Local mounts** distinguishes shared files, team copies and independent folders. Bind a dedicated Bot before changing a shared Bot’s links.
+- **Manage Skills** stores text and tags per team. Existing global customizations remain the inherited baseline. Saving or resetting updates only the current team’s draft.
+- **Apply to team Bots** writes to `~/.orca-rd/teams/<teamId>/skills/` and updates the links for dedicated Bots after confirmation. Shared files and independent directories stay intact. Apply again after resetting a draft. Existing chats may need to reload.
 - **Scheduler versions** shows the core guide, scheduler scripts and references separately. A blue **Customized (4)** means four local files are preserved. No update is needed. Select **View details** and compare the versions line by line or read either full file. **Reset this file** requires confirmation and replaces only the selected shared file for all linked teams.
 - **Review updates** lets you restore missing files and upgrade recognized versions. Local customizations stay in place. Edits to both versions appear as conflicts. Unrecognized script changes or unverifiable files block the entire update. If a write fails, Podweft attempts to roll back the batch. Existing chats may need to reload the guide.
 - **Sync when idle** queues one confirmed update while assignments are active. You can close the panel or cancel in Skills. Podweft checks all teams on ledger changes, startup and Skills refresh. It waits through handoffs from development to QA. Ordinary planning and approval waits with no active assignments allow an update. Changes to local or bundled files pause the request for review. This does not interrupt work, wake Bots or schedule periodic checks.

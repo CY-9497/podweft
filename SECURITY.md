@@ -19,7 +19,7 @@ Podweft declares `trusted-worker`. It runs with the signed-in user's permissions
 | Action | Local effect |
 | --- | --- |
 | Open the panel | Reads local task and session records, usage data, Bot directories and Skills. Uses the local Orca CLI. Plugin preferences use `storage:own`. |
-| Apply a role or Skill | Confirming a role update edits the introduction in the Bot’s `SOUL.md`. Installing or syncing Skills can write files under `~/.agents/skills/`, including executable scheduler scripts. Mount operations change links in the Bot’s skills directory. Other teams can share these files. |
+| Apply a role or Skill | Confirming a role update edits the introduction in the Bot’s `SOUL.md`. Installing or syncing Skills can write files under `~/.agents/skills/`, including executable scheduler scripts. Mount operations change links in the Bot’s skills directory. Team Skill copies live in `~/.orca-rd/teams/<teamId>/skills/`. Workspace filtering is not an OS access control boundary. |
 | Save resources | Writes local configuration and ledger entries under `~/.orca-rd/`. Treat `account-pools.json`, project settings and `state.sqlite` as private. |
 | Request work | Bot creation requests, first-task dispatch and enabled handoff notifications can start model turns and incur charges. Check the Bot's own provider and tool policies before sharing project data. |
 
@@ -46,7 +46,7 @@ Maintenance targets the current 0.3.x line. Include the exact affected build eve
 插件使用 `trusted-worker`，具备当前用户的本机权限。请仅加载可信来源和目录，开发版热加载会执行目录中的更新。默认清单声明 `storage:own`，可选会话事件需要 `agent:read`。这些声明不限制可信 Worker 的系统权限。
 
 - 浏览面板会读取本机台账、会话与用量记录、Bot 和 Skill 目录，并调用本机 Orca CLI。
-- 确认同步岗位会修改 Bot 的 `SOUL.md` 简介。安装或同步 Skill 会写入 `~/.agents/skills/`，其中可能包含可执行脚本。挂载会改变 Bot 目录中的链接，可能影响其他团队。
+- 确认同步岗位会修改 Bot 的 `SOUL.md` 简介。安装或同步 Skill 会写入 `~/.agents/skills/`，其中可能包含可执行脚本。团队副本位于 `~/.orca-rd/teams/<teamId>/skills/`。挂载会改变 Bot 目录中的链接。工作空间筛选不限制本机用户对台账的访问。
 - 保存资源会更新 `~/.orca-rd/` 下的配置和台账。请保护账号池、项目配置和本机数据库。
 - 建队申请、首单派发及已启用的交接通知可能唤起 Bot 并产生模型费用。交付真实项目材料前，请核对 Bot 所用模型服务与工具的数据处理规则。
 
