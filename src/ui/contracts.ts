@@ -15,6 +15,8 @@ import type { BoardItem, FlowEvent } from '../model'
 export type Language = 'zh' | 'en'
 export type RoleTemplates = Record<Language, ReturnType<typeof roleProfiles>>
 export interface Skill {
+  retained?: boolean
+  guide?: boolean
   id: string
   name: string
   custom?: boolean
@@ -23,6 +25,7 @@ export interface Skill {
   local: string
 }
 export interface SkillDetail {
+  guide?: boolean
   id: string
   rev: string
   builtin: string

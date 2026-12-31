@@ -6,6 +6,13 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ## [Unreleased] · 未发布
 
+## [0.3.4] · 2026-12-31
+
+- General teams now start with six dedicated guides. Browse additional engineering Skills from the matrix or role editor. Configured, mounted, edited and referenced Skills stay visible.
+  通用团队默认展示 6 项独立指引，可在能力矩阵和岗位配置中按需添加研发能力。已配置、已挂载、已编辑和已引用的能力仍可见。
+- New general-team mounts use team copies and shared scheduler scripts. Upgrades leave existing links, custom drafts and the 16 engineering Skills intact.
+  通用团队新挂载使用团队副本并共用调度脚本。升级保留已有链接、团队草稿和 16 项研发 Skill。
+
 ## [0.3.3] · 2026-12-31
 
 - Install the shared scheduler from its version dialog before linking any Bots.
@@ -94,7 +101,8 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 - Configure teams, role bindings, workflows, decision authority, local resources and shared Skills. Optionally require independent code review and authorize a single push.
   支持配置团队、岗位绑定、流程、决策权限、本机资源和共享 Skill，可选独立代码审查和单次推送授权。
 
-[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.3...main
+[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.4...main
+[0.3.4]: https://github.com/CY-9497/podweft/releases/tag/v0.3.4
 [0.3.3]: https://github.com/CY-9497/podweft/releases/tag/v0.3.3
 [0.3.2]: https://github.com/CY-9497/podweft/releases/tag/v0.3.2
 [0.3.1]: https://github.com/CY-9497/podweft/releases/tag/v0.3.1

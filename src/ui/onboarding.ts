@@ -345,10 +345,15 @@ export function continueSetup(info: SetupPreview) {
     step(3, msg('挂载能力并发布绑定'), [
       h(
         'p',
-        ui(
-          '只补充独用 Bot 缺少的共享链接。请到能力中心单独应用团队草稿。',
-          'Only missing shared links on dedicated Bots are installed. Apply custom team drafts in Skills.',
-        ),
+        templates[s.index]?.general
+          ? ui(
+              '为独用 Bot 安装通用团队指引，缺少调度器时补装共享工具。已有链接不替换，自定义内容请在能力中心单独应用。',
+              'Install general guides for dedicated Bots and any missing shared scheduler. Existing links are preserved. Apply custom drafts separately in Skills.',
+            )
+          : ui(
+              '只补充独用 Bot 缺少的共享链接。请到能力中心单独应用团队草稿。',
+              'Only missing shared links on dedicated Bots are installed. Apply custom team drafts in Skills.',
+            ),
       ),
       h('div', { class: 'controls' }, [
         linked && s.cli ? B(msg('安装并挂载缺失能力'), 'starterSkills') : null,
@@ -364,8 +369,26 @@ export function continueSetup(info: SetupPreview) {
         ' · ',
         s.published ? msg('已发布') : msg('绑定待发布'),
       ]),
+      s.sharedGuides?.length
+        ? warning(
+            ui(
+              '以下能力仍使用共享指引。请在「能力中心 → Skill 管理」核对并应用到独用 Bot。',
+              'These Skills still use shared guides. Review and apply them to dedicated Bots in Manage Skills.',
+            ) +
+              ' ' +
+              s.sharedGuides.join(', '),
+          )
+        : null,
       !s.specialists.length
-        ? h('p', msg('专业岗位需要挂载 context-manager。实施运维岗位需要真实项目，不能用于此任务。'))
+        ? h(
+            'p',
+            templates[s.index]?.general
+              ? ui(
+                  '请为一个业务岗位挂载 context-manager，再试用首单。',
+                  'Link context-manager to a contributor to try the first task.',
+                )
+              : msg('专业岗位需要挂载 context-manager。实施运维岗位需要真实项目，不能用于此任务。'),
+          )
         : null,
       mismatch && s.parity.skill !== 'missing' ? warning(msg('请在能力中心查看版本详情。')) : null,
     ]),

@@ -1,7 +1,7 @@
 import { bindingIssue, assignmentKey, type RoleBinding } from '../../engine/binding-policy'
 import { tr, msg, levelName, ui } from './i18n'
 import { h, Fragment, render, type VNode, type VNodeChild } from 'vue'
-import { skillLabel } from './guides'
+import { skillLabel, engineeringToggle } from './guides'
 import { icons } from '../shared'
 import { Model } from '../model'
 import type { Team, Group, TeamRole, Skill } from './contracts'
@@ -15,6 +15,7 @@ export interface OrganizationState {
   peerRoles?: RoleBinding[][]
   bots: Bot[]
   skills: Skill[]
+  showEngineering?: boolean
   profile: boolean
   chosen: string
   draft: Group | TeamRole
@@ -412,6 +413,7 @@ function inspector(s: OrganizationState, i: Index) {
     )
   } else if (s.sub === 1) {
     body.push(
+      s.team.general ? btn(engineeringToggle(s.showEngineering), 'showEngineering', 'tiny ghost wide') : null,
       h(
         'div',
         { class: 'checks' },

@@ -736,20 +736,23 @@ function otherOwners(paths, settings3, selected, bot) {
   return [...others];
 }
 var own = (id) => Object.hasOwn(catalog, id);
-var builtTags = (id) => [
+var businessGuides = /* @__PURE__ */ new Set([
   "context-manager",
   "resource-manager",
   "progress-report",
   "task-recovery",
   "approval-manager",
   "rd-orchestrator"
-].includes(id) ? ["通用协作"] : ["研发"];
+]);
+var builtTags = (id) => businessGuides.has(id) ? ["通用协作"] : ["研发"];
+var generalFolder = join3(skillRoot, "..", "general-guides");
 async function teamLibrary(paths, storage, selected) {
   const saved = await storage.get("configuration");
   const settings3 = saved?.settings ?? { teams: [selected], templates: [{ roles: [] }] };
   const index2 = settings3.teams.indexOf(selected);
   if (index2 < 0) throw Error("unknown team");
   const team2 = settings3.templates[index2], key6 = teamKey(settings3, selected);
+  const isGuide = (id) => !!team2.general && businessGuides.has(id);
   const prefix = "teamSkills." + key6;
   const drafts = structuredClone(await storage.get(prefix) ?? {});
   const base = library(paths.home, storage);
@@ -770,12 +773,12 @@ async function teamLibrary(paths, storage, selected) {
   }
   async function read2(id, details = true) {
     if (!skillId(id) || !ids.includes(id)) throw Error("unknown skill");
-    const original = own(id) ? await base.read(id) : null;
-    const builtin = original?.builtin ?? drafts[id]?.initial;
+    const guide = isGuide(id);
+    const original = own(id) && !guide ? await base.read(id) : null;
+    const builtin = guide ? check(id, await readFile2(join3(generalFolder, id + ".md"), "utf8")) : original?.builtin ?? drafts[id]?.initial;
     if (!builtin) throw Error("missing skill");
     const inherited = original?.text ?? builtin;
     const text5 = drafts[id]?.text ?? inherited;
-    const local = original?.local ?? null;
     const dest = targets(id);
     const file2 = join3(folder, id, "SKILL.md");
     const activePath = await realpath2(file2).catch((e) => {
@@ -784,16 +787,19 @@ async function teamLibrary(paths, storage, selected) {
     });
     if (activePath && activePath !== file2) throw Error("redirected skill file");
     const active = activePath ? await readFile2(activePath, "utf8") : null;
+    const local = guide ? active : original?.local ?? null;
     const value = {
       id,
+      guide,
+      retained: !!team2.general && (Object.hasOwn(drafts, id) || active !== null),
       text: text5,
       builtin: inherited,
       local,
-      extra: !original,
+      extra: !own(id),
       custom: text5 !== inherited,
       inherited: !!original?.custom,
       tags: tags(id),
-      rev: digest2(JSON.stringify([key6, id, text5, inherited, local, tags(id), dest, active]))
+      rev: digest2(JSON.stringify([key6, id, guide, text5, inherited, local, tags(id), dest, active]))
     };
     if (!details) return value;
     const bots = await mounts(paths.home);
@@ -803,7 +809,7 @@ async function teamLibrary(paths, storage, selected) {
     const names3 = dest.map((bot) => bots.find((b) => b.id === bot)?.name ?? bot);
     const applied = !!dest.length && dest.every((bot) => {
       const b = bots.find((row) => row.id === bot);
-      return b?.privateSkills?.[id] === key6 ? active === text5 : !!b?.shared.includes(id) && local === text5;
+      return b?.privateSkills?.[id] === key6 ? active === text5 : !guide && !!b?.shared.includes(id) && local === text5;
     });
     return { ...value, applied, targets: names3, conflicts: [...new Set(conflicts)] };
   }
@@ -826,19 +832,22 @@ async function teamLibrary(paths, storage, selected) {
     await storage.set(prefix, drafts);
     return read2(id);
   }
-  async function apply(id, rev) {
+  async function apply(id, rev, missingOnly = false, onlyBot) {
     const current2 = await read2(id);
     const dest = targets(id);
     if (current2.rev !== rev || !dest.length || !("conflicts" in current2) || current2.conflicts?.length)
       return { conflict: true };
+    if (missingOnly && (!current2.guide || current2.custom || current2.local !== null && current2.local !== current2.text))
+      return { conflict: true };
+    if (onlyBot && (!missingOnly || !dest.includes(onlyBot))) return { conflict: true };
     const text5 = check(id, current2.text, true);
     const shared = join3(paths.home, ".agents", "skills", id);
     const privateDir = join3(folder, id);
     const links = [];
-    for (const bot of dest) {
+    for (const bot of onlyBot ? [onlyBot] : dest) {
       const path2 = join3(await botSkills(paths.home, bot, true), id);
       const stat2 = await info(path2);
-      if (stat2 && !stat2.isSymbolicLink()) return { conflict: true };
+      if (stat2 && (missingOnly || !stat2.isSymbolicLink())) return { conflict: true };
       const original = stat2 ? await realpath2(path2) : null;
       if (original && original !== privateDir && original !== shared) return { conflict: true };
       links.push({ path: path2, original });
@@ -849,19 +858,33 @@ async function teamLibrary(paths, storage, selected) {
     }
     const old = await info(privateDir);
     if (old && (!old.isDirectory() || await realpath2(privateDir) !== privateDir)) return { conflict: true };
+    if (missingOnly && old && current2.local === null) return { conflict: true };
     const stage = join3(folder, ".stage-" + uid());
     const prior = join3(folder, ".prior-" + uid());
     const changed = [];
     let swapped = false;
     try {
-      if (old || own(id))
-        await cp2(old ? privateDir : join3(skillRoot, id), stage, { recursive: true, verbatimSymlinks: true });
-      else await mkdir2(stage);
-      if ((await info(join3(stage, "SKILL.md")))?.isSymbolicLink()) throw Error("external file");
-      await writeFile2(join3(stage, "SKILL.md"), text5);
-      if (old) await rename2(privateDir, prior);
-      await rename2(stage, privateDir);
-      swapped = true;
+      if (!missingOnly || !old) {
+        if (old || own(id) && !current2.guide)
+          await cp2(old ? privateDir : join3(skillRoot, id), stage, { recursive: true, verbatimSymlinks: true });
+        else await mkdir2(stage);
+        if ((await info(join3(stage, "SKILL.md")))?.isSymbolicLink()) throw Error("external file");
+        await writeFile2(join3(stage, "SKILL.md"), text5);
+        if (current2.guide && id === "rd-orchestrator") {
+          const refs = join3(stage, "references");
+          await mkdir2(refs, { recursive: true });
+          if (await realpath2(refs) !== refs) throw Error("external references");
+          const route = join3(refs, "routing.md");
+          const existing = await info(route);
+          if (!existing)
+            await cp2(join3(generalFolder, "routing.md"), route, { force: false, errorOnExist: true });
+          else if (existing.isFile() && (await readFile2(route)).equals(await readFile2(join3(skillRoot, id, "references", "routing.md"))))
+            await writeFile2(route, await readFile2(join3(generalFolder, "routing.md")));
+        }
+        if (old) await rename2(privateDir, prior);
+        await rename2(stage, privateDir);
+        swapped = true;
+      }
       for (const link of links) {
         if (link.original === privateDir) continue;
         if (link.original) await unlink2(link.path);
@@ -879,7 +902,7 @@ async function teamLibrary(paths, storage, selected) {
     } finally {
       await rm(stage, { force: true, recursive: true });
     }
-    if (old) await rm(prior, { recursive: true });
+    if (old && swapped) await rm(prior, { recursive: true });
     return read2(id);
   }
   async function detach(botId, id) {
@@ -890,7 +913,15 @@ async function teamLibrary(paths, storage, selected) {
     await unlink2(link);
     return true;
   }
-  return { ids, key: key6, create, read: read2, update, apply, detach };
+  async function mountedIds() {
+    const ids2 = /* @__PURE__ */ new Set();
+    if (team2.general)
+      for (const bot of await mounts(paths.home)) {
+        if (team2.roles.some((r) => r.bot === bot.id)) for (const id of bot.skills) ids2.add(id);
+      }
+    return ids2;
+  }
+  return { ids, key: key6, create, read: read2, update, apply, detach, isGuide, mountedIds };
 }
 
 // node_modules/zod/v4/core/util.js
@@ -4296,12 +4327,23 @@ async function installSkills({
   api,
   mount,
   sharedAllowed,
+  guideFor,
   confirmed: confirmed2
 }) {
   if (!confirmed2 || !team2?.roles?.length) throw Error("confirmation required");
   const result2 = { installed: 0, linked: 0, existing: 0, failed: [] };
   const ready = inventory(bots, team2).filter((r) => r.state === "ready");
   const seen = /* @__PURE__ */ new Set();
+  async function ensureShared(id) {
+    if (seen.has(id)) return;
+    const value = await api.read(id);
+    if (value.local === null) {
+      const applied = await api.apply({ id, rev: value.rev, confirmed: true, missingOnly: true });
+      if ("conflict" in applied) throw Error("changed");
+      result2.installed++;
+    }
+    seen.add(id);
+  }
   for (const role3 of team2.roles) {
     const reviewer = assignmentKey(role3) === "代码审查工程师" && role3.bot && bots.find((b) => b.id === role3.bot && !b.paused);
     const row = reviewer && bots.filter((b) => b.name === reviewer.name).length === 1 ? { bot: reviewer.id, name: assignmentKey(role3) } : ready.find((r) => r.id === role3.id && r.bot === role3.bot);
@@ -4309,21 +4351,16 @@ async function installSkills({
     const bot = bots.find((b) => b.id === row.bot);
     for (const id of new Set(role3.skills)) {
       try {
+        const installGuide = guideFor?.(id);
         if (bot.skills?.includes(id)) {
+          if (installGuide && id === "rd-orchestrator") await ensureShared(id);
           result2.existing++;
           continue;
         }
         if (sharedAllowed && !await sharedAllowed(bot.id, id)) throw Error("use team Skill editor");
-        if (!seen.has(id)) {
-          const value = await api.read(id);
-          if (value.local === null) {
-            const applied = await api.apply({ id, rev: value.rev, confirmed: true, missingOnly: true });
-            if ("conflict" in applied) throw Error("changed");
-            result2.installed++;
-          }
-          seen.add(id);
-        }
-        await mount({ id, botId: bot.id, attach: true, confirmed: true });
+        if (!installGuide || id === "rd-orchestrator") await ensureShared(id);
+        if (installGuide) await installGuide(bot.id);
+        else await mount({ id, botId: bot.id, attach: true, confirmed: true });
         result2.linked++;
       } catch {
         result2.failed.push(row.name + " / " + id);
@@ -5741,6 +5778,14 @@ async function onboarding(paths, storage, run, skillRoot2, requested) {
   const linked2 = (id, skill2) => dirs.some(
     (d) => d.id === id && (d.shared.includes(skill2) || !!(name && settings3 && d.privateSkills?.[skill2] === teamKey(settings3, name))) && d.name === bots.find((b) => b.id === id)?.name
   );
+  const sharedGuides = team2?.general ? [
+    ...new Set(
+      team2.roles.filter((r) => r.on && r.bot).flatMap((r) => {
+        const bot = dirs.find((d) => d.id === r.bot);
+        return r.skills.filter((id) => businessGuides.has(id) && bot?.shared.includes(id));
+      })
+    )
+  ] : [];
   const leadLinked = !!lead && linked2(lead.bot, "rd-orchestrator");
   const specialists = bound.filter((r) => r !== lead && r.name !== OPS2 && r.bot !== lead?.bot && linked2(r.bot, "context-manager")).map((r) => r.id);
   const nodeReady = supportedNode(node);
@@ -5758,6 +5803,7 @@ async function onboarding(paths, storage, run, skillRoot2, requested) {
       projects,
       parity,
       leadLinked,
+      ...sharedGuides.length ? { sharedGuides } : {},
       ownerMatches,
       specialists,
       published: published2,
@@ -8235,6 +8281,11 @@ function start(orca, paths, run) {
       const selected = saved.settings.teams[input.team];
       const lib = await teamLibrary(paths, orca.storage, selected);
       const result2 = await installSkills({
+        guideFor: (id) => lib.isGuide(id) ? async (bot) => {
+          const draft = await lib.read(id, false);
+          if ("conflict" in await lib.apply(id, draft.rev, true, bot))
+            throw Error("review team guide");
+        } : void 0,
         sharedAllowed: async (bot, id) => {
           if (otherOwners(paths, saved.settings, selected, bot).length) return false;
           const draft = await lib.read(id, false);
@@ -8380,20 +8431,26 @@ function start(orca, paths, run) {
   );
   handle("catalog", async ({ selected }) => {
     const lib = selected ? await scoped(selected) : null;
+    const mounted = await lib?.mountedIds();
     return Promise.all(
       (lib?.ids ?? Object.keys(catalog)).map(async (id) => {
-        const name = Object.hasOwn(catalog, id) ? catalog[id] : id;
+        const name = lib?.isGuide(id) && id === "rd-orchestrator" ? "团队调度" : Object.hasOwn(catalog, id) ? catalog[id] : id;
         try {
           const value = lib ? await lib.read(id, false) : await api.read(id);
           return {
             id,
             name,
             custom: value.custom,
-            ..."tags" in value ? { tags: value.tags, extra: value.extra } : {},
+            ..."tags" in value ? {
+              tags: value.tags,
+              extra: value.extra,
+              guide: value.guide,
+              retained: value.retained || !!mounted?.has(id)
+            } : {},
             local: value.local === null ? "缺失" : value.text === value.local ? "一致" : "有差异"
           };
         } catch {
-          return { id, name, local: "待核实" };
+          return { id, name, local: "待核实", retained: true, guide: !!lib?.isGuide(id) };
         }
       })
     );
@@ -8446,7 +8503,7 @@ function start(orca, paths, run) {
       if (otherOwners(paths, saved.settings, selected, payload.botId).length) return { conflict: true };
       const lib = await scoped(selected);
       const item2 = await lib.read(payload.id);
-      if (payload.attach && (item2.custom || item2.extra)) return { conflict: true };
+      if (payload.attach && (item2.custom || item2.extra || item2.guide)) return { conflict: true };
       const result2 = !payload.attach && await lib.detach(payload.botId, payload.id) ? { changed: true } : await setMount(home, payload);
       botCache = null;
       reads.delete("directory");

@@ -21,6 +21,8 @@ it('exports only the required plugin files to a fresh directory and keeps existi
         'src/sidebar.html',
         'src/panel.js',
         'skills/rd-orchestrator/scripts/engine.cjs',
+        'general-guides/rd-orchestrator.md',
+        'general-guides/routing.md',
         'THIRD-PARTY-NOTICES.md',
         'LICENSE',
       ]),

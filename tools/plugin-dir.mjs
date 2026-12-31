@@ -34,7 +34,7 @@ for (const { entry } of manifest.contributes.panels) {
   }
 }
 // Local drafts, credentials, and test data must stay out of the export.
-const skills = execFileSync('git', ['ls-files', '-z', '--', 'skills/'], {
+const skills = execFileSync('git', ['ls-files', '-z', '--', 'skills/', 'general-guides/*.md'], {
   cwd: root,
   encoding: 'utf8',
   windowsHide: true,

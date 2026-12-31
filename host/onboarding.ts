@@ -1,4 +1,4 @@
-import { teamKey } from './team-skills'
+import { teamKey, businessGuides } from './team-skills'
 import { cardPath } from './items'
 import { checkSessions } from './sessions'
 import { existsSync } from 'node:fs'
@@ -167,6 +167,18 @@ export async function onboarding(
           !!(name && settings && d.privateSkills?.[skill] === teamKey(settings, name))) &&
         d.name === bots.find((b) => b.id === id)?.name,
     )
+  const sharedGuides = team?.general
+    ? [
+        ...new Set(
+          team.roles
+            .filter((r) => r.on && r.bot)
+            .flatMap((r) => {
+              const bot = dirs.find((d) => d.id === r.bot)
+              return r.skills.filter((id) => businessGuides.has(id) && bot?.shared.includes(id))
+            }),
+        ),
+      ]
+    : []
   const leadLinked = !!lead && linked(lead.bot, 'rd-orchestrator')
   // Operations requires an actual project and environment in transition-reserve.
   const specialists = bound
@@ -196,6 +208,7 @@ export async function onboarding(
       projects,
       parity,
       leadLinked,
+      ...(sharedGuides.length ? { sharedGuides } : {}),
       ownerMatches,
       specialists,
       published,

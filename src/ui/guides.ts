@@ -1,4 +1,4 @@
-import { language, type MessageKey } from './i18n'
+import { ui, language, type MessageKey } from './i18n'
 export const schedulerFileLabels: Readonly<Record<string, MessageKey>> = {
   'SKILL.md': '研发调度操作指南',
   'references/actions.md': '负责人派工与回执处理',
@@ -17,8 +17,24 @@ export const schedulerFileLabels: Readonly<Record<string, MessageKey>> = {
   'scripts/recover_all.cjs': '中断任务恢复入口',
   'scripts/refresh.ps1': '同步 Orca 原生事项',
 }
-export const skillLabel = (s: { id: string; name: string }) =>
-  language === 'en' ? skillGuide[s.id]?.[0] || s.id : s.name
+export const engineeringToggle = (shown = false) =>
+  shown
+    ? ui('收起未使用的研发能力', 'Hide unused engineering Skills')
+    : ui('添加其他内置能力', 'Browse engineering Skills')
+export const guideFor = (s: { id: string; guide?: boolean }) =>
+  s.guide && s.id === 'rd-orchestrator'
+    ? [
+        'Team coordination',
+        'Route work within the selected team, check replies and follow the published approval steps.',
+      ]
+    : s.guide && s.id === 'resource-manager'
+      ? [
+          'Resource coordination',
+          'Coordinate access to shared materials, versions and editing responsibilities.',
+        ]
+      : skillGuide[s.id]
+export const skillLabel = (s: { id: string; name: string; guide?: boolean }) =>
+  language === 'en' ? guideFor(s)?.[0] || s.id : s.name
 // Reader-facing summaries only. The editor always contains the unmodified executable Skill.
 export const skillGuide: Record<string, [string, string]> = {
   'code-review': [

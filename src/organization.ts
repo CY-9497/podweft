@@ -2,7 +2,7 @@ import { bindingIssue } from '../engine/binding-policy'
 import { tr, language, msg, ui } from './ui/i18n'
 import { highlightLines } from './ui/content'
 import { reviewerTemplate } from './ui/reviewer-template'
-import { state, currentTeam, Page } from './ui/state'
+import { state, currentTeam, Page, visibleSkills } from './ui/state'
 import type { Team, TeamRole, Group } from './ui/contracts'
 import type { Authority } from '../engine/authority'
 import { templates, $ as required, names, icons, toast, dialog, B, modal, ask, seed } from './shared'
@@ -85,8 +85,17 @@ const Org = (() => {
       team: currentTeam(),
       peerRoles: templates.filter((t) => t !== currentTeam()).map((t) => t.roles),
       bots: state.botList,
-      skills: state.allSkills,
-      profile: chosen === 'reviewer' || state.roleTemplates[language].some((p) => p.id === chosen),
+      skills: visibleSkills(
+        state.catalogRows,
+        currentTeam(),
+        state.showEngineering,
+        state.botList,
+        'skills' in draft ? draft.skills : [],
+      ),
+      showEngineering: state.showEngineering,
+      profile:
+        !currentTeam().general &&
+        (chosen === 'reviewer' || state.roleTemplates[language].some((p) => p.id === chosen)),
       chosen,
       draft,
       refreshRole: paint,
@@ -333,7 +342,14 @@ const Org = (() => {
       paint()
       return
     }
-    if (a === 'profile') {
+    if (a === 'showEngineering' && currentTeam().general) {
+      state.showEngineering = !state.showEngineering
+      state.skillTagFilter = ''
+      state.capabilityQuery = ''
+      paint()
+      return
+    }
+    if (a === 'profile' && !currentTeam().general) {
       const profile =
         chosen === 'reviewer'
           ? reviewerTemplate(language)

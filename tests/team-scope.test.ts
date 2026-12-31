@@ -390,3 +390,112 @@ it('keeps two identical tag and role names scoped and freezes the workflow and B
     ['运营新版', '验收甲'],
   ])
 })
+
+it.each([
+  ['内容运营', '撰稿人', '编辑', '草稿', '审稿', 'context-manager'],
+  ['数据分析', '数据专员', '分析员', '核对数据来源', '分析结论', 'resource-manager'],
+  ['行政办公', '行政专员', '行政主管', '收集材料', '汇总周报', 'progress-report'],
+])(
+  'routes %s through its published general roles and pauses for approval alongside engineering',
+  (team, first, second, collect, deliver, skill) => {
+    const p = sandbox()
+    const workers = [
+      { id: 'lead', name: '业务入口' },
+      { id: 'first', name: first },
+      { id: 'second', name: second },
+    ]
+    const task = (label: string, owner: string, skill: string) => ({
+      label,
+      owner,
+      skill,
+      kind: 0 as const,
+      work: label,
+      fail: 0 as const,
+    })
+    const cfg = {
+      version: 1,
+      settings: {
+        teams: ['研发', team],
+        templates: [
+          config.settings.templates[0],
+          {
+            general: true,
+            teamId: 'f'.repeat(32),
+            roles: workers.map((b, i) => ({
+              id: i ? b.id : 'r0',
+              name: b.name,
+              on: true,
+              bot: b.id,
+              ...(i ? { roleKey: 'custom' } : {}),
+              skills: [i === 0 ? 'rd-orchestrator' : i === 1 ? skill : 'context-manager'],
+            })),
+            defs: [
+              {
+                name: team,
+                tags: [team],
+                steps: [
+                  [task(collect, 'first', skill)],
+                  [task(deliver, 'second', 'context-manager')],
+                  [
+                    {
+                      label: '确认成果',
+                      owner: 'user',
+                      kind: 1 as const,
+                      work: '核对材料',
+                      fail: 0 as const,
+                    },
+                  ],
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    }
+    for (const i of [0, 1]) {
+      expect(publishTeam(p.db, cfg, activation(i), [...bots, ...workers]).revision).toBe(1)
+      expect(
+        workflowSettings(p.db, cfg, {
+          ...activation(i),
+          enabled: true,
+          flow: 0,
+          revision: '0',
+          ...(i ? { tag: team } : {}),
+        }).error,
+      ).toBeUndefined()
+    }
+    const db = new Connection(p.db)
+    try {
+      for (const [i, name] of cfg.settings.teams.entries())
+        mutate(db, {
+          op: 'new',
+          event: 'new-' + i,
+          team: name,
+          item: i + 1,
+          title: name,
+          project: name,
+          criteria: ['交付'],
+          ...(i ? { workflowTag: team } : {}),
+        })
+    } finally {
+      db.finish(false)
+    }
+    const [engineering, business] = withDb(p.db, (db) => db.tickets().sort((a, b) => a.item - b.item))
+    const flow = business.workflow
+    expect(flow.business).toBe(true)
+    for (const [name, work, id] of [
+      [first, collect, skill],
+      [second, deliver, 'context-manager'],
+    ]) {
+      const role = 'custom:' + name
+      expect(workflowNext(flow)?.tasks).toMatchObject([{ role, work, skill: id }])
+      expect(botName(business, role)).toEqual(name)
+      recordStep(flow, { op: 'release', completed: true }, role)
+    }
+    expect(workflowNext(flow)?.reviewStep).toBe('workflow')
+    recordStep(flow, { op: 'answer', choice: 'approve' }, '用户')
+    expect(workflowNext(flow)?.tasks).toEqual([])
+    expect(workflowNext(engineering.workflow)?.tasks).toMatchObject([{ role: qa, kind: 2 }])
+    expect(botName(engineering, qa)).toBe('验收甲')
+  },
+)

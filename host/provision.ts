@@ -114,6 +114,7 @@ export async function installSkills({
   api,
   mount,
   sharedAllowed,
+  guideFor,
   confirmed,
 }: {
   team: Template
@@ -121,12 +122,23 @@ export async function installSkills({
   api: ReturnType<typeof library>
   mount: (m: Mount) => Promise<unknown>
   sharedAllowed?: (botId: string, id: string) => Promise<boolean>
+  guideFor?: (id: string) => ((botId: string) => Promise<void>) | undefined
   confirmed: boolean
 }) {
   if (!confirmed || !team?.roles?.length) throw Error('confirmation required')
   const result = { installed: 0, linked: 0, existing: 0, failed: [] as string[] }
   const ready = inventory(bots, team).filter((r) => r.state === 'ready')
-  const seen = new Set()
+  const seen = new Set<string>()
+  async function ensureShared(id: string) {
+    if (seen.has(id)) return
+    const value = await api.read(id)
+    if (value.local === null) {
+      const applied = await api.apply({ id, rev: value.rev, confirmed: true, missingOnly: true })
+      if ('conflict' in applied) throw Error('changed')
+      result.installed++
+    }
+    seen.add(id)
+  }
   for (const role of team.roles) {
     const reviewer =
       roleKey(role) === '代码审查工程师' && role.bot && bots.find((b) => b.id === role.bot && !b.paused)
@@ -138,21 +150,16 @@ export async function installSkills({
     const bot = bots.find((b) => b.id === row.bot)
     for (const id of new Set(role.skills)) {
       try {
+        const installGuide = guideFor?.(id)
         if (bot!.skills?.includes(id)) {
+          if (installGuide && id === 'rd-orchestrator') await ensureShared(id)
           result.existing++
           continue
         }
         if (sharedAllowed && !(await sharedAllowed(bot!.id, id))) throw Error('use team Skill editor')
-        if (!seen.has(id)) {
-          const value = await api.read(id)
-          if (value.local === null) {
-            const applied = await api.apply({ id, rev: value.rev, confirmed: true, missingOnly: true })
-            if ('conflict' in applied) throw Error('changed')
-            result.installed++
-          }
-          seen.add(id)
-        }
-        await mount({ id, botId: bot!.id, attach: true, confirmed: true })
+        if (!installGuide || id === 'rd-orchestrator') await ensureShared(id)
+        if (installGuide) await installGuide(bot!.id)
+        else await mount({ id, botId: bot!.id, attach: true, confirmed: true })
         result.linked++
       } catch {
         result.failed.push(row.name + ' / ' + id)

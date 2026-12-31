@@ -106,3 +106,44 @@ it('routes routine dispatch to real reference sections while retaining consent a
   expect(skill).toContain('同一次通知未知时先核对原消息')
   expect(skill).not.toMatch(/日常协调先读.*actions\.md/)
 })
+
+it('keeps referenced, mounted, edited and team-only Skills visible with the general catalog collapsed', async () => {
+  const { visibleSkills } = await import('../src/ui/state')
+  const list = ['base', 'role', 'flow', 'custom', 'saved', 'mounted', 'other', 'arch'].map((id) => ({
+    id,
+    name: id,
+    local: '缺失',
+    guide: id === 'base',
+    extra: id === 'custom',
+    retained: id === 'saved',
+    tags: ['通用协作'],
+  }))
+  const team = {
+    general: true,
+    schema: 2 as const,
+    groups: [],
+    roles: [
+      { id: 'r0', name: '入口', group: 'g', icon: '', on: true, bot: 'lead', duty: '', skills: ['role'] },
+    ],
+    defs: [
+      {
+        name: '例会',
+        steps: [[{ owner: 'r0', skill: 'flow', work: '记录', label: '记录', kind: 0, fail: 0 }]],
+      },
+    ],
+  }
+  const bots = [
+    { id: 'lead', name: '入口', skills: ['mounted'] },
+    { id: 'another', name: '另一入口', skills: ['other'] },
+  ]
+  expect(visibleSkills(list, team, false, bots).map((s) => s.id)).toEqual([
+    'base',
+    'role',
+    'flow',
+    'custom',
+    'saved',
+    'mounted',
+  ])
+  expect(visibleSkills(list, team, true, bots)).toEqual(list)
+  expect(visibleSkills(list, { ...team, general: false }, false, bots)).toEqual(list)
+})

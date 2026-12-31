@@ -1,7 +1,7 @@
 import { labels, LabelEditor, labelFilter } from './labels'
 import { ui, tr, msg } from './i18n'
 import { h, defineComponent, Fragment, type PropType } from 'vue'
-import { skillGuide, skillLabel } from './guides'
+import { guideFor, skillLabel, engineeringToggle } from './guides'
 import type { state } from './state'
 import type { Role } from '../../host/types'
 import { versionBadges } from './scheduler-status'
@@ -21,6 +21,8 @@ export type SkillsState = Pick<
   editTags: (value: string) => void
   selectTag: (value: string) => void
   teamId?: string
+  general?: boolean
+  showEngineering?: boolean
   roles: Role[]
   language: string
   affected: string
@@ -30,7 +32,7 @@ const button = (a: string, label: string, cls = '') => h('button', { 'data-a': a
 const badge = (label: string, cls = '') =>
   h('span', { class: 'chip ' + cls }, [h('i', { class: 'light' }), tr(label)])
 export const matchesCapability = (skill: SkillsState['allSkills'][number], query: string) =>
-  (skill.id + ' ' + skill.name + ' ' + (skillGuide[skill.id]?.join(' ') || ''))
+  (skill.id + ' ' + skill.name + ' ' + (guideFor(skill)?.join(' ') || ''))
     .toLowerCase()
     .includes(query.trim().toLowerCase())
 const tagged = (s: SkillsState, skill: SkillsState['allSkills'][number]) =>
@@ -49,6 +51,15 @@ function matrix(s: SkillsState) {
   return h(Fragment, [
     h('div', { class: 'pad15' }, [
       h('p', help),
+      actual && s.general
+        ? h(
+            'small',
+            ui(
+              '「共享」沿用本机指引。如需切换到通用指引，请核对挂载差异。',
+              'Shared links retain local instructions. Review mount differences to switch to team guides.',
+            ),
+          )
+        : null,
       actual ? button('reviewMount', msg('核对挂载差异'), 'tiny') : null,
     ]),
     h('div', { class: 'capSearch bar' }, [
@@ -118,7 +129,7 @@ function matrix(s: SkillsState) {
 function library(s: SkillsState) {
   const item = s.skillDetail,
     en = s.language === 'en'
-  const guide = item && skillGuide[item.id]
+  const guide = item && guideFor(item)
   const menu = h('div', { class: 'skillmenu' }, [
     button('newSkill', msg('新增团队 Skill'), 'tiny primary'),
     h('h3', 'Skill · ' + s.allSkills.filter((v) => tagged(s, v)).length),
@@ -168,10 +179,16 @@ function library(s: SkillsState) {
         'p',
         item.id +
           ' / SKILL.md · ' +
-          (item.extra
-            ? ui('团队专属', 'Team only')
-            : (en ? 'Shared baseline · ' : '共享基线 · ') +
-              tr(item.local === null ? '未安装' : item.local === item.text ? '内容一致' : '内容不同')),
+          (item.guide
+            ? ui('通用团队指引', 'General team guide') +
+              ' · ' +
+              (item.local === null
+                ? ui('尚未应用到团队', 'Not yet applied')
+                : tr(item.local === item.text ? '内容一致' : '内容不同'))
+            : item.extra
+              ? ui('团队专属', 'Team only')
+              : (en ? 'Shared baseline · ' : '共享基线 · ') +
+                tr(item.local === null ? '未安装' : item.local === item.text ? '内容一致' : '内容不同')),
       ),
       h('div', { class: 'controls' }, [
         button('saveSkill', msg('保存修改'), 'primary'),
@@ -305,8 +322,19 @@ export const Skills = defineComponent({
             s.skillTagFilter,
             s.selectTag,
           ),
+          s.general ? button('showEngineering', engineeringToggle(s.showEngineering), 'tiny') : null,
           h('small', ui('标签用于筛选，矩阵决定岗位能力', 'Tags filter Skills. The matrix assigns them.')),
         ]),
+        s.general && s.capTab === 2
+          ? h(
+              'p',
+              { class: 'pad15' },
+              ui(
+                '通用指引按团队保存。已有共享挂载保持原样，点击「应用到团队岗位」后切换独用 Bot。',
+                'General guides belong to this team. Existing shared links stay in place until you apply the guide to dedicated Bots.',
+              ),
+            )
+          : null,
         versions(s),
         s.capTab === 2 ? library(s) : matrix(s),
       ])

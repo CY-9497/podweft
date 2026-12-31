@@ -34,7 +34,7 @@
     "name": "CY-9497",
     "url": "https://github.com/CY-9497"
   },
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "自定义 Bot 团队、岗位、Skill 与流程，在任务看板追踪派工、回执和验收，从中断处继续协作。",
   "engines": {
     "orca": ">=1.4.291"

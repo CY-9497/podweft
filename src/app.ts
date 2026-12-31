@@ -166,6 +166,8 @@ function render() {
     state.page === Page.Skills && !loading
       ? {
           roles: currentTeam().roles,
+          general: currentTeam().general,
+          showEngineering: state.showEngineering,
           diagnostics: state.diagnostics,
           language,
           capTab: state.capTab,
@@ -303,7 +305,7 @@ function getCatalog(force = false) {
   const selected = selectedTeam()
   const pending = ask('catalog', { selected })
     .then((rows) => {
-      if (selected === selectedTeam()) state.allSkills = rows
+      if (selected === selectedTeam()) state.catalogRows = rows
     })
     .finally(() => {
       if (catalogPending === pending) catalogPending = null
@@ -615,7 +617,8 @@ async function switchWorkspace(index: number, all = false, remember = true) {
   state.skillTags = ''
   state.skillTagFilter = ''
   state.capabilityQuery = ''
-  state.allSkills = []
+  state.catalogRows = []
+  state.showEngineering = false
   catalogPending = null
   showFlow(v && currentTeam().defs[v.flow] ? v.flow : 0)
   loading = true
@@ -640,6 +643,7 @@ function guard(action: string) {
       'refresh',
       'useLocal',
       'reloadConfig',
+      'showEngineering',
       'schedulerPreview',
       'schedulerApply',
       'installScheduler',
@@ -1015,6 +1019,19 @@ async function click(e: MouseEvent) {
       }
       state.resourceTab = n
       break
+    case 'showEngineering': {
+      if (!currentTeam().general) return
+      ++state.readSeq
+      state.showEngineering = !state.showEngineering
+      state.skillTagFilter = ''
+      state.capabilityQuery = ''
+      if (state.capTab === 2 && !state.allSkills.some((s) => s.id === state.skillDetail?.id)) {
+        state.skillDetail = null
+        state.skillDraft = state.skillTags = ''
+        if (state.allSkills.length) return loadSkill(0)
+      }
+      break
+    }
     case 'capTab':
       ++state.readSeq
       state.capTab = n
@@ -1194,6 +1211,15 @@ async function click(e: MouseEvent) {
             'Update team copies for these dedicated Bots. Existing chats may need to reload.',
           ),
         ),
+        state.skillDetail.guide
+          ? h(
+              'p',
+              ui(
+                '将本团队独用 Bot 的同名共享链接切换为通用团队指引，保留共享目录。',
+                'Dedicated Bots will use the general team guide instead of any shared link with this ID. Shared files stay intact.',
+              ),
+            )
+          : null,
         h('p', state.skillDetail.targets?.join('、')),
         confirmation('确认', 'writeLocal'),
       ])
@@ -1374,7 +1400,8 @@ async function boot() {
   state.skillDetail = null
   state.skillDraft = ''
   state.skillTags = ''
-  state.allSkills = []
+  state.catalogRows = []
+  state.showEngineering = false
   catalogPending = null
   state.data = []
   state.selected = null

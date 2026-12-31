@@ -437,13 +437,14 @@ async function loadSkill(i: number) {
 function compareSkill() {
   const s = state.skillDetail
   if (!s) return
+  const localLabel = s.guide ? ui('本团队文件', 'Team file') : '本机共享文件'
   const versions = [
     [
       s.extra ? ui('初始内容', 'Original') : s.inherited ? ui('继承版本', 'Inherited') : '内置版本',
       s.builtin,
     ],
     ['当前编辑', state.skillDraft],
-    ...(s.extra ? [] : [['本机共享文件', s.local ?? '未安装']]),
+    ...(s.extra ? [] : [[localLabel, s.local ?? '未安装']]),
   ]
   const compare = (body: string) => {
     const rows = body.split('\n'),
@@ -466,10 +467,10 @@ function compareSkill() {
       versions.map(([label, body]) =>
         h('div', [
           h('h3', tr(label)),
-          label === '本机共享文件' && s.local === null
+          label === localLabel && s.local === null
             ? h('div', { class: 'stack' }, [
                 h('small', ui('本机尚未安装，无文件可对比。', 'No local file is installed for comparison.')),
-                s.id === 'rd-orchestrator' && !dirtySkill()
+                !s.guide && s.id === 'rd-orchestrator' && !dirtySkill()
                   ? B(ui('安装完整调度器', 'Install scheduler bundle'), 'installScheduler', 'primary')
                   : null,
               ])
@@ -577,7 +578,7 @@ function showMounts() {
         want = currentTeam().roles.some((x) => x.on && x.bot === bot.id && x.skills.includes(s.id)),
         has = bot.skills?.includes(s.id) ?? false
       if (
-        want === has ||
+        (want === has && !(s.guide && want && bot.shared?.includes(s.id))) ||
         seen.has(bot.id + ':' + s.id) ||
         want !== currentTeam().roles[r].skills.includes(s.id)
       )
@@ -586,8 +587,16 @@ function showMounts() {
       const external = has && !bot.shared?.includes(s.id) && !bot.privateSkills?.[s.id]
       requests.push(
         h('div', { class: 'bar line pad15' }, [
-          h('div', [h('b', bot.name), h('p', skillLabel(s) + ' · ' + tr(want ? '未挂载' : '已挂载'))]),
-          (s.extra || s.custom) && want
+          h('div', [
+            h('b', bot.name),
+            h(
+              'p',
+              skillLabel(s) +
+                ' · ' +
+                (want && has ? ui('仍用共享指引', 'Using shared guide') : tr(want ? '未挂载' : '已挂载')),
+            ),
+          ]),
+          (s.extra || s.custom || s.guide) && want
             ? B(msg('应用到团队岗位'), 'skill:' + i, 'tiny')
             : external
               ? chip(msg('独立目录，保留'), 'dim')

@@ -129,3 +129,62 @@ it('refuses a redirected private directory and never imports another team’s te
   await expect(b.read(id)).rejects.toThrow('redirected')
   expect(await a.read(id)).toMatchObject({ applied: true })
 })
+
+it('keeps general guides independent of global overrides and never silently replaces an older link', async () => {
+  const { team, settings, data, path, global, id } = await fixture()
+  settings.templates[1].general = true
+  const shared = readFileSync(path('a'), 'utf8')
+  await data.set('skill.' + id, { text: shared + '\nEngineering override' })
+  const general = await team(1)
+  const v = await general.read(id)
+  expect(v).toMatchObject({ guide: true, applied: false, local: null, inherited: false })
+  expect(v.text).toContain('workflowTask')
+  expect(v.text).not.toContain('Engineering override')
+  expect(await general.apply(id, v.rev, true)).toEqual({ conflict: true })
+  expect(readFileSync(path('b'), 'utf8')).toBe(shared)
+  expect(await general.apply(id, v.rev)).toMatchObject({ applied: true, local: v.text })
+  expect(readFileSync(path('b'), 'utf8')).toBe(v.text)
+  expect(readFileSync(path('a'), 'utf8')).toBe(shared)
+  expect((await global.read(id)).local).toBe(shared)
+  expect((await (await team(0)).read(id)).text).toContain('Engineering override')
+  const edit = await general.update({
+    id,
+    rev: (await general.read(id)).rev,
+    op: 'save',
+    text: v.text + '\n业务专用',
+  })
+  if ('conflict' in edit) throw Error()
+  expect(await general.apply(id, edit.rev)).toMatchObject({ applied: true })
+  const reset = await general.update({ id, rev: (await general.read(id)).rev, op: 'reset' })
+  expect(reset).toMatchObject({ text: v.text, applied: false })
+  expect(readFileSync(path('b'), 'utf8')).toContain('业务专用')
+  expect(readFileSync(path('a'), 'utf8')).toBe(shared)
+})
+
+it('provides six small business guides with stable IDs and no embedded engineering procedures', async () => {
+  const { team, settings } = await fixture()
+  settings.templates[1].general = true
+  const lib = await team(1)
+  const rows = await Promise.all(lib.ids.map((id) => lib.read(id, false)))
+  expect(
+    rows
+      .filter((r) => r.guide)
+      .map((r) => r.id)
+      .sort(),
+  ).toEqual([
+    'approval-manager',
+    'context-manager',
+    'progress-report',
+    'rd-orchestrator',
+    'resource-manager',
+    'task-recovery',
+  ])
+  for (const item of rows.filter((r) => r.guide)) {
+    expect(item.text).toContain('name: ' + item.id + '\n')
+    expect(item.text).not.toMatch(/Jenkins|K8s|Git |技术设计|工作树|前端工程师|测试工程师|研发总负责人/)
+    expect(item.text.length).toBeLessThan(2800)
+  }
+  expect((await lib.read('architecture-design')).text).toBe(
+    (await (await team(0)).read('architecture-design')).text,
+  )
+})

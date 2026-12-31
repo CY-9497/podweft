@@ -538,3 +538,76 @@ it('resolves stable team IDs for old panels without rewriting existing settings'
   expect(settings.templates[0]).not.toHaveProperty('teamId')
   expect(storage.set).not.toHaveBeenCalled()
 })
+
+it('installs dedicated general guides, reuses the runtime and refuses shared Bot replacement', async () => {
+  const { paths, request, storage, cli } = worker()
+  const roles = [
+    { id: 'r0', name: '团队负责人', roleKey: '研发总负责人', bot: 'first', skills: ['rd-orchestrator'] },
+    { id: 'editor', name: '编辑', roleKey: 'custom', bot: 'second', skills: ['context-manager'] },
+  ].map((r) => ({ group: 'g', icon: '', on: true, duty: '', ...r }))
+  const bots = roles.map((r) => ({ id: r.bot, name: r.name }))
+  for (const bot of bots) {
+    const d = join(paths.home, '.orca', 'bots', bot.id)
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, 'bot.json'), JSON.stringify(bot))
+  }
+  cli.mockImplementation(async (...args: string[]) => {
+    if (args[0] === 'status') return { app: { running: true }, target: { kind: 'local' } }
+    if (args.join(' ') === 'bot list') return { bots }
+    throw Error('unexpected command')
+  })
+  const settings = {
+    teams: ['运营', '研发'],
+    templates: [
+      { teamId: 'd'.repeat(32), general: true, roles },
+      { teamId: 'e'.repeat(32), general: false, roles: [] as typeof roles },
+    ],
+  }
+  storage.get.mockImplementation(async (key) =>
+    key === 'configuration' ? { settings, version: 1 } : undefined,
+  )
+  const input = { team: 0, version: 1, confirmed: true }
+  const path = (r: (typeof roles)[number]) =>
+    join(paths.home, '.orca', 'bots', r.bot, 'skills', r.skills[0], 'SKILL.md')
+  const first = await request('setupSkills', input)
+  expect(first).toMatchObject({ failed: [], linked: 2 })
+  const folder = join(paths.home, '.orca', 'bots', 'first', 'skills', 'rd-orchestrator')
+  expect(readFileSync(join(folder, 'references', 'routing.md'), 'utf8')).toContain('requestRef')
+  expect(readdirSync(folder).sort()).toEqual(['SKILL.md', 'references'])
+  expect(await request('setupPreview', { team: 0 })).toMatchObject({
+    readiness: { cli: true, leadLinked: true, specialists: ['editor'] },
+  })
+  for (const role of roles) {
+    expect(realpathSync.native(path(role))).toBe(
+      join(paths.base, 'teams', 'd'.repeat(32), 'skills', role.skills[0], 'SKILL.md'),
+    )
+    expect(readFileSync(path(role), 'utf8')).not.toContain('工作树')
+  }
+  expect(readFileSync(join(paths.home, '.agents', skill, 'scripts', 'engine.cjs'))).toEqual(
+    readFileSync(join(skill, 'scripts', 'engine.cjs')),
+  )
+  expect(await request('setupSkills', input)).toMatchObject({ failed: [], linked: 0, existing: 2 })
+  const mount = { ...input, id: 'context-manager', role: 'editor', botId: 'second' }
+  roles[1].skills = []
+  expect(await request('mount', { ...mount, attach: false })).toMatchObject({ changed: true })
+  roles[1].skills = ['context-manager']
+  expect(await request('mount', { ...mount, attach: true })).toMatchObject({ conflict: true })
+  settings.templates[1].roles.push({ ...roles[1], on: false })
+  expect(await request('setupSkills', input)).toMatchObject({
+    linked: 0,
+    failed: [expect.stringContaining('context-manager')],
+  })
+  expect(() => readFileSync(path(roles[1]))).toThrow()
+  const ref = join(folder, 'references', 'routing.md')
+  const reapply = async () => {
+    const input = { id: 'rd-orchestrator', selected: '运营' }
+    const { rev } = (await request('read', input)) as { rev: string }
+    expect(await request('apply', { ...input, rev, confirmed: true })).toMatchObject({ applied: true })
+  }
+  writeFileSync(ref, readFileSync(join(skill, 'references', 'routing.md')))
+  await reapply()
+  expect(readFileSync(ref)).toEqual(readFileSync(join('general-guides', 'routing.md')))
+  writeFileSync(ref, 'Owner guide')
+  await reapply()
+  expect(readFileSync(ref, 'utf8')).toBe('Owner guide')
+})

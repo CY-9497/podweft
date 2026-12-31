@@ -280,7 +280,11 @@ The personal branch must be registered, have an existing remote baseline and all
 
 ## Shared Skills
 
-Podweft includes 16 Skills. **Team matrix** shows the intended configuration. **Local mounts** shows the links in each Bot’s directory. The example has 55 shared links across eight roles. The code review row is empty because this team has not added a reviewer.
+Engineering teams keep all 16 built-in Skills. General teams start with six team-specific guides for coordination, handoffs, approvals, resources, progress and recovery. Select **Browse engineering Skills** in the team matrix or role editor to add a specialist Skill. Collapsing the list keeps assigned, mounted, edited and workflow-referenced Skills visible. A workflow step can require a Skill assigned to its role.
+
+On a new general team, use **Install and link missing Skills** to link the dedicated Bots to their team’s instructions. The scheduler scripts remain shared. Existing teams keep their current links after upgrading. To switch an existing shared link, review the guide in **Manage Skills** and select **Apply to team Bots**. A Bot shared by two teams needs separate bindings before their instructions can differ.
+
+**Team matrix** shows the intended configuration. **Local mounts** shows the links in each Bot’s directory. The example has 55 shared links across eight roles. The code review row is empty because this team has not added a reviewer.
 
 Select a Skill label to filter the catalog. Select it again to clear the filter. Press Enter or type a comma to add a label. Team labels organize teams. In a general workflow, select a label to publish an exact routing rule. The current step and its published role binding determine the Bot. If the step requires a Skill, the scheduler checks its mount before dispatch.
 
@@ -291,7 +295,7 @@ Select a Skill label to filter the catalog. Select it again to clear the filter.
 
 - **Team matrix** saves your selections in plugin storage. Resetting the matrix only affects the current team. Bot bindings, custom workflows and Skill contents stay intact.
 - **Local mounts** distinguishes shared files, team copies and independent folders. Bind a dedicated Bot before changing a shared Bot’s links.
-- **Manage Skills** stores text and tags per team. Existing global customizations remain the inherited baseline. Saving or resetting updates only the current team’s draft.
+- **Manage Skills** stores text and tags per team. Engineering guides retain their inherited local baseline. The six general guides use separate defaults and keep existing team drafts. Saving or resetting updates only the current team’s draft.
 - **Apply to team Bots** writes to `~/.orca-rd/teams/<teamId>/skills/` and updates the links for dedicated Bots after confirmation. Shared files and independent directories stay intact. Apply again after resetting a draft. Existing chats may need to reload.
 - **Scheduler versions** shows the core guide, scheduler scripts and references separately. A blue **Customized (4)** means four local files are preserved. No update is needed. Select **View details** and compare the versions line by line or read either full file. **Reset this file** requires confirmation and replaces only the selected shared file for all linked teams.
 - **Review updates** lets you restore missing files and upgrade recognized versions. Local customizations stay in place. Edits to both versions appear as conflicts. Unrecognized script changes or unverifiable files block the entire update. If a write fails, Podweft attempts to roll back the batch. Existing chats may need to reload the guide.
@@ -324,7 +328,7 @@ Saving a form updates the local scheduler configuration. Teams share resources o
 
 Detach any managed Bot links in Skills before disabling or uninstalling Podweft in Orca. Podweft does not delete local work automatically. Review each path before deleting it.
 
-- Detach Podweft-managed links from `~/.orca/bots/*/skills/<skill-id>` in **Skills → Local mounts**. Remove only links resolving to `~/.agents/skills/<skill-id>`. Leave real directories and links owned by another tool.
+- Detach Podweft-managed links from `~/.orca/bots/*/skills/<skill-id>` in **Skills → Local mounts**. Remove only verified Podweft links resolving to `~/.agents/skills/<skill-id>` or `~/.orca-rd/teams/<teamId>/skills/<skill-id>`. Leave real directories and links owned by another tool.
 - Remove an unmodified bundled Skill from `~/.agents/skills/<skill-id>` only after all Bot links are detached. This includes executable scheduler files under `~/.agents/skills/rd-orchestrator/`. Keep edited Skills and copy needed text first.
 - Team copies live under `~/.orca-rd/teams/<teamId>/skills/`. Remove a copy only after checking that no Bot uses it and it has no team-only edits.
 - `~/.orca-rd/` also contains the task ledger, resources, pending synchronization state and run records. Do not delete the whole directory when removing Skills.

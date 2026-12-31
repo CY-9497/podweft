@@ -69,17 +69,16 @@ export function otherOwners(paths: Paths, settings: Settings, selected: string, 
 
 type Draft = { text?: string; tags?: string[]; initial?: string }
 const own = (id: string) => Object.hasOwn(catalog, id)
-const builtTags = (id: string) =>
-  [
-    'context-manager',
-    'resource-manager',
-    'progress-report',
-    'task-recovery',
-    'approval-manager',
-    'rd-orchestrator',
-  ].includes(id)
-    ? ['通用协作']
-    : ['研发']
+export const businessGuides: ReadonlySet<string> = new Set([
+  'context-manager',
+  'resource-manager',
+  'progress-report',
+  'task-recovery',
+  'approval-manager',
+  'rd-orchestrator',
+])
+const builtTags = (id: string) => (businessGuides.has(id) ? ['通用协作'] : ['研发'])
+const generalFolder = join(bundled, '..', 'general-guides')
 export async function teamLibrary(paths: Paths, storage: Storage, selected: string) {
   const saved = (await storage.get('configuration')) as { version: number; settings: Settings } | undefined
   const settings = saved?.settings ?? { teams: [selected], templates: [{ roles: [] }] }
@@ -87,6 +86,7 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
   if (index < 0) throw Error('unknown team')
   const team = settings.templates[index],
     key = teamKey(settings, selected)
+  const isGuide = (id: string) => !!team.general && businessGuides.has(id)
   const prefix = 'teamSkills.' + key
   const drafts: Record<string, Draft> = structuredClone((await storage.get(prefix)) ?? {})
   const base = library(paths.home, storage)
@@ -121,13 +121,16 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
   }
   async function read(id: string, details = true) {
     if (!skillId(id) || !ids.includes(id)) throw Error('unknown skill')
-    const original = own(id) ? await base.read(id) : null
-    const builtin = original?.builtin ?? drafts[id]?.initial
+    // General teams keep the same stable dispatch IDs but never inherit an engineering prompt.
+    const guide = isGuide(id)
+    const original = own(id) && !guide ? await base.read(id) : null
+    const builtin = guide
+      ? check(id, await readFile(join(generalFolder, id + '.md'), 'utf8'))
+      : (original?.builtin ?? drafts[id]?.initial)
     if (!builtin) throw Error('missing skill')
     // Existing global overrides remain a read-only inherited baseline.
     const inherited = original?.text ?? builtin
     const text = drafts[id]?.text ?? inherited
-    const local = original?.local ?? null
     const dest = targets(id)
     const file = join(folder, id, 'SKILL.md')
     const activePath = await realpath(file).catch((e) => {
@@ -136,16 +139,19 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
     })
     if (activePath && activePath !== file) throw Error('redirected skill file')
     const active = activePath ? await readFile(activePath, 'utf8') : null
+    const local = guide ? active : (original?.local ?? null)
     const value = {
       id,
+      guide,
+      retained: !!team.general && (Object.hasOwn(drafts, id) || active !== null),
       text,
       builtin: inherited,
       local,
-      extra: !original,
+      extra: !own(id),
       custom: text !== inherited,
       inherited: !!original?.custom,
       tags: tags(id),
-      rev: digest(JSON.stringify([key, id, text, inherited, local, tags(id), dest, active])),
+      rev: digest(JSON.stringify([key, id, guide, text, inherited, local, tags(id), dest, active])),
     }
     if (!details) return value
     const bots = await mounts(paths.home)
@@ -159,7 +165,9 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
       !!dest.length &&
       dest.every((bot) => {
         const b = bots.find((row) => row.id === bot)
-        return b?.privateSkills?.[id] === key ? active === text : !!b?.shared.includes(id) && local === text
+        return b?.privateSkills?.[id] === key
+          ? active === text
+          : !guide && !!b?.shared.includes(id) && local === text
       })
     return { ...value, applied, targets: names, conflicts: [...new Set(conflicts)] }
   }
@@ -182,19 +190,25 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
     await storage.set(prefix, drafts)
     return read(id)
   }
-  async function apply(id: string, rev: string) {
+  async function apply(id: string, rev: string, missingOnly = false, onlyBot?: string) {
     const current = await read(id)
     const dest = targets(id)
     if (current.rev !== rev || !dest.length || !('conflicts' in current) || current.conflicts?.length)
       return { conflict: true }
+    if (
+      missingOnly &&
+      (!current.guide || current.custom || (current.local !== null && current.local !== current.text))
+    )
+      return { conflict: true }
+    if (onlyBot && (!missingOnly || !dest.includes(onlyBot))) return { conflict: true }
     const text = check(id, current.text, true)
     const shared = join(paths.home, '.agents', 'skills', id)
     const privateDir = join(folder, id)
     const links: { path: string; original: string | null }[] = []
-    for (const bot of dest) {
+    for (const bot of onlyBot ? [onlyBot] : dest) {
       const path = join(await botSkills(paths.home, bot, true), id)
       const stat = await info(path)
-      if (stat && !stat.isSymbolicLink()) return { conflict: true }
+      if (stat && (missingOnly || !stat.isSymbolicLink())) return { conflict: true }
       const original = stat ? await realpath(path) : null
       if (original && original !== privateDir && original !== shared) return { conflict: true }
       links.push({ path, original })
@@ -205,19 +219,39 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
     }
     const old = await info(privateDir)
     if (old && (!old.isDirectory() || (await realpath(privateDir)) !== privateDir)) return { conflict: true }
+    if (missingOnly && old && current.local === null) return { conflict: true }
     const stage = join(folder, '.stage-' + uid())
     const prior = join(folder, '.prior-' + uid())
     const changed: typeof links = []
     let swapped = false
     try {
-      if (old || own(id))
-        await cp(old ? privateDir : join(bundled, id), stage, { recursive: true, verbatimSymlinks: true })
-      else await mkdir(stage)
-      if ((await info(join(stage, 'SKILL.md')))?.isSymbolicLink()) throw Error('external file')
-      await writeFile(join(stage, 'SKILL.md'), text)
-      if (old) await rename(privateDir, prior)
-      await rename(stage, privateDir)
-      swapped = true
+      // During setup, adding a second recipient must not rewrite the first one's guide.
+      if (!missingOnly || !old) {
+        if (old || (own(id) && !current.guide))
+          await cp(old ? privateDir : join(bundled, id), stage, { recursive: true, verbatimSymlinks: true })
+        else await mkdir(stage)
+        if ((await info(join(stage, 'SKILL.md')))?.isSymbolicLink()) throw Error('external file')
+        await writeFile(join(stage, 'SKILL.md'), text)
+        if (current.guide && id === 'rd-orchestrator') {
+          const refs = join(stage, 'references')
+          await mkdir(refs, { recursive: true })
+          if ((await realpath(refs)) !== refs) throw Error('external references')
+          const route = join(refs, 'routing.md')
+          // Older private copies include the bundled engineering routing note. Replace
+          // only an exact stock copy, leaving any user-maintained references in place.
+          const existing = await info(route)
+          if (!existing)
+            await cp(join(generalFolder, 'routing.md'), route, { force: false, errorOnExist: true })
+          else if (
+            existing.isFile() &&
+            (await readFile(route)).equals(await readFile(join(bundled, id, 'references', 'routing.md')))
+          )
+            await writeFile(route, await readFile(join(generalFolder, 'routing.md')))
+        }
+        if (old) await rename(privateDir, prior)
+        await rename(stage, privateDir)
+        swapped = true
+      }
       for (const link of links) {
         if (link.original === privateDir) continue
         if (link.original) await unlink(link.path)
@@ -235,7 +269,7 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
     } finally {
       await rm(stage, { force: true, recursive: true })
     }
-    if (old) await rm(prior, { recursive: true })
+    if (old && swapped) await rm(prior, { recursive: true })
     return read(id)
   }
   async function detach(botId: string, id: string) {
@@ -246,5 +280,13 @@ export async function teamLibrary(paths: Paths, storage: Storage, selected: stri
     await unlink(link)
     return true
   }
-  return { ids, key, create, read, update, apply, detach }
+  async function mountedIds() {
+    const ids = new Set<string>()
+    if (team.general)
+      for (const bot of await mounts(paths.home)) {
+        if (team.roles.some((r) => r.bot === bot.id)) for (const id of bot.skills) ids.add(id)
+      }
+    return ids
+  }
+  return { ids, key, create, read, update, apply, detach, isGuide, mountedIds }
 }

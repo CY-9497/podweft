@@ -202,6 +202,14 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       const selected = saved.settings.teams[input.team]
       const lib = await teamLibrary(paths, orca.storage, selected)
       const result = await installSkills({
+        guideFor: (id) =>
+          lib.isGuide(id)
+            ? async (bot) => {
+                const draft = await lib.read(id, false)
+                if ('conflict' in (await lib.apply(id, draft.rev, true, bot)))
+                  throw Error('review team guide')
+              }
+            : undefined,
         sharedAllowed: async (bot, id) => {
           if (otherOwners(paths, saved.settings, selected, bot).length) return false
           const draft = await lib.read(id, false)
@@ -343,20 +351,33 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
   )
   handle('catalog', async ({ selected }) => {
     const lib = selected ? await scoped(selected) : null
+    const mounted = await lib?.mountedIds()
     return Promise.all(
       (lib?.ids ?? Object.keys(catalog)).map(async (id) => {
-        const name = Object.hasOwn(catalog, id) ? catalog[id as keyof typeof catalog] : id
+        const name =
+          lib?.isGuide(id) && id === 'rd-orchestrator'
+            ? '团队调度'
+            : Object.hasOwn(catalog, id)
+              ? catalog[id as keyof typeof catalog]
+              : id
         try {
           const value = lib ? await lib.read(id, false) : await api.read(id)
           return {
             id,
             name,
             custom: value.custom,
-            ...('tags' in value ? { tags: value.tags, extra: value.extra } : {}),
+            ...('tags' in value
+              ? {
+                  tags: value.tags,
+                  extra: value.extra,
+                  guide: value.guide,
+                  retained: value.retained || !!mounted?.has(id),
+                }
+              : {}),
             local: value.local === null ? '缺失' : value.text === value.local ? '一致' : '有差异',
           }
         } catch {
-          return { id, name, local: '待核实' }
+          return { id, name, local: '待核实', retained: true, guide: !!lib?.isGuide(id) }
         }
       }),
     )
@@ -421,7 +442,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       if (otherOwners(paths, saved.settings, selected, payload.botId).length) return { conflict: true }
       const lib = await scoped(selected)
       const item = await lib.read(payload.id)
-      if (payload.attach && (item.custom || item.extra)) return { conflict: true }
+      if (payload.attach && (item.custom || item.extra || item.guide)) return { conflict: true }
       const result =
         !payload.attach && (await lib.detach(payload.botId, payload.id))
           ? { changed: true }

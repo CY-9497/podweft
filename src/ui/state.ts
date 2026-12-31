@@ -86,7 +86,11 @@ export const state = {
   roleTemplates: { zh: [], en: [] } as RoleTemplates,
   cfg: undefined as Team | undefined,
   botList: [] as Bot[],
-  allSkills: [] as Skill[],
+  catalogRows: [] as Skill[],
+  showEngineering: false,
+  get allSkills(): Skill[] {
+    return visibleSkills(this.catalogRows, this.cfg, this.showEngineering, this.botList)
+  },
   data: [] as BoardItem[],
   selected: null as (RunCard & { metricsReady: boolean }) | null,
   resourceData: null as Resources | ConfigError | null,
@@ -129,6 +133,22 @@ export const state = {
   saving: 0,
   sharedMounts: null as Pick<Bot, 'shared' | 'name'>[] | null,
   mountStatus: '正在读取本机目录' as MessageKey,
+}
+
+// Tags are editable. Use the actual team profile and references, never a tag string, to choose the default list.
+export function visibleSkills(
+  catalog: Skill[],
+  team: Team | undefined,
+  expanded: boolean,
+  bots: Bot[],
+  draft: string[] = [],
+) {
+  if (!team?.general || expanded) return catalog
+  const used = new Set([...draft, ...team.roles.flatMap((r) => r.skills)])
+  for (const node of team.defs.flatMap((flow) => flow.steps.flat())) if (node.skill) used.add(node.skill)
+  for (const bot of bots)
+    if (team.roles.some((r) => r.bot === bot.id)) for (const id of bot.skills ?? []) used.add(id)
+  return catalog.filter((s) => s.guide || s.extra || s.retained || s.custom || used.has(s.id))
 }
 
 export function currentTeam(): Team {
