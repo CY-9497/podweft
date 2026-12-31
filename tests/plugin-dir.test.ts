@@ -1,0 +1,39 @@
+import { spawnSync } from 'node:child_process'
+import { readdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { it, expect } from 'vitest'
+const run = (...args: string[]) =>
+  spawnSync(process.execPath, ['tools/plugin-dir.mjs', ...args], { encoding: 'utf8', windowsHide: true })
+it('exports only the required plugin files to a fresh directory and keeps existing output intact', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'pw-export-'))
+  try {
+    const target = join(folder, '可用 plugin')
+    const exportResult = run('--out', target)
+    expect(exportResult.status, exportResult.stderr).toBe(0)
+    const files = readdirSync(target, { recursive: true, encoding: 'utf8' }).map((x) =>
+      x.replaceAll('\\', '/'),
+    )
+    expect(files).toEqual(
+      expect.arrayContaining([
+        'orca-plugin.json',
+        'worker.mjs',
+        'src/sidebar.html',
+        'src/panel.js',
+        'skills/rd-orchestrator/scripts/engine.cjs',
+        'THIRD-PARTY-NOTICES.md',
+        'LICENSE',
+      ]),
+    )
+    expect(files.length).toBeLessThanOrEqual(2000)
+    expect(files.some((f) => /^(node_modules|tests|\.git|coverage|docs|tools)\b|\.ts$/.test(f))).toBe(false)
+    const html = readFileSync(join(target, 'src/sidebar.html'), 'utf8')
+    for (const [, name] of html.matchAll(/(?:href|src)="\.\/([^"]+)"/g))
+      expect(files).toContain('src/' + name)
+    writeFileSync(join(target, 'keep.txt'), 'preserve')
+    expect(run('--out', target).status).not.toBe(0)
+    expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('preserve')
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})

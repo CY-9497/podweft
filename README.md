@@ -101,14 +101,14 @@ orca plugin install . --json
 <details>
 <summary>Load a trusted checkout for development</summary>
 
-Run these commands from a clean checkout before installing dependencies. If Orca reports `plugin exceeds the 2000-entry limit`, use a [clean export of the committed files](CONTRIBUTING.md#inspect-a-clean-export). A checkout containing `node_modules` can exceed the limit.
+Use a clean checkout. After installing dependencies, run `npm run plugin:dir` in the Git checkout and use the printed directory for the commands below. This [runtime export](CONTRIBUTING.md#inspect-a-clean-export) stays under Orca’s 2,000-entry limit.
 
 ```powershell
 orca plugin inspect . --json
 orca plugin dev load . --json
 ```
 
-Orca reloads changes from that directory. Keep the checkout in a location you trust.
+Orca watches the loaded folder. For a runtime export, switch to the printed folder first. Further edits in the original checkout require a fresh export. Keep the loaded folder in a trusted location.
 
 </details>
 
@@ -334,7 +334,7 @@ orca plugin check . --json
 
 | Command | Purpose |
 | --- | --- |
-| `npm run preview` | Generate a read-only HTML preview in the system temporary directory using synthetic data. It never connects to Orca. |
+| `npm run preview` | Export a single offline HTML demo with sample data, scripts and styles. Share it without Orca. To choose a new file, use `npm run preview -- demo.html`. |
 | `npm run lint` | Check TypeScript sources and tests with ESLint. The panel and scheduler disallow explicit `any`. |
 | `npm run format` / `npm run format:check` | Format source files or check formatting only. |
 | `npm run test:coverage` | Measure lines, branches and functions in `scheduler/`, `engine/`, `host/`, `worker.ts` and `library.ts`. The summary is in `coverage/coverage-summary.json`. Browser interactions and bundled subprocesses are checked separately. |

@@ -25,20 +25,16 @@ For host integration, use Orca ≥ 1.4.291 with Node SQLite and the local CLI. T
 
 ## Inspect a clean export
 
-Orca can reject a development directory with more than 2,000 entries. From a trusted checkout, export the tracked files from the current commit into a new temporary directory. This leaves your dependencies and working files in place.
+After installing dependencies, generate a fresh directory containing the built Worker, panel, tracked Skills and license notices. This avoids Orca’s 2,000-entry limit. Review local changes before sharing the export.
 
 ```powershell
-$export = Join-Path ([IO.Path]::GetTempPath()) ("podweft-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $export | Out-Null
-$zip = Join-Path $export 'source.zip'
-$plugin = Join-Path $export 'plugin'
-git archive --format=zip --output=$zip HEAD
-if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
-Expand-Archive -LiteralPath $zip -DestinationPath $plugin
+npm run build
+$plugin = npm run --silent plugin:dir
+if ($LASTEXITCODE) { throw 'Export failed' }
 orca plugin inspect $plugin --json
 ```
 
-This checks **HEAD** only. Uncommitted edits and future changes to the checkout do not appear in the export. For hot reload, follow [development loading](README.md#install-podweft) in a trusted, clean checkout. Do not enable multiple copies.
+The command prints the new path. To choose a new directory, use `npm run plugin:dir -- --out <path>`. Existing paths are never replaced. The export is a snapshot. Rebuild and export again after changes. Do not enable multiple copies.
 
 ## Edit and verify
 
@@ -75,7 +71,7 @@ Commit regenerated `worker.mjs`, `src/panel.js` and `skills/rd-orchestrator/scri
 ### 在本机验证
 
 1. 使用 Windows、Git、PowerShell 和 Node.js 22.16 及以上版本。在仓库根目录执行 `npm ci` 和 `npm run preview`，打开输出的本机地址。预览使用模拟数据，无需连接 Orca。
-2. 宿主联调需要 Orca ≥ 1.4.291、Node SQLite 和本机 CLI。已验证版本为 1.4.324。使用隔离配置，避开真实任务、共享账号池和生产服务。若遇到 2,000 条目限制，请按[干净导出步骤](#inspect-a-clean-export)检查当前提交。导出不含未提交修改，也不会跟随源码热更新。
+2. 宿主联调需要 Orca ≥ 1.4.291、Node SQLite 和本机 CLI。已验证版本为 1.4.324。使用隔离配置，避开真实任务、共享账号池和生产服务。遇到 2,000 条目限制，可在 Git 工作区构建后执行 `npm run plugin:dir`，用[新目录](#inspect-a-clean-export)检查。导出包含当前构建和 Git 跟踪的 Skill，可能含本地修改，分享前先核对。新目录不会跟随源码热更新。
 3. 页面改动需兼顾中英文，用户输入按文本渲染。调度改动请覆盖正常交接、证据缺失和重复投递。使用临时数据，不提交个人配置、路径、会话或凭据。
 4. 按[构建与验证步骤](#edit-and-verify)执行构建、检查和面板测试。首次运行浏览器测试前安装 Chromium。纯文档改动核对链接、示例和相关契约测试即可。
 5. 每个 PR 聚焦一项改动，说明验证结果、跳过项和权限变化。生成文件跟随源码提交，冲突时先解决源码再构建。用户可见改动写入[更新日志](CHANGELOG.md)的「未发布」部分。

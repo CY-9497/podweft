@@ -101,14 +101,14 @@ orca plugin install . --json
 <details>
 <summary>开发者可从受信任的源码目录加载热更新版本</summary>
 
-请在干净的源码目录中先检查，再安装开发依赖。包含 `node_modules` 的目录可能超出 Orca 的 2,000 条目限制。遇到 `plugin exceeds the 2000-entry limit` 时，可按贡献指南[导出已提交文件再检查](CONTRIBUTING.md#inspect-a-clean-export)。
+源码目录装过依赖时，在 Git 工作区运行 `npm run plugin:dir`，把打印的新目录用于下方检查和加载。它只导出运行文件，避开 Orca 的 2,000 条目限制。详见[干净导出](CONTRIBUTING.md#inspect-a-clean-export)。
 
 ```powershell
 orca plugin inspect . --json
 orca plugin dev load . --json
 ```
 
-开发目录后续改动会热加载，请将源码保存在受信任的位置。
+若使用导出目录，请先切换到该目录。Orca 只热加载已挂载目录内的改动，源码改动后需重新导出。请将加载目录保存在受信任的位置。
 
 </details>
 
@@ -316,7 +316,7 @@ Orca 或 Codex 重启后，可在负责人主聊天说「把之前没完成的�
 
 默认沿用原有插件授权。开发目录可用 `npm run status-events -- on` 显式启用会话状态事件。此命令会修改本地清单，Orca 会暂停插件并请求重新授权，直到你同意。运行 `npm run status-events -- off` 可恢复原清单。不启用时看板仍通过台账和原生事项变化刷新。
 
-运行 `npm run preview` 可在系统临时目录生成只读演示页。它使用面板测试的模拟数据，引用本地构建的脚本和样式，不连接 Orca。需要验证编辑和保存时运行浏览器回归。
+运行 `npm run preview` 可在系统临时目录生成可离线分享的单文件 HTML，或用 `npm run preview -- demo.html` 指定新文件。演示使用模拟数据，内嵌脚本和样式，无需 Orca。需要验证编辑和保存时运行浏览器回归。
 
 源码构建使用 Node.js 22.16 及以上。为支持从 Git 标签直接安装，仓库保留 `worker.mjs`、`src/panel.js` 与 `skills/rd-orchestrator/scripts/engine.cjs`。GitHub 默认折叠这三个生成文件的差异，审查时可按需展开。
 

@@ -15,6 +15,7 @@
     "test": "vitest run --minWorkers=1 --maxWorkers=4",
     "status-events": "node tools/status-events.mjs",
     "preview": "node tools/preview.mjs",
+    "plugin:dir": "node tools/plugin-dir.mjs",
     "test:panel": "node tests/panel.mjs",
     "lint": "eslint worker.ts library.ts src engine host scheduler tests --max-warnings=0",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm run build:check && npm test",
