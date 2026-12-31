@@ -20,15 +20,24 @@ export function checks(s: Readiness) {
     missing: msg('缺失'),
     unavailable: msg('不可用'),
   }
-  const check = (label: string, ok: boolean, value: string, issues?: string[]) =>
-    h('div', [
-      h('small', label),
-      chip(value, ok ? 'ok' : 'warn'),
-      issues?.length ? h('small', { style: { overflowWrap: 'anywhere' } }, issues.join(', ')) : null,
+  const check = (label: string, value: string, tone: string, detail = '', issues?: string[]) =>
+    h('div', { class: 'checkRow' }, [
+      h('div', { class: 'checkLabel' }, [
+        h('span', label),
+        detail ? h('small', detail) : null,
+        issues?.length ? h('small', { class: 'checkIssue' }, issues.join(', ')) : null,
+      ]),
+      chip(value, tone),
     ])
-  const database = (name: string, probe: Readiness['compatibility']['state']) => {
-    const version = probe.userVersion == null ? '' : ' · user_version ' + probe.userVersion
-    return check(name + version, probe.status === 'ready', labels[probe.status], probe.issues)
+  const database = (name: string, probe: Readiness['compatibility']['state'], file = '') => {
+    const meta = [file, probe.userVersion == null ? '' : 'user_version ' + probe.userVersion].filter(Boolean)
+    return check(
+      name,
+      labels[probe.status],
+      probe.status === 'ready' ? 'ok' : 'warn',
+      meta.join(' · '),
+      probe.issues,
+    )
   }
   const cli = s.compatibility?.cli
   const ledger = s.compatibility?.state
@@ -44,22 +53,29 @@ export function checks(s: Readiness) {
   }
   return step(1, msg('安装检查'), [
     h('div', { class: 'startChecks' }, [
-      check('Orca · Worker', true, msg('已连接')),
+      check('Orca · Worker', msg('已连接'), 'ok'),
       check(
-        'Orca CLI' + (cli?.version ? ' · ' + cli.version : ''),
-        s.cli,
+        'Orca CLI',
         cli ? labels[cli.status] : s.cli ? ready : labels.unavailable,
+        s.cli ? 'ok' : 'warn',
+        cli?.version,
         cli?.issue ? [cli.issue] : [],
       ),
-      check('Node.js ≥ 22.16', s.nodeReady, s.node || msg('未检出')),
+      check(
+        'Node.js',
+        s.nodeReady ? ready : s.node ? msg('不兼容') : msg('未检出'),
+        s.nodeReady ? 'ok' : 'warn',
+        [s.node, '≥ 22.16'].filter(Boolean).join(' · '),
+      ),
       ledger
-        ? database(msg('本机台账') + ' · state.sqlite', ledger)
+        ? database(msg('本机台账'), ledger, 'state.sqlite')
         : check(
             msg('本机台账'),
-            s.ledger === 'ready',
             s.ledger === 'ready' ? ready : s.ledger === 'missing' ? msg('待创建') : msg('读取失败'),
+            s.ledger === 'ready' ? 'ok' : 'warn',
+            'state.sqlite',
           ),
-      items ? database(msg('事项库') + ' · bot-items.sqlite', items) : null,
+      items ? database(msg('事项库'), items, 'bot-items.sqlite') : null,
       sessions
         ? database(ui('会话库', 'Session database'), {
             ...sessions,
@@ -68,9 +84,7 @@ export function checks(s: Readiness) {
             ),
           })
         : null,
-      ...versionBadges(s.parity).map((item) =>
-        h('div', [h('small', item.label), chip(item.text, item.tone)]),
-      ),
+      ...versionBadges(s.parity).map((item) => check(item.label, item.text, item.tone)),
     ]),
     h('p', msg('宿主要求 Orca ≥ 1.4.291。Node.js 取自插件环境的 PATH，Bot 环境可能不同。')),
     sessions && sessions.status !== 'ready'

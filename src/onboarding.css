@@ -30,18 +30,53 @@
 }
 .onboarding .startChecks {
   display: grid;
-  gap: 6px;
-  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
 }
-.onboarding .startChecks > div {
-  display: flex;
+.onboarding .checkRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
   align-items: center;
-  justify-content: space-between;
-  padding: 5px 8px;
-  border-radius: 7px;
-  gap: 3px;
-  flex-wrap: wrap;
-  background: var(--base);
+  padding: 5px 12px;
+}
+.onboarding .checkRow + .checkRow {
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.onboarding .checkLabel {
+  display: grid;
+  grid-template-columns: minmax(116px, 32%) minmax(0, 1fr);
+  align-items: baseline;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.onboarding .checkLabel > span {
+  font-weight: 500;
+}
+.onboarding .checkIssue {
+  grid-column: 1 / -1;
+  color: var(--amber);
+}
+.onboarding .checkRow .chip {
+  justify-self: end;
+  padding: 2px 7px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.onboarding .checkRow .light {
+  width: 6px;
+  height: 6px;
+}
+@container (max-width: 450px) {
+  .onboarding .checkRow {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .onboarding .checkLabel {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .onboarding .setupLead,
 .onboarding .setupSpecialists {

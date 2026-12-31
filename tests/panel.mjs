@@ -58,8 +58,28 @@ try {
   let denseGraph = false,
     emptyMode = ''
   let runProbe
+  let sampleChecks = false
   const request = async (key, value) => {
     const data = await handlers.get(key)(value)
+    if (key === 'pw.setupPreview' && sampleChecks) {
+      const compatibility = { ...data.readiness.compatibility }
+      compatibility.state = { status: 'ready', userVersion: 0, issues: [] }
+      compatibility.items = { status: 'ready', userVersion: 8, issues: [] }
+      compatibility.sessions = { status: 'ready', userVersion: 2, issues: [] }
+      return {
+        ...data,
+        readiness: {
+          ...data.readiness,
+          compatibility,
+          parity: {
+            skill: 'match',
+            scripts: 'match',
+            references: 'different',
+            versions: { references: { custom: 4 } },
+          },
+        },
+      }
+    }
     if (key === 'pw.run' && runProbe) return runProbe(data)
     if (key === 'pw.setupPreview' && emptyMode) {
       if (emptyMode === 'unknown') throw Error('offline')
@@ -117,14 +137,46 @@ try {
   const checkInstallation = async () => {
     await installation.waitFor()
     const checks = await installation.innerText()
-    assert.match(checks, /Orca CLI · 1\.4\.324/)
+    assert.match(checks, /Orca CLI\s*1\.4\.324/)
     assert.match(checks, /state\.sqlite/)
     assert.match(checks, /bot-items\.sqlite/)
     assert.equal(await el('#firstConsent').count(), 0)
     await el('#modal [data-a="close"]').click()
   }
+  const verifyChecks = async () => {
+    for (const width of [620, 420, 320]) {
+      await page.setViewportSize({ width, height: 940 })
+      const layout = await installation.evaluate((box) => {
+        const container = box.getBoundingClientRect()
+        return [...box.querySelectorAll('.chip')].map((badge) => {
+          const row = badge.parentElement.getBoundingClientRect()
+          const tag = badge.getBoundingClientRect()
+          return {
+            right: Math.round(container.right - tag.right),
+            delta: Math.abs((row.top + row.bottom - tag.top - tag.bottom) / 2),
+            overflow: badge.scrollWidth - badge.clientWidth,
+          }
+        })
+      })
+      assert.equal(layout.length, 9)
+      assert.equal(
+        new Set(layout.map((r) => r.right)).size,
+        1,
+        'All installation statuses must align at the right edge',
+      )
+      assert.ok(
+        layout.every((r) => r.delta < 2 && r.right >= 0 && r.overflow < 2),
+        'Keep statuses centered and visible at ' + width,
+      )
+      assert.ok(await installation.evaluate((box) => box.scrollWidth <= box.clientWidth + 1))
+    }
+    await page.setViewportSize({ width: 420, height: 800 })
+  }
+  sampleChecks = true
   await click('setup')
   await el('#setup-r0').waitFor()
+  await verifyChecks()
+  sampleChecks = false
   assert.equal(await el('.setupLead #setup-r0').count(), 1)
   assert.equal(await el('.setupSpecialists .startRole').count(), 7)
   assert.doesNotMatch(await el('.setupRows').innerText(), /可复用/)
@@ -210,6 +262,13 @@ try {
   assert.equal(await subtitle.textContent(), '跨项目查看任务状态与执行时间')
   await click('language')
   await page.waitForFunction(() => document.documentElement.lang === 'en')
+  sampleChecks = true
+  await el('[data-a="teams"]:visible').click()
+  await el('#modal [data-a="setup"]').click()
+  await installation.waitFor()
+  await verifyChecks()
+  await el('#modal [data-a="close"]').click()
+  sampleChecks = false
   for (const id of [1, 7, 2, 3, 4, 5, 6, 8]) {
     await go(id)
     await el('aside [aria-current="page"][data-a="go:' + id + '"]').waitFor({ state: 'attached' })
