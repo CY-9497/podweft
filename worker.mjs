@@ -5239,12 +5239,16 @@ function result(status2, stdout, parse3, args) {
   }
   if (doc?.ok === false) {
     const code = doc.error?.code;
+    if (args[0] === "orchestration" && args[1] === "send" && (doc.result?.messageId || doc.result?.sent === true || typeof code === "string" && /(?:timeout|timed_out)/i.test(code)))
+      throw uncertain();
     throw new CliError({
       code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0
     });
   }
   if (status2 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
     throw invalid();
+  if (args[0] === "orchestration" && args[1] === "send" && doc.result.sent === false && doc.result.messageId == null)
+    throw new CliError({ message: "Orca 未发出派工消息。" });
   if (args[0] === "orchestration" && ["send", "reply"].includes(args[1]) && (doc.result.sent === false || doc.result.ok === false))
     throw uncertain();
   const issue2 = cliIssue(args, doc.result);
@@ -5736,18 +5740,27 @@ function summarize(j) {
 function serviceState(r) {
   return /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? "") ? "down" : r.state ?? "unknown";
 }
-function jobHealth(t, id, j) {
+var linkWindow = 3e4;
+function dispatchDeadline(j, now) {
+  if (!j.role || !j.target || j.ref || j.sendFailed || j.attention || j.receipt || !j.since) return;
+  const since = Date.parse(j.since);
+  if (since <= now && now < since + linkWindow) return since + linkWindow;
+}
+function jobHealth(t, id, j, now = Date.now()) {
   if (!j.role) return;
   if (j.attention) return "attention";
   if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after)) return j.notice.state;
   if (j.receipt) return "registered";
-  if (!j.ref && j.target) return "unbound";
+  if (!j.ref && j.target) {
+    if (j.sendFailed) return "sendFailed";
+    return dispatchDeadline(j, now) !== void 0 ? "dispatching" : "unbound";
+  }
   if (j.restartReady && !j.after && !linked(t, id)) return j.restartResult ? "unknown" : "restart";
 }
-function health(t) {
+function health(t, now = Date.now()) {
   const jobs = Object.entries(t.jobs ?? {});
   const rows = jobs.map(([id, j]) => {
-    const code = jobHealth(t, id, j);
+    const code = jobHealth(t, id, j, now);
     if (code) return { role: j.role, code };
   }).filter((r) => !!r);
   if (!jobs.length && t.lastStep?.completed) rows.push({ role: t.lastStep.role, code: "reviewed" });
@@ -5799,7 +5812,7 @@ function pendingNotice(t) {
 
 // engine/recovery.ts
 var qa = "测试工程师";
-function recoveryTargets(t, card, mirror2) {
+function recoveryTargets(t, card, mirror2, now = Date.now()) {
   const rows = [];
   const native = typeof card.native === "string" ? card.native.replaceAll("_", "-") : "";
   if (card.closed || CLOSED.has(t.stage) || CLOSED.has(native) || native === "cancelled" || t.externalClosure)
@@ -5845,8 +5858,12 @@ function recoveryTargets(t, card, mirror2) {
     add2("handoff", role3, j.role || role3, j.verified || j.checkpoint?.done);
   const active = card.stage === "test" && (!native || ["working", "in-progress"].includes(native)) && permits(t, mirror2);
   for (const [id, j] of Object.entries(t.jobs ?? {})) {
-    const code = jobHealth(t, id, j);
-    if (!code || code === "registered") continue;
+    const code = jobHealth(t, id, j, now);
+    if (!code || code === "registered" || code === "dispatching") continue;
+    if (code === "sendFailed") {
+      add2(code, id, j.role);
+      continue;
+    }
     if (code === "attention" || code === "unbound" || code === "restart") {
       add2(code, id, j.role, j.attention?.stopReason || j.checkpoint?.done);
       continue;
@@ -6407,9 +6424,9 @@ function reflect(p, cards, owner, versions) {
 var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval externalClosure".split(
   " "
 );
-function readCards(p, op, item2, capture) {
+function readCards(p, op, item2, capture, onDispatch) {
   if (!existsSync8(p.db)) return op === "list" ? { cards: [], missing: true } : null;
-  const now = iso(), single = op === "run", brief = op === "list", tickets = /* @__PURE__ */ new Map(), versions = /* @__PURE__ */ new Map(), native = /* @__PURE__ */ new Map(), events = /* @__PURE__ */ new Map();
+  const readAt = Date.now(), now = iso(readAt), single = op === "run", brief = op === "list", tickets = /* @__PURE__ */ new Map(), versions = /* @__PURE__ */ new Map(), native = /* @__PURE__ */ new Map(), events = /* @__PURE__ */ new Map();
   const filter = single ? " WHERE id=?" : "", params = single ? [item2] : [];
   const { owner, summaries } = withDb(p.db, (db) => {
     for (const r of db.all("SELECT id,data FROM tickets" + filter, ...params))
@@ -6467,6 +6484,16 @@ function readCards(p, op, item2, capture) {
     if (item2 == null || item2 === id)
       cards.push(project(t2, traces.get(id), stats, now, native.get(id), brief));
   reflect(p, cards, owner, versions);
+  if (onDispatch)
+    for (const c of cards) {
+      let next;
+      if (!c.closed)
+        for (const job of Object.values(tickets.get(c.item)?.jobs ?? {})) {
+          const until = dispatchDeadline(job, readAt);
+          if (until !== void 0 && (next === void 0 || until < next)) next = until;
+        }
+      onDispatch(c.item, next);
+    }
   if (brief) {
     cards.sort(
       (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || "").localeCompare(a.updated || "")
@@ -6476,7 +6503,7 @@ function readCards(p, op, item2, capture) {
         const raw = tickets.get(c.item);
         return {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
-          ...!c.closed && (recoveryTargets(raw, c, native.get(c.item)).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
+          ...!c.closed && (recoveryTargets(raw, c, native.get(c.item), readAt).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
           ...raw.teamScope ? { team: raw.teamScope.team } : {},
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...raw.version ? { version: raw.version } : {}
@@ -6500,13 +6527,18 @@ function readCards(p, op, item2, capture) {
       now
     )
   );
-  const targets = recoveryTargets(t, card, native.get(card.item));
+  const targets = recoveryTargets(t, card, native.get(card.item), readAt);
   capture?.(targets);
   const recovery = targets.map((target) => target.view);
   if (recovery.length) Object.assign(card, { recovery });
   const has = (code) => recovery.some((row) => row.code === code);
   const pending2 = has("pending") ? pendingNotice(t) : void 0;
-  const status2 = card.closed ? [] : health(t).filter((row) => ["registered", "reviewed"].includes(row.code) || has(row.code));
+  const held = recovery.some(
+    (row) => ["paused", "planned", "approval", "ruling", "blocked", "limit", "stopped"].includes(row.code)
+  );
+  const status2 = card.closed ? [] : health(t, readAt).filter(
+    (row) => ["registered", "reviewed"].includes(row.code) || row.code === "dispatching" && !held || has(row.code)
+  );
   if (status2.length) Object.assign(card, { health: status2 });
   if (pending2) {
     const { action, job, role: role3 } = pending2;
@@ -7544,9 +7576,12 @@ function start(orca, paths, run) {
   const home = paths.home;
   let timer, statusTimer, subscription, itemTimer, watcher, itemWatcher;
   let initial;
+  const dispatchTimers = /* @__PURE__ */ new Map();
   let stopped = false;
   dispose = () => {
     stopped = true;
+    for (const entry of dispatchTimers.values()) clearTimeout(entry.timer);
+    dispatchTimers.clear();
     clearTimeout(initial);
     clearTimeout(statusTimer);
     clearTimeout(timer);
@@ -7622,6 +7657,34 @@ function start(orca, paths, run) {
     if (reads.size > 15) reads.delete(reads.keys().next().value);
     return cell.pending;
   }
+  function watchDispatch(item2, deadline) {
+    const old = dispatchTimers.get(item2);
+    if (stopped || old?.deadline === deadline) return;
+    if (old) {
+      clearTimeout(old.timer);
+      dispatchTimers.delete(item2);
+    }
+    if (deadline === void 0) return;
+    const timer2 = setTimeout(
+      () => {
+        if (stopped || dispatchTimers.get(item2)?.timer !== timer2) return;
+        dispatchTimers.delete(item2);
+        reads.delete("list");
+        void readRun(item2, true).catch(() => orca.log("派工状态暂时无法读取，请刷新后核对原事项。")).finally(() => {
+          if (!stopped) void notify3("pw.changed", {});
+        });
+      },
+      Math.max(0, deadline - Date.now())
+    );
+    dispatchTimers.set(item2, { deadline, timer: timer2 });
+  }
+  function readRun(item2, force) {
+    return cached2(
+      "run:" + checkItem(item2),
+      force,
+      async () => readCards(paths, "run", item2, void 0, watchDispatch)
+    );
+  }
   handle("setupPreview", () => onboarding(paths, orca.storage, run, skillRoot));
   handle(
     "firstTask",
@@ -7673,7 +7736,7 @@ function start(orca, paths, run) {
     (input) => cached2("list", !!input.force, async () => {
       let list;
       try {
-        list = readCards(paths, "list");
+        list = readCards(paths, "list", void 0, void 0, watchDispatch);
       } catch {
         const schema = checkDatabase(paths.db, "state");
         if (schema.status === "incompatible" || schema.status === "limited") return { cards: [], schema };
@@ -7683,11 +7746,8 @@ function start(orca, paths, run) {
       return first ? { ...list, first } : list;
     })
   );
-  handle(
-    "run",
-    ({ item: item2, force }) => cached2("run:" + checkItem(item2), !!force, async () => readCards(paths, "run", item2))
-  );
-  handle("detail", ({ item: item2 }) => readCards(paths, "detail", checkItem(item2)));
+  handle("run", ({ item: item2, force }) => readRun(item2, !!force));
+  handle("detail", ({ item: item2 }) => readCards(paths, "detail", checkItem(item2), void 0, watchDispatch));
   handle(
     "recovery",
     (input) => serial(async () => {
@@ -7947,6 +8007,7 @@ function start(orca, paths, run) {
         if (timer) return;
         timer = setTimeout(() => {
           timer = void 0;
+          reads.clear();
           notify3("pw.changed", {});
           freeze();
           if (scheduler.status()?.state === "waiting") void serial(resumeSync).catch(syncError);

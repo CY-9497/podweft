@@ -525,12 +525,16 @@ function result(status4, stdout, parse4, args) {
   }
   if (doc?.ok === false) {
     const code = doc.error?.code;
+    if (args[0] === "orchestration" && args[1] === "send" && (doc.result?.messageId || doc.result?.sent === true || typeof code === "string" && /(?:timeout|timed_out)/i.test(code)))
+      throw uncertain();
     throw new CliError({
       code: typeof code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : void 0
     });
   }
   if (status4 !== 0 || doc?.ok !== true || !doc.result || typeof doc.result !== "object" || Array.isArray(doc.result))
     throw invalid();
+  if (args[0] === "orchestration" && args[1] === "send" && doc.result.sent === false && doc.result.messageId == null)
+    throw new CliError({ message: "Orca 未发出派工消息。" });
   if (args[0] === "orchestration" && ["send", "reply"].includes(args[1]) && (doc.result.sent === false || doc.result.ok === false))
     throw uncertain();
   const issue2 = cliIssue(args, doc.result);
@@ -6695,18 +6699,27 @@ function decision(t) {
 function serviceState(r) {
   return /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? "") ? "down" : r.state ?? "unknown";
 }
-function jobHealth(t, id, j) {
+var linkWindow = 3e4;
+function dispatchDeadline(j, now2) {
+  if (!j.role || !j.target || j.ref || j.sendFailed || j.attention || j.receipt || !j.since) return;
+  const since = Date.parse(j.since);
+  if (since <= now2 && now2 < since + linkWindow) return since + linkWindow;
+}
+function jobHealth(t, id, j, now2 = Date.now()) {
   if (!j.role) return;
   if (j.attention) return "attention";
   if (j.notice && (j.notice.kind === "results" ? j.receipt : !j.after)) return j.notice.state;
   if (j.receipt) return "registered";
-  if (!j.ref && j.target) return "unbound";
+  if (!j.ref && j.target) {
+    if (j.sendFailed) return "sendFailed";
+    return dispatchDeadline(j, now2) !== void 0 ? "dispatching" : "unbound";
+  }
   if (j.restartReady && !j.after && !linked(t, id)) return j.restartResult ? "unknown" : "restart";
 }
-function health(t) {
+function health(t, now2 = Date.now()) {
   const jobs = Object.entries(t.jobs ?? {});
   const rows = jobs.map(([id, j]) => {
-    const code = jobHealth(t, id, j);
+    const code = jobHealth(t, id, j, now2);
     if (code) return { role: j.role, code };
   }).filter((r) => !!r);
   if (!jobs.length && t.lastStep?.completed) rows.push({ role: t.lastStep.role, code: "reviewed" });
@@ -10187,7 +10200,7 @@ function register({ t, rows, db, job, role: role2 }, request2, resources, alloca
     role: role2,
     resources,
     ref: "",
-    since: now(),
+    since: (/* @__PURE__ */ new Date()).toISOString(),
     instruction: val(request2, "note"),
     engine: engine(t, role2, role2 === "Worker" ? config(db, "models") : {})
   };
@@ -10223,6 +10236,7 @@ function register({ t, rows, db, job, role: role2 }, request2, resources, alloca
       entry.replacementReason = val(request2, "replacementReason");
     }
     entry.target = route2;
+    if (request2.event) entry.dispatchEvent = request2.event;
   }
   t.next = val(request2, "note");
 }
@@ -10629,6 +10643,8 @@ function attach2(t, event2, rows) {
   }
   t.attemptCount = (t.attemptCount ?? 0) + 1;
   job.ref = ref;
+  delete job.sendFailed;
+  delete job.dispatchEvent;
   job.progressAt = now();
   track_scope(t, job);
   attach(t, job);
@@ -14363,7 +14379,7 @@ function decisionReport(t, events2, now2) {
 
 // engine/recovery.ts
 var qa3 = "测试工程师";
-function recoveryTargets(t, card2, mirror2) {
+function recoveryTargets(t, card2, mirror2, now2 = Date.now()) {
   const rows = [];
   const native2 = typeof card2.native === "string" ? card2.native.replaceAll("_", "-") : "";
   if (card2.closed || CLOSED.has(t.stage) || CLOSED.has(native2) || native2 === "cancelled" || t.externalClosure)
@@ -14409,8 +14425,12 @@ function recoveryTargets(t, card2, mirror2) {
     add2("handoff", role2, j.role || role2, j.verified || j.checkpoint?.done);
   const active2 = card2.stage === "test" && (!native2 || ["working", "in-progress"].includes(native2)) && permits(t, mirror2);
   for (const [id, j] of Object.entries(t.jobs ?? {})) {
-    const code = jobHealth(t, id, j);
-    if (!code || code === "registered") continue;
+    const code = jobHealth(t, id, j, now2);
+    if (!code || code === "registered" || code === "dispatching") continue;
+    if (code === "sendFailed") {
+      add2(code, id, j.role);
+      continue;
+    }
     if (code === "attention" || code === "unbound" || code === "restart") {
       add2(code, id, j.role, j.attention?.stopReason || j.checkpoint?.done);
       continue;
@@ -15186,9 +15206,9 @@ function reflect(p, cards, owner2, versions2) {
 var listFields = "item title project stage phase active closed attention created updated attempts elapsed execution next verdict rounds wait approval externalClosure".split(
   " "
 );
-function readCards(p, op, item, capture) {
+function readCards(p, op, item, capture, onDispatch) {
   if (!(0, import_node_fs9.existsSync)(p.db)) return op === "list" ? { cards: [], missing: true } : null;
-  const now2 = iso(), single = op === "run", brief4 = op === "list", tickets3 = /* @__PURE__ */ new Map(), versions2 = /* @__PURE__ */ new Map(), native2 = /* @__PURE__ */ new Map(), events2 = /* @__PURE__ */ new Map();
+  const readAt = Date.now(), now2 = iso(readAt), single = op === "run", brief4 = op === "list", tickets3 = /* @__PURE__ */ new Map(), versions2 = /* @__PURE__ */ new Map(), native2 = /* @__PURE__ */ new Map(), events2 = /* @__PURE__ */ new Map();
   const filter = single ? " WHERE id=?" : "", params = single ? [item] : [];
   const { owner: owner2, summaries } = withDb(p.db, (db) => {
     for (const r of db.all("SELECT id,data FROM tickets" + filter, ...params))
@@ -15246,6 +15266,16 @@ function readCards(p, op, item, capture) {
     if (item == null || item === id)
       cards.push(project2(t2, traces.get(id), stats, now2, native2.get(id), brief4));
   reflect(p, cards, owner2, versions2);
+  if (onDispatch)
+    for (const c of cards) {
+      let next2;
+      if (!c.closed)
+        for (const job of Object.values(tickets3.get(c.item)?.jobs ?? {})) {
+          const until = dispatchDeadline(job, readAt);
+          if (until !== void 0 && (next2 === void 0 || until < next2)) next2 = until;
+        }
+      onDispatch(c.item, next2);
+    }
   if (brief4) {
     cards.sort(
       (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || "").localeCompare(a.updated || "")
@@ -15255,7 +15285,7 @@ function readCards(p, op, item, capture) {
         const raw = tickets3.get(c.item);
         return {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
-          ...!c.closed && (recoveryTargets(raw, c, native2.get(c.item)).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
+          ...!c.closed && (recoveryTargets(raw, c, native2.get(c.item), readAt).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
           ...raw.teamScope ? { team: raw.teamScope.team } : {},
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...raw.version ? { version: raw.version } : {}
@@ -15279,13 +15309,18 @@ function readCards(p, op, item, capture) {
       now2
     )
   );
-  const targets = recoveryTargets(t, card2, native2.get(card2.item));
+  const targets = recoveryTargets(t, card2, native2.get(card2.item), readAt);
   capture?.(targets);
   const recovery = targets.map((target2) => target2.view);
   if (recovery.length) Object.assign(card2, { recovery });
   const has = (code) => recovery.some((row) => row.code === code);
   const pending5 = has("pending") ? pendingNotice(t) : void 0;
-  const status4 = card2.closed ? [] : health(t).filter((row) => ["registered", "reviewed"].includes(row.code) || has(row.code));
+  const held = recovery.some(
+    (row) => ["paused", "planned", "approval", "ruling", "blocked", "limit", "stopped"].includes(row.code)
+  );
+  const status4 = card2.closed ? [] : health(t, readAt).filter(
+    (row) => ["registered", "reviewed"].includes(row.code) || row.code === "dispatching" && !held || has(row.code)
+  );
   if (status4.length) Object.assign(card2, { health: status4 });
   if (pending5) {
     const { action: action2, job, role: role2 } = pending5;
@@ -15580,6 +15615,18 @@ function newChat(exe, role2, subject) {
   ensure(listing.bot === role2 && found.length === 1 && found[0].id, "核对新会话标题");
   return found[0].id;
 }
+function rejected(t, job, event2) {
+  withLedger(homePath(), true, (db) => {
+    const row = db.one("SELECT data FROM tickets WHERE id=?", t.item);
+    if (!row) return;
+    const current4 = decodeLedger(row.data);
+    const pending5 = current4.jobs[job];
+    if (current4.version !== t.version || current4.run !== t.run || current4.coordinatorChat !== t.coordinatorChat || !pending5 || pending5.ref || pending5.dispatchEvent !== event2)
+      return;
+    pending5.sendFailed = true;
+    db.run("UPDATE tickets SET data=? WHERE id=?", dump(current4), t.item);
+  });
+}
 function dispatch(exe, t, x, out, apply3) {
   const { route: route2 } = out;
   if (route2?.kind !== "bot" || route2.type !== "question") throw new ValueError("只处理在用岗位 Bot");
@@ -15611,6 +15658,14 @@ function dispatch(exe, t, x, out, apply3) {
       "--body-file",
       file
     ).messageId;
+  } catch (error) {
+    if (error instanceof CliError && ["orca_rejected", "orca_unavailable"].includes(error.reason)) {
+      try {
+        rejected(t, job, x.event);
+      } catch {
+      }
+    }
+    throw error;
   } finally {
     folder.finish();
   }
@@ -15791,7 +15846,13 @@ function initialHint(t, n, current4) {
   if (step2 === "done" && t.synced !== t.rev) return "finish";
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction;
   if (jobs.length) {
-    if (jobs.some((j) => !j.ref)) return "核实未绑定消息，勿重发";
+    const pending5 = jobs.filter((j) => !j.ref);
+    if (pending5.length) {
+      if (pending5.some((j) => j.sendFailed)) return "派工发送失败，核对原消息，勿重发";
+      if (pending5.every((j) => dispatchDeadline(j, Date.now()) !== void 0))
+        return "正在派工，等待消息关联，勿重发";
+      return "核实未绑定消息，勿重发";
+    }
     if (jobs.length === 1 && t.stage === "build" && !t.projectId && !t.verification && t.mode === "report" && jobs[0].role !== QA)
       return "收到原岗终态后核对候选和证据，齐全时 steps 合并 review → verify → dispatch，勿重复运行开发验证";
     return "收到终态回执后 review";

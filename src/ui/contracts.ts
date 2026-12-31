@@ -143,6 +143,8 @@ export type HandoffCode =
   | 'notified'
   | 'delivered'
   | 'unbound'
+  | 'dispatching'
+  | 'sendFailed'
   | 'attention'
   | 'restart'
   | 'blocked'

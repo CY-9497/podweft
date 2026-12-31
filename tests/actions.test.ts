@@ -4,6 +4,8 @@ import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { run } from '../scheduler/actions'
+import { CliError } from '../scheduler/collections'
+import { readCards } from '../engine/ledger'
 import { chatChoice } from '../scheduler/session-policy'
 import { dispatch_context } from '../scheduler/dispatch-context'
 import { fresh } from '../scheduler/task-card'
@@ -635,4 +637,43 @@ it('blocks a mixed failed and untested report before any release or verdict', ()
   expect(() => run(opt, request, execute)).toThrow(/存在未测项/)
   expect(execute).not.toHaveBeenCalled()
   expect(send).not.toHaveBeenCalled()
+})
+
+it.each(['orca_rejected', 'orca_unavailable', 'orca_unconfirmed'] as const)(
+  'reports %s without guessing receipt delivery or retrying',
+  (reason) => {
+    const { p, send, read, execute } = scenario()
+    send.mockImplementationOnce(() => {
+      throw new CliError({ message: 'private-host-text' }, reason)
+    })
+    const result = run(opt, request, execute)
+    const failed = reason !== 'orca_unconfirmed'
+    expect(result).toMatchObject({
+      rev: 2,
+      delivery: { pending: expect.any(String) },
+      health: [{ code: failed ? 'sendFailed' : 'dispatching' }],
+    })
+    const card = readCards(p, 'run', 10)
+    if (failed)
+      expect(card).toMatchObject({ recovery: [{ code: 'sendFailed', role, action: 'coordinator' }] })
+    else expect(card).not.toHaveProperty('recovery')
+    expect(JSON.stringify(read())).not.toContain('private-host-text')
+    expect(read().jobs?.design.ref).toBe('')
+    expect(() => run(opt, request, execute)).toThrow(/岗位在途/)
+    expect(send).toHaveBeenCalledOnce()
+  },
+)
+it('never assigns a late rejection to a replacement reservation for the same job', () => {
+  const { p, send, read, execute } = scenario()
+  send.mockImplementationOnce(() => {
+    withDb(
+      p.db,
+      (db) => db.run("UPDATE tickets SET data=json_set(data,'$.jobs.design.dispatchEvent','replacement')"),
+      'write',
+    )
+    throw new CliError({ code: 'rejected' })
+  })
+  run(opt, request, execute)
+  expect(read().jobs?.design).not.toHaveProperty('sendFailed')
+  expect(send).toHaveBeenCalledOnce()
 })

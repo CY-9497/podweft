@@ -269,3 +269,19 @@ describe('run workbench records', () => {
     setLanguage('zh')
   })
 })
+
+it('shows dispatch progress outside recovery and actionable failures without hiding parallel progress', async () => {
+  const state = { health: [{ code: 'dispatching' as const, role: '后端工程师' }] }
+  const progress = await panel(0, [], state)
+  expect(progress).toContain('正在派工')
+  expect(progress).not.toContain('异常恢复中心')
+  const mixed = await panel(1, [], {
+    ...state,
+    language: 'en',
+    recovery: [{ key: 'test', code: 'sendFailed', role: '前端工程师', action: 'coordinator' }],
+  })
+  expect(mixed).toContain('Dispatching')
+  expect(mixed).toContain('Dispatch failed')
+  expect(mixed).not.toContain('正在派工')
+  setLanguage('zh')
+})

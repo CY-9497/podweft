@@ -399,6 +399,8 @@ const handoffLabels: Record<HandoffCode, MessageKey> = {
   unknown: '投递结果待核实，请勿重派',
   notified: '通知已发出，待接手',
   delivered: '已送达原会话，待处理',
+  dispatching: '正在派工',
+  sendFailed: '派工发送失败',
   unbound: '派工消息待关联',
   attention: '岗位需要协助',
   restart: '等待本机重启交接',
@@ -408,7 +410,7 @@ const handoffLabels: Record<HandoffCode, MessageKey> = {
 function runStatus(s: ReplayState) {
   const { workflow, recovery } = s
   const health = recovery?.length
-    ? s.health?.filter((row) => ['registered', 'reviewed'].includes(row.code))
+    ? s.health?.filter((row) => ['registered', 'reviewed', 'dispatching'].includes(row.code))
     : s.health
   const pendingNotice = recovery?.length ? null : s.pendingNotice
   if (!s.audit && !workflow && !health?.length && !pendingNotice && !recovery?.length) return null
@@ -434,7 +436,7 @@ function runStatus(s: ReplayState) {
     health?.length ? h('b', msg('最新交接')) : null,
     ...(health ?? []).map(({ code, role }) => {
       const label = msg(handoffLabels[code] ?? handoffLabels.unknown)
-      const warning = ['unknown', 'unbound', 'attention', 'restart', 'blocked'].includes(code)
+      const warning = ['unknown', 'unbound', 'sendFailed', 'attention', 'restart', 'blocked'].includes(code)
       return h('span', { class: ['chip', { warn: warning }], 'data-health': code }, [
         h('i', { class: 'light' }),
         (role ? tr(role) + ' · ' : '') + label,

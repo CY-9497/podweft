@@ -26,6 +26,8 @@ export interface TrackedJob {
   after?: unknown
   taskId?: string
   target?: string
+  since?: string
+  sendFailed?: boolean
 }
 export interface PendingNotice {
   action: 'resume-notice'
@@ -77,21 +79,32 @@ export function serviceState(r: { health?: string; state?: string }) {
   return /\b(?:DOWN|503|OUT_OF_SERVICE)\b/i.test(r.health ?? '') ? 'down' : (r.state ?? 'unknown')
 }
 
-export function jobHealth(t: Work, id: string, j: TrackedJob) {
+// A reservation is durable before Orca sends and links the message. Only a
+// valid, recent reservation can justify delaying an unlinked-message warning.
+const linkWindow = 30_000
+export function dispatchDeadline(j: TrackedJob, now: number) {
+  if (!j.role || !j.target || j.ref || j.sendFailed || j.attention || j.receipt || !j.since) return
+  const since = Date.parse(j.since)
+  if (since <= now && now < since + linkWindow) return since + linkWindow
+}
+export function jobHealth(t: Work, id: string, j: TrackedJob, now = Date.now()) {
   if (!j.role) return
   if (j.attention) return 'attention'
   if (j.notice && (j.notice.kind === 'results' ? j.receipt : !j.after)) return j.notice.state
   if (j.receipt) return 'registered'
-  if (!j.ref && j.target) return 'unbound'
+  if (!j.ref && j.target) {
+    if (j.sendFailed) return 'sendFailed'
+    return dispatchDeadline(j, now) !== undefined ? 'dispatching' : 'unbound'
+  }
   if (j.restartReady && !j.after && !linked(t, id)) return j.restartResult ? 'unknown' : 'restart'
 }
 
 // The panel only gets display states. Never include a message body, ref or login.
-export function health(t: Work) {
+export function health(t: Work, now = Date.now()) {
   const jobs = Object.entries(t.jobs ?? {})
   const rows = jobs
     .map(([id, j]) => {
-      const code: string | undefined = jobHealth(t, id, j)
+      const code: string | undefined = jobHealth(t, id, j, now)
       if (code) return { role: j.role, code }
     })
     .filter((r) => !!r)

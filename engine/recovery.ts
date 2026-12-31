@@ -8,6 +8,7 @@ export type RecoveryAction = 'verify' | 'inbox' | 'sender' | 'coordinator'
 export type RecoveryCode =
   | Notice['state']
   | 'unbound'
+  | 'sendFailed'
   | 'attention'
   | 'restart'
   | 'paused'
@@ -49,7 +50,12 @@ interface Target {
   run?: string
 }
 const qa = '测试工程师'
-export function recoveryTargets(t: Ticket, card: Pick<Card, 'stage' | 'closed' | 'native'>, mirror?: Row) {
+export function recoveryTargets(
+  t: Ticket,
+  card: Pick<Card, 'stage' | 'closed' | 'native'>,
+  mirror?: Row,
+  now = Date.now(),
+) {
   const rows: Target[] = []
   const native = typeof card.native === 'string' ? card.native.replaceAll('_', '-') : ''
   if (card.closed || CLOSED.has(t.stage) || CLOSED.has(native) || native === 'cancelled' || t.externalClosure)
@@ -110,8 +116,12 @@ export function recoveryTargets(t: Ticket, card: Pick<Card, 'stage' | 'closed' |
   const active =
     card.stage === 'test' && (!native || ['working', 'in-progress'].includes(native)) && permits(t, mirror)
   for (const [id, j] of Object.entries(t.jobs ?? {})) {
-    const code = jobHealth(t, id, j)
-    if (!code || code === 'registered') continue
+    const code = jobHealth(t, id, j, now)
+    if (!code || code === 'registered' || code === 'dispatching') continue
+    if (code === 'sendFailed') {
+      add(code, id, j.role)
+      continue
+    }
     if (code === 'attention' || code === 'unbound' || code === 'restart') {
       add(code, id, j.role, j.attention?.stopReason || j.checkpoint?.done)
       continue

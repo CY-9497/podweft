@@ -67,6 +67,8 @@ interface Receipt {
 export interface DispatchJob extends RestartJob, Placement, Routing {
   transfer?: import('./transfer').Transfer
   since?: string
+  dispatchEvent?: string
+  sendFailed?: boolean
   instruction?: string
   engine?: { tier: string; args: string[]; source: string }
   after?: RuntimeObservation

@@ -5,7 +5,7 @@ import { efficiencyScope } from './efficiency-scope'
 import { botName } from './role-binding'
 import { authorityView } from './authority'
 import { decisionReport } from './decision-log'
-import { health, pendingNotice } from './health'
+import { dispatchDeadline, health, pendingNotice } from './health'
 import { recoveryTargets } from './recovery'
 import { workflowNext } from './workflow'
 import { existsSync } from 'node:fs'
@@ -226,9 +226,11 @@ export function readCards(
   op: 'list' | 'run' | 'detail' | 'snapshot',
   item?: number,
   capture?: (targets: ReturnType<typeof recoveryTargets>) => void,
+  onDispatch?: (item: number, deadline?: number) => void,
 ) {
   if (!existsSync(p.db)) return op === 'list' ? { cards: [], missing: true } : null
-  const now = iso(),
+  const readAt = Date.now(),
+    now = iso(readAt),
     single = op === 'run',
     brief = op === 'list',
     tickets = new Map<number, Ticket>(),
@@ -304,6 +306,18 @@ export function readCards(
     if (item == null || item === id)
       cards.push(project(t, traces.get(id)!, stats, now, native.get(id), brief))
   reflect(p, cards, owner, versions)
+  // The worker needs at most one wake-up per visible item. Keep job and
+  // message identifiers inside the ledger, never in the panel response.
+  if (onDispatch)
+    for (const c of cards) {
+      let next: number | undefined
+      if (!c.closed)
+        for (const job of Object.values(tickets.get(c.item)?.jobs ?? {})) {
+          const until = dispatchDeadline(job, readAt)
+          if (until !== undefined && (next === undefined || until < next)) next = until
+        }
+      onDispatch(c.item, next)
+    }
   if (brief) {
     cards.sort(
       (a, b) => Number(a.closed) - Number(b.closed) || String(b.updated || '').localeCompare(a.updated || ''),
@@ -314,7 +328,7 @@ export function readCards(
         return {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
           ...(!c.closed &&
-          (recoveryTargets(raw, c, native.get(c.item)).length ||
+          (recoveryTargets(raw, c, native.get(c.item), readAt).length ||
             ['blocked', 'decision'].includes(raw.codeReview?.status))
             ? { attention: true }
             : {}),
@@ -342,15 +356,23 @@ export function readCards(
     ),
   )
   // Native holds and closures can arrive ahead of the coordinator's mirror.
-  const targets = recoveryTargets(t, card, native.get(card.item))
+  const targets = recoveryTargets(t, card, native.get(card.item), readAt)
   capture?.(targets)
   const recovery = targets.map((target) => target.view)
   if (recovery.length) Object.assign(card, { recovery })
   const has = (code: string) => recovery.some((row) => row.code === code)
   const pending = has('pending') ? pendingNotice(t) : undefined
+  const held = recovery.some((row) =>
+    ['paused', 'planned', 'approval', 'ruling', 'blocked', 'limit', 'stopped'].includes(row.code),
+  )
   const status = card.closed
     ? []
-    : health(t).filter((row) => ['registered', 'reviewed'].includes(row.code) || has(row.code))
+    : health(t, readAt).filter(
+        (row) =>
+          ['registered', 'reviewed'].includes(row.code) ||
+          (row.code === 'dispatching' && !held) ||
+          has(row.code),
+      )
   if (status.length) Object.assign(card, { health: status })
   if (pending) {
     const { action, job, role } = pending

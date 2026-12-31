@@ -303,7 +303,7 @@ function checkRoster(force = false) {
     })
   return mountCheck
 }
-async function openTicket(id: number, force = false, seq = ++activeRequest) {
+async function openTicket(id: number, force = false, seq = ++activeRequest, liveUpdate = false) {
   const prior = state.selected?.item === id
   if (!prior) {
     state.selected = null
@@ -322,15 +322,24 @@ async function openTicket(id: number, force = false, seq = ++activeRequest) {
       state.loadNotice = '暂时无法读取当前事项，请刷新或重新选择'
       return
     }
+    const preserve =
+      liveUpdate &&
+      prior &&
+      state.page === Page.Run &&
+      (state.timer != null || state.step < state.feed.length - 1)
     state.selected = { ...c, metricsReady: state.page === Page.Metrics }
     state.feed = Model.timeline(c)
-    state.step = Math.max(0, state.feed.length - 1)
+    const end = Math.max(0, state.feed.length - 1)
+    state.step = preserve ? Math.min(state.step, end) : end
     if (!prior) {
       state.more = false
       state.logType = 0
     }
   } finally {
-    if (seq === activeRequest) loading = false
+    if (seq === activeRequest) {
+      loading = false
+      if (liveDirty) queueMicrotask(flushLive)
+    }
   }
 }
 // All refresh paths must drop stale details when the ledger is unreadable.
@@ -357,7 +366,42 @@ async function boardReadiness(seq: number) {
       : null
 }
 const needsProbe = () => !state.data.length && !state.firstRun && !state.loadNotice && !state.schema
-let boardDirty = false
+let boardDirty = false,
+  liveDirty = false
+// Keep the trailing change while the current read is in flight. In
+// particular reserve and attach can emit separate events a second apart.
+async function flushLive() {
+  const target = state.page
+  if (
+    !liveDirty ||
+    !among(target, Page.Run, Page.Metrics) ||
+    !state.cfg ||
+    pendingRefresh ||
+    loading ||
+    document.querySelector('dialog[open]') ||
+    document.activeElement?.tagName === 'INPUT'
+  )
+    return
+  pendingRefresh = true
+  liveDirty = false
+  const seq = activeRequest
+  const current = () => seq === activeRequest && target === state.page
+  try {
+    const list = await ask('list').catch(() => null)
+    if (!current()) return
+    receiveList(list)
+    if (list && !list.schema && !list.missing && state.selected) {
+      await openTicket(state.selected.item, false, seq, true)
+    }
+    if (current()) render()
+  } catch {
+    if (current()) handleError()
+  } finally {
+    pendingRefresh = false
+    if (liveDirty) void flushLive()
+    if (boardDirty) void flushBoard()
+  }
+}
 async function flushBoard() {
   if (
     !boardDirty ||
@@ -389,6 +433,7 @@ async function flushBoard() {
     if (state.page === Page.Board && seq === activeRequest) handleError()
   } finally {
     pendingRefresh = false
+    if (liveDirty) void flushLive()
     if (boardDirty) void flushBoard()
   }
 }
@@ -399,6 +444,7 @@ async function refresh(force = true) {
   state.loadNotice = ''
   const current = () => seq === activeRequest && state.page === target
   if (target === Page.Board) boardDirty = false
+  liveDirty = false
   if (among(target, Page.Run, Page.Metrics, Page.Board)) {
     if (force || !state.data.length || target === Page.Board) {
       const list = await ask('list', { force }).catch(() => null)
@@ -456,6 +502,7 @@ async function refresh(force = true) {
   }
   loading = false
   render()
+  if (liveDirty) void flushLive()
   if (target === Page.Board && boardDirty) void flushBoard()
 }
 function guard(action: string) {
@@ -1058,64 +1105,38 @@ async function init() {
     if (state.page === Page.Resources && !state.formBusy && !document.querySelector('dialog[open]'))
       refresh(false).catch(handleError)
   })
+  function resumeReads() {
+    if (boardDirty) void flushBoard()
+    if (liveDirty) void flushLive()
+  }
   document.addEventListener('focusout', () => {
-    if (boardDirty) setTimeout(flushBoard, 0)
+    if (boardDirty || liveDirty) setTimeout(resumeReads, 0)
   })
-  document.addEventListener('close', flushBoard, true)
+  document.addEventListener('close', resumeReads, true)
   orca.plugin.on('pw.changed', () => {
     if (state.page === Page.Board) {
       boardDirty = true
       void flushBoard()
-      return
-    }
-    if (
-      !state.cfg ||
-      loading ||
-      state.timer ||
-      pendingRefresh ||
-      !among(state.page, Page.Run, Page.Resources, Page.Metrics) ||
-      document.querySelector('dialog[open]') ||
-      document.activeElement?.tagName === 'INPUT'
-    )
-      return
-    if (state.page === Page.Run && state.step < state.feed.length - 1) return
-    if (state.page === Page.Resources) {
-      if (state.formBusy) return
+    } else if (among(state.page, Page.Run, Page.Metrics)) {
+      liveDirty = true
+      void flushLive()
+    } else if (
+      state.page === Page.Resources &&
+      state.cfg &&
+      !pendingRefresh &&
+      !loading &&
+      !state.formBusy &&
+      !document.querySelector('dialog[open]') &&
+      document.activeElement?.tagName !== 'INPUT'
+    ) {
       pendingRefresh = true
       refresh(false)
         .catch(handleError)
         .finally(() => {
           pendingRefresh = false
-          void flushBoard()
+          resumeReads()
         })
-      return
     }
-    pendingRefresh = true
-    ask('list')
-      .catch(() => null)
-      .then(async (result) => {
-        if (
-          loading ||
-          state.timer ||
-          state.page === Page.Board ||
-          (state.page === Page.Run && state.step < state.feed.length - 1)
-        )
-          return
-        if (!among(state.page, Page.Run, Page.Metrics)) return
-        receiveList(result)
-        if (!result || result.schema || result.missing) {
-          render()
-          return
-        }
-        if ((state.page === Page.Run || state.page === Page.Metrics) && state.selected)
-          await openTicket(state.selected.item)
-        if (among(state.page, Page.Run, Page.Metrics)) render()
-      })
-      .catch(handleError)
-      .finally(() => {
-        pendingRefresh = false
-        void flushBoard()
-      })
   })
   await boot()
   await flushBoard()

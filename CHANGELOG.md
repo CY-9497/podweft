@@ -41,6 +41,9 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Fixed · 修复
 
+- New assignments show “Dispatching” for up to 30 seconds. The panel rechecks unlinked messages once, reports explicit send failures immediately and clears stale warnings after linking.
+  新派工在 30 秒内显示「正在派工」。到期仍未关联时复查一次，明确发送失败时立即提示，关联后自动清除旧告警。
+
 - Post phase and batch progress as native comments after rechecking the active item. Report invalid handoff fields together and keep SQLite warnings out of Windows PowerShell command results.
   阶段和批次推进时复核在途事项，再追加原生评论。交接一次列明异常字段，调度示例避免 SQLite 警告干扰 Windows PowerShell 退出码。
 

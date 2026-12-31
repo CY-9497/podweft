@@ -64,9 +64,12 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     watcher: FSWatcher | undefined,
     itemWatcher: FSWatcher | undefined
   let initial: NodeJS.Timeout | undefined
+  const dispatchTimers = new Map<number, { deadline: number; timer: NodeJS.Timeout }>()
   let stopped = false
   dispose = () => {
     stopped = true
+    for (const entry of dispatchTimers.values()) clearTimeout(entry.timer)
+    dispatchTimers.clear()
     clearTimeout(initial)
     clearTimeout(statusTimer)
     clearTimeout(timer)
@@ -142,6 +145,36 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     if (reads.size > 15) reads.delete(reads.keys().next().value!)
     return cell.pending
   }
+  // Local one-shot recheck, never a host poll or a dispatch retry. Reads
+  // before the deadline cannot extend it. A successful attach cancels it.
+  function watchDispatch(item: number, deadline?: number) {
+    const old = dispatchTimers.get(item)
+    if (stopped || old?.deadline === deadline) return
+    if (old) {
+      clearTimeout(old.timer)
+      dispatchTimers.delete(item)
+    }
+    if (deadline === undefined) return
+    const timer = setTimeout(
+      () => {
+        if (stopped || dispatchTimers.get(item)?.timer !== timer) return
+        dispatchTimers.delete(item)
+        reads.delete('list')
+        void readRun(item, true)
+          .catch(() => orca.log('派工状态暂时无法读取，请刷新后核对原事项。'))
+          .finally(() => {
+            if (!stopped) void notify('pw.changed', {})
+          })
+      },
+      Math.max(0, deadline - Date.now()),
+    )
+    dispatchTimers.set(item, { deadline, timer })
+  }
+  function readRun(item: number, force: boolean) {
+    return cached('run:' + checkItem(item), force, async () =>
+      readCards(paths, 'run', item, undefined, watchDispatch),
+    )
+  }
   handle('setupPreview', () => onboarding(paths, orca.storage, run, skillRoot))
   handle('firstTask', (input) =>
     serial(async () => {
@@ -188,7 +221,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     cached('list', !!input.force, async () => {
       let list
       try {
-        list = readCards(paths, 'list')
+        list = readCards(paths, 'list', undefined, undefined, watchDispatch)
       } catch {
         // Diagnose only a failed read. Never forward raw SQLite/JSON errors
         // or treat an unreadable ledger as an empty new installation.
@@ -200,10 +233,8 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
       return first ? { ...list, first } : list
     }),
   )
-  handle('run', ({ item, force }) =>
-    cached('run:' + checkItem(item), !!force, async () => readCards(paths, 'run', item)),
-  )
-  handle('detail', ({ item }) => readCards(paths, 'detail', checkItem(item)))
+  handle('run', ({ item, force }) => readRun(item, !!force))
+  handle('detail', ({ item }) => readCards(paths, 'detail', checkItem(item), undefined, watchDispatch))
   handle('recovery', (input) =>
     serial(async () => {
       checkItem(input?.item)
@@ -469,6 +500,9 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
         if (timer) return
         timer = setTimeout(() => {
           timer = undefined
+          // The journal can change before COMMIT. Discard any result read
+          // in that gap, even if the host misses the final file event.
+          reads.clear()
           notify('pw.changed', {})
           freeze()
           if (scheduler.status()?.state === 'waiting') void serial(resumeSync).catch(syncError)

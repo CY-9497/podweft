@@ -402,3 +402,20 @@ it('counts unknown delivery as needing attention on the task board until acknowl
   save(p, t)
   expect(rows()[0].attention).toBe(false)
 })
+
+it('prioritizes actual faults and manual holds over the dispatch grace period, including legacy jobs', () => {
+  const p = sandbox(),
+    since = new Date().toISOString()
+  const t = sample(1, { jobs: { qa: { role: qa, target: 'new', since } } })
+  insert(p, t)
+  expect(read(p)).toMatchObject({ health: [{ code: 'dispatching' }] })
+  save(p, { ...t, stage: 'paused' })
+  expect(read(p).recovery).toMatchObject([{ code: 'paused' }])
+  expect(read(p).health?.some((r) => r.code === 'dispatching')).not.toBe(true)
+  for (const bad of ['invalid', new Date(Date.now() + 3600000).toISOString()]) {
+    save(p, { ...t, jobs: { qa: { role: qa, target: 'new', since: bad } } })
+    expect(read(p).recovery).toMatchObject([{ code: 'unbound' }])
+  }
+  save(p, { ...t, jobs: { qa: { role: qa, target: 'new', since, attention: { stopReason: 'stopped' } } } })
+  expect(read(p).recovery).toMatchObject([{ code: 'attention' }])
+})

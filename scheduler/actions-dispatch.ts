@@ -6,12 +6,15 @@ import { join } from 'node:path'
 import * as casebook from './casebook'
 import * as coord from './coord'
 import type { Chat, Executable } from './coord-host'
-import { ensure, Exit, nonempty, ValueError } from './collections'
+import { CliError, ensure, Exit, nonempty, ValueError } from './collections'
 import { followup } from './followup'
 import * as maintenance from './git_maintenance'
 import { ENGINEERS, QA, OPS, SPECIALISTS, REVIEWER } from './roles'
 import { temporaryDirectory, type FilePath } from './runtime'
-import { readLedger } from './actions-ledger'
+import { homePath, readLedger } from './actions-ledger'
+import { withLedger } from './ledger'
+import { decodeLedger } from '../engine/codec'
+import { dump } from './task-helpers'
 import { chatChoice, contextLoad, inferScope, thresholds } from './session-policy'
 import { isolatedReport } from './handoff'
 import { checkDispatchNote } from './transfer'
@@ -225,6 +228,27 @@ function newChat(exe: Executable, role: string, subject: string) {
   return found[0].id
 }
 
+// Keep delivery diagnostics separate from the business revision. A delayed
+// rejection must not affect a replacement job or a receipt already attached.
+function rejected(t: ActionTask, job: string, event: string) {
+  withLedger(homePath(), true, (db) => {
+    const row = db.one('SELECT data FROM tickets WHERE id=?', t.item)
+    if (!row) return
+    const current = decodeLedger<ActionTask>(row.data)
+    const pending = current.jobs[job]
+    if (
+      current.version !== t.version ||
+      current.run !== t.run ||
+      current.coordinatorChat !== t.coordinatorChat ||
+      !pending ||
+      pending.ref ||
+      pending.dispatchEvent !== event
+    )
+      return
+    pending.sendFailed = true
+    db.run('UPDATE tickets SET data=? WHERE id=?', dump(current), t.item)
+  })
+}
 // A send is irreversible. A missing receipt or a failed attach can only be reconciled by the caller.
 export function dispatch(
   exe: Executable,
@@ -263,6 +287,15 @@ export function dispatch(
       '--body-file',
       file,
     ).messageId
+  } catch (error) {
+    if (error instanceof CliError && ['orca_rejected', 'orca_unavailable'].includes(error.reason)) {
+      try {
+        rejected(t, job, x.event)
+      } catch {
+        // Keep the original failure. An unchanged reservation is rechecked at its deadline.
+      }
+    }
+    throw error
   } finally {
     folder.finish()
   }

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { health, pendingNotice, type decision } from '../engine/health'
+import { dispatchDeadline, health, pendingNotice, type decision } from '../engine/health'
 import { CLOSED, HOLD } from '../engine/queue-policy'
 import type { Ticket } from '../engine/store'
 import { workflowNext } from '../engine/workflow'
@@ -116,7 +116,13 @@ function initialHint(t: ActionTask, n: Hints, current: boolean) {
   if (step === 'done' && t.synced !== t.rev) return 'finish'
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction!
   if (jobs.length) {
-    if (jobs.some((j) => !j.ref)) return '核实未绑定消息，勿重发'
+    const pending = jobs.filter((j) => !j.ref)
+    if (pending.length) {
+      if (pending.some((j) => j.sendFailed)) return '派工发送失败，核对原消息，勿重发'
+      if (pending.every((j) => dispatchDeadline(j, Date.now()) !== undefined))
+        return '正在派工，等待消息关联，勿重发'
+      return '核实未绑定消息，勿重发'
+    }
     if (
       jobs.length === 1 &&
       t.stage === 'build' &&

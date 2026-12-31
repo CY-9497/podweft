@@ -306,7 +306,7 @@ function register(
     role,
     resources,
     ref: '',
-    since: now(),
+    since: new Date().toISOString(),
     instruction: val(request, 'note'),
     engine: policy.engine(t, role, role === 'Worker' ? projects.config(db, 'models') : {}),
   }
@@ -347,6 +347,7 @@ function register(
       entry.replacementReason = val(request, 'replacementReason')
     }
     entry.target = route
+    if (request.event) entry.dispatchEvent = request.event
   }
   t.next = val(request, 'note')
 }

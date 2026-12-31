@@ -123,6 +123,8 @@ export function attach(t: TransitionTask, event: Attach, rows: readonly Transiti
   }
   t.attemptCount = (t.attemptCount ?? 0) + 1
   job.ref = ref
+  delete job.sendFailed
+  delete job.dispatchEvent
   job.progressAt = now()
   track_scope(t, job)
   recovery.attach(t, job)

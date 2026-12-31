@@ -82,6 +82,11 @@ export const messages = {
   岗位执行异常: 'Worker needs attention',
   '请负责人核对执行记录、最后进展和已产生的变更，确认是否还在执行。':
     'Ask the lead to check activity, the latest checkpoint and changes before deciding whether work has stopped.',
+  正在派工: 'Dispatching',
+  派工发送失败: 'Dispatch failed',
+  '请负责人核对发送错误和原会话，确认未送达前勿重复派工。':
+    'Ask the lead to check the error and the original chat. Do not send again until non-delivery is confirmed.',
+  '发送失败，已保留原派工记录': 'The original assignment was kept after the send failed.',
   派工消息未关联: 'Assignment not linked',
   '请负责人查明原消息是否已发出，核对收件会话后关联，勿重复派工。':
     'Ask the lead to locate and link the original message after checking its recipient. Do not reassign.',

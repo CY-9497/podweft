@@ -66,6 +66,14 @@ function result(status: number | null, stdout: string, parse: Parser, args: stri
   }
   if (doc?.ok === false) {
     const code = doc.error?.code
+    if (
+      args[0] === 'orchestration' &&
+      args[1] === 'send' &&
+      (doc.result?.messageId ||
+        doc.result?.sent === true ||
+        (typeof code === 'string' && /(?:timeout|timed_out)/i.test(code)))
+    )
+      throw uncertain()
     throw new CliError({
       code: typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : undefined,
     })
@@ -78,6 +86,14 @@ function result(status: number | null, stdout: string, parse: Parser, args: stri
     Array.isArray(doc.result)
   )
     throw invalid()
+  // A refusal is definitive only without a conflicting message receipt.
+  if (
+    args[0] === 'orchestration' &&
+    args[1] === 'send' &&
+    doc.result.sent === false &&
+    doc.result.messageId == null
+  )
+    throw new CliError({ message: 'Orca 未发出派工消息。' })
   // A contradictory receipt is never positive evidence of delivery.
   if (
     args[0] === 'orchestration' &&

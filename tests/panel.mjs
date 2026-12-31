@@ -55,8 +55,10 @@ try {
   )
   let denseGraph = false,
     emptyMode = ''
+  let runProbe
   const request = async (key, value) => {
     const data = await handlers.get(key)(value)
+    if (key === 'pw.run' && runProbe) return runProbe(data)
     if (key === 'pw.setupPreview' && emptyMode) {
       if (emptyMode === 'unknown') throw Error('offline')
       return {
@@ -292,6 +294,75 @@ try {
   const db = new DatabaseSync(paths.db)
   try {
     const task = JSON.parse(db.prepare('SELECT data FROM tickets WHERE id=1').get().data)
+    // An attach may arrive while an earlier read still has an unbound row.
+    // Hold that read until the bridge has sent its last change notification.
+    const changed = () =>
+      page.evaluate(() => {
+        window.handlers['pw.changed']()
+      })
+    const received = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    const reread = Promise.withResolvers()
+    let reads = 0
+    runProbe = async (data) => {
+      if (++reads === 1) {
+        received.resolve()
+        await finish.promise
+        return { ...data, recovery: [{ key: 'old', code: 'unbound', role: '后端工程师' }] }
+      }
+      reread.resolve()
+      return data
+    }
+    await changed()
+    await Promise.race([
+      received.promise,
+      new Promise((_, reject) => setTimeout(() => reject(Error('run read not started')), 4000)),
+    ])
+    await changed()
+    await changed()
+    finish.resolve()
+    await Promise.race([
+      reread.promise,
+      new Promise((_, reject) => setTimeout(() => reject(Error('missing trailing update')), 4000)),
+    ])
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('[data-recovery="unbound"]') &&
+        !!document.querySelector('[data-health="reviewed"]'),
+    )
+    assert.equal(reads, 2)
+    runProbe = undefined
+    const hold = db.prepare('UPDATE tickets SET data=? WHERE id=1')
+    const reservation = {
+      role: '后端工程师',
+      target: 'new',
+      since: new Date(Date.now() - 27000).toISOString(),
+      ref: '',
+    }
+    hold.run(JSON.stringify({ ...task, jobs: { dev: reservation } }))
+    await el('[data-health="dispatching"]').waitFor()
+    assert.equal(await el('.recoveryCenter').count(), 0)
+    await el('[data-recovery="unbound"]').waitFor({ timeout: 6500 })
+    await click('owner')
+    await el('#drawer[open]').waitFor()
+    hold.run(
+      JSON.stringify({ ...task, jobs: { dev: { ...reservation, ref: 'msg_success', chat: randomUUID() } } }),
+    )
+    await changed()
+    await click('dismiss')
+    await el('[data-recovery="unbound"]').waitFor({ state: 'detached' })
+    assert.equal(await el('[data-health="dispatching"]').count(), 0)
+    await click('restart')
+    const position = await el('#range').inputValue()
+    hold.run(
+      JSON.stringify({
+        ...task,
+        jobs: { dev: { ...reservation, since: new Date().toISOString(), sendFailed: true } },
+      }),
+    )
+    await el('[data-recovery="sendFailed"]').waitFor()
+    assert.equal(await el('#range').inputValue(), position)
+    await click('end')
     const qaChat = randomUUID()
     const notice = {
       marker: ' [pw-example]',

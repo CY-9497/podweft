@@ -247,6 +247,16 @@ it('rejects a nonzero worker exit even if stdout says success', async () => {
   expect(fake.execFile).toHaveBeenCalledTimes(1)
 })
 
+it('recognizes a negative send receipt with no contradictory message ID as an explicit refusal', () => {
+  host()
+  fake.spawnSync.mockReturnValueOnce({
+    status: 0,
+    stdout: JSON.stringify({ ok: true, result: { sent: false } }),
+  })
+  expect(() => orca(null, 'orchestration', 'send')).toThrow(
+    expect.objectContaining({ reason: 'orca_rejected' }),
+  )
+})
 it.each(['send', 'reply'])(
   'treats contradictory orchestration %s acknowledgements as uncertain',
   async (action) => {
@@ -261,3 +271,17 @@ it.each(['send', 'reply'])(
     expect(fake.execFile).toHaveBeenCalledOnce()
   },
 )
+
+it('keeps contradictory or timed out send responses unconfirmed', () => {
+  host()
+  for (const doc of [
+    { ok: false, error: { code: 'timeout' } },
+    { ok: false, result: { messageId: 'msg_a' } },
+    { ok: false, error: { code: 'runtime_timeout' } },
+  ]) {
+    fake.spawnSync.mockReturnValueOnce({ status: 1, stdout: JSON.stringify(doc) })
+    expect(() => orca(null, 'orchestration', 'send')).toThrow(
+      expect.objectContaining({ reason: 'orca_unconfirmed' }),
+    )
+  }
+})
