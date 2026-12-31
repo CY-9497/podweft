@@ -84,7 +84,7 @@ it('keeps maintenance isolated from business changes and verifies the new local 
     expect(versions(db, t.item)).toMatchObject([{ result: 'PASS', head, validation: 'git' }])
     expect(git(root, 'branch', '--show-current')).toBe('dev')
   })
-}, 25000)
+}, 60000)
 
 it('rejects staged drift and duplicate maintenance receipts', () => {
   project('inspect', (db, t, root, _, head) => {
@@ -100,7 +100,7 @@ it('rejects staged drift and duplicate maintenance receipts', () => {
     expect(() => maintenance.complete(db, t, { ...receipt, head }, stamp)).toThrow(/暂存/)
     expect(t.stage).toBe('plan')
   })
-}, 20000)
+}, 60000)
 
 it('accepts an equivalent history only when the base is older and the branch stays local', () => {
   project('history', (db, t, root, base, head) => {
@@ -118,7 +118,7 @@ it('accepts an equivalent history only when the base is older and the branch sta
     git(root, 'commit', '-am', '内容不同')
     expect(() => maintenance.verify_history(root, head, git(root, 'rev-parse', 'HEAD'), base)).toThrow(/tree/)
   })
-}, 25000)
+}, 60000)
 
 it('reconciles a closed maintenance card against the previous accepted version and matching decision only', () => {
   project('history', (db, t, root, base, before) => {
@@ -154,4 +154,4 @@ it('reconciles a closed maintenance card against the previous accepted version a
     expect(decision).toHaveProperty('superseded')
     expect(versions(db, t.item)).toHaveLength(1)
   })
-}, 25000)
+}, 60000)

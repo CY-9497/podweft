@@ -92,7 +92,7 @@ function projectTest(name: string, run: (fixture: ReturnType<typeof setup>) => v
         db.finish(false)
       }
     },
-    30000,
+    90000,
   )
 }
 

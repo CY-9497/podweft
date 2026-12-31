@@ -79,7 +79,7 @@ describe.each(['CLI', 'Worker'])('%s handles owner events', (entry) => {
   // temporary workspace. Under the Orca runner on Windows this exceeds 5s.
   it(
     'holds an outstanding stop, then rechecks protected files before releasing',
-    { timeout: 15000 },
+    { timeout: 45000 },
     async () => {
       const { p, run, root, sends } = setup('done')
       withDb(

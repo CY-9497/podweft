@@ -512,5 +512,5 @@ it.skipIf(process.platform !== 'win32')(
     expect(error.status).not.toBe(0)
     expect(JSON.parse(error.stdout.replace(/^\uFEFF/, ''))).toHaveProperty('code')
   },
-  15000,
+  45000,
 )

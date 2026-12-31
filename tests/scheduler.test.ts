@@ -271,7 +271,8 @@ it('一次反馈所有步骤类型、优先级及编码缺陷，不回显输入'
   } catch (e) {
     message = (e as Error).message
   }
-  for (const text of ['OutputEncoding', 'C1', 'C2', 'C3', 'kind', '主路径', 'priority', 'input'])
+  const encodingHint = process.platform === 'darwin' ? 'zsh 中用 --file' : 'OutputEncoding'
+  for (const text of [encodingHint, 'C1', 'C2', 'C3', 'kind', '主路径', 'priority', 'input'])
     expect(message).toContain(text)
   expect(message).not.toContain('sample-123')
 })
