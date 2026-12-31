@@ -44,6 +44,9 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Changed · 调整
 
+- Refresh the test toolchain, check encoding hints by platform and allow time for real Git and PowerShell operations in CI.
+  更新测试工具链，按平台核对编码提示，并为 CI 中的 Git 和 PowerShell 集成测试预留运行时间。
+
 - The English README is now the default. Both guides describe support limits and link to contribution and security reporting instructions.
   英文 README 作为默认首页。中英文指南均补充了支持边界、贡献方式和安全反馈入口。
 

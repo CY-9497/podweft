@@ -2,9 +2,11 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-**Trace engineering work in Orca and pick up where you left off.**
+**Podweft helps you track small tasks and coordinate complex work in Orca.**
 
-Whether one Bot fixes an API or several Bots build a feature in parallel, Podweft links the original request, work chats, deliverables and verification results to one Orca item. You can see what changed, how it was tested and what remains open. If work stops, the lead can review the evidence and resume from the first unfinished step.
+For an API fix, one Orca item ties the request to the working chat, the change and the checks that verified it. For a new feature, the lead Bot breaks down the work, assigns frontend and backend tasks in parallel, and reviews the replies and test results before accepting delivery. If work stops, the lead can pick up at the first unfinished step.
+
+**Build a team around your own workflow.** For a weekly report, an analyst can summarize the data, an editor can write the draft, and you can approve it. Define roles, link Bots, assign Skills and use workflow labels to route weekly reports and research briefs through different steps.
 
 **Preview** · **Windows · macOS (experimental)** · Orca ≥ 1.4.291 · Vue 3 + TypeScript · [MIT license](LICENSE)
 
