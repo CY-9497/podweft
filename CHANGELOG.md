@@ -6,6 +6,8 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ## [Unreleased] · 未发布
 
+## [0.3.1] · 2026-12-31
+
 ### Added · 新增
 
 - Team workspaces, individual first handoffs, team Skill drafts and mounts, and tagged non-project workflows with custom contributors and human approval.
@@ -47,6 +49,9 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ### Fixed · 修复
 
+- Omit undefined request fields at the HTML bridge boundary. All-teams and unfiltered board requests no longer report a false ledger error.
+  面板请求会清理未定义字段，修复全部团队及无筛选看板误报台账不可用的问题。
+
 - New assignments show “Dispatching” for up to 30 seconds. The panel rechecks unlinked messages once, reports explicit send failures immediately and clears stale warnings after linking.
   新派工在 30 秒内显示「正在派工」。到期仍未关联时复查一次，明确发送失败时立即提示，关联后自动清除旧告警。
 
@@ -72,5 +77,6 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 - Configure teams, role bindings, workflows, decision authority, local resources and shared Skills. Optionally require independent code review and authorize a single push.
   支持配置团队、岗位绑定、流程、决策权限、本机资源和共享 Skill，可选独立代码审查和单次推送授权。
 
-[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.0...main
+[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.1...main
+[0.3.1]: https://github.com/CY-9497/podweft/releases/tag/v0.3.1
 [0.3.0]: https://github.com/CY-9497/podweft/releases/tag/v0.3.0

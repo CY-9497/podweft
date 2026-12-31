@@ -33,7 +33,7 @@ Send a request to the **Engineering lead** in Orca. Open Podweft in the native r
 | Host | Verified on Orca 1.4.324. The minimum declared version is 1.4.291. Changes to the CLI or local SQLite layout can affect synchronization and usage reporting. Check the installation wizard after an upgrade. |
 | Teams | Each team can publish a default workflow and scenario overrides. Teams share the local ledger, account pools and environments. Skill drafts belong to one team. Applying a private copy requires a dedicated Bot. |
 | Recovery | When delivery is uncertain, check the original chat before resending. Deleted chats may be unavailable. A closed item alone does not prove acceptance. |
-| Metrics | In the development version, phase totals exclude tokens from chats shared across phases. Check **All phases** for the full recorded total. A reply to a direct assignment is not an acceptance decision. |
+| Metrics | Phase totals exclude tokens from chats shared across phases. Check **All phases** for the full recorded total. A reply to a direct assignment is not an acceptance decision. |
 | Updates | Updating Podweft leaves installed Skills in place. Review changes in **Skills** before syncing. Existing chats may need to reload their instructions. |
 | Releases | The 0.3.x line focuses on fixes and compatibility. This README follows the development branch. Features under **Unreleased** may be missing from the latest tag. |
 
@@ -84,7 +84,7 @@ QA checks consecutive releases, rollback and the fallback rule. Preview and live
 - **Node.js 22.16 or later in each Bot’s execution environment** for scheduler commands. The sidebar uses Orca’s bundled runtime. Python is unnecessary.
 - **Prebuilt files included.** The repository ships the Worker, panel and scheduler. Review [local permissions](#compatibility-and-permissions) and the bundled Skills before installing.
 
-**Trying macOS?** The v0.3.0 tag predates Mac support. Use a local checkout or unpacked runtime folder containing this change. From that folder run the following in zsh with the current Orca app open. Adjust the path for a per-user installation.
+**Trying macOS?** The v0.3.1 tag includes experimental macOS support. Full Mac desktop verification is still pending. Use a local checkout or unpacked runtime folder if you want to inspect the latest changes. From that folder run the following in zsh with the current Orca app open. Adjust the path for a per-user installation.
 
 ```zsh
 export ORCA_CLI_COMMAND="/Applications/Orca.app/Contents/Resources/bin/orca"
@@ -163,7 +163,7 @@ The timeline shows 12 requests per page. Dots mark short tasks. Bars include wai
 
 After restarting Orca or Codex, ask the lead in Home to “resume the unfinished requests.” The lead checks each request and its prior effects. A recovery notice starts that check. Look for a reply from the original coordinating chat to confirm progress.
 
-In the development build, the lead keeps the same Home chat when context runs low. The scheduler can rebuild a short index of open requests and pending replies on demand. A context warning alone never opens a new Home, resends work or approves another phase. In **Efficiency**, select a phase to compare its assignments, calls and active time with the previous phase. Suggested checks use available tool records and can include expected test failures.
+The lead keeps the same Home chat when context runs low. The scheduler can rebuild a short index of open requests and pending replies on demand. A context warning alone never opens a new Home, resends work or approves another phase. In **Efficiency**, select a phase to compare its assignments, calls and active time with the previous phase. Suggested checks use available tool records and can include expected test failures.
 
 ## Teams and workflows
 
@@ -200,7 +200,7 @@ Choose **Full development**, **Batch changes**, **Black-box testing**, **Prototy
 
 ![The full development workflow includes human approval, parallel frontend and backend work, integration, independent QA and delivery.](docs/images/workflow-en.png)
 
-**Saving updates the draft.** In the development build, select a template, request type and execution mode. Confirm and check **Published rules**. A team can publish a default and several overrides. Republish after editing. Existing requests keep their snapshots. Check that the local scheduler is up to date in Skills.
+**Saving updates the draft.** Select a template, request type and execution mode. Confirm and check **Published rules**. A team can publish a default and several overrides. Republish after editing. Existing requests keep their snapshots. Check that the local scheduler is up to date in Skills.
 
 | Mode | Behavior |
 | --- | --- |
@@ -278,7 +278,7 @@ The personal branch must be registered, have an existing remote baseline and all
 
 Podweft includes 16 Skills. **Team matrix** shows the intended configuration. **Local mounts** shows the links in each Bot’s directory. The example has 55 shared links across eight roles. The code review row is empty because this team has not added a reviewer.
 
-Labels use compact GitHub-style pills. Click a team, workflow or Skill label to filter the current view, click the selected label again to clear the filter, and press Enter or a comma while editing to add one. Labels organize candidates and match published rules. They never choose a Bot by themselves. A workflow tag must match a rule published by the selected team, and a required Skill must be mounted on its bound Bot.
+Select a Skill label to filter the catalog. Select it again to clear the filter. Press Enter or type a comma to add a label. Team labels organize teams. In a general workflow, select a label to publish an exact routing rule. The current step and its published role binding determine the Bot. If the step requires a Skill, the scheduler checks its mount before dispatch.
 
 ![The Skills panel compares local and bundled scheduler versions and shows shared links for eight Bots.](docs/images/skills-en.png)
 
