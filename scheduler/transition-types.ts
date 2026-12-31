@@ -127,6 +127,7 @@ export interface TransitionTask
       | 'nativeVersion'
       | 'startedNative'
     > {
+  workflow?: import('../engine/workflow').Workflow
   teamScope?: import('../engine/role-binding').TeamScope
   firstHandoff?: { role: string; receipt?: string }
   authority?: import('../engine/authority').AuthorityPolicy
@@ -302,7 +303,8 @@ interface Check extends Note, Receipt {
   completed?: boolean
 }
 interface TransitionFields {
-  new: {
+  'workflow-skip': Note & { role: string; workflowIndex: number }
+  new: import('../engine/workflow-policy').IntakeProfile & {
     title?: string
     project?: string
     criteria?: string[]

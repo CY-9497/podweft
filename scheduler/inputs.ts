@@ -51,6 +51,12 @@ const actions = {
     candidate: text,
     reviewed: z.boolean(),
   }),
+  'workflow-skip': z.looseObject({
+    action: z.literal('workflow-skip'),
+    workflowIndex: z.int().check(z.minimum(0)),
+    role: text,
+    note: text,
+  }),
   approve: z.looseObject({ action: z.literal('approve'), step: text, artifact: text }),
 }
 const action = z.looseObject({ action: text, rev: z.optional(z.int()) })

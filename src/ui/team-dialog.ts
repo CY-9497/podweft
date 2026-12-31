@@ -1,3 +1,5 @@
+import { activeRule, ruleText } from './workflow-labels'
+import { workflowScopes } from '../../engine/workflow-policy'
 import { tr as label, msg } from './i18n'
 import { h, render } from 'vue'
 import { ask, dialog, teams, modal, toast } from '../shared'
@@ -28,7 +30,17 @@ export async function scopeDialog(done: () => unknown) {
     render(
       h('div', [
         h('b', name + ' · ' + msg('已发布版本 ') + bindings.revision),
-        h('p', msg('流程 ') + (workflow.active?.name ?? '—') + ' · ' + msg('授权版本 ') + authority.revision),
+        h(
+          'p',
+          msg('流程 ') +
+            (workflowScopes
+              .filter((scope) => activeRule(workflow, scope) !== undefined)
+              .map((s) => ruleText(workflow, s))
+              .join(' / ') || msg('智能调度')) +
+            ' · ' +
+            msg('授权版本 ') +
+            authority.revision,
+        ),
         h(
           'p',
           msg(

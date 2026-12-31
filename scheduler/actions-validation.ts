@@ -104,6 +104,10 @@ function show(exe: Executable, item: number): Card {
 }
 
 export function finish(home: FilePath, exe: Executable, t: ActionTask, x: Fields) {
+  // Never publish a historical incomplete PASS. A report may be closed with
+  // an explicit negative outcome, which does not represent acceptance.
+  if (t.workflow && !(t.mode === 'report' && (nonempty(t.reportedFailures) || nonempty(t.reportGaps))))
+    ensure(t.workflow.current === t.workflow.stages.length, '流程未完成，不能按验收通过结单')
   ensure(
     t.stage === 'done' &&
       !t.phaseQueue?.length &&

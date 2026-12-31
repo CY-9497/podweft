@@ -297,6 +297,7 @@ var OPS2 = {
   revise: "修订范围",
   candidate: "提交候选",
   review: "提交审批",
+  "workflow-skip": "申请调整流程节点",
   answer: "记录答复",
   build: "进入实施",
   verdict: "验收裁定",
@@ -1105,6 +1106,10 @@ var configMessages = {
   workflow_stale: {
     zh: "配置已变化，请刷新后确认",
     en: "Workflow settings changed. Refresh and review the current version."
+  },
+  workflow_order: {
+    zh: "同组岗位不可重复。负责人仅放首尾并单独成组。独立验收和代码审查放在开发后，与开发分组且各只安排一次。",
+    en: "Use each role once per group. Put the lead alone at the start or end. Schedule verification and review only once each, after development in separate stages from it."
   },
   workflow_roles: {
     zh: "请使用已启用且可派工的岗位，独立验收选择测试工程师",
@@ -3119,6 +3124,10 @@ function options3(x) {
   return Object.fromEntries(Object.entries(x).filter(([key8]) => fields2.includes(key8)));
 }
 function route(x) {
+  ensure(
+    x.workflowKind === void 0 || x.workflowKind === "api" || x.workflowKind === "prototype",
+    "workflowKind 仅用于原型或接口修复"
+  );
   const { materials: docs = {}, workType = "delivery", exposure = "normal" } = x;
   ensure(
     docs && typeof docs === "object" && !Array.isArray(docs) && Object.keys(docs).every((k) => DOCUMENTS.includes(k)),
@@ -6006,6 +6015,15 @@ function _gt(value, params) {
   });
 }
 // @__NO_SIDE_EFFECTS__
+function _gte(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: true
+  });
+}
+// @__NO_SIDE_EFFECTS__
 function _positive(params) {
   return /* @__PURE__ */ _gt(0, params);
 }
@@ -6540,6 +6558,221 @@ function policyRow(db, base, team2) {
   if (!name || name === (value.team ?? value.active?.team)) return value;
 }
 
+// engine/workflow-policy.ts
+function matchScope(workType, profile, highRisk) {
+  if (workType === "verify") return "verify";
+  if (highRisk || profile.size === "L" || profile.size === "XL") return "large";
+  if (profile.workflowKind) return profile.workflowKind;
+  if (profile.smallBatch) return "small";
+  if (workType === "amend" && profile.hasUI === false) return "api";
+  return profile.size === "S" ? "small" : "default";
+}
+
+// engine/workflow.ts
+var activeKey = "podweft:workflow";
+function settings(db, team2) {
+  return policyRow(db, activeKey, team2) ?? { revision: "0", active: null };
+}
+function isCheck(n) {
+  return n.kind === 2 || n.role === "代码审查工程师";
+}
+function bindWorkflow(db, t, profile = {}) {
+  const work = t.strategy?.workType ?? "delivery";
+  if (work !== "verify" && (t.mode !== "delivery" || !["delivery", "amend"].includes(work))) return;
+  const config3 = settings(db, t.teamScope?.team);
+  const scope2 = matchScope(work, profile, t.strategy?.exposure === "high");
+  const override = scope2 !== "default" && Object.hasOwn(config3.routes ?? {}, scope2);
+  const selected2 = override ? config3.routes?.[scope2] : work === "verify" ? null : config3.active;
+  if (selected2)
+    t.workflow = {
+      ...selected2,
+      mode: selected2.mode ?? "guided",
+      scope: override ? scope2 : "default",
+      current: 0,
+      completed: []
+    };
+}
+function workflowNext(flow) {
+  if (!flow || !Array.isArray(flow.stages) || !Array.isArray(flow.completed)) return;
+  const group = flow.stages[flow.current] ?? [];
+  const tasks = group.filter((_, idx) => !flow.completed.includes(idx));
+  const human = tasks.some((n) => n.kind === 1) && tasks.every((n) => n.kind === 1);
+  return {
+    mode: flow.mode ?? "guided",
+    scope: flow.scope ?? "default",
+    ...flow.skipped?.length ? { skipped: flow.skipped } : {},
+    team: flow.team,
+    name: flow.name,
+    revision: flow.revision,
+    index: flow.current,
+    total: flow.stages.length,
+    step: tasks.map((t) => t.label).join(" / "),
+    tasks,
+    ...flow.failure ? { failure: flow.failure } : {},
+    ...human ? { reviewStep: "workflow" } : {}
+  };
+}
+function pinStep(flow, job) {
+  if (!flow || job.restartFor || job.parentRef || !workflowNext(flow)?.tasks.some(
+    (s) => s.kind !== 1 && s.role === job.role && (!job.jointCheck || s.acceptJoint)
+  ))
+    return;
+  job.flowStage = flow.current;
+  job.flowRevision = flow.revision;
+}
+function completePinned(flow, event2, job) {
+  if (!flow || job.flowStage !== flow.current || job.flowRevision !== flow.revision || job.restartFor || job.parentRef)
+    return;
+  recordStep(flow, event2, job.role);
+}
+function recordStep(flow, event2, role2) {
+  if (!flow) return;
+  const group = flow.stages[flow.current];
+  if (!group) return;
+  const review4 = role2 === "代码审查工程师" && ["release", "checked", "review-decision"].includes(event2.op);
+  if (review4 && event2.reviewStatus !== "passed" && event2.reviewStatus !== "blocked") return;
+  const failed2 = group.findIndex(
+    (n, i) => !flow.completed.includes(i) && (n.kind === 1 && event2.op === "answer" && event2.choice === "revise" || n.role === role2 && (review4 || event2.op === "release" || event2.op === "checked") && (review4 && event2.reviewStatus === "blocked" || event2.smokeStatus === "FAIL" || Object.values(event2.results ?? {}).some((r) => r.status === "FAIL")))
+  );
+  if (failed2 >= 0) {
+    const node = group[failed2];
+    flow.failure = {
+      action: ["return", "decide", "hold"][node.fail],
+      role: node.role,
+      label: node.label,
+      index: failed2
+    };
+    return;
+  }
+  const idx = group.findIndex((n, i) => {
+    if (flow.completed.includes(i)) return false;
+    if (n.kind === 1) return event2.op === "answer" && event2.choice === "approve";
+    if (n.role === LEAD) return event2.op === "plan" || event2.op === "verdict" && event2.result === "PASS";
+    if (event2.smokeStatus && event2.smokeStatus !== "PASS") return false;
+    const outcomes = Object.values(event2.results ?? {});
+    if (n.kind === 2 && !outcomes.length || outcomes.some((r) => r.status !== "PASS")) return false;
+    if (review4) return n.role === role2 && event2.reviewStatus === "passed";
+    return (event2.op === "release" || event2.op === "checked") && event2.completed === true && n.role === role2;
+  });
+  if (idx === -1) return;
+  finishNode(flow, idx);
+}
+function finishNode(flow, idx) {
+  const group = flow.stages[flow.current];
+  if (flow.failure?.index === idx) delete flow.failure;
+  flow.completed.push(idx);
+  if (flow.completed.length === group.length) {
+    flow.current++;
+    flow.completed = [];
+  }
+}
+
+// scheduler/workflow-guard.ts
+var remaining = (flow) => flow.stages.slice(flow.current).flatMap((group, n) => group.filter((_, i) => n > 0 || !flow.completed.includes(i)));
+function revisionRoles(flow) {
+  if (flow?.failure?.role !== "用户") return [];
+  for (let i = flow.current; i >= 0; i--) {
+    const roles = flow.stages[i].filter(
+      (n) => n.kind === 0 && n.role !== REVIEWER && n.role !== LEAD && !flow.skipped?.some((s) => s.stage === i && s.role === n.role)
+    ).map((n) => n.role);
+    if (roles.length) return roles;
+  }
+  return [];
+}
+function requireWorkflow(t, event2) {
+  const flow = t.workflow;
+  if (!flow) return;
+  const next2 = workflowNext(flow);
+  if (!next2) throw new ValueError("流程快照无效，请核对本单流程");
+  const { tasks, step: step2 } = next2;
+  const finalLead = flow.current === flow.stages.length - 1 && tasks.length === 1 && tasks[0].role === LEAD;
+  if (event2.op === "verdict" && event2.result === "PASS") {
+    ensure(flow.current === flow.stages.length || finalLead, "流程未完成，不能通过 · " + step2);
+  }
+  if (event2.op === "candidate" && tasks.length && !finalLead) {
+    ensure(
+      tasks.some(isCheck) && tasks.every((n) => isCheck(n) || n.kind === 1),
+      "流程未完成，暂不能提交候选 · " + step2
+    );
+  }
+  if (event2.op !== "reserve") return;
+  const role2 = val(event2, "role");
+  if (role2 === "Worker" && event2.parentRef || event2.restartFor || t.stage === "fix" || t.stage === "diagnose")
+    return;
+  const current4 = tasks.find((n) => n.role === role2);
+  if (current4 && isCheck(current4)) ensure(t.stage === "test", "先冻结候选版本，再按流程验收或审查");
+  if (flow.mode !== "strict") return;
+  if (event2.jointCheck === true || revisionRoles(flow).includes(role2)) return;
+  if (t.stage === "test" && (role2 === QA || role2 === REVIEWER) && !remaining(flow).some((n) => n.role === role2))
+    return;
+  ensure(
+    current4 && current4.kind !== 1 && role2 !== LEAD,
+    "严格流程仅可派当前未完成岗位 · " + (step2 || "已完成")
+  );
+}
+function skipWorkflow(t, event2) {
+  const flow = t.workflow;
+  if (!flow || flow.current !== event2.workflowIndex || !["plan", "build"].includes(t.stage) || !t.run)
+    throw new ValueError("请核对当前流程阶段");
+  ensure(
+    !pending(t) && ![
+      t.approval,
+      t.changeDraft,
+      t.jobs,
+      waits(t),
+      t.checkStop,
+      t.handoffs,
+      t.recoveryLimit,
+      t.workspaceWait,
+      t.repair,
+      flow.failure
+    ].some(nonempty),
+    "先核实审批、派工及失败记录"
+  );
+  const role2 = val(event2, "role"), reason = val(event2, "note", 500);
+  const node = workflowNext(flow)?.tasks.find((n) => n.role === role2);
+  if (!node || node.kind !== 0 || role2 === QA || role2 === REVIEWER || role2 === LEAD)
+    throw new ValueError("只允许调整当前待执行的普通岗位");
+  if (flow.mode === "strict") {
+    return start(
+      t,
+      {
+        note: "申请跳过流程节点「" + node.label + "」 · " + role2 + " · " + reason,
+        artifact: node.work || node.label
+      },
+      "workflow",
+      {
+        workflowIndex: flow.current,
+        workflowRevision: flow.revision,
+        workflowSkip: { role: role2, reason }
+      }
+    );
+  }
+  omit2(flow, role2, reason);
+  t.next = "已记录流程调整 · " + reason;
+  return null;
+}
+function omit2(flow, role2, reason, request2) {
+  const stage = flow.current, group = flow.stages[stage];
+  const index = group?.findIndex((n, i) => n.role === role2 && !flow.completed.includes(i));
+  ensure(index >= 0, "流程节点已变化");
+  (flow.skipped ??= []).push({
+    stage,
+    role: role2,
+    label: group[index].label,
+    reason,
+    ...request2 ? { request: request2 } : {}
+  });
+  finishNode(flow, index);
+}
+function restartWorkflow(flow) {
+  flow.current = 0;
+  flow.completed = [];
+  delete flow.failure;
+  delete flow.skipped;
+  recordStep(flow, { op: "plan" });
+}
+
 // scheduler/workflow-failure.ts
 function applyFailurePolicy(t, event2) {
   const f = t.workflow?.failure;
@@ -6587,82 +6820,6 @@ function enqueue(t, queue) {
 
 // scheduler/approval.ts
 var import_node_util7 = require("node:util");
-
-// engine/workflow.ts
-var activeKey = "podweft:workflow";
-function settings(db, team2) {
-  return policyRow(db, activeKey, team2) ?? { revision: "0", active: null };
-}
-function bindWorkflow(db, t) {
-  if (t.mode !== "delivery" || !["delivery", "amend"].includes(t.strategy?.workType ?? "delivery")) return;
-  const { active: active2 } = settings(db, t.teamScope?.team);
-  if (active2) t.workflow = { ...active2, current: 0, completed: [] };
-}
-function workflowNext(flow) {
-  if (!flow || !Array.isArray(flow.stages) || !Array.isArray(flow.completed)) return;
-  const group = flow.stages[flow.current] ?? [];
-  const tasks = group.filter((_, idx) => !flow.completed.includes(idx));
-  const human = tasks.some((n) => n.kind === 1) && tasks.every((n) => n.kind === 1);
-  return {
-    team: flow.team,
-    name: flow.name,
-    revision: flow.revision,
-    index: flow.current,
-    total: flow.stages.length,
-    step: tasks.map((t) => t.label).join(" / "),
-    tasks,
-    ...flow.failure ? { failure: flow.failure } : {},
-    ...human ? { reviewStep: "workflow" } : {}
-  };
-}
-function pinStep(flow, job) {
-  if (!flow || job.restartFor || job.parentRef || !workflowNext(flow)?.tasks.some((s) => s.kind !== 1 && s.role === job.role))
-    return;
-  job.flowStage = flow.current;
-  job.flowRevision = flow.revision;
-}
-function completePinned(flow, event2, job) {
-  if (!flow || job.flowStage !== flow.current || job.flowRevision !== flow.revision || job.restartFor || job.parentRef)
-    return;
-  recordStep(flow, event2, job.role);
-}
-function recordStep(flow, event2, role2) {
-  if (!flow) return;
-  const group = flow.stages[flow.current];
-  if (!group) return;
-  const review4 = role2 === "代码审查工程师" && ["release", "checked", "review-decision"].includes(event2.op);
-  if (review4 && event2.reviewStatus !== "passed" && event2.reviewStatus !== "blocked") return;
-  const failed2 = group.findIndex(
-    (n, i) => !flow.completed.includes(i) && (n.kind === 1 && event2.op === "answer" && event2.choice === "revise" || n.role === role2 && (review4 || event2.op === "release" || event2.op === "checked") && (review4 && event2.reviewStatus === "blocked" || event2.smokeStatus === "FAIL" || Object.values(event2.results ?? {}).some((r) => r.status === "FAIL")))
-  );
-  if (failed2 >= 0) {
-    const node = group[failed2];
-    flow.failure = {
-      action: ["return", "decide", "hold"][node.fail],
-      role: node.role,
-      label: node.label,
-      index: failed2
-    };
-    return;
-  }
-  const idx = group.findIndex((n, i) => {
-    if (flow.completed.includes(i)) return false;
-    if (n.kind === 1) return event2.op === "answer" && event2.choice === "approve";
-    if (n.role === LEAD) return event2.op === "plan" || event2.op === "verdict" && event2.result === "PASS";
-    if (event2.smokeStatus && event2.smokeStatus !== "PASS") return false;
-    const outcomes = Object.values(event2.results ?? {});
-    if (n.kind === 2 && !outcomes.length || outcomes.some((r) => r.status !== "PASS")) return false;
-    if (review4) return n.role === role2 && event2.reviewStatus === "passed";
-    return (event2.op === "release" || event2.op === "checked") && event2.completed === true && n.role === role2;
-  });
-  if (idx === -1) return;
-  if (flow.failure?.index === idx) delete flow.failure;
-  flow.completed.push(idx);
-  if (flow.completed.length === group.length) {
-    flow.current++;
-    flow.completed = [];
-  }
-}
 
 // scheduler/handoff.ts
 var import_node_util5 = require("node:util");
@@ -8291,9 +8448,9 @@ function extend2(t, x, queued2) {
 // scheduler/review-card.ts
 function ask2(cli2, exe, n, a, version2) {
   ensure(Object.hasOwn(LABELS, a.step), "审批节点无效");
-  const label2 = LABELS[a.step];
+  const label2 = a.workflowSkip ? "跳过指定流程节点" : LABELS[a.step];
   const title2 = "#" + n + " · v" + a.version + " · " + label2;
-  const cancel2 = a.step === "choice" ? "放弃本方案" : a.step === "change" ? "放弃本次变更" : a.step === "operations" ? "本次不更新" : "取消需求";
+  const cancel2 = a.workflowSkip ? "保留原流程" : a.step === "choice" ? "放弃本方案" : a.step === "change" ? "放弃本次变更" : a.step === "operations" ? "本次不更新" : "取消需求";
   const msg = [
     title2,
     a.summary,
@@ -8371,7 +8528,10 @@ function guard3(t, x) {
   const step2 = pending(t);
   const prior = x.job ? waits(t)[x.job.trim()] : void 0;
   const writes = (v) => v?.buildTool || v?.dataMode === "write" || v?.dataMode === "create" || v?.resources?.some((k) => k.trim().toLowerCase().startsWith("file:"));
-  if (workflowNext(t.workflow)?.reviewStep && (op === "reserve" && (writes(x) || writes(prior)) || ["build", "candidate", "commit", "integrate", "adopt", "reconcile-branch"].includes(op) || op === "verdict" && x.result === "PASS"))
+  const authors = revisionRoles(t.workflow);
+  const revision = op === "reserve" && x.role && authors.includes(x.role);
+  const commitRevision = op === "commit" && x.job && authors.includes(t.jobs[x.job]?.role);
+  if (!revision && !commitRevision && workflowNext(t.workflow)?.reviewStep && (op === "reserve" && (writes(x) || writes(prior)) || ["build", "candidate", "commit", "integrate", "adopt", "reconcile-branch"].includes(op) || op === "verdict" && x.result === "PASS"))
     throw new ValueError("当前流程确认尚未完成，先提交本步材料并核实用户答复");
   if (nonempty(t.approval)) {
     ensure(
@@ -8544,6 +8704,14 @@ function answer(t, x) {
   if (step2 === "operations") return decided(t, a, choice2);
   if (step2 === "choice") {
     t.next = (choice2 === "cancel" ? "放弃本方案，原需求保留" : choice2 === "revise" ? "按用户意见修订本方案" : "按已确认方案继续") + " · " + note;
+    return null;
+  }
+  if (a.workflowSkip) {
+    const flow = t.workflow;
+    if (!flow || step2 !== "workflow" || a.workflowIndex !== flow.current || a.workflowRevision !== flow.revision)
+      throw new ValueError("流程调整已过期");
+    if (choice2 === "approve") omit2(flow, a.workflowSkip.role, a.workflowSkip.reason, a.id);
+    else t.next = "保留原流程 · " + note;
     return null;
   }
   if (choice2 === "cancel") {
@@ -9230,6 +9398,7 @@ var needsActiveCard = /* @__PURE__ */ new Set([
   "ops-review",
   "ops-take",
   "review",
+  "workflow-skip",
   "change",
   "repair-review",
   "code-review",
@@ -10797,7 +10966,6 @@ function candidate3(t, event2) {
   return null;
 }
 function requirePassEvidence(t) {
-  requireReview(t);
   if (!nonempty(t.verification) && required2(t)) {
     ensure(valid2(t) && t.caseReport?.file, "缺少测试设计或结果文档");
   }
@@ -10919,7 +11087,11 @@ function verdict(t, event2) {
   if (Object.hasOwn(event2, "tester")) {
     ensure(val(event2, "tester") === assignment(t), "验收人与本轮派工不符");
   }
-  if (result3 === "PASS") requirePassEvidence(t);
+  if (result3 === "PASS") {
+    requireReview(t);
+    requireWorkflow(t, event2);
+    requirePassEvidence(t);
+  }
   assess(t, event2);
   if (result3 === "PASS") return pass(t, event2);
   if (result3 === "BLOCKED") return block2(t, event2);
@@ -11107,7 +11279,7 @@ function build(t, event2, db) {
     );
     t.caseSource = prior.source;
   }
-  if (event2.verification === void 0 && event2.risk === "low" && t.strategy?.exposure === "low" && t.review?.size === "S" && t.workspace?.mode === "write" && event2.integration === "source" && !t.independentRequired) {
+  if (event2.verification === void 0 && event2.risk === "low" && t.strategy?.exposure === "low" && t.review?.size === "S" && t.workspace?.mode === "write" && event2.integration === "source" && !t.independentRequired && !t.workflow?.stages.some((group) => group.some((n) => n.kind === 2))) {
     event2 = { ...event2, verification: "self", validation: "source", role: event2.role ?? t.owner };
   }
   plan2(t, event2);
@@ -11119,6 +11291,8 @@ function build(t, event2, db) {
     strategy.exposure = "high";
   }
   const independent3 = !Object.hasOwn(event2, "verification") || event2.verification === "independent";
+  if (t.workflow?.stages.some((group) => group.some((n) => n.kind === 2)))
+    ensure(independent3, "当前流程要求独立验收");
   if (t.independentRequired) ensure(independent3, "本单已明确独立核验");
   if (t.strategy?.exposure === "high") ensure(independent3, "高风险保留独立验收");
   if (event2.codeReviewRequired !== void 0) {
@@ -11268,7 +11442,10 @@ function apply2(task, event2, rows, db) {
   at(event2, "op");
   at(task, "stage");
   at(task, "jobs");
+  if (event2.op === "candidate" || event2.op === "reserve") requireWorkflow(task, event2);
   switch (event2.op) {
+    case "workflow-skip":
+      return skipWorkflow(task, event2);
     case "sync":
       task.synced = at(task, "rev");
       return null;
@@ -11741,7 +11918,7 @@ function mutate(db, x, actor = null, observedRef = null) {
     begin(t, x);
     const scope2 = resolveTeam(db, x.team);
     if (scope2) t.teamScope = scope2;
-    bindWorkflow(db, t);
+    bindWorkflow(db, t, x);
     t.authority = snapshotAuthority(db, scope2?.team);
     if (["coordinatorChat", "requestRef", "parentChat", "intakeId"].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data);
@@ -11902,7 +12079,9 @@ function mutate(db, x, actor = null, observedRef = null) {
       const { status: status4, flowRevision, flowStage } = t.codeReview;
       completePinned(t.workflow, { op, reviewStatus: status4 }, { role: REVIEWER, flowStage, flowRevision });
     }
-    if (op === "plan" || op === "verdict") recordStep(t.workflow, x);
+    if (op === "reopen" || op === "verdict" && x.result === "PASS" && t.stage === "plan")
+      restartWorkflow(t.workflow);
+    else if (op === "plan" || op === "verdict") recordStep(t.workflow, x);
   }
   if (t.workflow?.failure && ["verdict", "answer", "review-decision"].includes(op)) applyFailurePolicy(t, x);
   record3(t, x, tracked);
@@ -12027,7 +12206,15 @@ function mutate(db, x, actor = null, observedRef = null) {
       singleUse: true
     };
   }
-  if (nonempty(t.approval) && ["request-decision", "review", "change", "repair-review", "ops-review", "answer"].includes(op)) {
+  if (nonempty(t.approval) && [
+    "request-decision",
+    "review",
+    "workflow-skip",
+    "change",
+    "repair-review",
+    "ops-review",
+    "answer"
+  ].includes(op)) {
     result3.approval = { ...at(t, "approval") };
     if (op === "answer") {
       result3.approval.summary = "已暂缓，原请求保留。" + result3.approval.summary;
@@ -12061,6 +12248,7 @@ function intake_options(x) {
   const fields2 = [
     "environment",
     "topic",
+    "workflowKind",
     "team",
     "relatedItem",
     "independentRequired",
@@ -12744,6 +12932,12 @@ var actions = {
     candidate: text4,
     reviewed: boolean2()
   }),
+  "workflow-skip": looseObject({
+    action: literal("workflow-skip"),
+    workflowIndex: int2().check(_gte(0)),
+    role: text4,
+    note: text4
+  }),
   approve: looseObject({ action: literal("approve"), step: text4, artifact: text4 })
 };
 var action = looseObject({ action: text4, rev: optional(int2()) });
@@ -13139,6 +13333,7 @@ var requiresCard = /* @__PURE__ */ new Set([
   "ops-result",
   "ops-drop",
   "review",
+  "workflow-skip",
   "change",
   "repair-review",
   "review-decision",
@@ -15337,6 +15532,9 @@ function readCards(p, op, item, capture, onDispatch) {
   if (flow)
     Object.assign(card2, {
       workflow: {
+        mode: flow.mode,
+        scope: flow.scope,
+        skipped: flow.skipped,
         team: flow.team,
         name: flow.name,
         revision: flow.revision,
@@ -15813,8 +16011,8 @@ function service_notice(records) {
 function summary2(t, value) {
   const notice = service_notice(services(t));
   if (!notice || typeof value !== "string" || value.startsWith(notice)) return value;
-  const remaining = 500 - [...notice].length;
-  ensure([...value].length <= remaining, "有异常组件，请单列事实并精简摘要至 " + remaining + " 字");
+  const remaining2 = 500 - [...notice].length;
+  ensure([...value].length <= remaining2, "有异常组件，请单列事实并精简摘要至 " + remaining2 + " 字");
   return notice + value;
 }
 function jobStatus(t) {
@@ -15962,11 +16160,17 @@ function status3(t) {
   const workflow = workflowNext(t.workflow);
   if (workflow) {
     n.workflow = workflow;
+    if (!n.nextAction && !n.awaiting && !n.dispatch && !n.devCheck && !n.queuedJobs && !nonempty(t.jobs) && t.stage === "build" && workflow.tasks.length) {
+      const ready3 = workflow.tasks.some(isCheck) || workflow.tasks.length === 1 && workflow.tasks[0].role === LEAD;
+      hint = ready3 ? "核实交付后用 verify 冻结候选版本" : "按当前流程派工 · " + workflow.step;
+    }
     if (n.reviewStep === "workflow" && n.nextAction === "prepare-review")
-      hint = "准备流程确认 · " + workflow.step + "。用 approve 提交本步实际材料，等待用户答复。";
+      hint = (revisionRoles(t.workflow).length ? "按退回意见核实原岗修订 · " + revisionRoles(t.workflow).join("、") + "。" : "") + "准备流程确认 · " + workflow.step + "。用 approve 提交本步实际材料，等待用户答复。";
     if (!n.awaiting && !n.nextAction && !t.approval && !nonempty(t.jobs) && !n.queuedJobs && ["plan", "build", "test", "fix"].includes(t.stage) && !workflow.reviewStep && workflow.tasks.length && !n.dispatch && !n.devCheck)
       n.suggestedRoles = [
-        ...new Set(workflow.tasks.filter((r) => r.kind !== 1 && r.roleId !== "r0").map((r) => r.role))
+        ...new Set(
+          workflow.tasks.filter((r) => r.kind !== 1 && r.role !== LEAD && (!isCheck(r) || t.stage === "test")).map((r) => r.role)
+        )
       ];
   }
   if (!n.awaiting && !n.nextAction && !t.approval && n.decision?.action === "review") hint = n.decision.reason;
@@ -16143,6 +16347,8 @@ function show(exe, item) {
   return card2;
 }
 function finish(home2, exe, t, x) {
+  if (t.workflow && !(t.mode === "report" && (nonempty(t.reportedFailures) || nonempty(t.reportGaps))))
+    ensure(t.workflow.current === t.workflow.stages.length, "流程未完成，不能按验收通过结单");
   ensure(
     t.stage === "done" && !t.phaseQueue?.length && !t.externalClosure && !nonempty(t.jobs) && !nonempty(waits(t)) && !nonempty(t.checkStop) && !nonempty(t.handoffs) && !nonempty(t.approval),
     "尚未完成裁决或仍有在途资源"
@@ -16222,6 +16428,7 @@ var ACTIONS = {
   verify: "candidate",
   decide: "verdict",
   approve: "review",
+  "workflow-skip": "workflow-skip",
   change: "change",
   attach: "attach",
   finish: "sync"

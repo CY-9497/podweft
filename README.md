@@ -31,7 +31,7 @@ Send a request to the **Engineering lead** in Orca. Open Podweft in the native r
 | Area | What to expect |
 | --- | --- |
 | Host | Verified on Orca 1.4.324. The minimum declared version is 1.4.291. Changes to the CLI or local SQLite layout can affect synchronization and usage reporting. Check the installation wizard after an upgrade. |
-| Teams | Each team can activate one workflow. Teams share the local ledger, account pools and environments. Changing a shared Bot or Skill affects all teams using it. |
+| Teams | Each team can publish a default workflow and scenario overrides. Teams share the local ledger, account pools and environments. Changing a shared Bot or Skill affects all teams using it. |
 | Recovery | When delivery is uncertain, check the original chat before resending. Deleted chats may be unavailable. A closed item alone does not prove acceptance. |
 | Metrics | In the development version, phase totals exclude tokens from chats shared across phases. Check **All phases** for the full recorded total. A reply to a direct assignment is not an acceptance decision. |
 | Updates | Updating Podweft leaves installed Skills in place. Review changes in **Skills** before syncing. Existing chats may need to reload their instructions. |
@@ -188,7 +188,17 @@ Choose **Full development**, **Batch changes**, **Black-box testing**, **Prototy
 
 ![The full development workflow includes human approval, parallel frontend and backend work, integration, independent QA and delivery.](docs/images/workflow-en.png)
 
-**Saving updates the draft.** Choose **Activate this workflow** to use it for future delivery requests and incremental changes. A team can have one active workflow. Reactivate it after editing. Existing requests retain their original version. Read-only checks, reports and maintenance keep their own procedures.
+**Saving updates the draft.** In the development build, select a template, request type and execution mode. Confirm and check **Published rules**. A team can publish a default and several overrides. Republish after editing. Existing requests keep their snapshots. Check that the local scheduler is up to date in Skills.
+
+| Mode | Behavior |
+| --- | --- |
+| Smart scheduling | Use the existing procedures. Set an explicit override to keep small changes out of a default template. |
+| Guided workflow | Extra assignments are allowed. Omitting an ordinary task requires a reason. Early receipts never complete later steps. |
+| Strict workflow | Assign primary work in stage order. Each omitted ordinary task requires explicit human approval in the original Orca item. Repairs, integration checks and mandatory verification retain their existing safeguards. |
+
+For example, make routine deliveries guided, large or high-risk requests strict and small changes smart. Intake checks large or high-risk work first, then prototypes, API fixes and small changes. A missing override falls back to the default. Standalone verification needs its own rule. Regular reports, research and maintenance keep their existing procedures.
+
+Both template modes check execution tasks before freezing a candidate and check completion before accepting and closing the request. Human approvals, independent QA and code review cannot be waived.
 
 The scheduler checks whether each step is complete and verifies approvals and acceptance results. Parallel steps must all finish before the next stage. On failure, the policy can direct work back to the original role, ask the lead to decide, or pause after a confirmed failure. The lead dispatches the work. Saving or activating a template sends no messages.
 

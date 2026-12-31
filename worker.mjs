@@ -1709,6 +1709,10 @@ function nullable(innerType) {
   });
 }
 
+// engine/workflow-policy.ts
+var workflowScopes = ["default", "small", "large", "prototype", "api", "verify"];
+var workflowModes = ["smart", "guided", "strict"];
+
 // engine/labels.ts
 var STAGES = {
   queued: "待安排",
@@ -1745,6 +1749,7 @@ var OPS = {
   revise: "修订范围",
   candidate: "提交候选",
   review: "提交审批",
+  "workflow-skip": "申请调整流程节点",
   answer: "记录答复",
   build: "进入实施",
   verdict: "验收裁定",
@@ -1943,6 +1948,7 @@ var role = looseObject({
   authority: optional(authority)
 });
 var step = looseObject({
+  acceptJoint: optional(bool),
   label: text2,
   owner: union([text2, index]),
   kind: index,
@@ -2017,7 +2023,14 @@ var inputs = {
   }),
   workflow: union([
     strictObject(settingsQuery),
-    strictObject({ ...team, revision: ref, flow: index, enabled: bool })
+    strictObject({
+      ...team,
+      revision: ref,
+      flow: index,
+      enabled: bool,
+      mode: optional(literal(workflowModes)),
+      scope: optional(literal(workflowScopes))
+    })
   ]),
   roleDuty: union([
     object({ ...assignment, action: literal("preview") }),
@@ -2952,15 +2965,15 @@ var profiles = [
 ];
 function roleProfiles(language2) {
   return profiles.map((p, i) => {
-    const [summary, delivery] = language2 === "en" ? p.enUS : p.zh;
-    const purpose = summary.split(/(?<=[。.]\s?)/u)[0].trim();
-    const duty = summary + "\n\n" + practiceText(i, language2) + "\n\n" + (language2 === "en" ? "Delivery criteria" : "【交付标准】") + "\n" + delivery;
+    const [summary2, delivery] = language2 === "en" ? p.enUS : p.zh;
+    const purpose = summary2.split(/(?<=[。.]\s?)/u)[0].trim();
+    const duty = summary2 + "\n\n" + practiceText(i, language2) + "\n\n" + (language2 === "en" ? "Delivery criteria" : "【交付标准】") + "\n" + delivery;
     return {
       id: "r" + i,
       name: p.name,
       en: p.en,
       purpose,
-      summary,
+      summary: summary2,
       duty,
       delivery,
       peers: p.peers.map((n) => "r" + n)
@@ -3482,6 +3495,10 @@ var configMessages = {
     zh: "配置已变化，请刷新后确认",
     en: "Workflow settings changed. Refresh and review the current version."
   },
+  workflow_order: {
+    zh: "同组岗位不可重复。负责人仅放首尾并单独成组。独立验收和代码审查放在开发后，与开发分组且各只安排一次。",
+    en: "Use each role once per group. Put the lead alone at the start or end. Schedule verification and review only once each, after development in separate stages from it."
+  },
   workflow_roles: {
     zh: "请使用已启用且可派工的岗位，独立验收选择测试工程师",
     en: "Choose enabled roles that can receive assignments. Select the test engineer for independent verification."
@@ -3514,11 +3531,12 @@ function snapshot(input, saved) {
   if (!valid2(team2) || !valid2(flow?.name) || !flow.steps?.length) throw Error();
   const stages = flow.steps.map((row) => {
     if (!row.length) throw Error();
-    return row.map(({ owner, label: label2, kind, work, fail }) => {
+    return row.map(({ owner, label: label2, kind, work, fail, acceptJoint }) => {
       const role3 = config3.roles.find((r) => r.id === owner);
       if (![0, 1, 2].includes(kind) || ![0, 1, 2].includes(fail) || !valid2(label2) || typeof work !== "string" || kind !== 1 && (!role3?.on || !valid2(role3.name) || !ROLES.has(roleKey(role3))) || kind === 2 && (!role3 || roleKey(role3) !== "测试工程师"))
         throw Error();
       return {
+        ...acceptJoint === true && kind === 0 ? { acceptJoint: true } : {},
         roleId: kind === 1 ? "user" : owner,
         role: kind === 1 ? "用户" : roleKey(role3),
         label: label2,
@@ -3528,18 +3546,40 @@ function snapshot(input, saved) {
       };
     });
   });
-  const data = { name: flow.name, team: team2, stages };
+  const mode = input.mode === "strict" ? "strict" : "guided";
+  const data = { name: flow.name, team: team2, stages, mode };
   return { ...data, revision: digest(canonicalJson(data)).slice(0, 12) };
 }
 function settings2(db, team2) {
   return policyRow(db, activeKey, team2) ?? { revision: "0", active: null };
 }
-function display2({ active, revision: revision2 }, error) {
+function summary(t) {
+  return t ? { name: t.name, team: t.team, revision: t.revision, mode: t.mode ?? "guided" } : null;
+}
+function display2({ active, revision: revision2, routes }, error) {
   return {
     revision: revision2,
-    active: active ? { team: active.team, name: active.name, revision: active.revision } : null,
+    active: summary(active),
+    ...routes && Object.keys(routes).length ? { routes: Object.fromEntries(Object.entries(routes).map(([key6, t]) => [key6, summary(t)])) } : {},
     ...error ? configFailure(error) : {}
   };
+}
+function isCheck(n) {
+  return n.kind === 2 || n.role === "代码审查工程师";
+}
+function ordered({ stages }) {
+  const checks = /* @__PURE__ */ new Set();
+  return stages.every((row, i) => {
+    if (new Set(row.map((n) => n.role)).size !== row.length) return false;
+    if (row.some((n) => n.role === LEAD)) return row.length === 1 && (i === 0 || i === stages.length - 1);
+    const checking = row.filter(isCheck);
+    if ((checks.size || checking.length) && row.some((n) => n.kind !== 1 && !isCheck(n))) return false;
+    for (const node of checking) {
+      if (checks.has(node.role)) return false;
+      checks.add(node.role);
+    }
+    return true;
+  });
 }
 function workflowSettings(file2, saved, input, selected) {
   const empty2 = { revision: "0", active: null };
@@ -3554,15 +3594,28 @@ function workflowSettings(file2, saved, input, selected) {
       if (!name || input.confirmed !== true || typeof input.enabled !== "boolean" || input.revision !== current2.revision)
         return display2(current2, "workflow_stale");
       let active = null;
+      const { scope = "default", mode = "guided" } = input;
+      if (!workflowScopes.includes(scope) || !workflowModes.includes(mode))
+        return display2(current2, "workflow_stale");
       if (input.enabled) {
         if (!saved || input.version !== saved.version) return display2(current2, "workflow_stale");
         try {
-          active = snapshot(input, saved);
+          if (mode !== "smart") {
+            active = snapshot(input, saved);
+            if (!ordered(active)) return display2(current2, "workflow_order");
+          }
         } catch {
           return display2(current2, "workflow_roles");
         }
       }
-      const next = { revision: String(Number(current2.revision) + 1), active };
+      const next = { ...current2, revision: String(Number(current2.revision) + 1) };
+      if (scope === "default") next.active = active;
+      else {
+        const routes = { ...current2.routes };
+        if (input.enabled) routes[scope] = active;
+        else delete routes[scope];
+        next.routes = routes;
+      }
       putPolicy(db, activeKey, name, next);
       return display2(next);
     },
@@ -3575,6 +3628,9 @@ function workflowNext(flow) {
   const tasks = group.filter((_, idx) => !flow.completed.includes(idx));
   const human = tasks.some((n) => n.kind === 1) && tasks.every((n) => n.kind === 1);
   return {
+    mode: flow.mode ?? "guided",
+    scope: flow.scope ?? "default",
+    ...flow.skipped?.length ? { skipped: flow.skipped } : {},
     team: flow.team,
     name: flow.name,
     revision: flow.revision,
@@ -6555,6 +6611,9 @@ function readCards(p, op, item2, capture, onDispatch) {
   if (flow)
     Object.assign(card, {
       workflow: {
+        mode: flow.mode,
+        scope: flow.scope,
+        skipped: flow.skipped,
         team: flow.team,
         name: flow.name,
         revision: flow.revision,

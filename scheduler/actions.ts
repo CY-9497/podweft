@@ -49,6 +49,7 @@ export const ACTIONS = {
   verify: 'candidate',
   decide: 'verdict',
   approve: 'review',
+  'workflow-skip': 'workflow-skip',
   change: 'change',
   attach: 'attach',
   finish: 'sync',

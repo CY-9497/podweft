@@ -136,6 +136,7 @@ const requiresCard = new Set([
   'ops-result',
   'ops-drop',
   'review',
+  'workflow-skip',
   'change',
   'repair-review',
   'review-decision',

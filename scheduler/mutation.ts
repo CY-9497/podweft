@@ -1,3 +1,4 @@
+import { restartWorkflow } from './workflow-guard'
 import { applyFailurePolicy } from './workflow-failure'
 import { saveTransfer } from './transfer'
 import { enqueue } from './phases'
@@ -95,7 +96,7 @@ export function mutate(
     policy.begin(t, x)
     const scope = resolveTeam(db, x.team)
     if (scope) t.teamScope = scope
-    bindWorkflow(db, t)
+    bindWorkflow(db, t, x)
     t.authority = snapshotAuthority(db, scope?.team)
     if (['coordinatorChat', 'requestRef', 'parentChat', 'intakeId'].some((k) => Object.hasOwn(x, k))) {
       register_route(t, x, data)
@@ -286,7 +287,9 @@ export function mutate(
       const { status, flowRevision, flowStage } = t.codeReview
       completePinned(t.workflow, { op, reviewStatus: status }, { role: REVIEWER, flowStage, flowRevision })
     }
-    if (op === 'plan' || op === 'verdict') recordStep(t.workflow, x)
+    if (op === 'reopen' || (op === 'verdict' && x.result === 'PASS' && t.stage === 'plan'))
+      restartWorkflow(t.workflow)
+    else if (op === 'plan' || op === 'verdict') recordStep(t.workflow, x)
   }
   if (t.workflow?.failure && ['verdict', 'answer', 'review-decision'].includes(op)) applyFailurePolicy(t, x)
   task_graph.record(t, x, tracked)
@@ -423,7 +426,15 @@ export function mutate(
   }
   if (
     nonempty(t.approval) &&
-    ['request-decision', 'review', 'change', 'repair-review', 'ops-review', 'answer'].includes(op)
+    [
+      'request-decision',
+      'review',
+      'workflow-skip',
+      'change',
+      'repair-review',
+      'ops-review',
+      'answer',
+    ].includes(op)
   ) {
     result.approval = { ...at(t, 'approval') }
     if (op === 'answer') {

@@ -9,14 +9,15 @@ export function ask(
   cli: Host,
   exe: Executable,
   n: number,
-  a: Pick<Request, 'step' | 'id' | 'version' | 'summary' | 'artifact'>,
+  a: Pick<Request, 'step' | 'id' | 'version' | 'summary' | 'artifact' | 'workflowSkip'>,
   version: number,
 ) {
   ensure(Object.hasOwn(LABELS, a.step), '审批节点无效')
-  const label = LABELS[a.step]
+  const label = a.workflowSkip ? '跳过指定流程节点' : LABELS[a.step]
   const title = '#' + n + ' · v' + a.version + ' · ' + label
-  const cancel =
-    a.step === 'choice'
+  const cancel = a.workflowSkip
+    ? '保留原流程'
+    : a.step === 'choice'
       ? '放弃本方案'
       : a.step === 'change'
         ? '放弃本次变更'

@@ -29,6 +29,7 @@ import { publishAuthority, ticketDialog } from './ui/authority-dialog'
 import { Org } from './organization'
 import {
   workflowPage,
+  upgradeIntegration,
   affectedBots,
   dirtySkill,
   loadSkill,
@@ -465,8 +466,12 @@ async function refresh(force = true) {
       }
     }
   } else if (target === Page.Workflows) {
-    const status = await ask('workflow', { selected: teams[state.team] }).catch(() => null)
+    const [status, diagnostic] = await Promise.all([
+      ask('workflow', { selected: teams[state.team] }).catch(() => null),
+      ask('diagnostics').catch(() => null),
+    ])
     if (!current()) return
+    state.workflowReady = diagnostic?.scripts === 'match'
     if (!state.workflowBusy) state.workflow = status
   } else if (target === Page.Resources) {
     const result = await ask('resources').catch(() => null)
@@ -730,6 +735,8 @@ async function click(e: MouseEvent) {
     case 'team':
       await ask('chooseTeam', { index: n })
       state.team = n
+      state.flowMode = 'guided'
+      state.flowScope = 'default'
       state.cfg = templates[n]
       modal.close()
       showFlow(0)
@@ -1031,6 +1038,7 @@ async function boot() {
   first.defs = defaults(first)
   teams.splice(0, teams.length, ...(saved.settings?.teams || ['研发团队']))
   templates.splice(0, templates.length, ...(saved.settings?.templates || [first]).map(upgradeTeam))
+  for (const team of templates) if (upgradeIntegration(team)) state.teamMigrationPending = true
   state.team = saved.selected >= 0 && saved.selected < templates.length ? saved.selected : 0
   state.cfg = templates[state.team]
   showFlow(0)

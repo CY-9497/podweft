@@ -1,3 +1,4 @@
+import { requireWorkflow } from './workflow-guard'
 import { requireReview } from './code-review'
 import { recordIssue } from './phases'
 import * as evolution from './evolution'
@@ -54,7 +55,6 @@ export function candidate(t: TransitionTask, event: TransitionEvent<'candidate'>
 }
 
 function requirePassEvidence(t: TransitionTask) {
-  requireReview(t)
   if (!nonempty(t.verification) && casebook.required(t)) {
     ensure(casebook.valid(t) && t.caseReport?.file, '缺少测试设计或结果文档')
   }
@@ -188,7 +188,11 @@ export function verdict(t: TransitionTask, event: Verdict): null {
   if (Object.hasOwn(event, 'tester')) {
     ensure(val(event, 'tester') === assignment(t), '验收人与本轮派工不符')
   }
-  if (result === 'PASS') requirePassEvidence(t)
+  if (result === 'PASS') {
+    requireReview(t)
+    requireWorkflow(t, event)
+    requirePassEvidence(t)
+  }
   policy.assess(t, event)
   if (result === 'PASS') return pass(t, event)
   if (result === 'BLOCKED') return block(t, event)

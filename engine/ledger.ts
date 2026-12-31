@@ -389,6 +389,9 @@ export function readCards(
   if (flow)
     Object.assign(card, {
       workflow: {
+        mode: flow.mode,
+        scope: flow.scope,
+        skipped: flow.skipped,
         team: flow.team,
         name: flow.name,
         revision: flow.revision,

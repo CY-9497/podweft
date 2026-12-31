@@ -1,3 +1,4 @@
+import { modeText, scopeText } from './workflow-labels'
 import { tr, msg, type MessageKey } from './i18n'
 import { reviewPanel } from './review-panel'
 import { RunPaths } from './run-paths'
@@ -418,11 +419,21 @@ function runStatus(s: ReplayState) {
     workflow
       ? h('span', [
           h('b', msg('流程 · ')),
-          [workflow.team, tr(workflow.name), workflow.revision, workflow.step ? tr(workflow.step) : '']
+          [
+            workflow.team,
+            workflow.scope ? scopeText(workflow.scope) : '',
+            tr(workflow.name),
+            workflow.mode ? modeText(workflow.mode) : '',
+            workflow.revision,
+            workflow.step ? tr(workflow.step) : msg('节点已完成'),
+          ]
             .filter(Boolean)
             .join(' / '),
         ])
       : null,
+    ...(workflow?.skipped ?? []).map((n) =>
+      h('span', { class: 'warn' }, msg('已跳过 · ') + n.label + ' · ' + n.reason),
+    ),
     workflow?.failure
       ? h('span', { class: 'warn' }, [
           workflow.failure.label,

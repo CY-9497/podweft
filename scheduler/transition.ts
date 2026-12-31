@@ -1,3 +1,4 @@
+import { requireWorkflow, skipWorkflow } from './workflow-guard'
 import { append_small } from './batches'
 import { enqueue } from './phases'
 import { clear_wait } from './clear-wait'
@@ -25,7 +26,10 @@ export function apply(
   at(event, 'op')
   at(task, 'stage')
   at(task, 'jobs')
+  if (event.op === 'candidate' || event.op === 'reserve') requireWorkflow(task, event)
   switch (event.op) {
+    case 'workflow-skip':
+      return skipWorkflow(task, event)
     case 'sync':
       task.synced = at(task, 'rev')
       return null

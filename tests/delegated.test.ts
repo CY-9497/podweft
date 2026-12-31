@@ -461,3 +461,47 @@ it('prevents ordinary choices from standing in for a formal review or an operati
     db.finish(false)
   }
 })
+
+it('posts a skip as its own native approval even for L2 with the option to keep the original workflow', () => {
+  const { p, task, db, read } = fixture()
+  try {
+    task.stage = 'build'
+    delete task.review
+    task.workflow = {
+      name: 'flow',
+      mode: 'strict',
+      team: 'qa',
+      revision: 'r1',
+      current: 0,
+      completed: [],
+      stages: [[{ label: '界面', role: '前端工程师', kind: 0, roleId: 'front', work: '页面', fail: 1 }]],
+    }
+    insert(p, task)
+    vi.spyOn(Path, 'home').mockReturnValue(Path(p.home))
+    vi.spyOn(coord, 'identity').mockReturnValue([{ id: lead, home: false }, new Set([lead])])
+    const cli = vi.spyOn(coord, 'cli').mockReturnValue({
+      item: {
+        number: 1,
+        owner: { botId: 'boss' },
+        version: 1,
+        status: 'in_progress',
+        title: task.title,
+        chat: { id: lead },
+        updatedAt: 1,
+      },
+    })
+    expect(
+      run(
+        { action: 'act', arg: '1' },
+        { action: 'workflow-skip', workflowIndex: 0, role: '前端工程师', note: '接口内部调整' },
+        execute,
+      ),
+    ).toMatchObject({ cardUpdate: '已提交原生待确认' })
+    const prompt = cli.mock.calls.find((args) => args.includes('needs-you'))
+    expect(prompt?.join(' ')).toMatch(/跳过.*界面/s)
+    expect(prompt?.at(-1)).toBe('保留原流程')
+    expect(read().workflow?.completed).toEqual([])
+  } finally {
+    db.finish(false)
+  }
+})

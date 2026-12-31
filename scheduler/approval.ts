@@ -1,3 +1,4 @@
+import { omit, revisionRoles } from './workflow-guard'
 import { isDeepStrictEqual } from 'node:util'
 import { HOLD, CLOSED } from '../engine/queue-policy'
 import { workflowNext, recordStep, type Workflow } from '../engine/workflow'
@@ -76,7 +77,12 @@ export function guard(t: Task, x: Action) {
     v?.dataMode === 'write' ||
     v?.dataMode === 'create' ||
     v?.resources?.some((k) => k.trim().toLowerCase().startsWith('file:'))
+  const authors = revisionRoles(t.workflow)
+  const revision = op === 'reserve' && x.role && authors.includes(x.role)
+  const commitRevision = op === 'commit' && x.job && authors.includes(t.jobs[x.job]?.role)
   if (
+    !revision &&
+    !commitRevision &&
     workflowNext(t.workflow)?.reviewStep &&
     ((op === 'reserve' && (writes(x) || writes(prior))) ||
       ['build', 'candidate', 'commit', 'integrate', 'adopt', 'reconcile-branch'].includes(op) ||
@@ -294,6 +300,19 @@ export function answer(t: Task, x: Reply) {
           : '按已确认方案继续') +
       ' · ' +
       note
+    return null
+  }
+  if (a.workflowSkip) {
+    const flow = t.workflow
+    if (
+      !flow ||
+      step !== 'workflow' ||
+      a.workflowIndex !== flow.current ||
+      a.workflowRevision !== flow.revision
+    )
+      throw new ValueError('流程调整已过期')
+    if (choice === 'approve') omit(flow, a.workflowSkip.role, a.workflowSkip.reason, a.id)
+    else t.next = '保留原流程 · ' + note
     return null
   }
   if (choice === 'cancel') {

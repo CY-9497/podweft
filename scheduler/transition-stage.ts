@@ -243,7 +243,8 @@ function build(t: TransitionTask, event: TransitionEvent<'build'>, db: Connectio
     t.review?.size === 'S' &&
     t.workspace?.mode === 'write' &&
     event.integration === 'source' &&
-    !t.independentRequired
+    !t.independentRequired &&
+    !t.workflow?.stages.some((group) => group.some((n) => n.kind === 2))
   ) {
     event = { ...event, verification: 'self', validation: 'source', role: event.role ?? t.owner }
   }
@@ -261,6 +262,8 @@ function build(t: TransitionTask, event: TransitionEvent<'build'>, db: Connectio
     strategy.exposure = 'high'
   }
   const independent = !Object.hasOwn(event, 'verification') || event.verification === 'independent'
+  if (t.workflow?.stages.some((group) => group.some((n) => n.kind === 2)))
+    ensure(independent, '当前流程要求独立验收')
   if (t.independentRequired) ensure(independent, '本单已明确独立核验')
   if (t.strategy?.exposure === 'high') ensure(independent, '高风险保留独立验收')
   if (event.codeReviewRequired !== undefined) {

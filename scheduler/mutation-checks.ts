@@ -24,6 +24,7 @@ const needsActiveCard = new Set<LedgerEvent['op']>([
   'ops-review',
   'ops-take',
   'review',
+  'workflow-skip',
   'change',
   'repair-review',
   'code-review',

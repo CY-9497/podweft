@@ -1,3 +1,11 @@
+import {
+  workflowModes,
+  workflowScopes,
+  type WorkflowMode,
+  type WorkflowScope,
+} from '../../engine/workflow-policy'
+import { activeRule, modeText, scopeText, ruleText } from './workflow-labels'
+import { roleKey } from '../../engine/role-binding'
 import { configErrorText } from '../../engine/config-errors'
 import { tr, msg } from './i18n'
 import { defineComponent, h, type PropType, type VNode, type VNodeChild } from 'vue'
@@ -13,6 +21,10 @@ export interface WorkflowState {
   column: number
   defaultCount: number
   workflow: WorkflowStatus | null
+  ready: boolean
+  mode: WorkflowMode
+  scope: WorkflowScope
+  selectRule: (mode: WorkflowMode, scope: WorkflowScope) => void
   busy: boolean
   roleAvatar: (icon: string) => VNodeChild
   arrow: VNodeChild
@@ -36,25 +48,96 @@ const input = (set: (value: string) => void) => (event: Event) => {
 }
 
 function workflowStatus(s: WorkflowState) {
-  const active = s.workflow?.active
+  const policy = s.workflow
+  const current = policy ? activeRule(policy, s.scope) : undefined
+  const rules = policy ? workflowScopes.filter((k) => activeRule(policy, k) !== undefined) : []
+  const smart = s.mode === 'smart'
+  const help = smart
+    ? msg('按原有 SOP 调度，不套用模板。')
+    : s.mode === 'strict'
+      ? msg('按阶段派工。跳过普通节点需要本人逐项同意，人工确认、审查与独立验收不可跳过。')
+      : msg('可临时协作。省略普通节点须记录理由，人工确认、审查与独立验收保留。')
   return h('section', { class: 'workflowStatus line' }, [
     h('div', { role: 'status' }, [
-      h('b', msg('后续交付任务')),
-      h(
-        'span',
-        !s.workflow
-          ? msg('状态不可用，请刷新重试。')
-          : active
-            ? [tr(active.team), tr(active.name), active.revision].join(' / ')
-            : msg('未启用流程模板'),
-      ),
-      s.workflow?.error ? h('p', { role: 'alert' }, configErrorText(s.workflow, s.language)) : null,
+      h('b', msg('已发布规则')),
+      !s.ready
+        ? h(
+            'p',
+            { role: 'alert' },
+            msg('本机调度脚本尚未与插件同步。新规则需在能力中心同步脚本后才能可靠执行。'),
+          )
+        : null,
+      !policy
+        ? h('span', msg('状态不可用，请刷新重试。'))
+        : rules.length
+          ? rules.map((k) => h('span', { key: k, class: { applied: k === s.scope } }, ruleText(policy, k)))
+          : h('span', msg('未设置模板，使用智能调度。')),
+      policy?.error ? h('p', { role: 'alert' }, configErrorText(policy, s.language)) : null,
     ]),
-    s.workflow && !s.editing
-      ? controls([
-          button(active ? msg('替换为当前流程') : msg('启用当前流程'), 'activateFlow', 'tiny', s.busy),
-          active ? button(msg('停用流程'), 'deactivateFlow', 'tiny ghost', s.busy) : null,
+    policy && !s.editing
+      ? h('div', { class: 'workflowRules' }, [
+          field(
+            '适用需求',
+            h(
+              'select',
+              {
+                id: 'flowScope',
+                disabled: s.busy,
+                value: s.scope,
+                onChange: input((v) => {
+                  const scope = workflowScopes.find((k) => k === v)
+                  if (scope) s.selectRule(s.mode, scope)
+                }),
+              },
+              workflowScopes.map((k) => h('option', { value: k }, scopeText(k))),
+            ),
+          ),
+          field(
+            '执行模式',
+            h(
+              'select',
+              {
+                id: 'flowMode',
+                disabled: s.busy,
+                value: s.mode,
+                onChange: input((v) => {
+                  const mode = workflowModes.find((k) => k === v)
+                  if (mode) s.selectRule(mode, s.scope)
+                }),
+              },
+              workflowModes.map((k) => h('option', { value: k }, modeText(k))),
+            ),
+          ),
+          h('small', help),
+          controls([
+            button(
+              smart
+                ? msg('设为智能调度')
+                : current !== undefined
+                  ? msg('替换为当前流程')
+                  : msg('启用当前流程'),
+              'activateFlow',
+              'tiny primary',
+              s.busy,
+            ),
+            current !== undefined
+              ? button(
+                  s.scope === 'default' ? msg('停用流程') : msg('移除场景规则'),
+                  'deactivateFlow',
+                  'tiny ghost',
+                  s.busy,
+                )
+              : null,
+          ]),
         ])
+      : null,
+    !s.editing
+      ? h(
+          'small',
+          msg(
+            '按受理信息匹配。专项测试单独配置，交付优先匹配大需求或高风险、指定类型、小改，最后使用默认交付。',
+          ),
+        )
       : null,
   ])
 }
@@ -131,6 +214,7 @@ function settings(s: WorkflowState) {
     step = group[s.column]
   const approval = step.kind === 1,
     last = s.row === s.current.steps.length - 1
+  const owner = s.team.roles.find((r) => r.id === step.owner)
   const disabled = !s.editing
   const select = (id: string, options: string[], key: 'kind' | 'fail') =>
     h(
@@ -177,6 +261,20 @@ function settings(s: WorkflowState) {
             ),
           ),
         ),
+    step.kind === 0 && owner && ['前端工程师', '后端工程师'].includes(roleKey(owner))
+      ? h('label', { class: 'row' }, [
+          h('input', {
+            type: 'checkbox',
+            id: 'nodeJoint',
+            checked: !!step.acceptJoint,
+            disabled,
+            onChange: (e: Event) => {
+              if (e.target instanceof HTMLInputElement) s.update({ acceptJoint: e.target.checked })
+            },
+          }),
+          msg('允许同岗联调回执完成此节点'),
+        ])
+      : null,
     field(
       '要交付的内容',
       h('textarea', {

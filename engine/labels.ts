@@ -33,6 +33,7 @@ export const OPS: Record<string, string> = {
   revise: '修订范围',
   candidate: '提交候选',
   review: '提交审批',
+  'workflow-skip': '申请调整流程节点',
   answer: '记录答复',
   build: '进入实施',
   verdict: '验收裁定',

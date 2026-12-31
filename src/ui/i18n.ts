@@ -44,6 +44,35 @@ export const messages = {
   后续交付任务: 'Future delivery tasks',
   '状态不可用，请刷新重试。': 'Status unavailable. Refresh to retry.',
   未启用流程模板: 'No active template',
+  默认交付: 'Default delivery',
+  小改与合批: 'Small and batched changes',
+  大需求与高风险: 'Large or high-risk requests',
+  智能调度: 'Smart scheduling',
+  引导流程: 'Guided workflow',
+  严格流程: 'Strict workflow',
+  适用需求: 'Request type',
+  执行模式: 'Execution mode',
+  已发布规则: 'Published rules',
+  流程规则已保存: 'Workflow rules saved',
+  '停用默认流程后，已有场景规则仍然生效。': 'Existing overrides remain active after removing the default.',
+  '本机调度脚本尚未与插件同步。新规则需在能力中心同步脚本后才能可靠执行。':
+    'The local scheduler differs from this plugin. Sync scripts in Skills before relying on new rules.',
+  设为智能调度: 'Use smart scheduling',
+  移除场景规则: 'Remove override',
+  '按原有 SOP 调度，不套用模板。': 'Use existing procedures without a workflow template.',
+  '可临时协作。省略普通节点须记录理由，人工确认、审查与独立验收保留。':
+    'Extra assignments are allowed. Record a reason to omit an ordinary step. Human approval, review and verification remain required.',
+  '按阶段派工。跳过普通节点需要本人逐项同意，人工确认、审查与独立验收不可跳过。':
+    'Assign in stage order. Each ordinary step needs explicit human approval to skip. Human approval, review and verification cannot be skipped.',
+  '只影响本团队新受理的匹配需求。在途任务保留原流程，既有审批与验收要求继续生效。':
+    'Applies to matching new requests for this team. Ongoing work keeps its workflow. Existing approvals and verification still apply.',
+  '移除后按默认交付处理。专项测试独立匹配，不继承默认交付。':
+    'Removing an override restores the default. Standalone verification never inherits the delivery default.',
+  '按受理信息匹配。专项测试单独配置，交付优先匹配大需求或高风险、指定类型、小改，最后使用默认交付。':
+    'Standalone tests have a separate rule. Deliveries match large or high-risk work first, then declared type, then small changes, then the default.',
+  '未设置模板，使用智能调度。': 'No templates assigned. Smart scheduling is active.',
+  '已跳过 · ': 'Skipped · ',
+  节点已完成: 'Steps complete',
   替换为当前流程: 'Replace with this workflow',
   启用当前流程: 'Activate this workflow',
   停用流程: 'Deactivate',
@@ -500,6 +529,7 @@ export const messages = {
   未命名: 'Untitled',
   用户确认: 'User approval',
   节点名称: 'Step name',
+  允许同岗联调回执完成此节点: 'Accept a joint verification receipt from this role',
   节点类型: 'Step type',
   需要用户本人确认: 'User approval required',
   执行岗位: 'Assignee',

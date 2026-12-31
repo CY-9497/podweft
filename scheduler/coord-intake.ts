@@ -39,6 +39,7 @@ export function intake_options(x: IntakeInput): Planning {
   const fields = [
     'environment',
     'topic',
+    'workflowKind',
     'team',
     'relatedItem',
     'independentRequired',

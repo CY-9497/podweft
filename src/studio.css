@@ -1612,3 +1612,14 @@ body #status .toast {
 .workflowStatus [role='alert'] {
   color: var(--amber);
 }
+
+.workflowRules {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  width: 100%;
+  gap: 8px;
+}
+.workflowRules .field, .workflowRules select { min-width: 0; width: 100%; }
+.workflowStatus .workflowRules .controls, .workflowRules small { grid-column: 1 / -1; }
+.workflowStatus small { color: var(--muted); line-height: 1.6; }
+.workflowStatus [role='status'] .applied { color: var(--accent); font-weight: 600; }

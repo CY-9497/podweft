@@ -33,6 +33,7 @@ export interface Planning {
   operation?: string
   branch?: string
   newBranch?: string
+  workflowKind?: import('../engine/workflow-policy').WorkflowKind
   smallBatch?: boolean
   independentRequired?: boolean
   documentOnly?: boolean
@@ -54,6 +55,10 @@ export function options(x: Planning): Planning {
   return Object.fromEntries(Object.entries(x).filter(([key]) => fields.includes(key)))
 }
 export function route(x: Planning) {
+  ensure(
+    x.workflowKind === undefined || x.workflowKind === 'api' || x.workflowKind === 'prototype',
+    'workflowKind 仅用于原型或接口修复',
+  )
   const { materials: docs = {}, workType = 'delivery', exposure = 'normal' } = x
   ensure(
     docs &&

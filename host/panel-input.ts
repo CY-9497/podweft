@@ -1,4 +1,5 @@
 import * as z from 'zod/mini'
+import { workflowScopes, workflowModes } from '../engine/workflow-policy'
 import { scopes } from '../engine/authority'
 
 const empty = z.strictObject({})
@@ -31,6 +32,7 @@ const role = z.looseObject({
   authority: z.optional(authority),
 })
 const step = z.looseObject({
+  acceptJoint: z.optional(bool),
   label: text,
   owner: z.union([text, index]),
   kind: index,
@@ -107,7 +109,14 @@ export const inputs = {
   }),
   workflow: z.union([
     z.strictObject(settingsQuery),
-    z.strictObject({ ...team, revision: ref, flow: index, enabled: bool }),
+    z.strictObject({
+      ...team,
+      revision: ref,
+      flow: index,
+      enabled: bool,
+      mode: z.optional(z.literal(workflowModes)),
+      scope: z.optional(z.literal(workflowScopes)),
+    }),
   ]),
   roleDuty: z.union([
     z.object({ ...assignment, action: z.literal('preview') }),

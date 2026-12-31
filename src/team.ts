@@ -3,7 +3,8 @@ import { versionBadges } from './ui/scheduler-status'
 import { tr, language, ui, msg, type MessageKey } from './ui/i18n'
 import { h, ref, type VNode } from 'vue'
 import { highlightLines } from './ui/content'
-import { state, currentTeam, Page } from './ui/state'
+import { state, currentTeam, Page, type Team } from './ui/state'
+import { activeRule, scopeText, modeText, ruleText } from './ui/workflow-labels'
 import type { WorkflowState } from './ui/workflow'
 import {
   forms,
@@ -41,11 +42,26 @@ const descriptions = [
 ]
 const makeStep = <T extends string | number>(i: number, r: T) => ({
   label: forms[i],
+  ...(i === 6 ? { acceptJoint: true } : {}),
   owner: r,
   kind: i === 3 ? 1 : i === 7 ? 2 : 0,
   work: descriptions[i],
   fail: i === 3 ? 0 : 1,
 })
+// Default templates are immutable. Older saved copies predate the flag
+// distinguishing a joint verification receipt from a development receipt.
+export function upgradeIntegration(team: Team) {
+  let changed = false
+  for (const [idx, stages] of routes.entries()) {
+    const row = stages.indexOf(6)
+    const node = team.defs[idx]?.steps[row]?.[0]
+    if (row < 0 || !node || node.acceptJoint !== undefined || node.label !== forms[6]) continue
+    node.acceptJoint = true
+    if (idx === 4 && node.owner === 'r2' && team.roles.some((r) => r.id === 'r3')) node.owner = 'r3'
+    changed = true
+  }
+  return changed
+}
 function defaults(t: { flows: number[][] }) {
   return scenarios.map((s, i) => ({
     name: s,
@@ -126,12 +142,21 @@ function workflowPage(): WorkflowState {
     column: xCol,
     defaultCount: scenarios.length,
     workflow: state.workflow,
+    ready: state.workflowReady,
+    scope: state.flowScope,
+    mode: state.flowMode,
+    selectRule(mode, scope) {
+      state.flowScope = scope
+      state.flowMode = mode
+      render()
+    },
     busy: state.workflowBusy || state.stale,
     roleAvatar: (icon) => avatar(Math.max(0, kind.indexOf(icon))),
     arrow: I('right'),
     update(patch, title) {
       if (!state.draft) return
       if (title != null) state.draft.name = title
+      if ('kind' in patch || 'owner' in patch) delete state.draft.steps[xRow][xCol].acceptJoint
       Object.assign(state.draft.steps[xRow][xCol], patch)
       if ('kind' in patch || 'owner' in patch || 'label' in patch) render()
     },
@@ -144,22 +169,40 @@ function confirmWorkflow(enabled: boolean) {
   if (!state.workflow || state.workflowBusy || state.stale || state.draft) return
   const { team, flow, workflow } = state
   const template = curr()
-  const active = workflow.active
-  if (!enabled && !active) return
-  const title = enabled ? msg('启用后续交付流程') : msg('停用交付流程')
+  const { flowMode: mode, flowScope: scope } = state
+  const active = activeRule(workflow, scope)
+  if (!enabled && active === undefined) return
+  const title = enabled
+    ? mode === 'smart'
+      ? msg('设为智能调度')
+      : msg('启用后续交付流程')
+    : scope === 'default'
+      ? msg('停用交付流程')
+      : msg('移除场景规则')
   const effect = enabled
-    ? msg(
-        '本次只更新当前团队的流程，须发布岗位绑定后才能按团队指定受理。新交付任务会固定当前阶段和岗位建议，并在下一步提示人工确认。既有授权和操作规程优先。不会自动部署或派工，不影响在途任务。',
-      )
-    : msg('当前团队的新交付任务将停止使用此模板。在途任务保留原流程。')
+    ? msg('只影响本团队新受理的匹配需求。在途任务保留原流程，既有审批与验收要求继续生效。')
+    : scope === 'default'
+      ? msg('停用默认流程后，已有场景规则仍然生效。')
+      : msg('移除后按默认交付处理。专项测试独立匹配，不继承默认交付。')
   const targets = [
-    active ? [tr(active.team), tr(active.name), active.revision].join(' / ') : '',
-    enabled ? [tr(teams[team]), tr(template.name)].join(' / ') : '',
+    active !== undefined ? ruleText(workflow, scope) : '',
+    enabled
+      ? [teams[team], scopeText(scope), modeText(mode), mode === 'smart' ? '' : tr(template.name)]
+          .filter(Boolean)
+          .join(' / ')
+      : '',
   ].filter(Boolean)
   const action = enabled ? 'confirmActivateFlow' : 'confirmDeactivateFlow'
   dialog(title, [
     h('b', targets.join(' → ')),
     h('p', effect),
+    enabled && !state.workflowReady
+      ? h(
+          'p',
+          { class: 'warn' },
+          msg('本机调度脚本尚未与插件同步。新规则需在能力中心同步脚本后才能可靠执行。'),
+        )
+      : null,
     enabled && (!state.version || state.teamMigrationPending)
       ? h('p', msg('启用前会先保存当前团队配置。'))
       : null,
@@ -182,6 +225,8 @@ function confirmWorkflow(enabled: boolean) {
         team !== state.team ||
         flow !== state.flow ||
         curr() !== template ||
+        state.flowMode !== mode ||
+        state.flowScope !== scope ||
         state.workflow !== workflow ||
         state.draft
       )
@@ -189,12 +234,14 @@ function confirmWorkflow(enabled: boolean) {
       state.workflow = await ask('workflow', {
         version: state.version,
         revision: workflow.revision,
+        mode,
+        scope,
         team,
         flow,
         enabled,
         confirmed: true,
       })
-      if (!state.workflow.error) toast(enabled ? msg('后续交付流程已更新') : msg('已停用流程模板'))
+      if (!state.workflow.error) toast(msg('流程规则已保存'))
     } catch {
       state.workflow = null
       toast(msg('未能确认结果，请刷新核对'))

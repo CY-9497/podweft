@@ -32,6 +32,7 @@ export interface SkillDetail {
 export type TeamRole = Role & { delivery?: string; peers?: string[] }
 export type Group = { id: string; name: string; parent: string; color: string }
 export interface Step<Owner = string> {
+  acceptJoint?: boolean
   label: string
   owner: Owner
   kind: number
@@ -154,6 +155,9 @@ export interface RunStatus {
   recovery?: import('../../engine/recovery').RecoveryRow[]
   health?: { code: HandoffCode; role: string }[]
   workflow?: {
+    mode?: import('../../engine/workflow-policy').WorkflowRule['mode']
+    scope?: import('../../engine/workflow-policy').WorkflowScope
+    skipped?: import('../../engine/workflow').Workflow['skipped']
     team: string
     name: string
     revision: string
@@ -253,7 +257,8 @@ type Selection = { item: number; force: boolean }
 
 export interface WorkflowStatus extends Partial<ConfigError> {
   revision: string
-  active: null | { team: string; name: string; revision: string }
+  active: null | import('../../engine/workflow-policy').WorkflowRule
+  routes?: import('../../engine/workflow-policy').Routes<import('../../engine/workflow-policy').WorkflowRule>
 }
 // Keep worker and SQLite implementation details out of the webview.
 export interface PanelRequests {
@@ -288,6 +293,8 @@ export interface PanelRequests {
           revision: string
           team: number
           flow: number
+          scope?: import('../../engine/workflow-policy').WorkflowScope
+          mode?: import('../../engine/workflow-policy').WorkflowMode
           confirmed: true
           enabled: boolean
         },

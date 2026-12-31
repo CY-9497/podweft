@@ -48,6 +48,7 @@ export interface Operation {
 interface Context {
   proposal?: Proposal
   workflowIndex?: number
+  workflowSkip?: { role: string; reason: string }
   workflowRevision?: string
   target?: Operation
   coordinator?: string

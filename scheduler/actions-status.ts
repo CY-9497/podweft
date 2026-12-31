@@ -2,7 +2,9 @@ import { isDeepStrictEqual } from 'node:util'
 import { dispatchDeadline, health, pendingNotice, type decision } from '../engine/health'
 import { CLOSED, HOLD } from '../engine/queue-policy'
 import type { Ticket } from '../engine/store'
-import { workflowNext } from '../engine/workflow'
+import { revisionRoles } from './workflow-guard'
+import { LEAD } from '../engine/labels'
+import { workflowNext, isCheck } from '../engine/workflow'
 import * as action_errors from './action_errors'
 import { load, readLedger } from './actions-ledger'
 import type { ActionTask } from './actions-types'
@@ -262,8 +264,28 @@ export function status(t: Ticket | ActionTask) {
   const workflow = workflowNext(t.workflow)
   if (workflow) {
     n.workflow = workflow
+    if (
+      !n.nextAction &&
+      !n.awaiting &&
+      !n.dispatch &&
+      !n.devCheck &&
+      !n.queuedJobs &&
+      !nonempty(t.jobs) &&
+      t.stage === 'build' &&
+      workflow.tasks.length
+    ) {
+      const ready =
+        workflow.tasks.some(isCheck) || (workflow.tasks.length === 1 && workflow.tasks[0].role === LEAD)
+      hint = ready ? '核实交付后用 verify 冻结候选版本' : '按当前流程派工 · ' + workflow.step
+    }
     if (n.reviewStep === 'workflow' && n.nextAction === 'prepare-review')
-      hint = '准备流程确认 · ' + workflow.step + '。用 approve 提交本步实际材料，等待用户答复。'
+      hint =
+        (revisionRoles(t.workflow).length
+          ? '按退回意见核实原岗修订 · ' + revisionRoles(t.workflow).join('、') + '。'
+          : '') +
+        '准备流程确认 · ' +
+        workflow.step +
+        '。用 approve 提交本步实际材料，等待用户答复。'
     if (
       !n.awaiting &&
       !n.nextAction &&
@@ -277,7 +299,11 @@ export function status(t: Ticket | ActionTask) {
       !n.devCheck
     )
       n.suggestedRoles = [
-        ...new Set(workflow.tasks.filter((r) => r.kind !== 1 && r.roleId !== 'r0').map((r) => r.role)),
+        ...new Set(
+          workflow.tasks
+            .filter((r) => r.kind !== 1 && r.role !== LEAD && (!isCheck(r) || t.stage === 'test'))
+            .map((r) => r.role),
+        ),
       ]
   }
   if (!n.awaiting && !n.nextAction && !t.approval && n.decision?.action === 'review') hint = n.decision.reason

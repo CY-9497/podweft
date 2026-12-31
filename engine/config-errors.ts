@@ -272,6 +272,10 @@ export const configMessages = {
     zh: '配置已变化，请刷新后确认',
     en: 'Workflow settings changed. Refresh and review the current version.',
   },
+  workflow_order: {
+    zh: '同组岗位不可重复。负责人仅放首尾并单独成组。独立验收和代码审查放在开发后，与开发分组且各只安排一次。',
+    en: 'Use each role once per group. Put the lead alone at the start or end. Schedule verification and review only once each, after development in separate stages from it.',
+  },
   workflow_roles: {
     zh: '请使用已启用且可派工的岗位，独立验收选择测试工程师',
     en: 'Choose enabled roles that can receive assignments. Select the test engineer for independent verification.',

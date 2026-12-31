@@ -171,7 +171,7 @@ function seed(): LegacyTeam & { flows: number[][] } {
     duties: duties.map((fallback, i) => state.roleTemplates[language][i]?.duty || fallback),
     defaultsByRole: state.roleTemplates[language],
     skills: grants.map((a) => [...a]),
-    flows: routes.map(() => [7, 2, 1, 0, 2, 3, 2, 4, 0, 3]),
+    flows: routes.map((_, i) => [7, 2, 1, 0, 2, 3, i === 4 ? 3 : 2, 4, 0, 3]),
     enabled: names.map(() => true),
   }
 }
