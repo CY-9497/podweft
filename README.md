@@ -309,6 +309,7 @@ Saving a form updates the local scheduler configuration. Teams share resources o
 
 | Component | Requirements and behavior |
 | --- | --- |
+| macOS (experimental) | On Windows, [dispatch and receipt tests](tests/macos-round.test.ts) simulate the Orca CLI with a real SQLite ledger. [Worktree tests](tests/delivery.test.ts) use a temporary Git repository with simulated `ps` and `lsof` results. Message delivery and worktree cleanup still need verification in Orca on a Mac. |
 | Panel settings | `storage:own` stores teams, roles, draft workflows, language and Skill overrides. |
 | Session events | Optional `agent:read` access allows refreshes on `agent.status.changed`. Without it, file changes and manual refresh still work. A completed turn alone cannot establish acceptance. |
 | Local CLI | Podweft uses the selected instance and its configured installation paths. If unavailable, it keeps that selection. You can still read the local ledger offline. |

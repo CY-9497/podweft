@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import * as delivery from '../scheduler/delivery'
+import { macTreeInUse } from '../scheduler/mac-process'
 import { key } from '../scheduler/fields'
 import { fingerprint, registry } from '../scheduler/projects'
 import { fresh } from '../scheduler/rd'
@@ -12,7 +13,7 @@ import { sandbox, stamp } from './fixture'
 
 // Only the platform-specific process probe is simulated. Git, SQLite and queue
 // selection use the same code as the local scheduler, in a separate sandbox.
-const usingTree = vi.hoisted(() => vi.fn(() => false))
+const usingTree = vi.hoisted(() => vi.fn<(dir: unknown) => boolean>(() => false))
 vi.mock('../scheduler/runtime', async (original) => ({
   ...(await original<typeof import('../scheduler/runtime')>()),
   processUsing: usingTree,
@@ -259,7 +260,7 @@ describe('commit and candidate evidence', () => {
 describe('integration and reclamation', () => {
   const parallel = { mode: 'write', parallel: true, note: '独立验证' }
   projectTest(
-    'integrates only a released lane and removes only the confirmed merged tree',
+    'integrates a released lane and reclaims the merged tree only after macOS probes clear',
     ({ db, t, root, task, head }) => {
       const owner = task(2)
       const rows = [owner, t]
@@ -290,9 +291,30 @@ describe('integration and reclamation', () => {
       t.stage = 'done'
       expect(delivery.pending_tree(t)).toBe(true)
       expect(() => delivery.cleanup(db, t, { confirmed: false })).toThrow(/确认无占用/)
-      usingTree.mockReturnValueOnce(true)
-      expect(() => delivery.cleanup(db, t, { confirmed: true })).toThrow(/进程引用/)
-      expect(existsSync(tree)).toBe(true)
+      // Git uses the actual sandbox. Only translate the path passed to the
+      // Darwin process probe so this test also runs on Windows.
+      const macPath = '/Users/开发 Team/' + tree.split(/[\\/]/).slice(-3).join('/')
+      let state = 'command'
+      usingTree.mockImplementation((dir) => {
+        expect(String(dir)).toBe(tree)
+        return macTreeInUse(macPath, (file, args) => {
+          if (file === '/bin/ps')
+            return {
+              status: 0,
+              stdout: state === 'command' ? ' 41 node ' + macPath + '/query.ts' : ' 1 /sbin/launchd',
+              stderr: '',
+            }
+          if (file !== '/usr/sbin/lsof' || args.at(-1) !== macPath) throw Error('unexpected probe')
+          if (state === 'file') return { status: 0, stdout: 'p41', stderr: '' }
+          return { status: 1, stdout: '', stderr: state === 'unknown' ? 'permission denied' : '' }
+        })
+      })
+      for (state of ['command', 'file', 'unknown']) {
+        expect(() => delivery.cleanup(db, t, { confirmed: true })).toThrow(/进程引用/)
+        expect(existsSync(tree)).toBe(true)
+        expect(delivery.pending_tree(t)).toBe(true)
+      }
+      state = 'free'
       delivery.cleanup(db, t, { confirmed: true })
       expect(delivery.pending_tree(t)).toBe(false)
       expect(existsSync(tree)).toBe(false)
