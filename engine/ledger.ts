@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { customBinding } from './role-binding'
 import { nativeOwner, nativeNumber } from './native-address'
 import { nativeStates } from '../host/items'
@@ -194,14 +195,10 @@ function reflect(
       const v = versions.get(c.item),
         r = cache.get(lead)?.get(nativeNumber(ticket))
       if (v == null || !r || r.version < v) continue
-      const status = String(r.status)
-        .replaceAll('_', '-')
-        .replace(/^cancelled$/, 'canceled')
+      const status = itemStatus(String(r.status))
       const terminal = ['done', 'canceled'].includes(status)
       const reopen =
-        r.version > v &&
-        c.closed &&
-        ['working', 'in-progress', 'planned', 'needs-you', 'waiting'].includes(status)
+        r.version > v && c.closed && ['in-progress', 'planned', 'needs-you', 'waiting'].includes(status)
       // A native hold can be newer than the coordinator's last activity.
       // Retain the delivery stage in the ledger so a resume reveals it again.
       c.native = status
@@ -354,7 +351,9 @@ export function readCards(
             ? { attention: true }
             : {}),
           ...(raw.nativeNumber ? { nativeNumber: raw.nativeNumber } : {}),
-          ...(raw.teamScope ? { team: raw.teamScope.team, teamId: raw.teamScope.teamId } : {}),
+          ...(raw.teamScope
+            ? { team: raw.teamScope.team, ...(raw.teamScope.teamId ? { teamId: raw.teamScope.teamId } : {}) }
+            : {}),
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...(raw.version ? { version: raw.version } : {}),
         }
@@ -369,7 +368,9 @@ export function readCards(
     card,
     {
       ...(t.nativeNumber ? { nativeNumber: t.nativeNumber } : {}),
-      ...(t.teamScope ? { team: t.teamScope.team, teamId: t.teamScope.teamId } : {}),
+      ...(t.teamScope
+        ? { team: t.teamScope.team, ...(t.teamScope.teamId ? { teamId: t.teamScope.teamId } : {}) }
+        : {}),
       authority: authorityView(t.authority, !card.closed && !!t.version),
     },
     decisionReport(

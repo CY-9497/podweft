@@ -19,6 +19,23 @@ export const SchedulerDialog = defineComponent({
   },
   setup(props) {
     const plan = props.plan
+    const reviewNote = ref('')
+    async function showReview() {
+      loading.value = true
+      const entry = await ask('schedulerReviewEntry', { rev: plan.rev }).catch(() => null)
+      loading.value = false
+      if (!entry) {
+        failed.value = true
+        return
+      }
+      reviewNote.value =
+        ui(
+          '仅为当前事项核验已有回执。请在原负责人会话中使用插件随附的 rd.cjs（路径见末行），先用 next 核对事项和在途岗位，再核对原消息及实际交付。仅在确认成果且岗位已停操后，沿用原 job、ref 和对应 receipt 执行一次 act review。已核验、证据不足或状态不符时停止并说明。不要重派、补发、替换共享文件或跳过人工确认。',
+          'Verify only the existing receipt for this item. In the original lead chat, use the bundled rd.cjs below. Check next, the assignment and the actual work. Only after verifying the result and that work has stopped, run act review once with the original job, ref and matching receipt. Stop if already reviewed, uncertain or stale. Do not resend, replace shared files or skip approvals.',
+        ) +
+        '\n' +
+        JSON.stringify(entry)
+    }
     const selection = ref<{ name: string; content: SchedulerContent } | null>(null)
     const loading = ref(false),
       confirm = ref(false),
@@ -107,6 +124,27 @@ export const SchedulerDialog = defineComponent({
             f.action === 'check' ? null : button(msg('对比版本'), () => open(f.name)),
           ])
         }),
+        plan.canReviewWithBundle
+          ? h('div', { class: 'stack rule' }, [
+              h('b', ui('旧版回执核验受阻？', 'Receipt blocked by an older scheduler?')),
+              h(
+                'p',
+                ui(
+                  '可将下方指引复制给原负责人会话，单独使用新版脚本核验。此处不会发送消息或更改共享引擎。',
+                  'Copy these instructions to the original lead chat to use the bundled scheduler. This panel sends nothing and leaves the shared engine in place.',
+                ),
+              ),
+              reviewNote.value
+                ? h('textarea', {
+                    readonly: true,
+                    rows: 6,
+                    'aria-label': ui('原会话核验指引', 'Review instructions'),
+                    value: reviewNote.value,
+                    onFocus: (e: FocusEvent) => (e.target as HTMLTextAreaElement).select(),
+                  })
+                : button(ui('查看原会话核验指引', 'Show review instructions'), showReview, 'tiny'),
+            ])
+          : null,
         canSync && plan.busy
           ? h(
               'p',

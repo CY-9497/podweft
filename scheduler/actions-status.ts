@@ -1,3 +1,4 @@
+import { inboxLimits, inboxArgs, inboxRows } from '../host/run-inbox'
 import { isDeepStrictEqual } from 'node:util'
 import { dispatchDeadline, health, pendingNotice, type decision } from '../engine/health'
 import { CLOSED, HOLD } from '../engine/queue-policy'
@@ -427,11 +428,15 @@ export function next(home: FilePath, exe: Executable, t: ActionTask) {
   )
   if (pending.length && t.run && t.stage === 'test') {
     try {
-      const inbox = coord.cli(exe, 'orchestration', 'inbox', '--run', t.run, '--full', '--limit', '100')
-      if (Array.isArray(inbox.messages)) {
-        for (const job of pending)
-          inspectNotification(String(joinPath(home, 'state.sqlite')), t.item, job, inbox.messages)
+      let unresolved = pending
+      const run = t.run
+      for (const limit of inboxLimits) {
+        const messages = inboxRows(coord.cli(exe, ...inboxArgs(run, limit)))
+        unresolved = unresolved.filter(
+          (job) => !inspectNotification(String(joinPath(home, 'state.sqlite')), t.item, job, messages),
+        )
         t = load(home, t.item)
+        if (!unresolved.length || messages.length < limit || t.run !== run) break
       }
     } catch {
       // Older hosts can still review the recorded result without inbox access.

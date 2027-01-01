@@ -1,3 +1,5 @@
+import { readInbox } from '../host/run-inbox'
+import { noAnswerNotice, type InboxMessage } from '../host/orchestration-reply'
 import { botName } from '../engine/role-binding'
 import { isDeepStrictEqual } from 'node:util'
 import { CLOSED, HOLD } from '../engine/queue-policy'
@@ -34,22 +36,10 @@ export function readonly(t: { workspace?: { mode?: string } }, j: Partial<Dispat
   )
 }
 // Match the platform no-answer response to the original question, not a subject or keyword.
-interface Message {
-  id: string
-  run_id: string
-  type: string
-  thread_id?: string
-  sequence: number
-  from_handle: string
-  to_handle: string
-  delivered_at?: unknown
-  payload?: unknown
-  body?: string
-}
 export function receipt(
   t: { coordinatorChat?: string; run?: string; teamScope?: import('../engine/role-binding').TeamScope },
   j: { chat?: string; role: string; ref?: string },
-  mail: Message[],
+  mail: InboxMessage[],
 ) {
   if (!j.ref || !j.chat || !t.coordinatorChat || !t.run) return null
   const source = 'orca_session_id:' + t.coordinatorChat,
@@ -64,16 +54,11 @@ export function receipt(
   )
   if (sent.length !== 1) return null
   const replies = mail.filter((m) => m.thread_id === j.ref && m.id !== j.ref)
-  // Older Orca versions supply no dedicated reason. Only the exact host
-  // marker after ordinary progress is conclusive, never an actual answer.
-  const text =
-    botName(t, j.role) +
-    ' ended its turn without answering your question, so do it yourself or tell your owner that ' +
-    botName(t, j.role) +
-    " couldn't take it."
-  const markers = replies.filter((m) => m.body === text)
+  const name = botName(t, j.role)
+  const markers = replies.filter((m) => noAnswerNotice(m, j.ref!, name))
   if (
     markers.length !== 1 ||
+    !markers[0].id ||
     !markers[0].delivered_at ||
     replies.some(
       (m) =>
@@ -81,8 +66,10 @@ export function receipt(
         m.type !== 'status' ||
         m.from_handle !== dest ||
         ![source, 'run:' + t.run].includes(m.to_handle) ||
-        nonempty(m.payload) ||
-        !(m.sequence > sent[0].sequence && m.sequence <= markers[0].sequence),
+        (m !== markers[0] && nonempty(m.payload)) ||
+        !Number.isSafeInteger(m.sequence) ||
+        !Number.isSafeInteger(sent[0].sequence) ||
+        !(m.sequence! > sent[0].sequence! && m.sequence! <= markers[0].sequence!),
     )
   )
     return null
@@ -98,18 +85,13 @@ export function probe(
   t: LedgerTask,
   j: DispatchJob,
 ): Proof | { inspect: string } | null {
-  const box: { messages?: Message[] } = coord.cli(
-    exe,
-    'orchestration',
-    'inbox',
-    '--run',
+  if (!t.run || !j.ref) return null
+  const messages = readInbox(
+    (...args) => coord.cli(exe, ...args),
     t.run,
-    '--full',
-    '--limit',
-    100,
+    (rows) => rows.some((m) => m.id === j.ref),
   )
-  if (!Array.isArray(box.messages)) throw new ValueError('缺少字段 messages')
-  const reply = receipt(t, j, box.messages)
+  const reply = receipt(t, j, messages)
   if (!reply) return null
   if (!readonly(t, j)) return { inspect: '有写入或身份等资源，保留占用' }
   const page: { bot?: string; truncated?: boolean; chats?: coord.Chat[] } = coord.cli(

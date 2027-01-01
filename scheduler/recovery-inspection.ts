@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { nativeOwner, nativeNumber, legacyOwner } from '../engine/native-address'
 import { publishedTeams } from '../engine/team-scope'
 import { LEAD } from '../engine/labels'
@@ -138,7 +139,7 @@ export function disposition(
   if (!t.run) return ['review', '未绑定 Run，先查已有记录']
   if (card.title !== t.title) return ['review', '原生标题变化']
   if (card.snoozedUntil && card.snoozedUntil > Date.now()) return ['hold', '原生事项暂缓']
-  const status = (card.status ?? '').replaceAll('_', '-')
+  const status = itemStatus(card.status ?? '')
   if (['needs-you', 'canceled', 'done'].includes(status)) return ['hold', '原生 ' + status]
   if (status === 'planned' && (stage !== 'queued' || t.startedNative)) return ['hold', '原生计划中，核实暂停']
   if (status === 'waiting' && !nonempty(waits(t)) && !nonempty(t.workspaceWait))

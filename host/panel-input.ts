@@ -66,6 +66,7 @@ export const inputs = {
   shared: empty,
   diagnostics: empty,
   schedulerPreview: empty,
+  schedulerReviewEntry: z.strictObject({ rev: ref }),
   catalog: z.object(settingsQuery),
   createSkill: z.object({ selected: ref, id: ref, description: ref }),
   settings: empty,

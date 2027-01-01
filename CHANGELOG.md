@@ -6,6 +6,15 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ## [Unreleased] · 未发布
 
+## [0.3.5] · 2027-01-01
+
+- Verify Orca Bot answers delivered to a Run, keep progress and unanswered notifications separate, and widen inbox reads on a miss. Renamed job chats can be verified from the original question.
+  支持核验发送到 Run 邮箱的岗位答复，区分进度、未回答通知与正式回复。按需扩大历史查询，岗位会话改名后可通过原派工核实归属。
+- Normalize native item states, include bound custom roles in activity attribution and clarify recovery for general teams. A blocked receipt can be reviewed in its original lead chat using the bundled scheduler while shared updates wait.
+  统一原生事项状态，补齐自定义岗位统计和通用团队恢复指引。共享引擎等待空闲升级时，原负责人会话可用随包脚本核验受阻的回执。
+- Compact workflow tabs and collapsible tag mappings keep the canvas in view.
+  流程栏支持滚动，标签映射默认折叠，避免挤压画布。
+
 ## [0.3.4] · 2026-12-31
 
 - General teams now start with six dedicated guides. Browse additional engineering Skills from the matrix or role editor. Configured, mounted, edited and referenced Skills stay visible.
@@ -101,7 +110,8 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 - Configure teams, role bindings, workflows, decision authority, local resources and shared Skills. Optionally require independent code review and authorize a single push.
   支持配置团队、岗位绑定、流程、决策权限、本机资源和共享 Skill，可选独立代码审查和单次推送授权。
 
-[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.4...main
+[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.5...main
+[0.3.5]: https://github.com/CY-9497/podweft/releases/tag/v0.3.5
 [0.3.4]: https://github.com/CY-9497/podweft/releases/tag/v0.3.4
 [0.3.3]: https://github.com/CY-9497/podweft/releases/tag/v0.3.3
 [0.3.2]: https://github.com/CY-9497/podweft/releases/tag/v0.3.2

@@ -221,7 +221,7 @@ function message(record: Intake, x: IntakeInput, brief: string) {
     brief
   if (record.business)
     body +=
-      '\n按已发布的团队默认流程或登记的 workflowTag 受理。非研发业务按原流程的 workflow.tasks 逐项派工，review 传原回复 receipt 和 reviewed=true，人工确认时等待用户。'
+      '\n按已发布的团队默认流程或登记的 workflowTag 受理。非研发业务按原流程的 workflow.tasks 逐项派工，核对原回复和交付后 review 传原回复 receipt 和 reviewed=true。带 botAnswer 的 status 也可能是正式答复，普通进度不能代替回执。不要让岗位补发或改交 handoff。人工确认时等待用户。'
   else if (x.mode === 'report' && !record.projectId)
     body +=
       '\n非项目隔离报告按实际渠道冻结用例，按授权的当前阶段执行。结构化回执用 review → decide，阶段统计用 rd.cjs summary。'

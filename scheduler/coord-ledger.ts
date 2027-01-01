@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { nativeOwner, nativeNumber } from '../engine/native-address'
 import { decodeLedger } from '../engine/codec'
 import { CLOSED } from '../engine/queue-policy'
@@ -224,7 +225,7 @@ export function transfer(db: Connection, me: Chat, live: ReadonlySet<string>, x:
       (!nativeOwner(ticket) || nativeOwner(ticket) === card.owner?.botId) &&
       card.chat?.id === chat &&
       card.title === ticket.title &&
-      ['in_progress', 'in-progress', 'waiting', 'planned'].includes(card.status) &&
+      ['in-progress', 'waiting', 'planned'].includes(itemStatus(card.status)) &&
       card.version === x.nativeVersion,
     '原生卡归属未转移或版本不符，禁止新建替代卡或冒领',
   )

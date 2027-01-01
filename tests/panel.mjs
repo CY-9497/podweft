@@ -1,6 +1,6 @@
 // End-to-end panel checks. The worker only sees a disposable home and fake Bot list.
 import { execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { chromium } from 'playwright-core'
 import { start, deactivate } from '../worker.mjs'
@@ -67,8 +67,10 @@ async function runPanel() {
     emptyMode = ''
   let runProbe
   let sampleChecks = false
+  let manyFlows
   const request = async (key, value) => {
     const data = await handlers.get(key)(value)
+    if (key === 'pw.workflow' && manyFlows) return manyFlows
     if (key === 'pw.setupPreview' && sampleChecks) {
       const compatibility = { ...data.readiness.compatibility }
       compatibility.state = { status: 'ready', userVersion: 0, issues: [] }
@@ -139,6 +141,102 @@ async function runPanel() {
     click = (a) => page.click('[data-a="' + a + '"]')
   const go = (n) => click('go:' + n)
   await page.goto(new URL('../src/sidebar.html', import.meta.url).href)
+  if (process.argv.includes('--flows')) {
+    const names = ['短视频生产', '快速成片', '纯制作', '文案脚本', '选题调研', '发布运营', '数据复盘']
+    for (const count of [7, 36]) {
+      const defs = Array.from({ length: count }, (_, i) => ({
+        name: names[i] ?? '长流程名称'.repeat(5) + i,
+        tags: [names[i] ?? '业务协作场景'.repeat(4) + i],
+        steps: [[{ owner: 'writer', label: '选题策划', kind: 0, work: '提交选题卡', fail: 1 }]],
+      }))
+      storage.set('configuration', {
+        version: 1,
+        settings: {
+          teams: ['自媒体团队'],
+          templates: [
+            {
+              schema: 2,
+              general: true,
+              defs,
+              roles: ['r0', 'writer'].map((id) => ({
+                id,
+                roleKey: id === 'writer' ? 'custom' : '研发总负责人',
+                name: id === 'writer' ? '选题策划' : '总编',
+                skills: [],
+                group: 'g',
+                on: true,
+                bot: '',
+                icon: 'doc',
+                duty: '',
+              })),
+              groups: [{ id: 'g', name: '内容', parent: '', color: '#347d72' }],
+            },
+          ],
+        },
+      })
+      manyFlows = {
+        active: defs[0],
+        tagged: Object.fromEntries(defs.map((d) => [d.tags[0], { name: d.name }])),
+        revision: '1',
+      }
+      await page.reload()
+      await go(4)
+      await el('[data-a="deactivateFlow"]').waitFor()
+      for (const width of [1536, 820, 420, 320]) {
+        await page.setViewportSize({ width, height: 850 })
+        const sizes = await el('.workflowStatus').evaluate((node) => ({
+          height: node.clientHeight,
+          excess: node.scrollWidth - node.clientWidth,
+          tabs: node.previousElementSibling.clientHeight,
+          page: document.documentElement.scrollWidth - innerWidth,
+        }))
+        await el('.businessRules summary').click()
+        assert.ok(
+          await el('.businessRuleList').evaluate(
+            (node) => node.clientHeight <= 210 && node.scrollWidth <= node.clientWidth + 1,
+          ),
+        )
+        await el('.businessRules summary').click()
+        assert.ok(
+          sizes.height <= (width >= 820 ? 165 : 260) &&
+            sizes.excess <= 1 &&
+            sizes.tabs <= 118 &&
+            sizes.page <= 1,
+        )
+      }
+      await el('.businessRules summary').click()
+      assert.equal(await el('.tagRule').count(), count)
+      await el('.tagRule').last().click()
+      assert.equal(await el('[data-a="activateFlow"]').isDisabled(), true)
+      await el('.businessSelection')
+        .filter({ hasText: defs.at(-1).name })
+        .waitFor()
+      await click('flow:' + (count - 1))
+      await el('#flowTag button')
+        .filter({ hasText: defs.at(-1).tags[0] })
+        .click()
+      assert.equal(await el('[data-a="activateFlow"]').isEnabled(), true)
+      assert.ok(
+        await el('.workflowStatus').evaluate(
+          (node) =>
+            node.scrollWidth <= node.clientWidth + 1 &&
+            document.documentElement.scrollWidth <= innerWidth + 1,
+        ),
+      )
+      assert.ok(
+        await el('.flowChoices .pick').evaluate((node) => {
+          const bounds = node.parentElement.getBoundingClientRect(),
+            rect = node.getBoundingClientRect()
+          return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1
+        }),
+      )
+      await click('newFlow')
+      await el('#flowName').waitFor()
+      await el('#modal .ghost[data-a="close"]').click()
+    }
+    assert.deepEqual(errors, [])
+    return
+  }
   const mark = el('header img[alt="Podweft"]')
   await mark.waitFor()
   await el('article > .box.pad[role="status"]').waitFor({ state: 'detached' })
@@ -885,6 +983,15 @@ async function runPanel() {
   await el('[data-a="deactivateFlow"]').waitFor({ state: 'hidden' })
   const scheduler = join(home, '.agents', 'skills', 'rd-orchestrator')
   cpSync('skills/rd-orchestrator', scheduler, { recursive: true })
+  const engineFile = join(scheduler, 'scripts', 'engine.cjs')
+  const bundledEngine = readFileSync(engineFile)
+  const oldEngine = Buffer.from('previously installed scheduler')
+  const previousReceipt = storage.get('rd-orchestrator.installed')
+  storage.set('rd-orchestrator.installed', {
+    ...previousReceipt,
+    'scripts/engine.cjs': createHash('sha256').update(oldEngine).digest('hex'),
+  })
+  writeFileSync(engineFile, oldEngine)
   const missing = join(scheduler, 'references', 'actions.md')
   unlinkSync(missing)
   await go(5)
@@ -897,6 +1004,14 @@ async function runPanel() {
   await click('schedulerPreview')
   await el('#modal .startWarn').waitFor()
   assert.match(await el('#modal').innerText(), /任务仍在执行或交接/)
+  await el('#modal').getByText('查看原会话核验指引', { exact: true }).click()
+  const guide = await el('#modal textarea[aria-label="原会话核验指引"]').inputValue()
+  assert.match(guide, /act review/)
+  assert.equal(
+    JSON.parse(guide.split('\n').at(-1)),
+    join(process.cwd(), 'skills', 'rd-orchestrator', 'scripts', 'rd.cjs'),
+  )
+  assert.deepEqual(readFileSync(engineFile), oldEngine)
   const applySync = el('#modal [data-a^="schedulerApply:"]')
   assert.equal(await applySync.innerText(), '空闲后同步')
   await applySync.click()
@@ -920,6 +1035,7 @@ async function runPanel() {
   await cancelSync.waitFor({ state: 'detached' })
   assert.equal(await el('.skillVersions [data-a="schedulerPreview"]').count(), 0)
   assert.equal(await el('.skillVersions .chip.ok').count(), 3)
+  assert.deepEqual(readFileSync(engineFile), bundledEngine)
   assert.equal(
     readFileSync(missing, 'utf8'),
     readFileSync('skills/rd-orchestrator/references/actions.md', 'utf8'),

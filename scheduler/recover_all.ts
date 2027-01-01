@@ -38,7 +38,7 @@ export function send(exe: Executable, n: number, record: Notice, target = MANAGE
     n +
     ' 恢复核对，notice=' +
     token +
-    '。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。'
+    '。只处理本单，不分流。使用共享调度目录的 recover_all.cjs，在原协调会话执行 take <事项号> --notice <通知号> --message <本条原始消息ID>。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。用 finish <事项号> --notice <通知号> --outcome <continued|running|waiting|blocked|done> 登记进展后，按本条消息关联回复一次真实结论。'
   const path = join(tmpdir(), 'rd-recover-' + token + '.txt')
   // An uncertain receipt must retain the exact original body for manual review.
   writeFileSync(path, text, { flag: 'wx', mode: 0o600 })
@@ -134,7 +134,7 @@ export function inspect_all(exe: Executable, notify: boolean, item: number | nul
   if (session) entry = session[0].entry
   if (notify && session) {
     const [me, active] = session
-    ensure(me.home, '仅研发总负责人 Home 可发起全局恢复')
+    ensure(me.home, '仅原团队负责人 Home 可发起全局恢复')
     home = me.id
     live = active
     live.delete(home)

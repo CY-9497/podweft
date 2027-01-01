@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { nativeNumber } from '../engine/native-address'
 import { specialistDecision } from './inputs'
 import { iso, uid, createLedgerTables } from '../engine/store'
@@ -123,7 +124,7 @@ function checkProgressTarget(
       card.chat?.id === actor &&
       card.owner?.botId &&
       card.owner.botId === live.owner?.botId &&
-      ['in_progress', 'in-progress'].includes(card.status),
+      itemStatus(card.status) === 'in-progress',
     '原生卡已变更或暂停，未写入进度评论',
   )
 }

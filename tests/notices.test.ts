@@ -298,7 +298,71 @@ it('can identify the host no-answer marker after progress, but never if a real a
     },
   ]
   expect(receipt(t, t.jobs!.qa, messages)).toBe('end')
+  const marked = {
+    ...messages[2],
+    to_handle: 'run:' + t.run,
+    payload: JSON.stringify({ botRequestNotice: question.id }),
+  }
+  expect(receipt(t, t.jobs!.qa, [question, marked])).toBe('end')
+  for (const payload of [
+    { botRequestNotice: 'wrong' },
+    { botRequestNotice: question.id, botAnswer: {} },
+    '{}',
+    'bad',
+  ]) {
+    expect(receipt(t, t.jobs!.qa, [question, { ...marked, payload }])).toBeNull()
+  }
+  expect(
+    receipt(t, t.jobs!.qa, [
+      question,
+      marked,
+      {
+        ...reply,
+        type: 'status',
+        id: 'answer',
+        sequence: 4,
+        payload: { requestId: question.id, botAnswer: { from: qa, answers: 'your question' } },
+      },
+    ]),
+  ).toBeNull()
   expect(
     receipt(t, t.jobs!.qa, [...messages, { ...reply, id: 'real', type: 'answer', sequence: 4 }]),
   ).toBeNull()
+})
+
+it('recognizes a structured Run answer after an uncertain send without replaying a test notification', () => {
+  const { p, deliver } = fake()
+  let body = ''
+  const send = vi.fn((...args: string[]) => {
+    body = args.at(-1)!
+    throw Error('timeout')
+  })
+  expect(deliver(send).state).toBe('unknown')
+  const reply = {
+    id: 'msg_result',
+    type: 'status',
+    run_id: 'r1',
+    thread_id: 'msg_target',
+    reply_to: 'msg_target',
+    from_handle: 'orca_session_id:qa1',
+    to_handle: 'run:r1',
+    body,
+    delivered_at: 30,
+    payload: {
+      requestId: 'msg_target',
+      aboutRequest: 'msg_target',
+      botAnswer: { from: qa, answers: 'your question' },
+    },
+  }
+  for (const invalid of [
+    { payload: null },
+    { body: 'ordinary progress' },
+    { to_handle: 'run:other' },
+    { reply_to: 'msg_other' },
+  ]) {
+    expect(inspectNotification(p.db, 8, 'qa', [{ ...reply, ...invalid }])).toBe(false)
+  }
+  expect(inspectNotification(p.db, 8, 'qa', [reply])).toBe(true)
+  expect(deliver(send).state).toBe('delivered')
+  expect(send).toHaveBeenCalledTimes(1)
 })

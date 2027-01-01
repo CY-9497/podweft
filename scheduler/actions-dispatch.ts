@@ -2,7 +2,7 @@ import { customBinding } from '../engine/role-binding'
 import { nodeCommand, rdCommand } from './command-examples'
 import { hasReference } from '../host/cli-contract'
 import { LEAD } from '../engine/labels'
-import { bareSubject } from './coord-host'
+import { bareSubject, questionChat } from './coord-host'
 import { botName } from '../engine/role-binding'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -241,13 +241,26 @@ function question(t: ActionTask, x: Fields, role: string, out: Applied, subject:
       '\n按 context.authority 处理本岗位可委托决策，超出范围直接回原需求负责人，不扩大本轮操作或验收权限。'
   return body
 }
-function newChat(exe: Executable, role: string, subject: string, manager: string) {
+function newChat(
+  exe: Executable,
+  role: string,
+  subject: string,
+  manager: string,
+  t: ActionTask,
+  ref: string,
+) {
   const listing: { bot?: string; chats?: Chat[] } = coord.cli(exe, 'bot', 'chats', '--bot', role)
   const found =
     listing.chats?.filter((r) => !r.closed && !r.home && bareSubject(r.title || '', manager) === subject) ??
     []
-  ensure(listing.bot === role && found.length === 1 && found[0].id, '核对新会话标题')
-  return found[0].id
+  ensure(listing.bot === role && Array.isArray(listing.chats), '核对新会话归属')
+  if (found.length === 1 && found[0].id) return found[0].id
+  const chat = questionChat(exe, t, ref, subject)
+  ensure(
+    chat && listing.chats!.filter((r) => !r.closed && !r.home && r.id === chat).length === 1,
+    '核对新会话标题',
+  )
+  return chat!
 }
 
 // Keep delivery diagnostics separate from the business revision. A delayed
@@ -323,7 +336,8 @@ export function dispatch(
   }
   if (!hasReference(ref)) return { pending: '核实原消息后 attach，勿重发', subject }
   try {
-    const chat = route.chat === 'new' ? newChat(exe, botName(t, role), subject, botName(t, LEAD)) : route.chat
+    const chat =
+      route.chat === 'new' ? newChat(exe, botName(t, role), subject, botName(t, LEAD), t, ref) : route.chat
     const latest = apply('attach', { job, ref, chat }, out.rev)
     return { ref, chat, tab: latest.tab ?? null, attached: true }
   } catch (error) {

@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { nativeNumber, nativeOwner, type Address } from '../engine/native-address'
 import { LEAD } from '../engine/labels'
 import { isDeepStrictEqual } from 'node:util'
@@ -134,7 +135,7 @@ export function finish(home: FilePath, exe: Executable, t: ActionTask, x: Fields
   ensure(card.number === nativeNumber(t) && card.chat?.id === me.id && card.title === t.title, '原卡已变更')
   if (card.status !== 'done') {
     ensure(
-      ['in-progress', 'in_progress'].includes(card.status) && load(home, t.item).rev === t.rev,
+      itemStatus(card.status) === 'in-progress' && load(home, t.item).rev === t.rev,
       '先核对原卡状态及版本',
     )
     coord.cli(
@@ -175,5 +176,5 @@ export function plan(exe: Executable, t: ActionTask, x: Fields) {
     )
     card = show(exe, t)
   }
-  if (card.status.replaceAll('_', '-') === 'in-progress') return { nativeVersion: card.version }
+  if (itemStatus(card.status) === 'in-progress') return { nativeVersion: card.version }
 }

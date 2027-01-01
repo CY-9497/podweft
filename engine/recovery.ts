@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { currentNotice, jobHealth, serviceState, summarize, type Notice } from './health'
 import { label, LEAD, ownership, valid } from './labels'
 import { CLOSED, permits } from './queue-policy'
@@ -57,9 +58,8 @@ export function recoveryTargets(
   now = Date.now(),
 ) {
   const rows: Target[] = []
-  const native = typeof card.native === 'string' ? card.native.replaceAll('_', '-') : ''
-  if (card.closed || CLOSED.has(t.stage) || CLOSED.has(native) || native === 'cancelled' || t.externalClosure)
-    return rows
+  const native = typeof card.native === 'string' ? itemStatus(card.native) : ''
+  if (card.closed || CLOSED.has(t.stage) || CLOSED.has(native) || t.externalClosure) return rows
 
   const owner = ownership(t)
   function linked(chat: string | undefined, role: string) {
@@ -113,8 +113,7 @@ export function recoveryTargets(
   }
   for (const [role, j] of entries(t.handoffs))
     add('handoff', role, j.role || role, j.verified || j.checkpoint?.done)
-  const active =
-    card.stage === 'test' && (!native || ['working', 'in-progress'].includes(native)) && permits(t, mirror)
+  const active = card.stage === 'test' && (!native || native === 'in-progress') && permits(t, mirror)
   for (const [id, j] of Object.entries(t.jobs ?? {})) {
     const code = jobHealth(t, id, j, now)
     if (!code || code === 'registered' || code === 'dispatching') continue

@@ -289,3 +289,23 @@ it('keeps contradictory or timed out send responses unconfirmed', () => {
     )
   }
 })
+
+it.each([
+  ['working', 'in-progress'],
+  ['in_progress', 'in-progress'],
+  ['needs_you', 'needs-you'],
+  ['cancelled', 'canceled'],
+  ['paused', 'paused'],
+  ['new-state', 'new-state'],
+])('normalizes native %s on reads without rewriting commands', (status, expected) => {
+  host()
+  const item = { number: 1, version: 2, status }
+  for (const op of ['show', 'list']) {
+    fake.spawnSync.mockReturnValue({
+      status: 0,
+      stdout: JSON.stringify({ ok: true, result: op === 'show' ? { item } : { items: [item] } }),
+    })
+    const data = orca(null, 'bot', 'item', op)
+    expect((data.item ?? data.items[0]).status).toBe(expected)
+  }
+})

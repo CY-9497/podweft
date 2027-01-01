@@ -159,7 +159,13 @@ function cleanupScenario(writable = false) {
   const manager = vi.spyOn(host, 'manager_item').mockReturnValue(card)
   const cli = vi.spyOn(host, 'cli').mockImplementation((_exe, ...args) => {
     const command = args.slice(0, 2).join(' ')
-    if (command === 'orchestration inbox') return { messages: [question, reply] }
+    if (command === 'orchestration inbox')
+      return {
+        messages:
+          args.at(-1)?.toString() === '100'
+            ? Array.from({ length: 100 }, (_, i) => ({ id: 'new' + i }))
+            : [question, { ...reply, payload: JSON.stringify({ botRequestNotice: job.ref }) }],
+      }
     if (command === 'bot chats') return { bot: job.role, chats: [] }
     if (command === 'agent show') throw new CliError({ code: 'agent_unknown' })
     throw Error('unexpected command')
@@ -181,7 +187,10 @@ it('retains a write lease even with the no-answer marker and never contacts anot
   expect(inspect(Path(p.base), 'fake', true)).toMatchObject([
     { inspect: expect.stringContaining('保留占用') },
   ])
-  expect(cli).toHaveBeenCalledOnce()
+  expect(cli.mock.calls.map(([, command, sub]) => [command, sub])).toEqual([
+    ['orchestration', 'inbox'],
+    ['orchestration', 'inbox'],
+  ])
   expect(read().jobs?.read.ref).toBe('msg_read')
 })
 

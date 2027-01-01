@@ -261,6 +261,124 @@ function submissionHelp(argv, lang) {
   };
 }
 
+// host/cli-contract.ts
+var CliShapeError = class extends CliError {
+  constructor(issue2) {
+    super(
+      {
+        code: "incompatible_output",
+        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
+      },
+      "orca_incompatible"
+    );
+    this.issue = issue2;
+  }
+  issue;
+};
+var hasReference = (value) => typeof value === "string" && !!value.trim();
+var text = hasReference;
+var flag = (value) => value === void 0 || typeof value === "boolean";
+function isReadCommand([command2, sub, action2]) {
+  return command2 === "status" || command2 === "plugin" && sub === "list" || command2 === "bot" && (sub === "list" || sub === "chats" && (!action2 || action2.startsWith("--")) || sub === "item" && (action2 === "list" || action2 === "show")) || command2 === "orchestration" && sub === "inbox";
+}
+function cliIssue(args, result3) {
+  if (!isReadCommand(args)) return;
+  const [command2, sub, action2] = args;
+  if (command2 === "status") {
+    if (typeof result3?.app?.running !== "boolean") return "app.running";
+    if (result3.target && result3.target.kind !== "local") return "target.kind";
+    if (!flag(result3.runtime?.reachable)) return "runtime.reachable";
+  }
+  if (command2 === "bot" && sub === "list") {
+    if (!Array.isArray(result3?.bots)) return "bots";
+    for (const bot of result3.bots) {
+      if (!text(bot?.id)) return "bots[].id";
+      if (!text(bot.name)) return "bots[].name";
+      if (!flag(bot.paused)) return "bots[].paused";
+    }
+  }
+  if (command2 === "plugin" && sub === "list") {
+    if (!Array.isArray(result3?.plugins)) return "plugins";
+    for (const plugin of result3.plugins) {
+      if (!text(plugin?.pluginKey)) return "plugins[].pluginKey";
+      for (const key9 of ["commands", "panels"]) {
+        const entries3 = plugin[key9];
+        if (entries3 != null && (!Array.isArray(entries3) || entries3.some((e) => !text(e?.id))))
+          return "plugins[]." + key9;
+      }
+    }
+  }
+  if (command2 === "bot" && sub === "chats" && action2 !== "open") {
+    if (result3?.bot != null && !text(result3.bot)) return "bot";
+    if (!flag(result3?.truncated)) return "truncated";
+    if (!Array.isArray(result3?.chats)) return "chats";
+    for (const chat of result3.chats) {
+      if (!text(chat?.id)) return "chats[].id";
+      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
+      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
+    }
+  }
+  if (command2 === "bot" && sub === "item" && (action2 === "show" || action2 === "list")) {
+    const cards = action2 === "list" ? result3?.items : [result3?.item];
+    if (!Array.isArray(cards)) return "items";
+    for (const card2 of cards) {
+      if (!Number.isSafeInteger(card2?.number)) return "item.number";
+      if (!Number.isSafeInteger(card2.version)) return "item.version";
+      if (!text(card2.status)) return "item.status";
+      if (card2.updatedAt != null && !Number.isSafeInteger(card2.updatedAt)) return "item.updatedAt";
+      if (card2.doneMeans != null && typeof card2.doneMeans !== "string") return "item.doneMeans";
+      if (card2.title != null && typeof card2.title !== "string") return "item.title";
+      if (card2.chat != null && !text(card2.chat.id)) return "item.chat.id";
+      if (card2.owner != null && !text(card2.owner.botId)) return "item.owner.botId";
+    }
+    if (action2 === "list" && result3.nextCursor != null && typeof result3.nextCursor !== "string")
+      return "nextCursor";
+  }
+  if (command2 === "orchestration" && sub === "inbox") {
+    if (!Array.isArray(result3?.messages)) return "messages";
+    for (const entry of result3.messages) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
+      for (const field3 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "reply_to", "type"])
+        if (entry[field3] != null && !text(entry[field3])) return "messages[]." + field3;
+      if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text(entry.delivered_at))
+        return "messages[].delivered_at";
+    }
+  }
+}
+
+// host/run-inbox.ts
+var inboxLimits = [100, 500, 2e3, 8e3];
+function inboxArgs(run2, limit) {
+  return ["orchestration", "inbox", "--run", run2, "--full", "--limit", String(limit)];
+}
+function inboxRows(box) {
+  if (!Array.isArray(box?.messages)) throw new CliShapeError("messages");
+  return box.messages;
+}
+function readInbox(cli2, run2, found) {
+  let rows = [];
+  for (const limit of inboxLimits) {
+    rows = inboxRows(cli2(...inboxArgs(run2, limit)));
+    if (rows.length < limit || found(rows)) break;
+  }
+  return rows;
+}
+
+// host/item-status.ts
+function itemStatus(status4) {
+  switch (status4) {
+    case "working":
+    case "in_progress":
+      return "in-progress";
+    case "needs_you":
+      return "needs-you";
+    case "cancelled":
+      return "canceled";
+    default:
+      return status4;
+  }
+}
+
 // engine/labels.ts
 var STAGES = {
   queued: "待安排",
@@ -349,7 +467,7 @@ function ownership(t) {
   for (const [role2, id] of Object.entries(t.chats || {})) if (valid(id)) links.set(id, role2);
   return links;
 }
-function text(s, n = 120, multiline = false) {
+function text2(s, n = 120, multiline = false) {
   const v = String(s || "").trim().replace(/\r\n?/g, "\n").replace(multiline ? /[^\S\n]+/g : /\s+/g, " ");
   if (/(?:bearer\s|sk-[a-z0-9_-]{10}|(?:password|passwd|authorization|cookie|token|密码|密钥|api.?key)\s*[=:：]|https?:\/\/[^/\s]*@)/i.test(
     multiline ? v.replace(/\s+/g, " ") : v
@@ -358,7 +476,7 @@ function text(s, n = 120, multiline = false) {
   return v.replace(/(https?:\/\/[^\s?]+)\?\S+/g, "$1").slice(0, n);
 }
 function display(s, n, multiline = false) {
-  return text(s, n, multiline).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
+  return text2(s, n, multiline).replace(/(?:(?<![a-z])[a-z]:[/\\]|file:\/\/\/|\/Users\/|\/home\/)[^\s，。；]*/gi, "本地文件").replace(/https?:\/\/[^\s，。；]+/gi, "链接").replace(
     /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:[a-z0-9_]+-)*[0-9a-f]{12,}|(?:msg|ctx|run|chat|dispatch|task)_[\w-]+/gi,
     ""
   );
@@ -493,93 +611,6 @@ function macCliPaths(home2, execPath) {
 var import_node_fs2 = require("node:fs");
 var import_node_os = require("node:os");
 var import_node_path2 = require("node:path");
-
-// host/cli-contract.ts
-var CliShapeError = class extends CliError {
-  constructor(issue2) {
-    super(
-      {
-        code: "incompatible_output",
-        message: "返回结构不兼容，请核对当前 Orca 与 CLI 版本。字段 " + issue2 + "。"
-      },
-      "orca_incompatible"
-    );
-    this.issue = issue2;
-  }
-  issue;
-};
-var hasReference = (value) => typeof value === "string" && !!value.trim();
-var text2 = hasReference;
-var flag = (value) => value === void 0 || typeof value === "boolean";
-function isReadCommand([command2, sub, action2]) {
-  return command2 === "status" || command2 === "plugin" && sub === "list" || command2 === "bot" && (sub === "list" || sub === "chats" && (!action2 || action2.startsWith("--")) || sub === "item" && (action2 === "list" || action2 === "show")) || command2 === "orchestration" && sub === "inbox";
-}
-function cliIssue(args, result3) {
-  if (!isReadCommand(args)) return;
-  const [command2, sub, action2] = args;
-  if (command2 === "status") {
-    if (typeof result3?.app?.running !== "boolean") return "app.running";
-    if (result3.target && result3.target.kind !== "local") return "target.kind";
-    if (!flag(result3.runtime?.reachable)) return "runtime.reachable";
-  }
-  if (command2 === "bot" && sub === "list") {
-    if (!Array.isArray(result3?.bots)) return "bots";
-    for (const bot of result3.bots) {
-      if (!text2(bot?.id)) return "bots[].id";
-      if (!text2(bot.name)) return "bots[].name";
-      if (!flag(bot.paused)) return "bots[].paused";
-    }
-  }
-  if (command2 === "plugin" && sub === "list") {
-    if (!Array.isArray(result3?.plugins)) return "plugins";
-    for (const plugin of result3.plugins) {
-      if (!text2(plugin?.pluginKey)) return "plugins[].pluginKey";
-      for (const key9 of ["commands", "panels"]) {
-        const entries3 = plugin[key9];
-        if (entries3 != null && (!Array.isArray(entries3) || entries3.some((e) => !text2(e?.id))))
-          return "plugins[]." + key9;
-      }
-    }
-  }
-  if (command2 === "bot" && sub === "chats" && action2 !== "open") {
-    if (result3?.bot != null && !text2(result3.bot)) return "bot";
-    if (!flag(result3?.truncated)) return "truncated";
-    if (!Array.isArray(result3?.chats)) return "chats";
-    for (const chat of result3.chats) {
-      if (!text2(chat?.id)) return "chats[].id";
-      if (chat.title != null && typeof chat.title !== "string") return "chats[].title";
-      if (!flag(chat.home) || !flag(chat.closed) || !flag(chat.self)) return "chats[].flags";
-    }
-  }
-  if (command2 === "bot" && sub === "item" && (action2 === "show" || action2 === "list")) {
-    const cards = action2 === "list" ? result3?.items : [result3?.item];
-    if (!Array.isArray(cards)) return "items";
-    for (const card2 of cards) {
-      if (!Number.isSafeInteger(card2?.number)) return "item.number";
-      if (!Number.isSafeInteger(card2.version)) return "item.version";
-      if (!text2(card2.status)) return "item.status";
-      if (card2.updatedAt != null && !Number.isSafeInteger(card2.updatedAt)) return "item.updatedAt";
-      if (card2.doneMeans != null && typeof card2.doneMeans !== "string") return "item.doneMeans";
-      if (card2.title != null && typeof card2.title !== "string") return "item.title";
-      if (card2.chat != null && !text2(card2.chat.id)) return "item.chat.id";
-      if (card2.owner != null && !text2(card2.owner.botId)) return "item.owner.botId";
-    }
-    if (action2 === "list" && result3.nextCursor != null && typeof result3.nextCursor !== "string")
-      return "nextCursor";
-  }
-  if (command2 === "orchestration" && sub === "inbox") {
-    if (!Array.isArray(result3?.messages)) return "messages";
-    for (const entry of result3.messages) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
-      for (const field3 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "type"])
-        if (entry[field3] != null && !text2(entry[field3])) return "messages[]." + field3;
-      if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text2(entry.delivered_at))
-        return "messages[].delivered_at";
-    }
-  }
-}
-
-// host/cli.ts
 var windows = process.platform === "win32";
 var key2 = (file) => windows ? (0, import_node_path2.normalize)(file).toLowerCase() : (0, import_node_path2.normalize)(file);
 var unavailable = () => new CliError({ message: "请核对当前实例的 Orca CLI 路径与安装状态。" }, "orca_unavailable");
@@ -648,6 +679,10 @@ function result(status4, stdout, parse4, args) {
     throw uncertain2();
   const issue2 = cliIssue(args, doc.result);
   if (issue2) throw new CliShapeError(issue2);
+  if (args[0] === "bot" && args[1] === "item") {
+    const cards = args[2] === "list" ? doc.result.items : [doc.result.item ?? doc.result];
+    for (const card2 of cards) if (typeof card2?.status === "string") card2.status = itemStatus(card2.status);
+  }
   return doc.result;
 }
 var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
@@ -678,10 +713,10 @@ function encodeLedger(value, options5 = {}) {
     if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
     if (typeof v === "object") {
       if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
-      const record7 = v;
-      const keys = Object.keys(record7);
+      const record8 = v;
+      const keys = Object.keys(record8);
       if (options5.sortKeys) keys.sort();
-      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record7[k])).join(", ") + "}";
+      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record8[k])).join(", ") + "}";
     }
     const encoded = JSON.stringify(v);
     return options5.escapeUnicode === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
@@ -1688,12 +1723,13 @@ function pathKey(path2, aliases) {
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card2) {
   if (!card2 || !occupied(card2)) return true;
+  const status4 = itemStatus(card2.status ?? "");
   if (card2.chat && t.coordinatorChat && t.coordinatorChat !== card2.chat) return false;
-  if (!card2.status || card2.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card2.status ?? ""))
+  if (!status4 || card2.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(status4))
     return false;
-  if (card2.status === "planned" && (t.startedNative || (t.nativeVersion ?? card2.nativeVersion ?? 0) < (card2.nativeVersion ?? 0)))
+  if (status4 === "planned" && (t.startedNative || (t.nativeVersion ?? card2.nativeVersion ?? 0) < (card2.nativeVersion ?? 0)))
     return false;
-  return card2.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
+  return status4 !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
 }
 function unmet(t, all) {
   return (t.dependsOn ?? []).filter((id) => {
@@ -1944,7 +1980,9 @@ function directChats(db, t, links, assignments) {
     if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
       continue;
     const parts = row.firstLine.slice(a, b).split(" · ");
-    const role2 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
+    const role2 = parts.slice(1, 3).filter(
+      (part2) => part2 !== LEAD && (t.teamScope?.general ? customBinding(t, part2) : ROLES.has(part2))
+    );
     if (parts[0] !== "#" + t.item || role2.length !== 1) {
       extra2.delete(chat);
       refused.add(chat);
@@ -1994,9 +2032,9 @@ function directChats(db, t, links, assignments) {
         if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
           continue;
         try {
-          const payload = JSON.parse(row.content.slice(...range));
-          const a = assignments.get(payload.requestId);
-          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
+          const payload2 = JSON.parse(row.content.slice(...range));
+          const a = assignments.get(payload2.requestId);
+          if (!a || m.from !== "orca_session_id:" + a.chat || !payload2.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
             continue;
           a.end = Math.max(a.end ?? 0, row.atMs);
         } catch {
@@ -2170,8 +2208,8 @@ function overview(home2, me) {
         item: t.item,
         ...t.nativeNumber ? { nativeNumber: t.nativeNumber } : {},
         ...t.teamScope ? { team: t.teamScope.team } : {},
-        title: text(t.title, 64),
-        project: text(t.projectId || t.project, 40),
+        title: text2(t.title, 64),
+        project: text2(t.projectId || t.project, 40),
         stage: t.stage,
         version: t.version,
         updated: t.updated,
@@ -2184,7 +2222,7 @@ function overview(home2, me) {
           rev: t.rev,
           roles: jobs.map((j) => j.role),
           remaining: t.phaseQueue?.length ?? 0,
-          ...t.currentPhase ? { phase: text(t.currentPhase, 48) } : {},
+          ...t.currentPhase ? { phase: text2(t.currentPhase, 48) } : {},
           ...t.approval?.step ? { approval: t.approval.step } : {},
           next: alerts[0] ?? (jobs.length ? "等待原岗位回执" : "由原协调会话核对 next " + t.item)
         } : {
@@ -2205,7 +2243,7 @@ function overview(home2, me) {
     ).filter(
       (x) => !known.has(x.id) && (!me?.entry || (x.owner ?? legacy) === me.entry.id) && (!me || me.home || x.parent === me.id)
     ).map((x) => ({
-      title: text(x.title, 64),
+      title: text2(x.title, 64),
       status: x.delivery === "sent" ? "已投递待建卡" : "先核对投递，勿重发"
     })) : [];
     return {
@@ -2368,14 +2406,31 @@ function identity2(exe, expected) {
 function bareSubject(title2, manager) {
   return title2.startsWith(manager) ? title2.slice(manager.length).replace(/^\s*[:：]\s*/, "") : title2;
 }
-function verify_chat(exe, role2, chat, item = null, manager = MANAGER) {
+function questionChat(exe, t, ref, subject) {
+  if (!t.run || !t.coordinatorChat) return;
+  const messages = readInbox(
+    (...args) => cli(exe, ...args),
+    t.run,
+    (rows) => rows.some((m2) => m2.id === ref)
+  );
+  const hits = messages.filter((m2) => m2.id === ref);
+  if (hits.length !== 1) return;
+  const m = hits[0];
+  if (m.run_id !== t.run || m.type !== "question" || m.from_handle !== "orca_session_id:" + t.coordinatorChat || !m.to_handle?.startsWith("orca_session_id:") || !m.subject?.startsWith("#" + t.item + " · ") || subject !== void 0 && m.subject !== subject)
+    return;
+  return m.to_handle.slice("orca_session_id:".length);
+}
+function verify_chat(exe, role2, chat, item = null, manager = MANAGER, original) {
   const listing = chats(exe, role2);
   const matches2 = listing.chats.filter((c) => c.id === chat && !c.home && !c.closed);
   ensure(listing.bot === role2 && matches2.length === 1, "未核实该岗位的独立在用聊天，保留原派工，禁止重复发送");
   if (item !== null) {
     const label2 = bareSubject(matches2[0].title || "", manager);
     const tag = /^(?:执行\s*)?#(\d+)\b/.exec(label2);
-    ensure(tag && Number(tag[1]) === item, "首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发");
+    ensure(
+      tag ? Number(tag[1]) === item : original?.() === chat,
+      "首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发"
+    );
   }
   return null;
 }
@@ -2430,7 +2485,14 @@ function preflight(exe, t, ev) {
     if (Object.hasOwn(job, "target")) {
       ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, "ref")), "需要原始 Bot 派工消息 ID");
       const chat = UUID(val(ev, "chat").replace(/^orca_session_id:/, ""));
-      verify_chat(exe, botName(t, job.role), chat, job.target === "new" ? t.item : null, botName(t, LEAD));
+      verify_chat(
+        exe,
+        botName(t, job.role),
+        chat,
+        job.target === "new" ? t.item : null,
+        botName(t, LEAD),
+        () => questionChat(exe, t, val(ev, "ref"))
+      );
       return [botName(t, job.role), chat];
     }
   }
@@ -3041,7 +3103,11 @@ function setup(t, p, x) {
 function mirror(db, id) {
   if (!db.has("native")) return;
   const row = db.one("SELECT data,version FROM native WHERE id=?", id);
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+  if (row) {
+    const card2 = JSON.parse(row.data);
+    if (typeof card2.status === "string") card2.status = itemStatus(card2.status);
+    return { ...card2, nativeVersion: row.version };
+  }
 }
 function workspaceAliases(tickets3, roots) {
   const aliases = /* @__PURE__ */ new Map();
@@ -4185,19 +4251,19 @@ function notifications2(db, before, after, local = null) {
   return notifications(db, before, after, local);
 }
 function deliver(home2, exe, dest) {
-  const record7 = withLedger(home2, true, (db) => {
-    const record8 = pending3(db).find((r) => r.status === "pending" && equal(r.target, dest));
-    if (!record8) return;
-    record8.status = "verify";
-    put(db, "wake:" + record8.id, record8);
-    return record8;
+  const record8 = withLedger(home2, true, (db) => {
+    const record9 = pending3(db).find((r) => r.status === "pending" && equal(r.target, dest));
+    if (!record9) return;
+    record9.status = "verify";
+    put(db, "wake:" + record9.id, record9);
+    return record9;
   });
-  if (!record7) return "已由其他事件处理";
+  if (!record8) return "已由其他事件处理";
   const sent = signal(exe, dest, (db) => available(db, readTasks(db)));
   withLedger(home2, true, (db) => {
-    const key9 = "wake:" + record7.id;
-    if (!equal(get2(db, key9), record7)) return;
-    if (sent) put(db, key9, { ...record7, status: "sent" });
+    const key9 = "wake:" + record8.id;
+    if (!equal(get2(db, key9), record8)) return;
+    if (sent) put(db, key9, { ...record8, status: "sent" });
     else db.run("DELETE FROM config WHERE name=?", key9);
   });
   return sent ? "已通知" : "已变化，无需唤醒";
@@ -4205,16 +4271,16 @@ function deliver(home2, exe, dest) {
 function reconcile(db) {
   const data = readTasks(db), before = available(db, data);
   const ttl = policy2(db).offerSeconds;
-  for (const record7 of pending3(db)) {
-    if (record7.status !== "sent" || Date.now() / 1e3 - record7.since < ttl) continue;
-    const target2 = record7.target, t = data.find((t2) => t2.item === target2.item);
+  for (const record8 of pending3(db)) {
+    if (record8.status !== "sent" || Date.now() / 1e3 - record8.since < ttl) continue;
+    const target2 = record8.target, t = data.find((t2) => t2.item === target2.item);
     if (!t || target2.step || t.version !== target2.version || t.coordinatorChat !== target2.coordinatorChat)
       continue;
     const w = waits(t)[target2.job];
     if (w && !w.deferred) {
       Object.assign(w, { since: Date.now() / 1e3, deferred: true });
       db.run("UPDATE tickets SET data=? WHERE id=?", dump(t), t.item);
-      put(db, "wake:" + record7.id, { ...record7, status: "verify" });
+      put(db, "wake:" + record8.id, { ...record8, status: "verify" });
     }
   }
   notifications2(db, before, available(db, data));
@@ -4481,10 +4547,10 @@ function native_view(db, data) {
     db.all("SELECT id,data FROM native ORDER BY id").map((row) => [Number(row.id), decodeLedger(row.data)])
   );
   for (const t of data) {
-    const record7 = mirrored.get(t.item);
-    if (!record7) continue;
+    const record8 = mirrored.get(t.item);
+    if (!record8) continue;
     mirrored.delete(t.item);
-    if (record7.status !== card(t).status || record7.title !== t.title) t.synced = 0;
+    if (record8.status !== card(t).status || record8.title !== t.title) t.synced = 0;
   }
   return [...mirrored.values()].map(({ item, title: title2, status: status4, updated }) => ({
     item,
@@ -4521,7 +4587,7 @@ function import_native(db, x) {
       nativeNumber: n,
       nativeOwner: owner2,
       title: val(row, "title", 500),
-      status: val(row, "status").replaceAll("_", "-"),
+      status: itemStatus(val(row, "status")),
       chat: row.chat?.id ?? null,
       updated: iso(Number(at(row, "updatedAt")))
     };
@@ -4546,9 +4612,9 @@ function render(data, path2, other = []) {
     resources: Object.values(t.jobs).flatMap((j) => j.resources),
     pending: t.rev !== t.synced
   }));
-  const payload = dump([...visible, ...other]).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
+  const payload2 = dump([...visible, ...other]).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e").replaceAll("&", "\\u0026");
   path2.parent.mkdir();
-  writeFileAtomic(String(path2), Buffer.from(template.replaceAll("__SNAPSHOT__", () => payload)));
+  writeFileAtomic(String(path2), Buffer.from(template.replaceAll("__SNAPSHOT__", () => payload2)));
   return null;
 }
 
@@ -4976,12 +5042,12 @@ function claim(db, id, parentChat, title2) {
   return Number(result3.changes);
 }
 function intake(db, id) {
-  const record7 = get2(db, "intake:" + id);
-  if (!record7) throw new ValueError("未登记受理号");
-  return record7;
+  const record8 = get2(db, "intake:" + id);
+  if (!record8) throw new ValueError("未登记受理号");
+  return record8;
 }
-function update(db, record7) {
-  db.run("UPDATE config SET data=? WHERE name=?", dump(record7), "intake:" + record7.intakeId);
+function update(db, record8) {
+  db.run("UPDATE config SET data=? WHERE name=?", dump(record8), "intake:" + record8.intakeId);
   return null;
 }
 function intakes(db) {
@@ -5036,26 +5102,26 @@ function prepare(db, me, x) {
   if (old) return { duplicate: true, item: old.item, coordinatorChat: old.coordinatorChat };
   ensure(!get2(db, "entry:" + chat), "项目入口只用 open");
   if (!ref) claim(db, id, chat, title2);
-  const record7 = intake(db, id);
-  if (record7.nativeOwner) ensure(record7.nativeOwner === me.entry?.id, "请从原入口 Bot 继续受理");
-  if (me.entry) record7.nativeOwner = me.entry.id;
-  if (record7.sentRef) ensure(ref === record7.sentRef, "原交接消息不符");
-  if (hasProjects(db) && !record7.nonProject && (ref || x.nonProject !== true)) {
-    const pid = match(db, x.projectId || record7.projectId || x.project);
-    ensure(!record7.projectId || record7.projectId === pid, "上游项目与本次不一致");
+  const record8 = intake(db, id);
+  if (record8.nativeOwner) ensure(record8.nativeOwner === me.entry?.id, "请从原入口 Bot 继续受理");
+  if (me.entry) record8.nativeOwner = me.entry.id;
+  if (record8.sentRef) ensure(ref === record8.sentRef, "原交接消息不符");
+  if (hasProjects(db) && !record8.nonProject && (ref || x.nonProject !== true)) {
+    const pid = match(db, x.projectId || record8.projectId || x.project);
+    ensure(!record8.projectId || record8.projectId === pid, "上游项目与本次不一致");
     ensure(match(db, x.project) === pid, "项目名不一致");
     registry(db, pid);
-    record7.projectId = pid;
+    record8.projectId = pid;
   }
-  ensure(record7.title === title2, "请沿用受理标题");
+  ensure(record8.title === title2, "请沿用受理标题");
   if (ref) {
     ensure(
-      typeof ref === "string" && /^msg_[\p{L}\p{N}_-]+$/u.test(ref) && record7.parentChat !== chat,
+      typeof ref === "string" && /^msg_[\p{L}\p{N}_-]+$/u.test(ref) && record8.parentChat !== chat,
       "需要原始协调消息 ID"
     );
-    ensure(!record7.requestRef || ref === record7.requestRef, "原消息不一致");
+    ensure(!record8.requestRef || ref === record8.requestRef, "原消息不一致");
   } else {
-    ensure(record7.parentChat === chat, "该需求应在单独的接收会话中受理");
+    ensure(record8.parentChat === chat, "该需求应在单独的接收会话中受理");
   }
   ensure(
     !intakes(db).some(
@@ -5063,12 +5129,12 @@ function prepare(db, me, x) {
     ),
     "另有受理记录，先查 routes"
   );
-  ensure(!record7.coordinatorChat || record7.coordinatorChat === chat, "已由其他会话接手");
-  if (record7.coordinatorChat && !x.existing) return { duplicate: true, check: record7 };
-  record7.coordinatorChat = chat;
-  if (ref) record7.requestRef = ref;
-  update(db, record7);
-  return record7;
+  ensure(!record8.coordinatorChat || record8.coordinatorChat === chat, "已由其他会话接手");
+  if (record8.coordinatorChat && !x.existing) return { duplicate: true, check: record8 };
+  record8.coordinatorChat = chat;
+  if (ref) record8.requestRef = ref;
+  update(db, record8);
+  return record8;
 }
 function transfer2(db, me, live, x, card2) {
   const item = int(x.item), chat = me.id, data = readTasks(db);
@@ -5077,7 +5143,7 @@ function transfer2(db, me, live, x, card2) {
   if (!ticket2 || !old || old !== x.previous || live.has(old) || x.stopped !== true || me.home)
     throw new ValueError("原协调者仍可用或未确认停止，请恢复原聊天");
   ensure(
-    card2.number === nativeNumber(ticket2) && (!nativeOwner(ticket2) || nativeOwner(ticket2) === card2.owner?.botId) && card2.chat?.id === chat && card2.title === ticket2.title && ["in_progress", "in-progress", "waiting", "planned"].includes(card2.status) && card2.version === x.nativeVersion,
+    card2.number === nativeNumber(ticket2) && (!nativeOwner(ticket2) || nativeOwner(ticket2) === card2.owner?.botId) && card2.chat?.id === chat && card2.title === ticket2.title && ["in-progress", "waiting", "planned"].includes(itemStatus(card2.status)) && card2.version === x.nativeVersion,
     "原生卡归属未转移或版本不符，禁止新建替代卡或冒领"
   );
   ensure(
@@ -5624,8 +5690,8 @@ var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   inst._zod.def = def;
   (_a2 = inst._zod).onattach ?? (_a2.onattach = []);
 });
-var _whenHasLength = (payload) => {
-  const val2 = payload.value;
+var _whenHasLength = (payload2) => {
+  const val2 = payload2.value;
   return !nullish(val2) && val2.length !== void 0;
 };
 var numericOriginMap = {
@@ -5636,15 +5702,15 @@ var numericOriginMap = {
 var $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
   $ZodCheck.init(inst, def);
   const origin2 = numericOriginMap[typeof def.value];
-  inst._zod.check = (payload) => {
-    if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+  inst._zod.check = (payload2) => {
+    if (def.inclusive ? payload2.value >= def.value : payload2.value > def.value) {
       return;
     }
-    payload.issues.push({
-      origin: numericOriginMap[typeof payload.value] ?? origin2,
+    payload2.issues.push({
+      origin: numericOriginMap[typeof payload2.value] ?? origin2,
       code: "too_small",
       minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
-      input: payload.value,
+      input: payload2.value,
       inclusive: def.inclusive,
       inst,
       continue: !def.abort
@@ -5657,11 +5723,11 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
   const isInt = def.format?.includes("int");
   const origin2 = isInt ? "int" : "number";
   const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
-  inst._zod.check = (payload) => {
-    const input = payload.value;
+  inst._zod.check = (payload2) => {
+    const input = payload2.value;
     if (isInt) {
       if (!Number.isInteger(input)) {
-        payload.issues.push({
+        payload2.issues.push({
           expected: origin2,
           format: def.format,
           code: "invalid_type",
@@ -5673,7 +5739,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
       }
       if (!Number.isSafeInteger(input)) {
         if (input > 0) {
-          payload.issues.push({
+          payload2.issues.push({
             input,
             code: "too_big",
             maximum: Number.MAX_SAFE_INTEGER,
@@ -5684,7 +5750,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
             continue: !def.abort
           });
         } else {
-          payload.issues.push({
+          payload2.issues.push({
             input,
             code: "too_small",
             minimum: Number.MIN_SAFE_INTEGER,
@@ -5699,7 +5765,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
       }
     }
     if (input < minimum) {
-      payload.issues.push({
+      payload2.issues.push({
         origin: "number",
         input,
         code: "too_small",
@@ -5710,7 +5776,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
       });
     }
     if (input > maximum) {
-      payload.issues.push({
+      payload2.issues.push({
         origin: "number",
         input,
         code: "too_big",
@@ -5726,14 +5792,14 @@ var $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (ins
   var _a2;
   $ZodCheck.init(inst, def);
   (_a2 = inst._zod.def).when ?? (_a2.when = _whenHasLength);
-  inst._zod.check = (payload) => {
-    const input = payload.value;
+  inst._zod.check = (payload2) => {
+    const input = payload2.value;
     const units = input.length;
     const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
     if (length >= def.minimum)
       return;
     const origin2 = getLengthableOrigin(input);
-    payload.issues.push({
+    payload2.issues.push({
       origin: origin2,
       code: "too_small",
       minimum: def.minimum,
@@ -5772,58 +5838,58 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
       inst._zod.run = inst._zod.parse;
     });
   } else {
-    const runChecks = (payload, checks2, ctx) => {
-      if (payload.memo)
-        return payload;
-      let isAborted = aborted(payload);
+    const runChecks = (payload2, checks2, ctx) => {
+      if (payload2.memo)
+        return payload2;
+      let isAborted = aborted(payload2);
       let asyncResult;
       for (const ch of checks2) {
         if (ch._zod.def.when) {
-          if (explicitlyAborted(payload))
+          if (explicitlyAborted(payload2))
             continue;
-          const shouldRun = ch._zod.def.when(payload);
+          const shouldRun = ch._zod.def.when(payload2);
           if (!shouldRun)
             continue;
         } else if (isAborted) {
           continue;
         }
-        const currLen = payload.issues.length;
-        const _ = ch._zod.check(payload);
+        const currLen = payload2.issues.length;
+        const _ = ch._zod.check(payload2);
         if (_ instanceof Promise && ctx?.async === false) {
           throw new $ZodAsyncError();
         }
         if (asyncResult || _ instanceof Promise) {
           asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
             await _;
-            const nextLen = payload.issues.length;
+            const nextLen = payload2.issues.length;
             if (nextLen === currLen)
               return;
-            attachSchema(payload.issues, currLen, inst);
+            attachSchema(payload2.issues, currLen, inst);
             if (!isAborted)
-              isAborted = aborted(payload, currLen);
+              isAborted = aborted(payload2, currLen);
           });
         } else {
-          const nextLen = payload.issues.length;
+          const nextLen = payload2.issues.length;
           if (nextLen === currLen)
             continue;
-          attachSchema(payload.issues, currLen, inst);
+          attachSchema(payload2.issues, currLen, inst);
           if (!isAborted)
-            isAborted = aborted(payload, currLen);
+            isAborted = aborted(payload2, currLen);
         }
       }
       if (asyncResult) {
         return asyncResult.then(() => {
-          return payload;
+          return payload2;
         });
       }
-      return payload;
+      return payload2;
     };
-    const handleCanaryResult = (canary, payload, ctx) => {
+    const handleCanaryResult = (canary, payload2, ctx) => {
       if (aborted(canary)) {
         canary.aborted = true;
         return canary;
       }
-      const checkResult = runChecks(payload, checks, ctx);
+      const checkResult = runChecks(payload2, checks, ctx);
       if (checkResult instanceof Promise) {
         if (ctx.async === false)
           throw new $ZodAsyncError();
@@ -5831,20 +5897,20 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
       }
       return inst._zod.parse(checkResult, ctx);
     };
-    inst._zod.run = (payload, ctx) => {
+    inst._zod.run = (payload2, ctx) => {
       if (ctx.skipChecks) {
-        return inst._zod.parse(payload, ctx);
+        return inst._zod.parse(payload2, ctx);
       }
       if (ctx.direction === "backward") {
-        const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+        const canary = inst._zod.parse({ value: payload2.value, issues: [] }, { ...ctx, skipChecks: true });
         if (canary instanceof Promise) {
           return canary.then((canary2) => {
-            return handleCanaryResult(canary2, payload, ctx);
+            return handleCanaryResult(canary2, payload2, ctx);
           });
         }
-        return handleCanaryResult(canary, payload, ctx);
+        return handleCanaryResult(canary, payload2, ctx);
       }
-      const result3 = inst._zod.parse(payload, ctx);
+      const result3 = inst._zod.parse(payload2, ctx);
       if (result3 instanceof Promise) {
         if (ctx.async === false)
           throw new $ZodAsyncError();
@@ -5886,45 +5952,45 @@ function standardProps(inst) {
 var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = def.pattern ?? anyString;
-  inst._zod.parse = (payload, _) => {
+  inst._zod.parse = (payload2, _) => {
     if (def.coerce)
       try {
-        payload.value = String(payload.value);
+        payload2.value = String(payload2.value);
       } catch (_2) {
       }
-    if (typeof payload.value === "string")
-      return payload;
-    payload.issues.push({
+    if (typeof payload2.value === "string")
+      return payload2;
+    payload2.issues.push({
       expected: "string",
       code: "invalid_type",
-      input: payload.value,
+      input: payload2.value,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
 var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = number;
-  inst._zod.parse = (payload, _ctx) => {
+  inst._zod.parse = (payload2, _ctx) => {
     if (def.coerce)
       try {
-        payload.value = Number(payload.value);
+        payload2.value = Number(payload2.value);
       } catch (_) {
       }
-    const input = payload.value;
+    const input = payload2.value;
     if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
-      return payload;
+      return payload2;
     }
     const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : void 0 : void 0;
-    payload.issues.push({
+    payload2.issues.push({
       expected: "number",
       code: "invalid_type",
       input,
       inst,
       ...received ? { received } : {}
     });
-    return payload;
+    return payload2;
   };
 });
 var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
@@ -5934,38 +6000,38 @@ var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, d
 var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = boolean;
-  inst._zod.parse = (payload, _ctx) => {
+  inst._zod.parse = (payload2, _ctx) => {
     if (def.coerce)
       try {
-        payload.value = Boolean(payload.value);
+        payload2.value = Boolean(payload2.value);
       } catch (_) {
       }
-    const input = payload.value;
+    const input = payload2.value;
     if (typeof input === "boolean")
-      return payload;
-    payload.issues.push({
+      return payload2;
+    payload2.issues.push({
       expected: "boolean",
       code: "invalid_type",
       input,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
 var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
   $ZodType.init(inst, def);
-  inst._zod.parse = (payload) => payload;
+  inst._zod.parse = (payload2) => payload2;
 });
 var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
   $ZodType.init(inst, def);
-  inst._zod.parse = (payload, _ctx) => {
-    payload.issues.push({
+  inst._zod.parse = (payload2, _ctx) => {
+    payload2.issues.push({
       expected: "never",
       code: "invalid_type",
-      input: payload.value,
+      input: payload2.value,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
 function capSize(inst, size) {
@@ -5974,20 +6040,20 @@ function capSize(inst, size) {
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
   const parse4 = inst._zod.parse;
-  inst._zod.parse = (payload, ctx) => {
-    const n = size(payload.value);
+  inst._zod.parse = (payload2, ctx) => {
+    const n = size(payload2.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
       for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
-        if (n > max && ch._zod.def.when(payload)) {
-          const start3 = payload.issues.length;
-          ch._zod.check(payload);
-          payload.issues[start3].continue = false;
-          attachSchema(payload.issues, start3, inst);
-          return payload;
+        if (n > max && ch._zod.def.when(payload2)) {
+          const start3 = payload2.issues.length;
+          ch._zod.check(payload2);
+          payload2.issues[start3].continue = false;
+          attachSchema(payload2.issues, start3, inst);
+          return payload2;
         }
       }
     }
-    return parse4(payload, ctx);
+    return parse4(payload2, ctx);
   };
 }
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -6001,18 +6067,18 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   $ZodType.init(inst, def);
   const memo = globalConfig.memoizer;
   memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
-    const input = payload.value;
+  inst._zod.parse = (payload2, ctx) => {
+    const input = payload2.value;
     if (!Array.isArray(input)) {
-      payload.issues.push({
+      payload2.issues.push({
         expected: "array",
         code: "invalid_type",
         input,
         inst
       });
-      return payload;
+      return payload2;
     }
-    payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+    payload2.value = memo ? memo.alloc(inst, payload2, Array(input.length), ctx) : Array(input.length);
     const proms = [];
     const abortEarly = ctx?.abortEarly;
     for (let i = 0; i < input.length; i++) {
@@ -6022,17 +6088,17 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
         issues: []
       }, ctx);
       if (result3 instanceof Promise) {
-        proms.push(result3.then((result4) => handleArrayResult(result4, payload, i)));
+        proms.push(result3.then((result4) => handleArrayResult(result4, payload2, i)));
       } else {
-        handleArrayResult(result3, payload, i);
+        handleArrayResult(result3, payload2, i);
         if (abortEarly && result3.issues.length !== 0 && aborted(result3))
           break;
       }
     }
     if (proms.length) {
-      return Promise.all(proms).then(() => payload);
+      return Promise.all(proms).then(() => payload2);
     }
-    return payload;
+    return payload2;
   };
   capSize(inst, arraySize);
 });
@@ -6089,7 +6155,7 @@ function normalizeDef(def) {
     optionalKeys: new Set(okeys)
   };
 }
-function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
+function handleCatchall(proms, input, payload2, ctx, def, inst, abortEarly) {
   const unrecognized = [];
   const keySet = def.keySet;
   const _catchall = def.catchall._zod;
@@ -6098,10 +6164,10 @@ function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
   const optout = _catchall.optout;
   let seen = 0;
   for (const key9 in input) {
-    if (abortEarly && payload.issues.length !== seen) {
-      if (aborted(payload, seen))
+    if (abortEarly && payload2.issues.length !== seen) {
+      if (aborted(payload2, seen))
         break;
-      seen = payload.issues.length;
+      seen = payload2.issues.length;
     }
     if (keySet.has(key9))
       continue;
@@ -6116,13 +6182,13 @@ function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
     }
     const r = _catchall.run({ value: input[key9], issues: [] }, ctx);
     if (r instanceof Promise) {
-      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key9, input, optin, optout)));
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload2, key9, input, optin, optout)));
     } else {
-      handlePropertyResult(r, payload, key9, input, optin, optout);
+      handlePropertyResult(r, payload2, key9, input, optin, optout);
     }
   }
   if (unrecognized.length) {
-    payload.issues.push({
+    payload2.issues.push({
       code: "unrecognized_keys",
       keys: unrecognized,
       input,
@@ -6132,9 +6198,9 @@ function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
     });
   }
   if (!proms.length)
-    return payload;
+    return payload2;
   return Promise.all(proms).then(() => {
-    return payload;
+    return payload2;
   });
 }
 var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
@@ -6174,28 +6240,28 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   let value;
   const memo = globalConfig.memoizer;
   memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
+  inst._zod.parse = (payload2, ctx) => {
     value ?? (value = _normalized.value);
-    const input = payload.value;
+    const input = payload2.value;
     if (!isObject2(input)) {
-      payload.issues.push({
+      payload2.issues.push({
         expected: "object",
         code: "invalid_type",
         input,
         inst
       });
-      return payload;
+      return payload2;
     }
-    payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+    payload2.value = memo ? memo.alloc(inst, payload2, {}, ctx) : {};
     const proms = [];
     const shape = value.shape;
     const abortEarly = ctx?.abortEarly;
-    let seen = payload.issues.length;
+    let seen = payload2.issues.length;
     for (const key9 of value.allKeys) {
-      if (abortEarly && payload.issues.length !== seen) {
-        if (aborted(payload, seen))
+      if (abortEarly && payload2.issues.length !== seen) {
+        if (aborted(payload2, seen))
           break;
-        seen = payload.issues.length;
+        seen = payload2.issues.length;
       }
       if (key9 === "__proto__")
         continue;
@@ -6204,36 +6270,36 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
       const optout = el._zod.optout;
       const r = el._zod.run({ value: input[key9], issues: [] }, ctx);
       if (r instanceof Promise) {
-        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key9, input, optin, optout)));
+        proms.push(r.then((r2) => handlePropertyResult(r2, payload2, key9, input, optin, optout)));
       } else {
-        handlePropertyResult(r, payload, key9, input, optin, optout);
+        handlePropertyResult(r, payload2, key9, input, optin, optout);
       }
     }
     if (!catchall) {
-      return proms.length ? Promise.all(proms).then(() => payload) : payload;
+      return proms.length ? Promise.all(proms).then(() => payload2) : payload2;
     }
-    return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
+    return handleCatchall(proms, input, payload2, ctx, _normalized.value, inst, abortEarly === true);
   };
 });
 var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   $ZodType.init(inst, def);
   const memo = globalConfig.memoizer;
   memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
-    const input = payload.value;
+  inst._zod.parse = (payload2, ctx) => {
+    const input = payload2.value;
     if (!isPlainObject(input)) {
-      payload.issues.push({
+      payload2.issues.push({
         expected: "record",
         code: "invalid_type",
         input,
         inst
       });
-      return payload;
+      return payload2;
     }
     const proms = [];
     const values2 = def.keyType._zod.values;
     if (values2 && !def.partial) {
-      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      payload2.value = memo ? memo.alloc(inst, payload2, {}, ctx) : {};
       const recordKeys = /* @__PURE__ */ new Set();
       for (const key9 of values2) {
         if (typeof key9 === "string" || typeof key9 === "number" || typeof key9 === "symbol") {
@@ -6245,7 +6311,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
             throw new Error("Async schemas not supported in object keys currently");
           }
           if (keyResult.issues.length) {
-            payload.issues.push({
+            payload2.issues.push({
               code: "invalid_key",
               origin: "record",
               issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config2())),
@@ -6262,15 +6328,15 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           if (result3 instanceof Promise) {
             proms.push(result3.then((result4) => {
               if (result4.issues.length) {
-                payload.issues.push(...prefixIssues(key9, result4.issues));
+                payload2.issues.push(...prefixIssues(key9, result4.issues));
               }
-              payload.value[outKey] = result4.value;
+              payload2.value[outKey] = result4.value;
             }));
           } else {
             if (result3.issues.length) {
-              payload.issues.push(...prefixIssues(key9, result3.issues));
+              payload2.issues.push(...prefixIssues(key9, result3.issues));
             }
-            payload.value[outKey] = result3.value;
+            payload2.value[outKey] = result3.value;
           }
         }
       }
@@ -6280,7 +6346,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           if (def.mode === "loose") {
             if (key9 === "__proto__")
               continue;
-            payload.value[key9] = input[key9];
+            payload2.value[key9] = input[key9];
           } else {
             unrecognized = unrecognized ?? [];
             unrecognized.push(key9);
@@ -6288,7 +6354,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         }
       }
       if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
+        payload2.issues.push({
           code: "unrecognized_keys",
           input,
           inst,
@@ -6297,7 +6363,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         });
       }
     } else {
-      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      payload2.value = memo ? memo.alloc(inst, payload2, {}, ctx) : {};
       let unrecognized;
       for (const key9 of Reflect.ownKeys(input)) {
         if (key9 === "__proto__")
@@ -6320,12 +6386,12 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         }
         if (keyResult.issues.length) {
           if (def.mode === "loose") {
-            payload.value[key9] = input[key9];
+            payload2.value[key9] = input[key9];
           } else if (values2) {
             unrecognized = unrecognized ?? [];
             unrecognized.push(key9);
           } else {
-            payload.issues.push({
+            payload2.issues.push({
               code: "invalid_key",
               origin: "record",
               issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config2())),
@@ -6343,19 +6409,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         if (result3 instanceof Promise) {
           proms.push(result3.then((result4) => {
             if (result4.issues.length) {
-              payload.issues.push(...prefixIssues(key9, result4.issues));
+              payload2.issues.push(...prefixIssues(key9, result4.issues));
             }
-            payload.value[outKey] = result4.value;
+            payload2.value[outKey] = result4.value;
           }));
         } else {
           if (result3.issues.length) {
-            payload.issues.push(...prefixIssues(key9, result3.issues));
+            payload2.issues.push(...prefixIssues(key9, result3.issues));
           }
-          payload.value[outKey] = result3.value;
+          payload2.value[outKey] = result3.value;
         }
       }
       if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
+        payload2.issues.push({
           code: "unrecognized_keys",
           input,
           inst,
@@ -6365,9 +6431,9 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
       }
     }
     if (proms.length) {
-      return Promise.all(proms).then(() => payload);
+      return Promise.all(proms).then(() => payload2);
     }
-    return payload;
+    return payload2;
   };
 });
 var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
@@ -6378,23 +6444,23 @@ var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
     const vals = zod.def.values;
     return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
   });
-  inst._zod.parse = (payload, _ctx) => {
-    const input = payload.value;
+  inst._zod.parse = (payload2, _ctx) => {
+    const input = payload2.value;
     if (values2.has(input)) {
-      return payload;
+      return payload2;
     }
-    payload.issues.push({
+    payload2.issues.push({
       code: "invalid_value",
       values: def.values,
       input,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
-function handleOptionalResult(payload, result3) {
-  payload.value = result3.issues.length ? void 0 : result3.value;
-  return payload;
+function handleOptionalResult(payload2, result3) {
+  payload2.value = result3.issues.length ? void 0 : result3.value;
+  return payload2;
 }
 var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
   $ZodType.init(inst, def);
@@ -6408,16 +6474,16 @@ var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
     const pattern = zod.def.innerType._zod.pattern;
     return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
   });
-  inst._zod.parse = (payload, ctx) => {
-    if (payload.value === void 0) {
+  inst._zod.parse = (payload2, ctx) => {
+    if (payload2.value === void 0) {
       if (def.innerType._zod.optin !== "defaulted")
-        return payload;
-      const result3 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+        return payload2;
+      const result3 = def.innerType._zod.run({ value: payload2.value, issues: [] }, ctx);
       if (result3 instanceof Promise)
-        return result3.then((result4) => handleOptionalResult(payload, result4));
-      return handleOptionalResult(payload, result3);
+        return result3.then((result4) => handleOptionalResult(payload2, result4));
+      return handleOptionalResult(payload2, result3);
     }
-    return def.innerType._zod.run(payload, ctx);
+    return def.innerType._zod.run(payload2, ctx);
   };
 });
 
@@ -6906,6 +6972,48 @@ function decideReview(t, x) {
   return null;
 }
 
+// host/orchestration-reply.ts
+function record3(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function payload(value) {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return void 0;
+    }
+  }
+  return value;
+}
+function noAnswerNotice(m, ref, bot) {
+  if (m.type !== "status" || m.thread_id !== ref || m.reply_to != null && m.reply_to !== ref) return false;
+  if (m.body !== bot + " ended its turn without answering your question, so do it yourself or tell your owner that " + bot + " couldn't take it.")
+    return false;
+  if (m.payload == null || m.payload === "") return true;
+  const data = payload(m.payload);
+  return record3(data) && data.botRequestNotice === ref && Object.keys(data).every(
+    (k) => k === "botRequestNotice" || k === "aboutRequest" && data.aboutRequest === ref
+  );
+}
+function botAnswer(raw, question2) {
+  const value = payload(raw);
+  if (!record3(value) || Object.hasOwn(value, "botRequestNotice") || value.requestId !== question2 || value.aboutRequest != null && value.aboutRequest !== question2)
+    return false;
+  const answer2 = value.botAnswer;
+  return record3(answer2) && typeof answer2.from === "string" && !!answer2.from.trim() && typeof answer2.answers === "string" && !!answer2.answers.trim();
+}
+function matchesReply(m, mail2, run2, question2, from, to) {
+  if (!run2 || !question2 || !from || !to || !m.id || m.id === question2 || m.thread_id !== question2 || m.run_id !== run2 || m.from_handle !== "orca_session_id:" + from || m.reply_to != null && m.reply_to !== question2)
+    return false;
+  const coordinator = "orca_session_id:" + to;
+  if (m.type === "answer" || m.type === "reply") return m.to_handle === coordinator;
+  if (m.type !== "status" || m.to_handle !== "run:" + run2 && m.to_handle !== coordinator || typeof m.body !== "string" || !m.body.trim() || !botAnswer(m.payload, question2))
+    return false;
+  const originals = mail2.filter((v) => v.id === question2);
+  return originals.length === 0 || originals.length === 1 && originals[0].type === "question" && originals[0].run_id === run2 && originals[0].from_handle === coordinator && originals[0].to_handle === m.from_handle;
+}
+
 // scheduler/first-task.ts
 var import_node_util3 = require("node:util");
 
@@ -6957,10 +7065,12 @@ function checkFirstAction(t, x) {
 function firstReceipt(t, event2, messages) {
   const job = t.jobs[t.workflow?.business ? val(event2, "job") : firstJob];
   const id = val(event2, "receipt");
-  const matches2 = Array.isArray(messages) && messages.filter(
-    (m) => job?.chat && job.ref && m.id === id && id !== job.ref && m.thread_id === job.ref && m.run_id === t.run && ["answer", "reply"].includes(m.type) && m.from_handle === "orca_session_id:" + job.chat && m.to_handle === "orca_session_id:" + t.coordinatorChat && (m.delivered_at || m.read === 1) && typeof m.body === "string" && m.body.trim()
+  const candidates3 = Array.isArray(messages) ? messages.filter((m2) => m2.id === id) : [];
+  const m = candidates3[0];
+  ensure(
+    candidates3.length === 1 && messages && job?.chat && job.ref && t.run && t.coordinatorChat && matchesReply(m, messages, t.run, job.ref, job.chat, t.coordinatorChat) && (m.delivered_at || m.read === 1) && typeof m.body === "string" && m.body.trim(),
+    "未核实原岗位本次派工的回复回执，请核对原消息，勿重发"
   );
-  ensure(matches2 && matches2.length === 1, "未核实原岗位本次派工的回复回执，请核对原消息，勿重发");
   return id;
 }
 function completeFirst(t, x, receipt2) {
@@ -7476,7 +7586,7 @@ function reset(t, nodes) {
   t.graph = { nodes: graph, order, version: t.version };
   return null;
 }
-function record3(t, x, active2) {
+function record4(t, x, active2) {
   const g = t.graph;
   if (!g) return null;
   if (g.version !== t.version || ["done", "canceled", "test", "fix", "integrate"].includes(t.stage)) {
@@ -7716,7 +7826,7 @@ function recordRegression(t, role2, rows) {
   const merged2 = [...regressions[role2] ?? [], ...rows];
   regressions[role2] = Object.values(Object.fromEntries(merged2.map((row) => [row.scenario.trim(), row])));
 }
-function record4(t, j, x) {
+function record5(t, j, x) {
   const role2 = at(j, "role");
   if (x.navigation != null) {
     ensure(role2 === "架构师" && j.ref && x.completed, "改动导航只接收架构师的交付");
@@ -7981,7 +8091,7 @@ function serviceRecord(t, j, component, r) {
   if (!t.environment) throw new ValueError("缺少字段 environment");
   return { ...r, state, stamp, ref: j.ref, environment: t.environment, at: now() };
 }
-function record5(t, job, x) {
+function record6(t, job, x) {
   const j = { ...job, resources: job.resources ?? [] };
   if (x.temporary !== void 0) {
     ensure(
@@ -8002,7 +8112,7 @@ function record5(t, job, x) {
   if (Object.hasOwn(x, "fixture")) fixture(t, j, x);
   const updates = x.services;
   if (updates != null) ensure(isKind(updates, "dict") && nonempty(updates), "services 按组件填写");
-  record4(t, j, x);
+  record5(t, j, x);
   if (updates == null) {
     ensure(
       !(j.role === OPS && j.environmentMode === "exclusive" && x.completed),
@@ -9631,7 +9741,7 @@ function submit_results(t, x, actor) {
   }
   validateResults(t, job, receipt2.results);
   const trial = structuredClone(t);
-  record5(trial, job, { ...receipt2, completed: true });
+  record6(trial, job, { ...receipt2, completed: true });
   if (isolated) {
     trial.testRef = job.ref;
     const missing = gaps(trial);
@@ -10871,12 +10981,12 @@ function inline_release(t, j, x) {
 }
 function use_proof(t, path2) {
   const v = at(t, "verification");
-  const record7 = t.inlineProof;
+  const record8 = t.inlineProof;
   const build3 = t.build;
-  if (!record7 || !nonempty(record7) || at(record7, "version") !== at(t, "version") || at(record7, "rounds") !== at(t, "rounds") || at(record7, "role") !== at(v, "role") || !build3 || at(build3, "validation") !== at(v, "validation")) {
+  if (!record8 || !nonempty(record8) || at(record8, "version") !== at(t, "version") || at(record8, "rounds") !== at(t, "rounds") || at(record8, "role") !== at(v, "role") || !build3 || at(build3, "validation") !== at(v, "validation")) {
     throw new ValueError("本次未完成同版本原岗实测，禁止沿用旧证据");
   }
-  const observed = at(record7, "observed");
+  const observed = at(record8, "observed");
   if (at(v, "kind") === "design") {
     if (Object.hasOwn(observed, "document")) build3.document = observed.document;
     check_design(t, path2);
@@ -10890,10 +11000,10 @@ function use_proof(t, path2) {
   } else {
     ensure(observed.runtimeDigest === at(build3, "runtimeDigest"), "实测对象与候选摘要不符");
   }
-  t.testRef = at(record7, "ref");
-  build3.evidence = at(record7, "evidence");
+  t.testRef = at(record8, "ref");
+  build3.evidence = at(record8, "evidence");
   if (v.validation === "runtime") {
-    t.runtimeProof = { ref: record7.ref, observed, candidate: at(t, "candidate") };
+    t.runtimeProof = { ref: record8.ref, observed, candidate: at(t, "candidate") };
   }
   delete t.inlineProof;
   return null;
@@ -10934,24 +11044,24 @@ function isComponent(input) {
 }
 function componentProof(obj) {
   if (typeof obj.deployment !== "string" || !obj.deployment.trim()) throw new ValueError("缺运行版本核实依据");
-  const record7 = { deployment: obj.deployment.slice(0, 240) };
+  const record8 = { deployment: obj.deployment.slice(0, 240) };
   if (Object.hasOwn(obj, "pid")) {
     const pid = int(obj.pid);
     ensure(0 < pid && pid <= 4294967295, "无效 PID");
     const stamp = processStamp(pid);
     if (!stamp) throw new ValueError("运行进程不可用");
-    record7.pid = pid;
-    record7.stamp = stamp;
+    record8.pid = pid;
+    record8.stamp = stamp;
   }
   if (Object.hasOwn(obj, "artifact")) {
     const file = Path(obj.artifact);
     ensure(file.isAbsolute() && file.isFile(), "构建产物不存在");
     const resolved = file.resolve();
-    record7.artifact = String(resolved);
-    record7.digest = digest2([resolved]);
-    if (record7.stamp) {
+    record8.artifact = String(resolved);
+    record8.digest = digest2([resolved]);
+    if (record8.stamp) {
       ensure(
-        file.stat().mtimeMs / 1e3 <= Number(record7.stamp) / 1e7 - 11644473600 + 2,
+        file.stat().mtimeMs / 1e3 <= Number(record8.stamp) / 1e7 - 11644473600 + 2,
         "产物晚于进程，版本待核实"
       );
     }
@@ -10959,10 +11069,10 @@ function componentProof(obj) {
   if (Object.hasOwn(obj, "image")) {
     if (typeof obj.image !== "string") throw new ValueError("需要文本");
     ensure(/^sha256:[0-9a-f]{64}$/.test(obj.image), "使用实际运行镜像摘要");
-    record7.image = obj.image;
+    record8.image = obj.image;
   }
-  ensure(record7.image || record7.pid, "缺少实际进程或运行镜像");
-  return record7;
+  ensure(record8.image || record8.pid, "缺少实际进程或运行镜像");
+  return record8;
 }
 function proof(x) {
   const obj = at(x, "runtime");
@@ -11055,7 +11165,7 @@ function checked(t, event2) {
     }
     if (job.role === REVIEWER) finishReview(t, job);
     acceptTransfer(t, job);
-    record5(t, job, event2);
+    record6(t, job, event2);
     if (job.restartFor) complete2(t, job, { completed: true, services: event2.services ?? {} });
     save_proof(t, job, true);
   }
@@ -11182,7 +11292,7 @@ function recordCompleted(t, event2, job) {
     ensure(valid3(t) && nonempty(event2.results), "需已冻结用例和逐项 results，未执行用 UNTESTED");
   }
   if (job.role === REVIEWER) finishReview(t, job);
-  record5(t, job, event2);
+  record6(t, job, event2);
   if (job.restartFor) complete2(t, job, { completed: true, services: event2.services ?? {} });
   if (runtimeTest && job.after) {
     t.runtimeProof = { ref: job.ref, observed: job.after, candidate: t.candidate };
@@ -11199,7 +11309,7 @@ function release2(t, event2, db) {
   if (job.receipt && t.stage === "test")
     ensure(completed, "已登记的实测结果须原样接收。未通过或未测按真实结果裁决，不可丢弃回执");
   if (completed) recordCompleted(t, event2, job);
-  else record5(t, job, event2);
+  else record6(t, job, event2);
   release(db, t, job, event2);
   if (job.ref) {
     if (!completed && !(job.accountPool && event2.accountStatus === "online"))
@@ -12106,7 +12216,7 @@ function inspectNotification(file, item, job, mail2) {
       const current4 = noticeTarget(t, job, n.kind, n.ref);
       if (!current4 || !matchesNotice(n, current4) || !permits(t, mirror(db, item))) return false;
       const answers = mail2.filter(
-        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
+        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" && m.to_handle === "orca_session_id:" + n.to : matchesReply(m, mail2, n.run, n.replyTo ?? n.question, n.from, n.to))
       );
       if (answers.length !== 1) return false;
       n.state = "delivered";
@@ -12143,7 +12253,7 @@ function deliverNotice(file, item, job, ref, kind2, actor, send2, readCard) {
         const n = t.jobs?.[job]?.notice;
         const card2 = mirror(db, item);
         if (!now2 || now2.from !== actor || !n || !matchesNotice(n, now2) || !permits(t, card2)) return;
-        if (live && (live.number !== nativeNumber(t) || live.title !== t.title || live.chat?.id !== t.coordinatorChat || !Number.isSafeInteger(live.version) || live.version < Math.max(1, card2?.nativeVersion ?? 0, t.nativeVersion ?? 0) || !["in-progress", "in_progress", "working"].includes(live.status)))
+        if (live && (live.number !== nativeNumber(t) || live.title !== t.title || live.chat?.id !== t.coordinatorChat || !Number.isSafeInteger(live.version) || live.version < Math.max(1, card2?.nativeVersion ?? 0, t.nativeVersion ?? 0) || itemStatus(live.status) !== "in-progress"))
           return;
         if (n.state !== (ack ? "unknown" : "pending")) return { state: n.state };
         n.state = ack ? "notified" : "unknown";
@@ -12446,7 +12556,7 @@ function mutate(db, x, actor = null, observedRef = null) {
     t.next = "业务流程已完成，请核实原卡并结单";
   }
   if (t.workflow?.failure && ["verdict", "answer", "review-decision"].includes(op)) applyFailurePolicy(t, x);
-  record3(t, x, tracked);
+  record4(t, x, tracked);
   ensure(["P0", "P1", "P2", "P3"].includes(t.priority), "优先级要求 P0 至 P3");
   if (op === "candidate" && !nonempty(t.verification)) {
     delete t.caseReport;
@@ -12730,7 +12840,7 @@ function reserve2(db, me, x, id, title2) {
   if (projectId)
     requireReviewBinding(resolveTeam(db, x.team), config(db).projects?.[projectId]?.codeReview, x);
   if (!claim(db, id, me.id, title2)) return { duplicate: true, check: intake(db, id) };
-  const record7 = {
+  const record8 = {
     ...intake(db, id),
     ...me.entry ? { nativeOwner: me.entry.id } : {},
     ...target2,
@@ -12740,24 +12850,24 @@ function reserve2(db, me, x, id, title2) {
     planning: planning(x),
     ...resolveEntry(db, me.entry?.id, x.team)?.general ? { business: true } : {}
   };
-  put(db, "intake:" + id, record7);
+  put(db, "intake:" + id, record8);
   if (projectId && x.source === "user") put(db, "focus:" + me.id, { projectId, intakeId: id });
-  return { record: record7 };
+  return { record: record8 };
 }
-function message2(record7, x, brief4) {
-  let body = "[RD-COORD] 项目 " + (record7.projectId ?? "非项目") + "。 受理号 " + record7.intakeId + "。本聊天协调此单，不再分流。已给项目 ID 则按 references/actions.md 直接 coord.cjs init，非项目按 routing.md。维护原卡和 Run。用 rd.cjs act dispatch 派真实岗位子会话并保留可见结论，勿用 Worker 顶替。相邻步骤用 steps，核实回执，缺证回原岗，不重复跑命令。原卡已有阶段评论不重复写。按原消息回一次结论、边界和事项链接，必要决策或重大阻塞提前报。用户在此提问直接答。用户目标和边界如下。\n" + brief4;
-  if (record7.business)
-    body += "\n按已发布的团队默认流程或登记的 workflowTag 受理。非研发业务按原流程的 workflow.tasks 逐项派工，review 传原回复 receipt 和 reviewed=true，人工确认时等待用户。";
-  else if (x.mode === "report" && !record7.projectId)
+function message2(record8, x, brief4) {
+  let body = "[RD-COORD] 项目 " + (record8.projectId ?? "非项目") + "。 受理号 " + record8.intakeId + "。本聊天协调此单，不再分流。已给项目 ID 则按 references/actions.md 直接 coord.cjs init，非项目按 routing.md。维护原卡和 Run。用 rd.cjs act dispatch 派真实岗位子会话并保留可见结论，勿用 Worker 顶替。相邻步骤用 steps，核实回执，缺证回原岗，不重复跑命令。原卡已有阶段评论不重复写。按原消息回一次结论、边界和事项链接，必要决策或重大阻塞提前报。用户在此提问直接答。用户目标和边界如下。\n" + brief4;
+  if (record8.business)
+    body += "\n按已发布的团队默认流程或登记的 workflowTag 受理。非研发业务按原流程的 workflow.tasks 逐项派工，核对原回复和交付后 review 传原回复 receipt 和 reviewed=true。带 botAnswer 的 status 也可能是正式答复，普通进度不能代替回执。不要让岗位补发或改交 handoff。人工确认时等待用户。";
+  else if (x.mode === "report" && !record8.projectId)
     body += "\n非项目隔离报告按实际渠道冻结用例，按授权的当前阶段执行。结构化回执用 review → decide，阶段统计用 rd.cjs summary。";
   else if (x.mode === "report" && x.workType === "verify")
     body += "\n本单为独立测试报告。直接用 actions.md 的选测快捷方式和 act report 收尾。已指定来源和编号则不要重新编写基础 cases 或重复派单。";
-  if (record7.smallBatch) body += "\n同项目小项合办，统一计划、按岗分批提交和整批验收，保留逐项清单。";
+  if (record8.smallBatch) body += "\n同项目小项合办，统一计划、按岗分批提交和整批验收，保留逐项清单。";
   if (x.workType === "maintenance")
     body += "\n本地 Git 维护独立关联原卡。按 actions.md 维护示例 plan、workspace、dispatch、review、finish。不重开原需求，不改项目登记。";
-  if (record7.planning && Object.keys(record7.planning).length) {
-    body += "\n本单计划参数 " + dump(record7.planning);
-    if (!record7.business && x.workType !== "maintenance") body += "。按 approval-manager 在原卡处理。";
+  if (record8.planning && Object.keys(record8.planning).length) {
+    body += "\n本单计划参数 " + dump(record8.planning);
+    if (!record8.business && x.workType !== "maintenance") body += "。按 approval-manager 在原卡处理。";
   }
   return body;
 }
@@ -12767,20 +12877,20 @@ function start_new(exe, me, x) {
   if (!("record" in result3) || !result3.record) return result3;
   const receipt2 = mail(exe, "new", title2, message2(result3.record, x, brief4), "handoff", me.entry?.id);
   withLedger2((db) => {
-    const record7 = intake(db, id);
-    record7.delivery = "sent";
+    const record8 = intake(db, id);
+    record8.delivery = "sent";
     const refs = new Set(encodeLedger(receipt2).match(/\bmsg_[\p{L}\p{N}_-]+/gu));
-    if (refs.size === 1) record7.sentRef = [...refs][0];
-    update(db, record7);
+    if (refs.size === 1) record8.sentRef = [...refs][0];
+    update(db, record8);
   });
   return { intakeId: id, sent: true, receipt: receipt2 };
 }
 function plan3(db, me, x, criteria) {
   if (!x.requestRef && !x.projectId && !x.nonProject && resolveEntry(db, me.entry?.id, x.team)?.general)
     x = { ...x, nonProject: true };
-  const record7 = prepare(db, me, x);
-  if ("duplicate" in record7) return { record: record7, extra: {} };
-  const configured = "planning" in record7 ? record7.planning ?? {} : {};
+  const record8 = prepare(db, me, x);
+  if ("duplicate" in record8) return { record: record8, extra: {} };
+  const configured = "planning" in record8 ? record8.planning ?? {} : {};
   const options5 = planning(x);
   if (x.requestRef && options5.decisionGrant)
     ensure(
@@ -12801,7 +12911,7 @@ function plan3(db, me, x, criteria) {
   if (scope2?.general && !first) {
     checkBusinessReview(extra2);
     ensure(
-      !record7.projectId && !x.projectId && !x.smallBatch && !extra2.independentRequired && extra2.exposure !== "high" && !x.phaseQueue && (!extra2.workType || ["delivery", "research"].includes(extra2.workType)),
+      !record8.projectId && !x.projectId && !x.smallBatch && !extra2.independentRequired && extra2.exposure !== "high" && !x.phaseQueue && (!extra2.workType || ["delivery", "research"].includes(extra2.workType)),
       "通用团队仅处理非项目业务"
     );
     businessFlow(db, scope2, extra2.workflowTag);
@@ -12809,35 +12919,35 @@ function plan3(db, me, x, criteria) {
   if (scope2) extra2.team = scope2.team;
   if (extra2.decisionGrant) ensureGrantRef(db, extra2.decisionGrant.replyRef);
   if (extra2.mode === "report") val(extra2, "scopeReason");
-  if ("projectId" in record7 && record7.projectId) {
-    requireReviewBinding(scope2, config(db).projects?.[record7.projectId]?.codeReview, extra2);
-    if (extra2.environment) select(db, record7.projectId, extra2.environment);
+  if ("projectId" in record8 && record8.projectId) {
+    requireReviewBinding(scope2, config(db).projects?.[record8.projectId]?.codeReview, extra2);
+    if (extra2.environment) select(db, record8.projectId, extra2.environment);
     if (extra2.relatedItem)
-      ensure(tickets(db)[extra2.relatedItem]?.projectId === record7.projectId, "原单项目不符");
+      ensure(tickets(db)[extra2.relatedItem]?.projectId === record8.projectId, "原单项目不符");
   }
   if (Object.hasOwn(x, "checks")) extra2.checks = x.checks;
   if (Object.hasOwn(x, "touches")) extra2.touches = x.touches;
-  const smallBatch = "smallBatch" in record7 && record7.smallBatch || x.smallBatch;
+  const smallBatch = "smallBatch" in record8 && record8.smallBatch || x.smallBatch;
   begin({ criteria }, { ...extra2, smallBatch });
   policy({ ...extra2, smallBatch });
-  if (!("duplicate" in record7) && smallBatch)
+  if (!("duplicate" in record8) && smallBatch)
     ensure(
-      record7.projectId && !extra2.mode && (x.smallBatch === void 0 || x.smallBatch === true),
+      record8.projectId && !extra2.mode && (x.smallBatch === void 0 || x.smallBatch === true),
       "合办须先核实项目和交付边界"
     );
-  return { record: record7, extra: extra2 };
+  return { record: record8, extra: extra2 };
 }
-function nativeItem(exe, record7, x, project3, done) {
+function nativeItem(exe, record8, x, project3, done) {
   if (x.existing) return cli(exe, "bot", "item", "show", int(x.existing)).item;
-  const destination = record7.requestRef ? "最初提出需求的聊天" : "当前聊天";
-  const description = project3 + " · " + record7.title + "\n\n进度和验收结论见本事项评论。最终答复回到" + destination + "。";
+  const destination = record8.requestRef ? "最初提出需求的聊天" : "当前聊天";
+  const description = project3 + " · " + record8.title + "\n\n进度和验收结论见本事项评论。最终答复回到" + destination + "。";
   const result3 = cli(
     exe,
     "bot",
     "item",
     "add",
     "--title",
-    record7.title,
+    record8.title,
     "--description",
     description,
     "--done-means",
@@ -12853,14 +12963,14 @@ function init(exe, me, x) {
   ensure(["P0", "P1", "P2", "P3"].includes(priority), "无效优先级");
   ensure(["delivery", "report"].includes(mode), "mode 仅支持 delivery 或 report");
   if (mode === "report") val(x, "scopeReason");
-  const { record: record7, extra: extra2 } = withLedger2((db) => plan3(db, me, x, criteria));
-  if ("duplicate" in record7) return record7;
-  const card2 = nativeItem(exe, record7, x, project3, done);
+  const { record: record8, extra: extra2 } = withLedger2((db) => plan3(db, me, x, criteria));
+  if ("duplicate" in record8) return record8;
+  const card2 = nativeItem(exe, record8, x, project3, done);
   ensure(
-    card2?.chat?.id === me.id && card2.title === record7.title && card2.status === "planned",
+    card2?.chat?.id === me.id && card2.title === record8.title && card2.status === "planned",
     "请核对原生卡归属和状态，勿重建，核实后用 existing"
   );
-  const { title: title2, projectId, intakeId, parentChat, requestRef } = record7;
+  const { title: title2, projectId, intakeId, parentChat, requestRef } = record8;
   const number3 = card2.number;
   const { decisionGrant, ...planningFields } = extra2;
   const event2 = {
@@ -12874,7 +12984,7 @@ function init(exe, me, x) {
     criteria,
     ...planningFields,
     ...projectId ? { projectId } : {},
-    ...record7.smallBatch || x.smallBatch === true ? { smallBatch: true } : {},
+    ...record8.smallBatch || x.smallBatch === true ? { smallBatch: true } : {},
     ...x.phaseQueue?.length ? { phaseQueue: x.phaseQueue } : {},
     ...requestRef ? { parentChat, requestRef } : {}
   };
@@ -12943,12 +13053,12 @@ function current3(db, owner2, t) {
     title: t.title,
     chat: { id: r.chat },
     owner: { botId: owner2 },
-    status: r.status,
+    status: itemStatus(r.status),
     version: r.version,
     updatedAt: r.updatedAt,
     event: r.event,
     at: r.at,
-    manual: r.actor === "owner" && r.status === r.target
+    manual: r.actor === "owner" && itemStatus(r.status) === itemStatus(r.target)
   };
 }
 function idle(cache, t) {
@@ -13156,27 +13266,22 @@ function receipt(t, j, mail2) {
   );
   if (sent.length !== 1) return null;
   const replies = mail2.filter((m) => m.thread_id === j.ref && m.id !== j.ref);
-  const text5 = botName(t, j.role) + " ended its turn without answering your question, so do it yourself or tell your owner that " + botName(t, j.role) + " couldn't take it.";
-  const markers2 = replies.filter((m) => m.body === text5);
-  if (markers2.length !== 1 || !markers2[0].delivered_at || replies.some(
-    (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || nonempty(m.payload) || !(m.sequence > sent[0].sequence && m.sequence <= markers2[0].sequence)
+  const name = botName(t, j.role);
+  const markers2 = replies.filter((m) => noAnswerNotice(m, j.ref, name));
+  if (markers2.length !== 1 || !markers2[0].id || !markers2[0].delivered_at || replies.some(
+    (m) => m.run_id !== t.run || m.type !== "status" || m.from_handle !== dest || ![source2, "run:" + t.run].includes(m.to_handle) || m !== markers2[0] && nonempty(m.payload) || !Number.isSafeInteger(m.sequence) || !Number.isSafeInteger(sent[0].sequence) || !(m.sequence > sent[0].sequence && m.sequence <= markers2[0].sequence)
   ))
     return null;
   return markers2[0].id;
 }
 function probe2(exe, t, j) {
-  const box = cli(
-    exe,
-    "orchestration",
-    "inbox",
-    "--run",
+  if (!t.run || !j.ref) return null;
+  const messages = readInbox(
+    (...args) => cli(exe, ...args),
     t.run,
-    "--full",
-    "--limit",
-    100
+    (rows) => rows.some((m) => m.id === j.ref)
   );
-  if (!Array.isArray(box.messages)) throw new ValueError("缺少字段 messages");
-  const reply = receipt(t, j, box.messages);
+  const reply = receipt(t, j, messages);
   if (!reply) return null;
   if (!readonly(t, j)) return { inspect: "有写入或身份等资源，保留占用" };
   const page = cli(
@@ -13598,13 +13703,13 @@ function reconcile5(exe, me, lang) {
 }
 function review2(db, me, live, x) {
   const key9 = "wake:" + val(x, "id");
-  const record7 = get2(db, key9);
-  const target2 = record7?.target.coordinatorChat;
-  if (!record7 || record7.status !== "verify" || x.confirmedAbsent !== true || !target2 || !live.has(target2) || target2 === me.id)
+  const record8 = get2(db, key9);
+  const target2 = record8?.target.coordinatorChat;
+  if (!record8 || record8.status !== "verify" || x.confirmedAbsent !== true || !target2 || !live.has(target2) || target2 === me.id)
     throw new ValueError("请先核实未送达及收件人");
-  record7.status = "pending";
-  put(db, key9, record7);
-  return { pending: record7.id };
+  record8.status = "pending";
+  put(db, key9, record8);
+  return { pending: record8.id };
 }
 function open(exe, me, live, input, lang) {
   let requests = input;
@@ -13821,11 +13926,16 @@ function preflightEvent(db, opt, home2) {
       const t = parse2(first.data);
       ensure(me.id === t.coordinatorChat && !me.home && t.run, "首次协作仅由原负责人核实回执");
       ensure(
-        ["in-progress", "in_progress"].includes(native2.status) && native2.title === t.title,
+        itemStatus(native2.status) === "in-progress" && native2.title === t.title,
         "首次协作原卡已停止或变更，请先核实回执"
       );
-      const box = cli(opt.orca, "orchestration", "inbox", "--run", t.run, "--full", "--limit", 100);
-      sender.firstReceipt = firstReceipt(t, ev, box.messages);
+      const id = val(ev, "receipt");
+      const messages = readInbox(
+        (...args) => cli(opt.orca, ...args),
+        t.run,
+        (rows) => rows.some((m) => m.id === id)
+      );
+      sender.firstReceipt = firstReceipt(t, ev, messages);
     }
     if (op === "new" && nonempty(config(db).projects))
       ensure(nonempty(ev.projectId) || ev.nonProject === true, "新项目须经 coord.cjs init 受理");
@@ -13970,7 +14080,7 @@ function executePush(file, item, actor) {
   check4(target2() === plan5.base, "远端基线已变化，重新核实提交清单");
   const latest = previewPush(file, item);
   check4(latest.digest === plan5.digest, "本地版本已变化");
-  const record7 = (db, state) => db.put(key7(item), { digest: plan5.digest, head: plan5.head, state, at: iso() });
+  const record8 = (db, state) => db.put(key7(item), { digest: plan5.digest, head: plan5.head, state, at: iso() });
   withDb(
     file,
     (db) => {
@@ -13980,7 +14090,7 @@ function executePush(file, item, actor) {
         current4.stage === "done" && current4.rev === plan5.revision && current4.version === plan5.version && current4.build?.head === plan5.head,
         "验收状态已变化"
       );
-      record7(db, "running");
+      record8(db, "running");
     },
     "write"
   );
@@ -13999,10 +14109,10 @@ function executePush(file, item, actor) {
     );
     check4(target2() === plan5.head, "推送结果未知，请先核实远端");
   } catch {
-    withDb(file, (db) => record7(db, "unknown"), "write");
+    withDb(file, (db) => record8(db, "unknown"), "write");
     throw new DomainError("推送未确认，请核实远端，禁止直接重试");
   }
-  withDb(file, (db) => record7(db, "pushed"), "write");
+  withDb(file, (db) => record8(db, "pushed"), "write");
   return { state: "pushed", head: plan5.head };
 }
 
@@ -14041,7 +14151,7 @@ function check5(db, t, ev, actor) {
   }
   return name;
 }
-function record6(db, name, t, error) {
+function record7(db, name, t, error) {
   if (!name) return null;
   const old = get2(db, name);
   const reason = (0, import_node_crypto7.createHash)("sha256").update(error instanceof Error ? error.message : String(error)).digest("hex");
@@ -14341,7 +14451,7 @@ function checkProgressTarget(home2, opt, actor, live, out) {
   );
   const card2 = manager_item(opt.orca, current4, true);
   ensure(
-    card2.number === nativeNumber(current4) && card2.version === live.version && card2.title === current4.title && live.title === current4.title && card2.chat?.id === actor && card2.owner?.botId && card2.owner.botId === live.owner?.botId && ["in_progress", "in-progress"].includes(card2.status),
+    card2.number === nativeNumber(current4) && card2.version === live.version && card2.title === current4.title && live.title === current4.title && card2.chat?.id === actor && card2.owner?.botId && card2.owner.botId === live.owner?.botId && itemStatus(card2.status) === "in-progress",
     "原生卡已变更或暂停，未写入进度评论"
   );
 }
@@ -14431,7 +14541,7 @@ function applyRequest(db, opt, home2) {
     db.rollback();
     if (counter) {
       db.run("BEGIN IMMEDIATE");
-      const signal2 = record6(db, counter, current4, error);
+      const signal2 = record7(db, counter, current4, error);
       db.commit();
       if (signal2)
         throw new ValueError(
@@ -14584,16 +14694,16 @@ function auditSummary(t, grant) {
   return {
     item: t.item,
     status: r.status,
-    reason: text(r.reason, 100),
-    head: text(r.head, 12),
-    evidence: text(r.evidence, 240),
+    reason: text2(r.reason, 100),
+    head: text2(r.head, 12),
+    evidence: text2(r.evidence, 240),
     findings: (r.findings ?? []).map((f) => ({
       level: f.level,
-      file: text(f.file, 140),
+      file: text2(f.file, 140),
       line: f.line,
-      problem: text(f.problem, 300),
-      evidence: text(f.evidence, 300),
-      suggestion: text(f.suggestion, 300)
+      problem: text2(f.problem, 300),
+      evidence: text2(f.evidence, 300),
+      suggestion: text2(f.suggestion, 300)
     })),
     available: t.stage === "done" && !t.externalClosure && !!t.testRef && r.status === "passed" && r.head === t.workspace?.head && r.candidate === t.candidate && t.version === r.version,
     ...grant && (!grant.head || grant.head === r.head) ? { publication: grant.state, ...grant.state === "approved" ? { stamp: grant.digest } : {} } : {}
@@ -14627,7 +14737,7 @@ function boundaries(db, t, events2) {
       list.push({
         time: time2,
         version: e.version + 1,
-        label: text(phase.label || phase.criteria.join("、"), 60),
+        label: text2(phase.label || phase.criteria.join("、"), 60),
         group: list.at(-1)?.group ?? "v" + (e.version + 1)
       });
     }
@@ -14644,7 +14754,7 @@ function boundaries(db, t, events2) {
       time: time2,
       version: version2,
       group: resume2 && list.at(-1)?.group || batchName(e) || "v" + version2,
-      label: text(e.criteria?.join("、") ?? "", 60)
+      label: text2(e.criteria?.join("、") ?? "", 60)
     });
   }
   return list;
@@ -15025,9 +15135,8 @@ function decisionReport(t, events2, now2) {
 var qa3 = "测试工程师";
 function recoveryTargets(t, card2, mirror2, now2 = Date.now()) {
   const rows = [];
-  const native2 = typeof card2.native === "string" ? card2.native.replaceAll("_", "-") : "";
-  if (card2.closed || CLOSED.has(t.stage) || CLOSED.has(native2) || native2 === "cancelled" || t.externalClosure)
-    return rows;
+  const native2 = typeof card2.native === "string" ? itemStatus(card2.native) : "";
+  if (card2.closed || CLOSED.has(t.stage) || CLOSED.has(native2) || t.externalClosure) return rows;
   const owner2 = ownership(t);
   function linked2(chat, role2) {
     return valid(chat) && owner2.get(chat) === role2 && !t.coordinatorHistory?.includes(chat) ? chat : void 0;
@@ -15067,7 +15176,7 @@ function recoveryTargets(t, card2, mirror2, now2 = Date.now()) {
   }
   for (const [role2, j] of entries(t.handoffs))
     add2("handoff", role2, j.role || role2, j.verified || j.checkpoint?.done);
-  const active2 = card2.stage === "test" && (!native2 || ["working", "in-progress"].includes(native2)) && permits(t, mirror2);
+  const active2 = card2.stage === "test" && (!native2 || native2 === "in-progress") && permits(t, mirror2);
   for (const [id, j] of Object.entries(t.jobs ?? {})) {
     const code = jobHealth(t, id, j, now2);
     if (!code || code === "registered" || code === "dispatching") continue;
@@ -15139,7 +15248,7 @@ function trace(t, records, now2, brief4 = false) {
     if (chat) chats2.set(chat, role2);
     const task = stage === "test" && role2 === tester ? repair ? "复验" : "测试" : stage === "fix" && repair?.owner === role2 ? "修复" : stage === "diagnose" ? "定位" : stage === "build" ? "实施" : "协作任务";
     const idx = add2("send", ts, {
-      role: brief4 ? role2 : text(role2, 26),
+      role: brief4 ? role2 : text2(role2, 26),
       chat,
       task,
       note: body(a.note),
@@ -15246,7 +15355,7 @@ function trace(t, records, now2, brief4 = false) {
       "verdict"
     ].includes(op))
       note = describe2(x.stopReason || x.evidence || x.note, 115);
-    if (name) timeline.push({ ts, op, role: text(role2, 26), name, info, note });
+    if (name) timeline.push({ ts, op, role: text2(role2, 26), name, info, note });
   }
   for (const j of values(t.jobs)) {
     if (!j.ref) continue;
@@ -15287,7 +15396,7 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
         const running = jobs.filter((j) => j.role === role2 && (j.chat ?? null) === chat && j.ref);
         const completed = runs.filter((r) => r.role === role2 && r.chat === chat);
         people.push({
-          role: text(role2, 26),
+          role: text2(role2, 26),
           chat,
           openable: !!chat && (ROLES.has(role2) || customBinding(t, role2)) && owners.get(chat) === role2 && !t.coordinatorHistory?.includes(chat),
           state: running.some((j) => any(j.attention)) ? "待核实" : running.length ? "在途" : m.state || "历史派工",
@@ -15303,8 +15412,8 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
       }
     }
   const closed = ["done", "canceled"].includes(t.stage), waits2 = [...values(t.slotWait), ...values(t.accountWait)];
-  const proof2 = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text(j.role) + " · " + text(j.attention.stopReason || "执行异常"));
-  for (const e of values(t.checkStop)) issues.push(text(e.role) + " · 待核实中断现场");
+  const proof2 = proofFor(t), issues = jobs.filter((j) => any(j.attention)).map((j) => text2(j.role) + " · " + text2(j.attention.stopReason || "执行异常"));
+  for (const e of values(t.checkStop)) issues.push(text2(e.role) + " · 待核实中断现场");
   if (t.recoveryLimit) issues.push("已达接管上限，待负责人核实");
   if (any(t.handoffs)) issues.push("中断已核实，待接管");
   const cases = (brief4 ? [] : t.criteria || []).map((k) => ({
@@ -15363,7 +15472,7 @@ function project2(t, h, metrics, now2, native2 = {}, brief4 = false) {
     batch: t.batches?.length || 0,
     attempts: flow.filter((e) => e.kind === "send").length,
     fails: h.fails,
-    waitingRoles: waits2.map((w) => text(w.role)),
+    waitingRoles: waits2.map((w) => text2(w.role)),
     unfinished: h.unfinished,
     events: timeline.length,
     changes: h.changes,
@@ -15444,9 +15553,9 @@ function breakdown(root, file, key9, folder) {
     for (const line of reverseLines(path2)) {
       if (!line.includes('"token_count"')) continue;
       try {
-        const { type, payload } = JSON.parse(line.toString());
-        if (type !== "event_msg" || payload?.type !== "token_count") continue;
-        const v = payload.info.total_token_usage;
+        const { type, payload: payload2 } = JSON.parse(line.toString());
+        if (type !== "event_msg" || payload2?.type !== "token_count") continue;
+        const v = payload2.info.total_token_usage;
         const counts = {
           total: number2(v.total_tokens),
           inputs: number2(v.input_tokens),
@@ -15675,14 +15784,14 @@ function usage(p, links, closed, focus2) {
       if (old && old.usage.total > u.total) continue;
       if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) && JSON.stringify(old.activity) === JSON.stringify(s.activity))
         continue;
-      const record7 = {
+      const record8 = {
         version: 2,
         keys: keys.map(digest).sort(),
         usage: u,
         activity: s.activity ?? null,
         at: now2
       };
-      if (saveCache(path2, record7)) frozen.set(chat, record7);
+      if (saveCache(path2, record8)) frozen.set(chat, record8);
       else frozen.delete(chat);
     }
   }
@@ -15826,9 +15935,9 @@ function reflect(p, cards, owner2, versions2, tickets3) {
       if (!cache.has(lead)) cache.set(lead, nativeStates(p.cache, lead));
       const v = versions2.get(c.item), r = cache.get(lead)?.get(nativeNumber(ticket2));
       if (v == null || !r || r.version < v) continue;
-      const status4 = String(r.status).replaceAll("_", "-").replace(/^cancelled$/, "canceled");
+      const status4 = itemStatus(String(r.status));
       const terminal = ["done", "canceled"].includes(status4);
-      const reopen3 = r.version > v && c.closed && ["working", "in-progress", "planned", "needs-you", "waiting"].includes(status4);
+      const reopen3 = r.version > v && c.closed && ["in-progress", "planned", "needs-you", "waiting"].includes(status4);
       c.native = status4;
       if (!c.closed && ["needs-you", "paused", "waiting"].includes(status4)) {
         c.stage = NATIVE[status4];
@@ -15943,7 +16052,7 @@ function readCards(p, op, item, capture, onDispatch) {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
           ...!c.closed && (recoveryTargets(raw, c, native2.get(c.item), readAt).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
           ...raw.nativeNumber ? { nativeNumber: raw.nativeNumber } : {},
-          ...raw.teamScope ? { team: raw.teamScope.team, teamId: raw.teamScope.teamId } : {},
+          ...raw.teamScope ? { team: raw.teamScope.team, ...raw.teamScope.teamId ? { teamId: raw.teamScope.teamId } : {} } : {},
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...raw.version ? { version: raw.version } : {}
         };
@@ -15958,7 +16067,7 @@ function readCards(p, op, item, capture, onDispatch) {
     card2,
     {
       ...t.nativeNumber ? { nativeNumber: t.nativeNumber } : {},
-      ...t.teamScope ? { team: t.teamScope.team, teamId: t.teamScope.teamId } : {},
+      ...t.teamScope ? { team: t.teamScope.team, ...t.teamScope.teamId ? { teamId: t.teamScope.teamId } : {} } : {},
       authority: authorityView(t.authority, !card2.closed && !!t.version)
     },
     decisionReport(
@@ -16278,11 +16387,17 @@ function question(t, x, role2, out, subject) {
     body += "\n按 context.authority 处理本岗位可委托决策，超出范围直接回原需求负责人，不扩大本轮操作或验收权限。";
   return body;
 }
-function newChat(exe, role2, subject, manager) {
+function newChat(exe, role2, subject, manager, t, ref) {
   const listing = cli(exe, "bot", "chats", "--bot", role2);
   const found = listing.chats?.filter((r) => !r.closed && !r.home && bareSubject(r.title || "", manager) === subject) ?? [];
-  ensure(listing.bot === role2 && found.length === 1 && found[0].id, "核对新会话标题");
-  return found[0].id;
+  ensure(listing.bot === role2 && Array.isArray(listing.chats), "核对新会话归属");
+  if (found.length === 1 && found[0].id) return found[0].id;
+  const chat = questionChat(exe, t, ref, subject);
+  ensure(
+    chat && listing.chats.filter((r) => !r.closed && !r.home && r.id === chat).length === 1,
+    "核对新会话标题"
+  );
+  return chat;
 }
 function rejected(t, job, event2) {
   withLedger(homePath(), true, (db) => {
@@ -16340,7 +16455,7 @@ function dispatch(exe, t, x, out, apply3) {
   }
   if (!hasReference(ref)) return { pending: "核实原消息后 attach，勿重发", subject };
   try {
-    const chat = route2.chat === "new" ? newChat(exe, botName(t, role2), subject, botName(t, LEAD)) : route2.chat;
+    const chat = route2.chat === "new" ? newChat(exe, botName(t, role2), subject, botName(t, LEAD), t, ref) : route2.chat;
     const latest = apply3("attach", { job, ref, chat }, out.rev);
     return { ref, chat, tab: latest.tab ?? null, attached: true };
   } catch (error) {
@@ -16378,8 +16493,8 @@ function retestReport(t, x, run2) {
   );
   const select2 = Object.fromEntries(t.criteria.map((k) => [k, k]));
   readLedger(home2, (db) => selected(db, t, { ...x, select: select2 }));
-  function step2(action2, payload) {
-    const result3 = run2({ action: action2, rev: t.rev, ...payload });
+  function step2(action2, payload2) {
+    const result3 = run2({ action: action2, rev: t.rev, ...payload2 });
     t = load2(home2, t.item);
     ensure(t.rev === result3.rev, "状态有变，请核对 next");
     return result3;
@@ -16716,11 +16831,15 @@ function next(home2, exe, t) {
   );
   if (pending5.length && t.run && t.stage === "test") {
     try {
-      const inbox = cli(exe, "orchestration", "inbox", "--run", t.run, "--full", "--limit", "100");
-      if (Array.isArray(inbox.messages)) {
-        for (const job of pending5)
-          inspectNotification(String(joinPath(home2, "state.sqlite")), t.item, job, inbox.messages);
+      let unresolved = pending5;
+      const run2 = t.run;
+      for (const limit of inboxLimits) {
+        const messages = inboxRows(cli(exe, ...inboxArgs(run2, limit)));
+        unresolved = unresolved.filter(
+          (job) => !inspectNotification(String(joinPath(home2, "state.sqlite")), t.item, job, messages)
+        );
         t = load2(home2, t.item);
+        if (!unresolved.length || messages.length < limit || t.run !== run2) break;
       }
     } catch {
     }
@@ -16841,7 +16960,7 @@ function finish(home2, exe, t, x) {
   ensure(card2.number === nativeNumber(t) && card2.chat?.id === me.id && card2.title === t.title, "原卡已变更");
   if (card2.status !== "done") {
     ensure(
-      ["in-progress", "in_progress"].includes(card2.status) && load2(home2, t.item).rev === t.rev,
+      itemStatus(card2.status) === "in-progress" && load2(home2, t.item).rev === t.rev,
       "先核对原卡状态及版本"
     );
     cli(
@@ -16881,7 +17000,7 @@ function plan4(exe, t, x) {
     );
     card2 = show(exe, t);
   }
-  if (card2.status.replaceAll("_", "-") === "in-progress") return { nativeVersion: card2.version };
+  if (itemStatus(card2.status) === "in-progress") return { nativeVersion: card2.version };
 }
 
 // scheduler/actions.ts
@@ -16994,8 +17113,8 @@ function perform(opt, t, action2, x, execute2) {
   }
   const token = () => (0, import_node_crypto8.randomUUID)().replaceAll("-", "");
   function apply3(op, fields2, rev, event3 = token()) {
-    const payload = { ...fields2, item: t.item, event: event3, op, version: t.version, rev };
-    const result4 = execute2({ action: "apply", arg: dump(payload), sandbox: null, orca: exe, precheck: false });
+    const payload2 = { ...fields2, item: t.item, event: event3, op, version: t.version, rev };
+    const result4 = execute2({ action: "apply", arg: dump(payload2), sandbox: null, orca: exe, precheck: false });
     if (!isApplied(result4)) throw new ValueError("请核对已登记的操作及版本，勿重复执行");
     return result4;
   }
@@ -17230,7 +17349,7 @@ function disposition2(db, t, card2, owner2, live, data) {
   if (!t.run) return ["review", "未绑定 Run，先查已有记录"];
   if (card2.title !== t.title) return ["review", "原生标题变化"];
   if (card2.snoozedUntil && card2.snoozedUntil > Date.now()) return ["hold", "原生事项暂缓"];
-  const status4 = (card2.status ?? "").replaceAll("_", "-");
+  const status4 = itemStatus(card2.status ?? "");
   if (["needs-you", "canceled", "done"].includes(status4)) return ["hold", "原生 " + status4];
   if (status4 === "planned" && (stage !== "queued" || t.startedNative)) return ["hold", "原生计划中，核实暂停"];
   if (status4 === "waiting" && !nonempty(waits(t)) && !nonempty(t.workspaceWait))
@@ -17323,9 +17442,9 @@ function discover(owner2, cards, live) {
 
 // scheduler/recover_all.ts
 var OUTCOMES = ["continued", "running", "waiting", "blocked", "done"];
-function send(exe, n, record7, target2 = MANAGER) {
-  const token = record7.notice;
-  const text5 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。先读 task-recovery 的全局恢复流程，使用本条原始消息 ID 执行 take。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。finish 后按本条消息关联回复一次真实结论。";
+function send(exe, n, record8, target2 = MANAGER) {
+  const token = record8.notice;
+  const text5 = "[RD-RECOVER] #" + n + " 恢复核对，notice=" + token + "。只处理本单，不分流。使用共享调度目录的 recover_all.cjs，在原协调会话执行 take <事项号> --notice <通知号> --message <本条原始消息ID>。仅领取成功后核实原 Run、在途、检查点及副作用，按原授权补缺。结果不明不重放。用 finish <事项号> --notice <通知号> --outcome <continued|running|waiting|blocked|done> 登记进展后，按本条消息关联回复一次真实结论。";
   const path2 = (0, import_node_path14.join)((0, import_node_os5.tmpdir)(), "rd-recover-" + token + ".txt");
   (0, import_node_fs12.writeFileSync)(path2, text5, { flag: "wx", mode: 384 });
   const receipt2 = cli(
@@ -17335,7 +17454,7 @@ function send(exe, n, record7, target2 = MANAGER) {
     "--to",
     "bot:" + target2,
     "--chat",
-    record7.signature[0],
+    record8.signature[0],
     "--type",
     "question",
     "--subject",
@@ -17408,7 +17527,7 @@ function inspect_all(exe, notify2, item = null) {
   if (session) entry = session[0].entry;
   if (notify2 && session) {
     const [me, active2] = session;
-    ensure(me.home, "仅研发总负责人 Home 可发起全局恢复");
+    ensure(me.home, "仅原团队负责人 Home 可发起全局恢复");
     home2 = me.id;
     live = active2;
     live.delete(home2);

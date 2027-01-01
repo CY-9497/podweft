@@ -6,7 +6,7 @@ import { any, digest, uid, withDb, writeFileAtomic, type Paths, type Store } fro
 import type { Storage } from './types'
 
 const receipt = 'rd-orchestrator.installed'
-// Known bundles without a receipt: exact normalized versions only, through 3d8d25e.
+// Known bundles without a receipt: exact normalized versions only.
 // Unknown content may be a private customization, even if its timestamp is older.
 const previous: Record<string, string[]> = {
   'SKILL.md': [
@@ -16,6 +16,7 @@ const previous: Record<string, string[]> = {
     '99f342a910f5bebbb62ed7b9f80e0ccbb281bb44d0d8f1a9db027e8aca3961ac',
   ],
   'scripts/engine.cjs': [
+    'fb1ee5ceca6e94885c3460674c31490b19cfeaafd757ef7a1d255c54e5d811ba', // v0.3.2–v0.3.4
     '9841dcdb6eefe8ca369e911045c619a63e433f4f8df429a4b393885b44cf538b',
     '507316157f78be1918cb6f8fc2e1a8f14385ece9c95807d3d6713f1a1e562b3f',
     '1460821ba9609ada4f29f2410da1db7ce10ec496cb41601b9e39d3df7cafd1ba',
@@ -35,6 +36,7 @@ export interface SyncPlan {
   busy: boolean
   blocked: boolean
   conflicts: string[]
+  canReviewWithBundle?: boolean
   files: { name: string; action: Action }[]
 }
 export type SchedulerSelection = { rev: string; name: string }
@@ -186,10 +188,23 @@ export function schedulerSync(
       files.some((f) => f.action === 'check' || (f.action === 'keep' && f.name.startsWith('scripts/'))) ||
       rows.every((r) => r.status === 'missing')
     const rev = digest(JSON.stringify([files, rows.map((r) => [r.name, r.target, r.current])]))
-    return { plan: { rev, busy, blocked, files, conflicts }, changes, readable }
+    const canReviewWithBundle =
+      busy && files.some((f) => f.name === 'scripts/engine.cjs' && f.action === 'update') && !blocked
+    return {
+      plan: { rev, busy, blocked, files, conflicts, ...(canReviewWithBundle ? { canReviewWithBundle } : {}) },
+      changes,
+      readable,
+    }
   }
   async function preview(): Promise<SyncPlan> {
     return prepare(await baseline(), occupied()).plan
+  }
+  // Only reveal the installed package's own entry on an explicit request. No
+  // hot swap, dispatch or ledger update: review still runs in the owning chat.
+  async function reviewEntry(rev: string) {
+    const plan = await preview()
+    if (stopped() || plan.rev !== rev || !plan.canReviewWithBundle) return null
+    return join(bundled, 'scripts', 'rd.cjs')
   }
   async function inspect(input: SchedulerSelection): Promise<SchedulerContent | null> {
     const { plan, readable } = prepare(await baseline(), false)
@@ -323,5 +338,17 @@ export function schedulerSync(
     if (result === 'updated') await save()
     return true
   }
-  return { preview, inspect, resetFile, apply, recordInstall, status, restore, cancel, resume, occupied }
+  return {
+    preview,
+    reviewEntry,
+    inspect,
+    resetFile,
+    apply,
+    recordInstall,
+    status,
+    restore,
+    cancel,
+    resume,
+    occupied,
+  }
 }

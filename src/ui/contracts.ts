@@ -383,6 +383,7 @@ export interface PanelRequests {
   roleDuty(input: DutyInput): DutyResult
   diagnostics(): Diagnostics
   schedulerPreview(): SyncPlan
+  schedulerReviewEntry(input: { rev: string }): string | null
   schedulerFile(input: SchedulerSelection): SchedulerContent | null
   schedulerReset(input: SchedulerSelection & { confirmed: true }): SyncResult
   schedulerApply(input: SyncInput & { confirmed: true }): SyncResult

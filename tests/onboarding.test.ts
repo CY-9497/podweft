@@ -293,7 +293,27 @@ it.each(['研发总负责人', 'Delivery lead'])(
         mail = [{ ...reply, ...mismatch }]
         expect(() => act('review', review)).toThrow('回执')
       }
-      mail = [reply]
+      // 1.4.324 omits reply_to/aboutRequest in the full CLI projection.
+      mail =
+        name === 'Delivery lead'
+          ? [
+              {
+                ...reply,
+                type: 'status',
+                to_handle: 'run:' + reply.run_id,
+                payload: JSON.stringify({
+                  requestId: reply.thread_id,
+                  botAnswer: { from: 'Existing Architect', answers: 'your question' },
+                }),
+              },
+            ]
+          : [reply]
+      const originalMail = mail
+      mail = [...originalMail, ...originalMail]
+      expect(() => act('review', review)).toThrow('回执')
+      mail = originalMail.map((m) => ({ ...m, delivered_at: null, read: 0 }))
+      expect(() => act('review', review)).toThrow('回执')
+      mail = originalMail
       item.status = 'paused'
       expect(() => act('review', review)).toThrow('回执')
       item.status = 'in-progress'

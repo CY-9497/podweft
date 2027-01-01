@@ -789,6 +789,7 @@ it.each([true, false])(
     const c = { ...card, number: 1, owner: { botId: 'm' }, chat: { id: lead }, version: 1 }
     let subject = '',
       thread = 'other'
+    let progressOnly = false
     const sent: string[] = []
     orca.mockImplementation((_exe, args) => {
       const cmd = args.slice(0, 2).join(' '),
@@ -797,7 +798,10 @@ it.each([true, false])(
       if (cmd === 'bot chats') {
         if (args[2] === 'open') return { opened: true }
         if (arg('--bot') === '编辑 Bot')
-          return { bot: '编辑 Bot', chats: [{ id: editor, home: false, title: subject }] }
+          return {
+            bot: '编辑 Bot',
+            chats: [{ id: editor, home: false, title: tagged ? '用户重命名的对话' : subject }],
+          }
         return { bot: '内容负责人', chats: [{ id: lead, home: false, self: true }] }
       }
       if (cmd === 'bot item') {
@@ -812,11 +816,29 @@ it.each([true, false])(
       if (cmd === 'orchestration send') {
         sent.push(arg('--to'))
         subject = arg('--subject')
+        if (tagged) thread = sent.length === 1 ? 'msg_editor' : 'msg_fix'
         return { messageId: sent.length === 1 ? 'msg_editor' : 'msg_fix' }
       }
+      if (cmd === 'orchestration inbox' && tagged && arg('--limit') === '100')
+        return {
+          messages: Array.from({ length: 100 }, (_, i) => ({
+            id: 'later' + i,
+            run_id: 'run_edit',
+            type: 'status',
+          })),
+        }
       if (cmd === 'orchestration inbox')
         return {
           messages: [
+            {
+              id: thread,
+              subject,
+              run_id: 'run_edit',
+              type: 'question',
+              thread_id: null,
+              from_handle: 'orca_session_id:' + lead,
+              to_handle: 'orca_session_id:' + editor,
+            },
             {
               id: thread === 'msg_fix' ? 'msg_revised' : 'msg_done',
               run_id: 'run_edit',
@@ -826,6 +848,27 @@ it.each([true, false])(
               to_handle: 'orca_session_id:' + lead,
               delivered_at: Date.now(),
               body: '已交付',
+              ...(tagged
+                ? {
+                    type: 'status',
+                    to_handle: 'run:run_edit',
+                    reply_to: thread,
+                    read: 1,
+                    payload: JSON.stringify({
+                      requestId: thread,
+                      aboutRequest: thread,
+                      ...(progressOnly
+                        ? {}
+                        : {
+                            botAnswer: {
+                              from: '编辑 Bot',
+                              answers: 'your question',
+                              next: 'Finish the job with this answer.',
+                            },
+                          }),
+                    }),
+                  }
+                : {}),
             },
           ],
         }
@@ -898,9 +941,18 @@ it.each([true, false])(
       reviewed: true,
       note: '已交稿',
     }
+    thread = 'other'
     expect(() => act(opt, receipt, execute)).toThrow(/回执/)
     thread = 'msg_editor'
+    if (tagged) {
+      progressOnly = true
+      expect(() => act(opt, receipt, execute)).toThrow(/回执/)
+      expect(read().workflow.current).toBe(0)
+      expect(read().jobs?.article?.ref).toBe(thread)
+      progressOnly = false
+    }
     act(opt, receipt, execute)
+    expect(sent).toHaveLength(1)
     expect(read().workflow.current).toBe(1)
     if (!tagged) {
       expect(read().stage).toBe('done')
@@ -997,4 +1049,37 @@ it('retains the Home selection on handoff when a shared lead owns neither the gl
     .mockReturnValueOnce({})
   expect(coord.init('fake', me, init)).toMatchObject({ run: 'run_10' })
   expect(withDb(p.db, (db) => db.tickets()[0].teamScope?.team)).toBe('三组')
+})
+
+it('falls back to a verified question after a rename but rejects an unrelated Run, actor or destination', async () => {
+  const { coord } = await scenario()
+  const role = '测试工程师',
+    chat = randomUUID(),
+    lead = randomUUID()
+  const t = { item: 4, run: 'run_4', coordinatorChat: lead, jobs: { qa: { role, target: 'new' } } }
+  const q = {
+    id: 'msg_job',
+    run_id: t.run,
+    type: 'question',
+    subject: '#4 · 测试工程师 · test',
+    from_handle: 'orca_session_id:' + lead,
+    to_handle: 'orca_session_id:' + chat,
+  }
+  const attach = (messages: object[]) => {
+    orca
+      .mockReturnValueOnce({ bot: role, chats: [{ id: chat, title: '聊天改名' }] })
+      .mockReturnValueOnce({ messages })
+    return () => coord.preflight('fake', t, { op: 'attach', job: 'qa', ref: q.id, chat })
+  }
+  for (const patch of [
+    { subject: '#41 · Other' },
+    { type: 'answer' },
+    { run_id: 'run_5' },
+    { from_handle: 'wrong' },
+    { to_handle: 'wrong' },
+  ]) {
+    expect(attach([{ ...q, ...patch }])).toThrow()
+  }
+  expect(attach([q, q])).toThrow()
+  expect(attach([q])()).toEqual([role, chat])
 })

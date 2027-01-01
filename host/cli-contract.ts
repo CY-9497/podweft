@@ -90,7 +90,7 @@ export function cliIssue(args: string[], result: Row): string | undefined {
     if (!Array.isArray(result?.messages)) return 'messages'
     for (const entry of result.messages) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'messages[]'
-      for (const field of ['id', 'run_id', 'from_handle', 'to_handle', 'thread_id', 'type'])
+      for (const field of ['id', 'run_id', 'from_handle', 'to_handle', 'thread_id', 'reply_to', 'type'])
         if (entry[field] != null && !text(entry[field])) return 'messages[].' + field
       if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text(entry.delivered_at))
         return 'messages[].delivered_at'

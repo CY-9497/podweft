@@ -1,3 +1,4 @@
+import { readInbox } from '../host/run-inbox'
 import { writeFileSync, readFileSync, realpathSync } from 'node:fs'
 import { check as checkSkill, valid as bundledSkill, skillId } from '../engine/skill-contract'
 import { workflowTask, type Workflow } from '../engine/workflow'
@@ -100,12 +101,41 @@ export function identity(exe: Executable, expected?: Binding): [Chat, Set<string
 export function bareSubject(title: string, manager: string) {
   return title.startsWith(manager) ? title.slice(manager.length).replace(/^\s*[:：]\s*/, '') : title
 }
+// A renamed chat is recoverable only when the actual host question proves
+// this assignment, originating lead and target. The caller also checks the roster.
+export function questionChat(
+  exe: Executable,
+  t: { item: number; run?: string; coordinatorChat?: string },
+  ref: string,
+  subject?: string,
+) {
+  if (!t.run || !t.coordinatorChat) return
+  const messages = readInbox(
+    (...args) => cli(exe, ...args),
+    t.run,
+    (rows) => rows.some((m) => m.id === ref),
+  )
+  const hits = messages.filter((m) => m.id === ref)
+  if (hits.length !== 1) return
+  const m = hits[0]
+  if (
+    m.run_id !== t.run ||
+    m.type !== 'question' ||
+    m.from_handle !== 'orca_session_id:' + t.coordinatorChat ||
+    !m.to_handle?.startsWith('orca_session_id:') ||
+    !m.subject?.startsWith('#' + t.item + ' · ') ||
+    (subject !== undefined && m.subject !== subject)
+  )
+    return
+  return m.to_handle.slice('orca_session_id:'.length)
+}
 export function verify_chat(
   exe: Executable,
   role: string,
   chat: string,
   item: number | null = null,
   manager: string = MANAGER,
+  original?: () => string | undefined,
 ) {
   const listing = chats(exe, role)
   const matches = listing.chats.filter((c) => c.id === chat && !c.home && !c.closed)
@@ -113,12 +143,17 @@ export function verify_chat(
   if (item !== null) {
     const label = bareSubject(matches[0].title || '', manager)
     const tag = /^(?:执行\s*)?#(\d+)\b/.exec(label)
-    ensure(tag && Number(tag[1]) === item, '首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发')
+    ensure(
+      tag ? Number(tag[1]) === item : original?.() === chat,
+      '首次派工须核实本单编号与岗位聊天标题，核对原消息，勿重发',
+    )
   }
   return null
 }
 
 interface Dispatch {
+  run?: string
+  coordinatorChat?: string
   workflow?: Workflow
   teamScope?: TeamScope
   item: number
@@ -190,7 +225,14 @@ export function preflight(exe: Executable, t: Dispatch, ev: DispatchEvent): [str
     if (Object.hasOwn(job, 'target')) {
       ensure(/^msg_[\p{L}\p{N}_-]+$/u.test(val(ev, 'ref')), '需要原始 Bot 派工消息 ID')
       const chat = UUID(val(ev, 'chat').replace(/^orca_session_id:/, ''))
-      verify_chat(exe, botName(t, job.role), chat, job.target === 'new' ? t.item : null, botName(t, LEAD))
+      verify_chat(
+        exe,
+        botName(t, job.role),
+        chat,
+        job.target === 'new' ? t.item : null,
+        botName(t, LEAD),
+        () => questionChat(exe, t, val(ev, 'ref')),
+      )
       return [botName(t, job.role), chat]
     }
   }

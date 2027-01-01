@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { allocateItem, legacyOwner } from '../engine/native-address'
 import { publishedTeams } from '../engine/team-scope'
 import { LEAD } from '../engine/labels'
@@ -75,7 +76,7 @@ export function import_native(db: Connection, x: unknown) {
       nativeNumber: n,
       nativeOwner: owner,
       title: val(row, 'title', 500),
-      status: val(row, 'status').replaceAll('_', '-'),
+      status: itemStatus(val(row, 'status')),
       chat: row.chat?.id ?? null,
       updated: iso(Number(at(row, 'updatedAt'))),
     }

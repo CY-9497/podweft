@@ -1,3 +1,4 @@
+import { customBinding } from '../engine/role-binding'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { withDb, type Store, type Ticket } from '../engine/store'
@@ -213,7 +214,11 @@ function directChats(
     )
       continue
     const parts = row.firstLine.slice(a, b).split(' · ')
-    const role = parts.slice(1, 3).filter((part: string) => ROLES.has(part) && part !== LEAD)
+    const role = parts
+      .slice(1, 3)
+      .filter(
+        (part: string) => part !== LEAD && (t.teamScope?.general ? customBinding(t, part) : ROLES.has(part)),
+      )
     if (parts[0] !== '#' + t.item || role.length !== 1) {
       extra.delete(chat)
       refused.add(chat)

@@ -332,6 +332,7 @@ export function start(orca: Host, paths: ReturnType<typeof locations>, run: Cli)
     return pending ? { ...data, pending } : data
   })
   handle('schedulerPreview', () => scheduler.preview())
+  handle('schedulerReviewEntry', ({ rev }) => scheduler.reviewEntry(rev))
   handle('schedulerFile', (input) => scheduler.inspect(input))
   handle('schedulerReset', (input) => serial(() => scheduler.resetFile(input)))
   handle('schedulerApply', (input) =>

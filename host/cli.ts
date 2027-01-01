@@ -1,3 +1,4 @@
+import { itemStatus } from './item-status'
 import { execFile, spawnSync } from 'node:child_process'
 import { macCliPaths, macProfile } from './mac'
 import { statSync } from 'node:fs'
@@ -116,6 +117,10 @@ function result(status: number | null, stdout: string, parse: Parser, args: stri
     throw uncertain()
   const issue = cliIssue(args, doc.result)
   if (issue) throw new CliShapeError(issue)
+  if (args[0] === 'bot' && args[1] === 'item') {
+    const cards = args[2] === 'list' ? doc.result.items : [doc.result.item ?? doc.result]
+    for (const card of cards) if (typeof card?.status === 'string') card.status = itemStatus(card.status)
+  }
   return doc.result
 }
 

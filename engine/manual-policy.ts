@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { nativeNumber, nativeOwner } from './native-address'
 import { hasReference } from '../host/cli-contract'
 import { readSessions } from '../host/sessions'
@@ -72,12 +73,12 @@ export function current(db: Store, owner: string, t: ManualTask): Card | null {
     title: t.title,
     chat: { id: r.chat },
     owner: { botId: owner },
-    status: r.status,
+    status: itemStatus(r.status),
     version: r.version,
     updatedAt: r.updatedAt,
     event: r.event,
     at: r.at,
-    manual: r.actor === 'owner' && r.status === r.target,
+    manual: r.actor === 'owner' && itemStatus(r.status) === itemStatus(r.target),
   }
 }
 
@@ -280,7 +281,7 @@ export function claimWake(
   const card = withDb(cardPath(cache), (cards) => current(cards, owner, t))
   if (
     !card ||
-    !['working', 'waiting', 'in_progress', 'in-progress'].includes(card.status) ||
+    !['waiting', 'in-progress'].includes(itemStatus(card.status)) ||
     [t.jobs, t.checkStop, t.approval].some(populated)
   )
     return { error: 'blocked' } as const

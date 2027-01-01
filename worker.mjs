@@ -268,10 +268,10 @@ function encodeLedger(value, options2 = {}) {
     if (Array.isArray(v) || v instanceof Set) return "[" + Array.from(v, encode2).join(", ") + "]";
     if (typeof v === "object") {
       if ("toJSON" in v && typeof v.toJSON === "function") return encode2(v.toJSON());
-      const record2 = v;
-      const keys = Object.keys(record2);
+      const record3 = v;
+      const keys = Object.keys(record3);
       if (options2.sortKeys) keys.sort();
-      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record2[k])).join(", ") + "}";
+      return "{" + keys.map((k) => encode2(k) + ": " + encode2(record3[k])).join(", ") + "}";
     }
     const encoded = JSON.stringify(v);
     return options2.escapeUnicode === false ? encoded : encoded.replace(/[^\x20-\x7e]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
@@ -1447,8 +1447,8 @@ var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   inst._zod.def = def;
   (_a2 = inst._zod).onattach ?? (_a2.onattach = []);
 });
-var _whenHasLength = (payload) => {
-  const val = payload.value;
+var _whenHasLength = (payload2) => {
+  const val = payload2.value;
   return !nullish(val) && val.length !== void 0;
 };
 var numericOriginMap = {
@@ -1459,15 +1459,15 @@ var numericOriginMap = {
 var $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
   $ZodCheck.init(inst, def);
   const origin = numericOriginMap[typeof def.value];
-  inst._zod.check = (payload) => {
-    if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+  inst._zod.check = (payload2) => {
+    if (def.inclusive ? payload2.value >= def.value : payload2.value > def.value) {
       return;
     }
-    payload.issues.push({
-      origin: numericOriginMap[typeof payload.value] ?? origin,
+    payload2.issues.push({
+      origin: numericOriginMap[typeof payload2.value] ?? origin,
       code: "too_small",
       minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
-      input: payload.value,
+      input: payload2.value,
       inclusive: def.inclusive,
       inst,
       continue: !def.abort
@@ -1480,11 +1480,11 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
   const isInt = def.format?.includes("int");
   const origin = isInt ? "int" : "number";
   const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
-  inst._zod.check = (payload) => {
-    const input = payload.value;
+  inst._zod.check = (payload2) => {
+    const input = payload2.value;
     if (isInt) {
       if (!Number.isInteger(input)) {
-        payload.issues.push({
+        payload2.issues.push({
           expected: origin,
           format: def.format,
           code: "invalid_type",
@@ -1496,7 +1496,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
       }
       if (!Number.isSafeInteger(input)) {
         if (input > 0) {
-          payload.issues.push({
+          payload2.issues.push({
             input,
             code: "too_big",
             maximum: Number.MAX_SAFE_INTEGER,
@@ -1507,7 +1507,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
             continue: !def.abort
           });
         } else {
-          payload.issues.push({
+          payload2.issues.push({
             input,
             code: "too_small",
             minimum: Number.MIN_SAFE_INTEGER,
@@ -1522,7 +1522,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
       }
     }
     if (input < minimum) {
-      payload.issues.push({
+      payload2.issues.push({
         origin: "number",
         input,
         code: "too_small",
@@ -1533,7 +1533,7 @@ var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat"
       });
     }
     if (input > maximum) {
-      payload.issues.push({
+      payload2.issues.push({
         origin: "number",
         input,
         code: "too_big",
@@ -1549,14 +1549,14 @@ var $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (ins
   var _a2;
   $ZodCheck.init(inst, def);
   (_a2 = inst._zod.def).when ?? (_a2.when = _whenHasLength);
-  inst._zod.check = (payload) => {
-    const input = payload.value;
+  inst._zod.check = (payload2) => {
+    const input = payload2.value;
     const units = input.length;
     const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
     if (length >= def.minimum)
       return;
     const origin = getLengthableOrigin(input);
-    payload.issues.push({
+    payload2.issues.push({
       origin,
       code: "too_small",
       minimum: def.minimum,
@@ -1595,58 +1595,58 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
       inst._zod.run = inst._zod.parse;
     });
   } else {
-    const runChecks = (payload, checks2, ctx) => {
-      if (payload.memo)
-        return payload;
-      let isAborted = aborted(payload);
+    const runChecks = (payload2, checks2, ctx) => {
+      if (payload2.memo)
+        return payload2;
+      let isAborted = aborted(payload2);
       let asyncResult;
       for (const ch of checks2) {
         if (ch._zod.def.when) {
-          if (explicitlyAborted(payload))
+          if (explicitlyAborted(payload2))
             continue;
-          const shouldRun = ch._zod.def.when(payload);
+          const shouldRun = ch._zod.def.when(payload2);
           if (!shouldRun)
             continue;
         } else if (isAborted) {
           continue;
         }
-        const currLen = payload.issues.length;
-        const _ = ch._zod.check(payload);
+        const currLen = payload2.issues.length;
+        const _ = ch._zod.check(payload2);
         if (_ instanceof Promise && ctx?.async === false) {
           throw new $ZodAsyncError();
         }
         if (asyncResult || _ instanceof Promise) {
           asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
             await _;
-            const nextLen = payload.issues.length;
+            const nextLen = payload2.issues.length;
             if (nextLen === currLen)
               return;
-            attachSchema(payload.issues, currLen, inst);
+            attachSchema(payload2.issues, currLen, inst);
             if (!isAborted)
-              isAborted = aborted(payload, currLen);
+              isAborted = aborted(payload2, currLen);
           });
         } else {
-          const nextLen = payload.issues.length;
+          const nextLen = payload2.issues.length;
           if (nextLen === currLen)
             continue;
-          attachSchema(payload.issues, currLen, inst);
+          attachSchema(payload2.issues, currLen, inst);
           if (!isAborted)
-            isAborted = aborted(payload, currLen);
+            isAborted = aborted(payload2, currLen);
         }
       }
       if (asyncResult) {
         return asyncResult.then(() => {
-          return payload;
+          return payload2;
         });
       }
-      return payload;
+      return payload2;
     };
-    const handleCanaryResult = (canary, payload, ctx) => {
+    const handleCanaryResult = (canary, payload2, ctx) => {
       if (aborted(canary)) {
         canary.aborted = true;
         return canary;
       }
-      const checkResult = runChecks(payload, checks, ctx);
+      const checkResult = runChecks(payload2, checks, ctx);
       if (checkResult instanceof Promise) {
         if (ctx.async === false)
           throw new $ZodAsyncError();
@@ -1654,20 +1654,20 @@ var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
       }
       return inst._zod.parse(checkResult, ctx);
     };
-    inst._zod.run = (payload, ctx) => {
+    inst._zod.run = (payload2, ctx) => {
       if (ctx.skipChecks) {
-        return inst._zod.parse(payload, ctx);
+        return inst._zod.parse(payload2, ctx);
       }
       if (ctx.direction === "backward") {
-        const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+        const canary = inst._zod.parse({ value: payload2.value, issues: [] }, { ...ctx, skipChecks: true });
         if (canary instanceof Promise) {
           return canary.then((canary2) => {
-            return handleCanaryResult(canary2, payload, ctx);
+            return handleCanaryResult(canary2, payload2, ctx);
           });
         }
-        return handleCanaryResult(canary, payload, ctx);
+        return handleCanaryResult(canary, payload2, ctx);
       }
-      const result2 = inst._zod.parse(payload, ctx);
+      const result2 = inst._zod.parse(payload2, ctx);
       if (result2 instanceof Promise) {
         if (ctx.async === false)
           throw new $ZodAsyncError();
@@ -1709,45 +1709,45 @@ function standardProps(inst) {
 var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = def.pattern ?? anyString;
-  inst._zod.parse = (payload, _) => {
+  inst._zod.parse = (payload2, _) => {
     if (def.coerce)
       try {
-        payload.value = String(payload.value);
+        payload2.value = String(payload2.value);
       } catch (_2) {
       }
-    if (typeof payload.value === "string")
-      return payload;
-    payload.issues.push({
+    if (typeof payload2.value === "string")
+      return payload2;
+    payload2.issues.push({
       expected: "string",
       code: "invalid_type",
-      input: payload.value,
+      input: payload2.value,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
 var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = number;
-  inst._zod.parse = (payload, _ctx) => {
+  inst._zod.parse = (payload2, _ctx) => {
     if (def.coerce)
       try {
-        payload.value = Number(payload.value);
+        payload2.value = Number(payload2.value);
       } catch (_) {
       }
-    const input = payload.value;
+    const input = payload2.value;
     if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
-      return payload;
+      return payload2;
     }
     const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : void 0 : void 0;
-    payload.issues.push({
+    payload2.issues.push({
       expected: "number",
       code: "invalid_type",
       input,
       inst,
       ...received ? { received } : {}
     });
-    return payload;
+    return payload2;
   };
 });
 var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
@@ -1757,55 +1757,55 @@ var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, d
 var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = boolean;
-  inst._zod.parse = (payload, _ctx) => {
+  inst._zod.parse = (payload2, _ctx) => {
     if (def.coerce)
       try {
-        payload.value = Boolean(payload.value);
+        payload2.value = Boolean(payload2.value);
       } catch (_) {
       }
-    const input = payload.value;
+    const input = payload2.value;
     if (typeof input === "boolean")
-      return payload;
-    payload.issues.push({
+      return payload2;
+    payload2.issues.push({
       expected: "boolean",
       code: "invalid_type",
       input,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
 var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.pattern = _null;
   inst._zod.values = /* @__PURE__ */ new Set([null]);
-  inst._zod.parse = (payload, _ctx) => {
-    const input = payload.value;
+  inst._zod.parse = (payload2, _ctx) => {
+    const input = payload2.value;
     if (input === null)
-      return payload;
-    payload.issues.push({
+      return payload2;
+    payload2.issues.push({
       expected: "null",
       code: "invalid_type",
       input,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
 var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
   $ZodType.init(inst, def);
-  inst._zod.parse = (payload) => payload;
+  inst._zod.parse = (payload2) => payload2;
 });
 var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
   $ZodType.init(inst, def);
-  inst._zod.parse = (payload, _ctx) => {
-    payload.issues.push({
+  inst._zod.parse = (payload2, _ctx) => {
+    payload2.issues.push({
       expected: "never",
       code: "invalid_type",
-      input: payload.value,
+      input: payload2.value,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
 function capSize(inst, size) {
@@ -1814,20 +1814,20 @@ function capSize(inst, size) {
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
   const parse3 = inst._zod.parse;
-  inst._zod.parse = (payload, ctx) => {
-    const n = size(payload.value);
+  inst._zod.parse = (payload2, ctx) => {
+    const n = size(payload2.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
       for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
-        if (n > max && ch._zod.def.when(payload)) {
-          const start2 = payload.issues.length;
-          ch._zod.check(payload);
-          payload.issues[start2].continue = false;
-          attachSchema(payload.issues, start2, inst);
-          return payload;
+        if (n > max && ch._zod.def.when(payload2)) {
+          const start2 = payload2.issues.length;
+          ch._zod.check(payload2);
+          payload2.issues[start2].continue = false;
+          attachSchema(payload2.issues, start2, inst);
+          return payload2;
         }
       }
     }
-    return parse3(payload, ctx);
+    return parse3(payload2, ctx);
   };
 }
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -1841,18 +1841,18 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
   $ZodType.init(inst, def);
   const memo = globalConfig.memoizer;
   memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
-    const input = payload.value;
+  inst._zod.parse = (payload2, ctx) => {
+    const input = payload2.value;
     if (!Array.isArray(input)) {
-      payload.issues.push({
+      payload2.issues.push({
         expected: "array",
         code: "invalid_type",
         input,
         inst
       });
-      return payload;
+      return payload2;
     }
-    payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+    payload2.value = memo ? memo.alloc(inst, payload2, Array(input.length), ctx) : Array(input.length);
     const proms = [];
     const abortEarly = ctx?.abortEarly;
     for (let i = 0; i < input.length; i++) {
@@ -1862,17 +1862,17 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
         issues: []
       }, ctx);
       if (result2 instanceof Promise) {
-        proms.push(result2.then((result3) => handleArrayResult(result3, payload, i)));
+        proms.push(result2.then((result3) => handleArrayResult(result3, payload2, i)));
       } else {
-        handleArrayResult(result2, payload, i);
+        handleArrayResult(result2, payload2, i);
         if (abortEarly && result2.issues.length !== 0 && aborted(result2))
           break;
       }
     }
     if (proms.length) {
-      return Promise.all(proms).then(() => payload);
+      return Promise.all(proms).then(() => payload2);
     }
-    return payload;
+    return payload2;
   };
   capSize(inst, arraySize);
 });
@@ -1929,7 +1929,7 @@ function normalizeDef(def) {
     optionalKeys: new Set(okeys)
   };
 }
-function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
+function handleCatchall(proms, input, payload2, ctx, def, inst, abortEarly) {
   const unrecognized = [];
   const keySet = def.keySet;
   const _catchall = def.catchall._zod;
@@ -1938,10 +1938,10 @@ function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
   const optout = _catchall.optout;
   let seen = 0;
   for (const key6 in input) {
-    if (abortEarly && payload.issues.length !== seen) {
-      if (aborted(payload, seen))
+    if (abortEarly && payload2.issues.length !== seen) {
+      if (aborted(payload2, seen))
         break;
-      seen = payload.issues.length;
+      seen = payload2.issues.length;
     }
     if (keySet.has(key6))
       continue;
@@ -1956,13 +1956,13 @@ function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
     }
     const r = _catchall.run({ value: input[key6], issues: [] }, ctx);
     if (r instanceof Promise) {
-      proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+      proms.push(r.then((r2) => handlePropertyResult(r2, payload2, key6, input, optin, optout)));
     } else {
-      handlePropertyResult(r, payload, key6, input, optin, optout);
+      handlePropertyResult(r, payload2, key6, input, optin, optout);
     }
   }
   if (unrecognized.length) {
-    payload.issues.push({
+    payload2.issues.push({
       code: "unrecognized_keys",
       keys: unrecognized,
       input,
@@ -1972,9 +1972,9 @@ function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
     });
   }
   if (!proms.length)
-    return payload;
+    return payload2;
   return Promise.all(proms).then(() => {
-    return payload;
+    return payload2;
   });
 }
 var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
@@ -2014,28 +2014,28 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
   let value;
   const memo = globalConfig.memoizer;
   memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
+  inst._zod.parse = (payload2, ctx) => {
     value ?? (value = _normalized.value);
-    const input = payload.value;
+    const input = payload2.value;
     if (!isObject2(input)) {
-      payload.issues.push({
+      payload2.issues.push({
         expected: "object",
         code: "invalid_type",
         input,
         inst
       });
-      return payload;
+      return payload2;
     }
-    payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+    payload2.value = memo ? memo.alloc(inst, payload2, {}, ctx) : {};
     const proms = [];
     const shape = value.shape;
     const abortEarly = ctx?.abortEarly;
-    let seen = payload.issues.length;
+    let seen = payload2.issues.length;
     for (const key6 of value.allKeys) {
-      if (abortEarly && payload.issues.length !== seen) {
-        if (aborted(payload, seen))
+      if (abortEarly && payload2.issues.length !== seen) {
+        if (aborted(payload2, seen))
           break;
-        seen = payload.issues.length;
+        seen = payload2.issues.length;
       }
       if (key6 === "__proto__")
         continue;
@@ -2044,15 +2044,15 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
       const optout = el._zod.optout;
       const r = el._zod.run({ value: input[key6], issues: [] }, ctx);
       if (r instanceof Promise) {
-        proms.push(r.then((r2) => handlePropertyResult(r2, payload, key6, input, optin, optout)));
+        proms.push(r.then((r2) => handlePropertyResult(r2, payload2, key6, input, optin, optout)));
       } else {
-        handlePropertyResult(r, payload, key6, input, optin, optout);
+        handlePropertyResult(r, payload2, key6, input, optin, optout);
       }
     }
     if (!catchall) {
-      return proms.length ? Promise.all(proms).then(() => payload) : payload;
+      return proms.length ? Promise.all(proms).then(() => payload2) : payload2;
     }
-    return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
+    return handleCatchall(proms, input, payload2, ctx, _normalized.value, inst, abortEarly === true);
   };
 });
 function handleUnionResults(results, final, inst, ctx) {
@@ -2093,15 +2093,15 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
     return void 0;
   });
   const first = def.options.length === 1 ? def.options[0]._zod.run : null;
-  inst._zod.parse = (payload, ctx) => {
+  inst._zod.parse = (payload2, ctx) => {
     if (first) {
-      return first(payload, ctx);
+      return first(payload2, ctx);
     }
     let async = false;
     const results = [];
     for (const option of def.options) {
       const result2 = option._zod.run({
-        value: payload.value,
+        value: payload2.value,
         issues: []
       }, ctx);
       if (result2 instanceof Promise) {
@@ -2114,9 +2114,9 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
       }
     }
     if (!async)
-      return handleUnionResults(results, payload, inst, ctx);
+      return handleUnionResults(results, payload2, inst, ctx);
     return Promise.all(results).then((results2) => {
-      return handleUnionResults(results2, payload, inst, ctx);
+      return handleUnionResults(results2, payload2, inst, ctx);
     });
   };
 });
@@ -2124,21 +2124,21 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   $ZodType.init(inst, def);
   const memo = globalConfig.memoizer;
   memo?.attach(inst);
-  inst._zod.parse = (payload, ctx) => {
-    const input = payload.value;
+  inst._zod.parse = (payload2, ctx) => {
+    const input = payload2.value;
     if (!isPlainObject(input)) {
-      payload.issues.push({
+      payload2.issues.push({
         expected: "record",
         code: "invalid_type",
         input,
         inst
       });
-      return payload;
+      return payload2;
     }
     const proms = [];
     const values2 = def.keyType._zod.values;
     if (values2 && !def.partial) {
-      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      payload2.value = memo ? memo.alloc(inst, payload2, {}, ctx) : {};
       const recordKeys = /* @__PURE__ */ new Set();
       for (const key6 of values2) {
         if (typeof key6 === "string" || typeof key6 === "number" || typeof key6 === "symbol") {
@@ -2150,7 +2150,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
             throw new Error("Async schemas not supported in object keys currently");
           }
           if (keyResult.issues.length) {
-            payload.issues.push({
+            payload2.issues.push({
               code: "invalid_key",
               origin: "record",
               issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
@@ -2167,15 +2167,15 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           if (result2 instanceof Promise) {
             proms.push(result2.then((result3) => {
               if (result3.issues.length) {
-                payload.issues.push(...prefixIssues(key6, result3.issues));
+                payload2.issues.push(...prefixIssues(key6, result3.issues));
               }
-              payload.value[outKey] = result3.value;
+              payload2.value[outKey] = result3.value;
             }));
           } else {
             if (result2.issues.length) {
-              payload.issues.push(...prefixIssues(key6, result2.issues));
+              payload2.issues.push(...prefixIssues(key6, result2.issues));
             }
-            payload.value[outKey] = result2.value;
+            payload2.value[outKey] = result2.value;
           }
         }
       }
@@ -2185,7 +2185,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
           if (def.mode === "loose") {
             if (key6 === "__proto__")
               continue;
-            payload.value[key6] = input[key6];
+            payload2.value[key6] = input[key6];
           } else {
             unrecognized = unrecognized ?? [];
             unrecognized.push(key6);
@@ -2193,7 +2193,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         }
       }
       if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
+        payload2.issues.push({
           code: "unrecognized_keys",
           input,
           inst,
@@ -2202,7 +2202,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         });
       }
     } else {
-      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      payload2.value = memo ? memo.alloc(inst, payload2, {}, ctx) : {};
       let unrecognized;
       for (const key6 of Reflect.ownKeys(input)) {
         if (key6 === "__proto__")
@@ -2225,12 +2225,12 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         }
         if (keyResult.issues.length) {
           if (def.mode === "loose") {
-            payload.value[key6] = input[key6];
+            payload2.value[key6] = input[key6];
           } else if (values2) {
             unrecognized = unrecognized ?? [];
             unrecognized.push(key6);
           } else {
-            payload.issues.push({
+            payload2.issues.push({
               code: "invalid_key",
               origin: "record",
               issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
@@ -2248,19 +2248,19 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
         if (result2 instanceof Promise) {
           proms.push(result2.then((result3) => {
             if (result3.issues.length) {
-              payload.issues.push(...prefixIssues(key6, result3.issues));
+              payload2.issues.push(...prefixIssues(key6, result3.issues));
             }
-            payload.value[outKey] = result3.value;
+            payload2.value[outKey] = result3.value;
           }));
         } else {
           if (result2.issues.length) {
-            payload.issues.push(...prefixIssues(key6, result2.issues));
+            payload2.issues.push(...prefixIssues(key6, result2.issues));
           }
-          payload.value[outKey] = result2.value;
+          payload2.value[outKey] = result2.value;
         }
       }
       if (unrecognized && unrecognized.length > 0) {
-        payload.issues.push({
+        payload2.issues.push({
           code: "unrecognized_keys",
           input,
           inst,
@@ -2270,9 +2270,9 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
       }
     }
     if (proms.length) {
-      return Promise.all(proms).then(() => payload);
+      return Promise.all(proms).then(() => payload2);
     }
-    return payload;
+    return payload2;
   };
 });
 var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
@@ -2283,23 +2283,23 @@ var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
     const vals = zod.def.values;
     return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
   });
-  inst._zod.parse = (payload, _ctx) => {
-    const input = payload.value;
+  inst._zod.parse = (payload2, _ctx) => {
+    const input = payload2.value;
     if (values2.has(input)) {
-      return payload;
+      return payload2;
     }
-    payload.issues.push({
+    payload2.issues.push({
       code: "invalid_value",
       values: def.values,
       input,
       inst
     });
-    return payload;
+    return payload2;
   };
 });
-function handleOptionalResult(payload, result2) {
-  payload.value = result2.issues.length ? void 0 : result2.value;
-  return payload;
+function handleOptionalResult(payload2, result2) {
+  payload2.value = result2.issues.length ? void 0 : result2.value;
+  return payload2;
 }
 var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
   $ZodType.init(inst, def);
@@ -2313,16 +2313,16 @@ var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
     const pattern = zod.def.innerType._zod.pattern;
     return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : void 0;
   });
-  inst._zod.parse = (payload, ctx) => {
-    if (payload.value === void 0) {
+  inst._zod.parse = (payload2, ctx) => {
+    if (payload2.value === void 0) {
       if (def.innerType._zod.optin !== "defaulted")
-        return payload;
-      const result2 = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+        return payload2;
+      const result2 = def.innerType._zod.run({ value: payload2.value, issues: [] }, ctx);
       if (result2 instanceof Promise)
-        return result2.then((result3) => handleOptionalResult(payload, result3));
-      return handleOptionalResult(payload, result2);
+        return result2.then((result3) => handleOptionalResult(payload2, result3));
+      return handleOptionalResult(payload2, result2);
     }
-    return def.innerType._zod.run(payload, ctx);
+    return def.innerType._zod.run(payload2, ctx);
   };
 });
 var $ZodNullable = /* @__PURE__ */ $constructor("$ZodNullable", (inst, def) => {
@@ -2336,10 +2336,10 @@ var $ZodNullable = /* @__PURE__ */ $constructor("$ZodNullable", (inst, def) => {
   defineLazyInternal(inst, "values", (zod) => {
     return zod.def.innerType._zod.values ? /* @__PURE__ */ new Set([...zod.def.innerType._zod.values, null]) : void 0;
   });
-  inst._zod.parse = (payload, ctx) => {
-    if (payload.value === null)
-      return payload;
-    return def.innerType._zod.run(payload, ctx);
+  inst._zod.parse = (payload2, ctx) => {
+    if (payload2.value === null)
+      return payload2;
+    return def.innerType._zod.run(payload2, ctx);
   };
 });
 
@@ -2790,6 +2790,7 @@ var inputs = {
   shared: empty,
   diagnostics: empty,
   schedulerPreview: empty,
+  schedulerReviewEntry: strictObject({ rev: ref }),
   catalog: object(settingsQuery),
   createSkill: object({ selected: ref, id: ref, description: ref }),
   settings: empty,
@@ -2986,7 +2987,7 @@ function cliIssue(args, result2) {
     if (!Array.isArray(result2?.messages)) return "messages";
     for (const entry of result2.messages) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "messages[]";
-      for (const field2 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "type"])
+      for (const field2 of ["id", "run_id", "from_handle", "to_handle", "thread_id", "reply_to", "type"])
         if (entry[field2] != null && !text3(entry[field2])) return "messages[]." + field2;
       if (entry.delivered_at != null && !Number.isFinite(entry.delivered_at) && !text3(entry.delivered_at))
         return "messages[].delivered_at";
@@ -3588,6 +3589,21 @@ function statusEvents(db, owner, item2) {
   );
 }
 
+// host/item-status.ts
+function itemStatus(status2) {
+  switch (status2) {
+    case "working":
+    case "in_progress":
+      return "in-progress";
+    case "needs_you":
+      return "needs-you";
+    case "cancelled":
+      return "canceled";
+    default:
+      return status2;
+  }
+}
+
 // engine/queue-policy.ts
 import { resolve as resolve2 } from "node:path";
 
@@ -3623,12 +3639,13 @@ function pathKey(path2, aliases) {
 var compare = (a = "", b = "") => a < b ? -1 : a > b ? 1 : 0;
 function permits(t, card) {
   if (!card || !occupied(card)) return true;
+  const status2 = itemStatus(card.status ?? "");
   if (card.chat && t.coordinatorChat && t.coordinatorChat !== card.chat) return false;
-  if (!card.status || card.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(card.status ?? ""))
+  if (!status2 || card.title !== t.title || ["canceled", "done", "needs-you", "paused"].includes(status2))
     return false;
-  if (card.status === "planned" && (t.startedNative || (t.nativeVersion ?? card.nativeVersion ?? 0) < (card.nativeVersion ?? 0)))
+  if (status2 === "planned" && (t.startedNative || (t.nativeVersion ?? card.nativeVersion ?? 0) < (card.nativeVersion ?? 0)))
     return false;
-  return card.status !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
+  return status2 !== "waiting" || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied);
 }
 function unmet(t, all) {
   return (t.dependsOn ?? []).filter((id) => {
@@ -4529,7 +4546,9 @@ function directChats(db, t, links, assignments) {
     if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 1 || b <= a || b > row.firstLine.length || !row.firstLine.slice(0, a).includes("(question)"))
       continue;
     const parts = row.firstLine.slice(a, b).split(" · ");
-    const role3 = parts.slice(1, 3).filter((part2) => ROLES.has(part2) && part2 !== LEAD);
+    const role3 = parts.slice(1, 3).filter(
+      (part2) => part2 !== LEAD && (t.teamScope?.general ? customBinding(t, part2) : ROLES.has(part2))
+    );
     if (parts[0] !== "#" + t.item || role3.length !== 1) {
       extra.delete(chat);
       refused.add(chat);
@@ -4579,9 +4598,9 @@ function directChats(db, t, links, assignments) {
         if (m?.runId !== t.run || !Array.isArray(range) || !range.every(Number.isSafeInteger) || range.length !== 2 || range[0] < 0 || range[1] > row.content.length)
           continue;
         try {
-          const payload = JSON.parse(row.content.slice(...range));
-          const a = assignments.get(payload.requestId);
-          if (!a || m.from !== "orca_session_id:" + a.chat || !payload.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
+          const payload2 = JSON.parse(row.content.slice(...range));
+          const a = assignments.get(payload2.requestId);
+          if (!a || m.from !== "orca_session_id:" + a.chat || !payload2.botAnswer || !Number.isSafeInteger(row.atMs) || row.atMs < (a.start ?? 0))
             continue;
           a.end = Math.max(a.end ?? 0, row.atMs);
         } catch {
@@ -5138,7 +5157,11 @@ import { isDeepStrictEqual } from "node:util";
 function mirror(db, id) {
   if (!db.has("native")) return;
   const row = db.one("SELECT data,version FROM native WHERE id=?", id);
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version };
+  if (row) {
+    const card = JSON.parse(row.data);
+    if (typeof card.status === "string") card.status = itemStatus(card.status);
+    return { ...card, nativeVersion: row.version };
+  }
 }
 function workspaceAliases(tickets, roots) {
   const aliases = /* @__PURE__ */ new Map();
@@ -5221,12 +5244,12 @@ function current(db, owner, t) {
     title: t.title,
     chat: { id: r.chat },
     owner: { botId: owner },
-    status: r.status,
+    status: itemStatus(r.status),
     version: r.version,
     updatedAt: r.updatedAt,
     event: r.event,
     at: r.at,
-    manual: r.actor === "owner" && r.status === r.target
+    manual: r.actor === "owner" && itemStatus(r.status) === itemStatus(r.target)
   };
 }
 function idle(cache, t) {
@@ -5360,26 +5383,26 @@ function readyText(t) {
   return "[RD-READY] #" + t.item + " v" + t.version + " 主工作区已可重新申请。仅续办原事项和原 Run。按 next 核实原授权和当前基线；指南变化时先按需核对并登记 guides。在原会话按 mode=" + req.mode + " 重试 workspace，" + hint + "保留全部既有修改，不另开工作树。成功后按原计划继续，已接手或状态改变则忽略。无需回复通知方。";
 }
 function claimWake(db, cache, target, tasks, ready) {
-  const record2 = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual(r.target, target));
-  if (!record2 || !ready.some((d) => isDeepStrictEqual(d, target))) return { error: "stale" };
+  const record3 = pending(db).find((r) => r.status === "pending" && isDeepStrictEqual(r.target, target));
+  if (!record3 || !ready.some((d) => isDeepStrictEqual(d, target))) return { error: "stale" };
   const t = tasks.find((v) => v.item === target.item);
   const owner = t && (nativeOwner(t) ?? ownerOf(db));
   if (!t?.workspaceWait || !owner || t.coordinatorChat !== target.coordinatorChat)
     return { error: "blocked" };
   const card = withDb(cardPath(cache), (cards) => current(cards, owner, t));
-  if (!card || !["working", "waiting", "in_progress", "in-progress"].includes(card.status) || [t.jobs, t.checkStop, t.approval].some(populated))
+  if (!card || !["waiting", "in-progress"].includes(itemStatus(card.status)) || [t.jobs, t.checkStop, t.approval].some(populated))
     return { error: "blocked" };
   if (!idle(cache, t)) return { error: "busy" };
-  const id = record2.id;
-  db.put("wake:" + id, { ...record2, status: "verify" });
+  const id = record3.id;
+  db.put("wake:" + id, { ...record3, status: "verify" });
   return { id, text: readyText(t) };
 }
 function accepted(out, chat) {
   return out.status === "accepted" && out.receipt?.orcaSessionId === chat && hasReference(out.receipt.requestId) ? out.receipt.requestId : void 0;
 }
 function markSent(db, id, requestId) {
-  const record2 = pending(db).find((r) => r.id === id && r.status === "verify");
-  if (record2) db.put("wake:" + id, { ...record2, status: "sent", requestId });
+  const record3 = pending(db).find((r) => r.id === id && r.status === "verify");
+  if (record3) db.put("wake:" + id, { ...record3, status: "sent", requestId });
 }
 
 // host/scheduler-sync.ts
@@ -5394,6 +5417,8 @@ var previous = {
     "99f342a910f5bebbb62ed7b9f80e0ccbb281bb44d0d8f1a9db027e8aca3961ac"
   ],
   "scripts/engine.cjs": [
+    "fb1ee5ceca6e94885c3460674c31490b19cfeaafd757ef7a1d255c54e5d811ba",
+    // v0.3.2–v0.3.4
     "9841dcdb6eefe8ca369e911045c619a63e433f4f8df429a4b393885b44cf538b",
     "507316157f78be1918cb6f8fc2e1a8f14385ece9c95807d3d6713f1a1e562b3f",
     "1460821ba9609ada4f29f2410da1db7ce10ec496cb41601b9e39d3df7cafd1ba"
@@ -5503,10 +5528,20 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
     }
     const blocked = files.some((f) => f.action === "check" || f.action === "keep" && f.name.startsWith("scripts/")) || rows.every((r) => r.status === "missing");
     const rev = digest2(JSON.stringify([files, rows.map((r) => [r.name, r.target, r.current])]));
-    return { plan: { rev, busy: busy2, blocked, files, conflicts }, changes, readable };
+    const canReviewWithBundle = busy2 && files.some((f) => f.name === "scripts/engine.cjs" && f.action === "update") && !blocked;
+    return {
+      plan: { rev, busy: busy2, blocked, files, conflicts, ...canReviewWithBundle ? { canReviewWithBundle } : {} },
+      changes,
+      readable
+    };
   }
   async function preview() {
     return prepare2(await baseline2(), occupied2()).plan;
+  }
+  async function reviewEntry(rev) {
+    const plan = await preview();
+    if (stopped() || plan.rev !== rev || !plan.canReviewWithBundle) return null;
+    return join8(bundled, "scripts", "rd.cjs");
   }
   async function inspect(input) {
     const { plan, readable } = prepare2(await baseline2(), false);
@@ -5621,7 +5656,19 @@ function schedulerSync(paths, bundled, storage, write = writeFileAtomic, stopped
     if (result2 === "updated") await save();
     return true;
   }
-  return { preview, inspect, resetFile, apply, recordInstall, status: status2, restore, cancel, resume, occupied: occupied2 };
+  return {
+    preview,
+    reviewEntry,
+    inspect,
+    resetFile,
+    apply,
+    recordInstall,
+    status: status2,
+    restore,
+    cancel,
+    resume,
+    occupied: occupied2
+  };
 }
 
 // host/diagnostics.ts
@@ -5846,7 +5893,7 @@ async function firstTask(paths, storage, run, input, skillRoot2) {
     en ? "After plan, use rd.cjs act dispatch once to the role below. Ask for the total of 17 and 25 tickets, showing the addition in the linked reply. After checking the actual answer and that work has stopped, use act review with the same job, ref=question ID, receipt=reply ID, confirmed=true, completed=true, reviewed=true and note=verified addition. Only after stage=done use act finish with note to close the original card, then report back. No retries or substitute roles." : "plan 后在方案阶段用 rd.cjs act dispatch 仅派一次给指定岗位，要求原消息关联回复两天 17 和 25 张工单的合计与算式。核实真实答案和岗位已停操后执行 act review，沿用原 job，传 ref=派工消息ID、receipt=回复消息ID、confirmed=true、completed=true、reviewed=true、note=核实后的算式。仅在 stage=done 后用 act finish 传 note 关闭原卡并汇报。不得重发或换人。",
     JSON.stringify({ role: specialist.name, job: firstJob })
   ].join("\n");
-  const record2 = {
+  const record3 = {
     spec,
     intakeId,
     role: specialist.name,
@@ -5858,8 +5905,8 @@ async function firstTask(paths, storage, run, input, skillRoot2) {
   const claimed = withDb(
     paths.db,
     (db) => {
-      if (resolveTeam(db, record2.team)?.revision !== record2.revision || progress(db, spec.team)) return 0;
-      return db.run("INSERT OR IGNORE INTO config(name,data) VALUES(?,?)", key6, JSON.stringify(record2)).changes;
+      if (resolveTeam(db, record3.team)?.revision !== record3.revision || progress(db, spec.team)) return 0;
+      return db.run("INSERT OR IGNORE INTO config(name,data) VALUES(?,?)", key6, JSON.stringify(record3)).changes;
     },
     "write"
   );
@@ -5885,9 +5932,9 @@ async function firstTask(paths, storage, run, input, skillRoot2) {
       paths.db,
       (db) => db.run(
         "UPDATE config SET data=? WHERE name=? AND data=?",
-        JSON.stringify({ ...record2, delivery: "sent" }),
+        JSON.stringify({ ...record3, delivery: "sent" }),
         key6,
-        JSON.stringify(record2)
+        JSON.stringify(record3)
       ),
       "write"
     );
@@ -6044,6 +6091,10 @@ function result(status2, stdout, parse3, args) {
     throw uncertain();
   const issue2 = cliIssue(args, doc.result);
   if (issue2) throw new CliShapeError(issue2);
+  if (args[0] === "bot" && args[1] === "item") {
+    const cards = args[2] === "list" ? doc.result.items : [doc.result.item ?? doc.result];
+    for (const card of cards) if (typeof card?.status === "string") card.status = itemStatus(card.status);
+  }
   return doc.result;
 }
 var options = { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
@@ -6605,9 +6656,8 @@ function pendingNotice(t) {
 var qa = "测试工程师";
 function recoveryTargets(t, card, mirror2, now = Date.now()) {
   const rows = [];
-  const native = typeof card.native === "string" ? card.native.replaceAll("_", "-") : "";
-  if (card.closed || CLOSED.has(t.stage) || CLOSED.has(native) || native === "cancelled" || t.externalClosure)
-    return rows;
+  const native = typeof card.native === "string" ? itemStatus(card.native) : "";
+  if (card.closed || CLOSED.has(t.stage) || CLOSED.has(native) || t.externalClosure) return rows;
   const owner = ownership(t);
   function linked2(chat, role3) {
     return valid2(chat) && owner.get(chat) === role3 && !t.coordinatorHistory?.includes(chat) ? chat : void 0;
@@ -6647,7 +6697,7 @@ function recoveryTargets(t, card, mirror2, now = Date.now()) {
   }
   for (const [role3, j] of entries(t.handoffs))
     add2("handoff", role3, j.role || role3, j.verified || j.checkpoint?.done);
-  const active = card.stage === "test" && (!native || ["working", "in-progress"].includes(native)) && permits(t, mirror2);
+  const active = card.stage === "test" && (!native || native === "in-progress") && permits(t, mirror2);
   for (const [id, j] of Object.entries(t.jobs ?? {})) {
     const code = jobHealth(t, id, j, now);
     if (!code || code === "registered" || code === "dispatching") continue;
@@ -6809,9 +6859,9 @@ function breakdown(root2, file2, key6, folder) {
     for (const line of reverseLines(path2)) {
       if (!line.includes('"token_count"')) continue;
       try {
-        const { type, payload } = JSON.parse(line.toString());
-        if (type !== "event_msg" || payload?.type !== "token_count") continue;
-        const v = payload.info.total_token_usage;
+        const { type, payload: payload2 } = JSON.parse(line.toString());
+        if (type !== "event_msg" || payload2?.type !== "token_count") continue;
+        const v = payload2.info.total_token_usage;
         const counts = {
           total: number2(v.total_tokens),
           inputs: number2(v.input_tokens),
@@ -7040,14 +7090,14 @@ function usage(p, links, closed, focus) {
       if (old && old.usage.total > u.total) continue;
       if (old && Object.keys(u).every((k) => JSON.stringify(old.usage[k]) === JSON.stringify(u[k])) && JSON.stringify(old.activity) === JSON.stringify(s.activity))
         continue;
-      const record2 = {
+      const record3 = {
         version: 2,
         keys: keys.map(digest2).sort(),
         usage: u,
         activity: s.activity ?? null,
         at: now
       };
-      if (saveCache(path2, record2)) frozen.set(chat, record2);
+      if (saveCache(path2, record3)) frozen.set(chat, record3);
       else frozen.delete(chat);
     }
   }
@@ -7191,9 +7241,9 @@ function reflect(p, cards, owner, versions, tickets) {
       if (!cache.has(lead)) cache.set(lead, nativeStates(p.cache, lead));
       const v = versions.get(c.item), r = cache.get(lead)?.get(nativeNumber(ticket2));
       if (v == null || !r || r.version < v) continue;
-      const status2 = String(r.status).replaceAll("_", "-").replace(/^cancelled$/, "canceled");
+      const status2 = itemStatus(String(r.status));
       const terminal = ["done", "canceled"].includes(status2);
-      const reopen = r.version > v && c.closed && ["working", "in-progress", "planned", "needs-you", "waiting"].includes(status2);
+      const reopen = r.version > v && c.closed && ["in-progress", "planned", "needs-you", "waiting"].includes(status2);
       c.native = status2;
       if (!c.closed && ["needs-you", "paused", "waiting"].includes(status2)) {
         c.stage = NATIVE[status2];
@@ -7308,7 +7358,7 @@ function readCards(p, op, item2, capture, onDispatch) {
           ...Object.fromEntries(listFields.map((k) => [k, c[k]])),
           ...!c.closed && (recoveryTargets(raw, c, native.get(c.item), readAt).length || ["blocked", "decision"].includes(raw.codeReview?.status)) ? { attention: true } : {},
           ...raw.nativeNumber ? { nativeNumber: raw.nativeNumber } : {},
-          ...raw.teamScope ? { team: raw.teamScope.team, teamId: raw.teamScope.teamId } : {},
+          ...raw.teamScope ? { team: raw.teamScope.team, ...raw.teamScope.teamId ? { teamId: raw.teamScope.teamId } : {} } : {},
           authority: authorityView(raw.authority, !c.closed && !!raw.version),
           ...raw.version ? { version: raw.version } : {}
         };
@@ -7323,7 +7373,7 @@ function readCards(p, op, item2, capture, onDispatch) {
     card,
     {
       ...t.nativeNumber ? { nativeNumber: t.nativeNumber } : {},
-      ...t.teamScope ? { team: t.teamScope.team, teamId: t.teamScope.teamId } : {},
+      ...t.teamScope ? { team: t.teamScope.team, ...t.teamScope.teamId ? { teamId: t.teamScope.teamId } : {} } : {},
       authority: authorityView(t.authority, !card.closed && !!t.version)
     },
     decisionReport(
@@ -7408,6 +7458,48 @@ async function openChat(p, item2, chat, run) {
   if (list.bot !== role3 || !list.chats?.some((c) => c.id === chat && !c.closed && !c.home)) return false;
   const opened = await run("bot", "chats", "open", chat, "--bot", role3, "--focus", "--environment", "local");
   return !!opened && opened.opened !== false;
+}
+
+// host/run-inbox.ts
+var inboxLimits = [100, 500, 2e3, 8e3];
+function inboxArgs(run, limit) {
+  return ["orchestration", "inbox", "--run", run, "--full", "--limit", String(limit)];
+}
+function inboxRows(box) {
+  if (!Array.isArray(box?.messages)) throw new CliShapeError("messages");
+  return box.messages;
+}
+
+// host/orchestration-reply.ts
+function record2(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function payload(value) {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return void 0;
+    }
+  }
+  return value;
+}
+function botAnswer(raw, question) {
+  const value = payload(raw);
+  if (!record2(value) || Object.hasOwn(value, "botRequestNotice") || value.requestId !== question || value.aboutRequest != null && value.aboutRequest !== question)
+    return false;
+  const answer = value.botAnswer;
+  return record2(answer) && typeof answer.from === "string" && !!answer.from.trim() && typeof answer.answers === "string" && !!answer.answers.trim();
+}
+function matchesReply(m, mail, run, question, from, to) {
+  if (!run || !question || !from || !to || !m.id || m.id === question || m.thread_id !== question || m.run_id !== run || m.from_handle !== "orca_session_id:" + from || m.reply_to != null && m.reply_to !== question)
+    return false;
+  const coordinator = "orca_session_id:" + to;
+  if (m.type === "answer" || m.type === "reply") return m.to_handle === coordinator;
+  if (m.type !== "status" || m.to_handle !== "run:" + run && m.to_handle !== coordinator || typeof m.body !== "string" || !m.body.trim() || !botAnswer(m.payload, question))
+    return false;
+  const originals = mail.filter((v) => v.id === question);
+  return originals.length === 0 || originals.length === 1 && originals[0].type === "question" && originals[0].run_id === run && originals[0].from_handle === coordinator && originals[0].to_handle === m.from_handle;
 }
 
 // scheduler/paths.ts
@@ -7521,7 +7613,7 @@ function inspectNotification(file2, item2, job, mail) {
       const current2 = noticeTarget(t, job, n.kind, n.ref);
       if (!current2 || !matchesNotice(n, current2) || !permits(t, mirror(db, item2))) return false;
       const answers = mail.filter(
-        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && m.to_handle === "orca_session_id:" + n.to && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" : m.thread_id === (n.replyTo ?? n.question) && ["answer", "reply"].includes(m.type))
+        (m) => m.id && m.run_id === n.run && m.delivered_at && m.from_handle === "orca_session_id:" + n.from && (n.messageId ? m.id === n.messageId : !!n.marker && typeof m.body === "string" && m.body.endsWith(n.marker)) && (n.kind === "restart" ? m.type === "question" && m.to_handle === "orca_session_id:" + n.to : matchesReply(m, mail, n.run, n.replyTo ?? n.question, n.from, n.to))
       );
       if (answers.length !== 1) return false;
       n.state = "delivered";
@@ -7556,11 +7648,13 @@ async function recoverHandoff(p, { item: item2, key: key6, action }, run) {
       return { status: await openChat(p, item2, target.chat, run) ? "opened" : "unavailable" };
     }
     if (!target.run || !target.job || target.run.startsWith("-")) return { status: "unavailable" };
-    const inbox = await run("orchestration", "inbox", "--run", target.run, "--full", "--limit", "100");
-    if (!Array.isArray(inbox?.messages)) return { status: "unavailable" };
-    if (!current2()) return { status: "changed" };
-    const matched = inspectNotification(p.db, item2, target.job, inbox.messages);
-    return { status: matched ? "verified" : "unconfirmed" };
+    for (const limit of inboxLimits) {
+      const messages = inboxRows(await run(...inboxArgs(target.run, limit)));
+      if (!current2()) return { status: "changed" };
+      if (inspectNotification(p.db, item2, target.job, messages)) return { status: "verified" };
+      if (messages.length < limit) break;
+    }
+    return { status: "unconfirmed" };
   } catch {
     return { status: "unavailable" };
   }
@@ -7590,7 +7684,7 @@ function resourceView(p) {
     });
     for (const pair of items2) {
       const login = pair.split("/")[0], id = web ? identity(domain, login) : "account:" + prefix + "/" + login;
-      const task2 = used.get(id), record2 = held[id], key6 = slot(site, login), pending2 = !!record2 && record2.reason !== disabled;
+      const task2 = used.get(id), record3 = held[id], key6 = slot(site, login), pending2 = !!record3 && record3.reason !== disabled;
       lookup.set(id + "\0" + site, login);
       if (!lookup.has(id)) lookup.set(id, login);
       accounts.push({
@@ -7599,10 +7693,10 @@ function resourceView(p) {
         pool: site,
         domain: prefix,
         web,
-        state: task2 ? "占用中" : pending2 ? "待核实" : record2 ? "停用" : "可用",
-        enabled: !record2,
+        state: task2 ? "占用中" : pending2 ? "待核实" : record3 ? "停用" : "可用",
+        enabled: !record3,
         pending: pending2,
-        reason: record2?.reason === "unknown" ? "上次任务未报告退出结果" : record2?.reason === "online" ? "上次登录提示账号在线" : "",
+        reason: record3?.reason === "unknown" ? "上次任务未报告退出结果" : record3?.reason === "online" ? "上次登录提示账号在线" : "",
         shared: shared.get(id),
         alias: meta2.notes?.[key6] || "",
         role: task2?.j.role || "",
@@ -7825,9 +7919,9 @@ function editPool(cfg, { tickets, held, meta: meta2 }, d, create) {
   (cfg.projects.policy ??= {}).maxExecutors = number3(d, "workers");
 }
 function accountState(db, key6, d, { tickets, held }, shared) {
-  const record2 = held[key6];
+  const record3 = held[key6];
   let enable = d.on;
-  if (record2 && record2.reason !== disabled) {
+  if (record3 && record3.reason !== disabled) {
     requireValid(["keep", "available", "disabled"].includes(d.review), "account_review");
     if (d.review === "keep") return;
     requireValid(!busy(tickets).has(key6), "account_busy");
@@ -7835,16 +7929,16 @@ function accountState(db, key6, d, { tickets, held }, shared) {
   } else {
     requireValid(!d.review, "account_changed");
     requireValid(typeof enable === "boolean", "account_enable");
-    if (enable === !record2) return;
+    if (enable === !record3) return;
   }
   requireValid(shared <= 1 || d.confirmDomain === true, "account_shared");
-  if (record2) {
-    requireValid(record2.event, "logout_missing");
+  if (record3) {
+    requireValid(record3.event, "logout_missing");
     requireValid(
       db.run(
         "DELETE FROM config WHERE name=? AND json_extract(data,'$.event')=?",
         "hold:" + key6,
-        record2.event
+        record3.event
       ).changes === 1,
       "review_changed"
     );
@@ -8193,16 +8287,16 @@ function start(orca, paths, run) {
     () => scheduler.recordInstall().catch(() => orca.log("调度器已安装，版本记录未保存"))
   );
   const handle = (key7, fn) => orca.panels.handle("pw." + key7, (raw) => {
-    let payload;
+    let payload2;
     try {
-      payload = decodeRequest(key7, raw);
+      payload2 = decodeRequest(key7, raw);
     } catch (err) {
       if (key7 === "roleDuty" || key7 === "mount") return { conflict: true };
       if (key7 === "recovery") return { status: "changed" };
       if (key7 === "workflow") return { ...workflowSettings(paths.db), ...configFailure("workflow_stale") };
       throw err;
     }
-    return fn(payload);
+    return fn(payload2);
   });
   const notify3 = (event, data) => Promise.resolve(orca.panels.post(event, data)).catch(() => {
   });
@@ -8294,7 +8388,7 @@ function start(orca, paths, run) {
         team: saved.settings.templates[input.team],
         bots: bots.map((b) => ({ ...b, skills: dirs.find((d) => d.id === b.id)?.skills || [] })),
         api,
-        mount: (payload) => setMount(home, payload),
+        mount: (payload2) => setMount(home, payload2),
         confirmed: true
       });
       reads.delete("directory");
@@ -8355,10 +8449,10 @@ function start(orca, paths, run) {
   });
   handle(
     "resource-save",
-    (payload) => serial(async () => {
+    (payload2) => serial(async () => {
       let reply;
       try {
-        reply = saveResources(paths, payload);
+        reply = saveResources(paths, payload2);
       } catch (e) {
         return e instanceof Invalid ? configFailure(e.code, e.item) : configFailure("config_write");
       }
@@ -8375,8 +8469,8 @@ function start(orca, paths, run) {
     })
   );
   handle("shared", () => mounts(home).then((rows) => rows.map(({ name, shared }) => ({ name, shared }))));
-  handle("bots", async (payload) => {
-    if (!payload?.refresh && botCache && Date.now() - checkedAt < 15e3) return botCache;
+  handle("bots", async (payload2) => {
+    if (!payload2?.refresh && botCache && Date.now() - checkedAt < 15e3) return botCache;
     if (pendingBots) return pendingBots;
     pendingBots = (async () => {
       const [available3, bots] = await Promise.all([run("bot", "list"), mounts(home)]);
@@ -8410,6 +8504,7 @@ function start(orca, paths, run) {
     return pending2 ? { ...data, pending: pending2 } : data;
   });
   handle("schedulerPreview", () => scheduler.preview());
+  handle("schedulerReviewEntry", ({ rev }) => scheduler.reviewEntry(rev));
   handle("schedulerFile", (input) => scheduler.inspect(input));
   handle("schedulerReset", (input) => serial(() => scheduler.resetFile(input)));
   handle(
@@ -8458,53 +8553,53 @@ function start(orca, paths, run) {
   handle("read", async ({ id, selected }) => selected ? (await scoped(selected)).read(id) : api.read(id));
   handle(
     "update",
-    (payload) => serial(
-      async () => payload.selected ? (await scoped(payload.selected)).update(payload) : (await orca.storage.get("configuration"))?.settings?.teams?.length > 1 ? { conflict: true } : api.update(payload)
+    (payload2) => serial(
+      async () => payload2.selected ? (await scoped(payload2.selected)).update(payload2) : (await orca.storage.get("configuration"))?.settings?.teams?.length > 1 ? { conflict: true } : api.update(payload2)
     )
   );
   handle(
     "apply",
-    (payload) => serial(async () => {
-      if (payload.id === "rd-orchestrator" ? scheduler.occupied() : !available2()) return { busy: true };
-      if (!payload.selected && payload.id === "rd-orchestrator" && payload.missingOnly) {
-        const skill2 = await api.read(payload.id);
+    (payload2) => serial(async () => {
+      if (payload2.id === "rd-orchestrator" ? scheduler.occupied() : !available2()) return { busy: true };
+      if (!payload2.selected && payload2.id === "rd-orchestrator" && payload2.missingOnly) {
+        const skill2 = await api.read(payload2.id);
         if (scheduler.status() || skill2.local !== null || skill2.custom) return { conflict: true };
-        return api.apply(payload);
+        return api.apply(payload2);
       }
-      if (payload.selected) {
-        const lib = await scoped(payload.selected);
-        const result2 = await lib.apply(payload.id, payload.rev);
+      if (payload2.selected) {
+        const lib = await scoped(payload2.selected);
+        const result2 = await lib.apply(payload2.id, payload2.rev);
         botCache = null;
         reads.delete("directory");
         return result2;
       }
       if ((await orca.storage.get("configuration"))?.settings?.teams?.length > 1) return { conflict: true };
-      return api.apply(payload);
+      return api.apply(payload2);
     })
   );
   handle(
     "mount",
-    (payload) => serial(async () => {
+    (payload2) => serial(async () => {
       const saved = await orca.storage.get("configuration");
-      const team2 = saved?.settings?.templates?.[payload.team];
+      const team2 = saved?.settings?.templates?.[payload2.team];
       const roles = team2?.roles ?? team2?.owners?.map((bot, i) => ({
         id: "r" + i,
         bot,
         on: team2.enabled[i],
         skills: team2.skills[i]
       }));
-      const role3 = roles?.find((r) => r.id === payload.role);
-      if (!role3 || saved.version !== payload.version || !role3.on || !role3.bot || role3.bot !== payload.botId || role3.skills.includes(payload.id) !== payload.attach || roles.some((r) => r.on && r.bot === role3.bot && r.skills.includes(payload.id)) !== payload.attach)
+      const role3 = roles?.find((r) => r.id === payload2.role);
+      if (!role3 || saved.version !== payload2.version || !role3.on || !role3.bot || role3.bot !== payload2.botId || role3.skills.includes(payload2.id) !== payload2.attach || roles.some((r) => r.on && r.bot === role3.bot && r.skills.includes(payload2.id)) !== payload2.attach)
         return { conflict: true };
       if (!available2()) return { busy: true };
       const native = await run("bot", "list");
-      if (!native.bots.some((b) => b.id === payload.botId && !b.paused)) throw Error("unknown bot");
-      const selected = saved.settings.teams[payload.team];
-      if (otherOwners(paths, saved.settings, selected, payload.botId).length) return { conflict: true };
+      if (!native.bots.some((b) => b.id === payload2.botId && !b.paused)) throw Error("unknown bot");
+      const selected = saved.settings.teams[payload2.team];
+      if (otherOwners(paths, saved.settings, selected, payload2.botId).length) return { conflict: true };
       const lib = await scoped(selected);
-      const item2 = await lib.read(payload.id);
-      if (payload.attach && (item2.custom || item2.extra || item2.guide)) return { conflict: true };
-      const result2 = !payload.attach && await lib.detach(payload.botId, payload.id) ? { changed: true } : await setMount(home, payload);
+      const item2 = await lib.read(payload2.id);
+      if (payload2.attach && (item2.custom || item2.extra || item2.guide)) return { conflict: true };
+      const result2 = !payload2.attach && await lib.detach(payload2.botId, payload2.id) ? { changed: true } : await setMount(home, payload2);
       botCache = null;
       reads.delete("directory");
       return result2;

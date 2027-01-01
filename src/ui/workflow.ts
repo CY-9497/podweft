@@ -55,42 +55,71 @@ function workflowStatus(s: WorkflowState) {
   const policy = s.workflow
   if (s.team.general) {
     const selected = s.tag ? policy?.tagged?.[s.tag] : policy?.active
-    const labels = [...new Set([...(s.current.tags ?? []), ...Object.keys(policy?.tagged ?? {})])]
-    return h('section', { class: 'workflowStatus line' }, [
-      h('div', { role: 'status' }, [
+    const rules = Object.entries(policy?.tagged ?? {})
+    const choices = [...(s.current.tags ?? []), ...(s.tag ? [s.tag] : [])]
+    const canBind = !s.tag || !!s.current.tags?.includes(s.tag)
+    return h('section', { class: 'workflowStatus businessStatus line' }, [
+      h('div', { class: 'businessHeading' }, [
         h('b', msg('业务流程')),
         h(
-          'p',
+          'small',
           ui(
-            '按当前节点派工。仅在受理时明确指定的标签精确匹配，未指定时使用默认流程。',
-            'Only current nodes can run. Explicit tags match exactly. Untagged requests use the default.',
+            '指定标签时精确匹配，否则使用默认流程。',
+            'Explicit tags match exactly. Otherwise the default applies.',
           ),
         ),
-        h('span', ui('默认 · ', 'Default · ') + (policy?.active?.name ?? ui('未设置', 'Unset'))),
-        ...Object.entries(policy?.tagged ?? {}).map(([tag, rule]) =>
-          h('div', { class: 'tagRule' }, [labelList([tag]), rule.name]),
-        ),
+      ]),
+      !s.editing
+        ? labelFilter(
+            'flowTag',
+            msg('流程标签'),
+            ui('默认流程', 'Default workflow'),
+            choices,
+            s.tag,
+            s.selectTag,
+          )
+        : null,
+      h('div', { class: 'businessSelection', role: 'status' }, [
+        h('span', (s.tag ? s.tag : ui('默认流程', 'Default workflow')) + ' → '),
+        h('b', !policy ? msg('状态不可用，请刷新重试。') : (selected?.name ?? ui('未设置', 'Unset'))),
         policy?.error ? h('p', { role: 'alert' }, configErrorText(policy, s.language)) : null,
       ]),
-      s.editing
-        ? null
-        : controls([
-            labelFilter(
-              'flowTag',
-              msg('流程标签'),
-              ui('默认流程', 'Default workflow'),
-              labels,
-              s.tag,
-              s.selectTag,
-            ),
-            button(
-              msg('启用当前流程'),
-              'activateFlow',
-              'tiny primary',
-              !policy || s.busy || (!!s.tag && !s.current.tags?.includes(s.tag)),
-            ),
+      !s.editing
+        ? controls([
+            button(msg('启用当前流程'), 'activateFlow', 'tiny primary', !policy || s.busy || !canBind),
             selected ? button(msg('停用流程'), 'deactivateFlow', 'tiny', s.busy) : null,
-          ]),
+          ])
+        : null,
+      rules.length
+        ? h('details', { class: 'businessRules', key: s.index }, [
+            h('summary', ui('标签映射', 'Tag mappings') + ' · ' + rules.length),
+            h(
+              'div',
+              { class: 'businessRuleList' },
+              rules.map(([tag, rule]) =>
+                h(
+                  'button',
+                  {
+                    class: 'tagRule ghost',
+                    type: 'button',
+                    key: tag,
+                    disabled: s.editing || s.busy,
+                    'aria-pressed': s.tag === tag,
+                    onClick: (event: MouseEvent) => {
+                      const details = (event.currentTarget as HTMLElement).closest('details')
+                      if (details) {
+                        details.open = false
+                        details.querySelector('summary')?.focus({ preventScroll: true })
+                      }
+                      s.selectTag(tag)
+                    },
+                  },
+                  [labelList([tag]), h('small', '→'), h('span', rule.name)],
+                ),
+              ),
+            ),
+          ])
+        : null,
     ])
   }
   const current = policy ? activeRule(policy, s.scope) : undefined
@@ -398,6 +427,14 @@ function settings(s: WorkflowState) {
   ])
 }
 
+function revealFlow(button: HTMLElement) {
+  const list = button.parentElement
+  if (!list) return
+  const top = button.offsetTop
+  if (top < list.scrollTop) list.scrollTop = top
+  else if (top + button.offsetHeight > list.scrollTop + list.clientHeight)
+    list.scrollTop = top + button.offsetHeight - list.clientHeight
+}
 export const Workflows = defineComponent({
   name: 'WorkflowEditor',
   props: { state: { type: Object as PropType<WorkflowState>, required: true } },
@@ -406,8 +443,29 @@ export const Workflows = defineComponent({
       const s = props.state
       return h('section', { class: 'box' }, [
         h('div', { class: 'wftop line' }, [
-          ...s.team.defs.map((flow, i) =>
-            button(flow.name, 'flow:' + i, 'tiny ' + (i === s.index ? 'pick' : 'ghost')),
+          h(
+            'div',
+            { class: 'flowChoices' },
+            s.team.defs.map((flow, i) =>
+              h(
+                'button',
+                {
+                  key: i,
+                  'data-a': 'flow:' + i,
+                  class: 'tiny ' + (i === s.index ? 'pick' : 'ghost'),
+                  title: tr(flow.name),
+                  'aria-pressed': i === s.index,
+                  onVnodeMounted: ({ el }) => {
+                    if (i === s.index && el instanceof HTMLElement) revealFlow(el)
+                  },
+                  onVnodeUpdated: ({ el }, prev) => {
+                    if (i === s.index && !prev?.props?.['aria-pressed'] && el instanceof HTMLElement)
+                      revealFlow(el)
+                  },
+                },
+                tr(flow.name),
+              ),
+            ),
           ),
           h(
             'button',

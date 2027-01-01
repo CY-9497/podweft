@@ -1,3 +1,4 @@
+import { inboxLimits, inboxArgs, inboxRows } from './run-inbox'
 import { openChat, readCards } from '../engine/ledger'
 import type { recoveryTargets, RecoveryRequest, RecoveryResult } from '../engine/recovery'
 import type { Cli, Paths } from '../engine/store'
@@ -28,12 +29,14 @@ export async function recoverHandoff(
       return { status: (await openChat(p, item, target.chat, run)) ? 'opened' : 'unavailable' }
     }
     if (!target.run || !target.job || target.run.startsWith('-')) return { status: 'unavailable' }
-    const inbox = await run('orchestration', 'inbox', '--run', target.run, '--full', '--limit', '100')
-    if (!Array.isArray(inbox?.messages)) return { status: 'unavailable' }
-    // A pause, approval or reassignment can arrive during the CLI call.
-    if (!current()) return { status: 'changed' }
-    const matched = inspectNotification(p.db, item, target.job, inbox.messages)
-    return { status: matched ? 'verified' : 'unconfirmed' }
+    for (const limit of inboxLimits) {
+      const messages = inboxRows(await run(...inboxArgs(target.run, limit)))
+      // Check again after every read, even if an item changed mid-search.
+      if (!current()) return { status: 'changed' }
+      if (inspectNotification(p.db, item, target.job, messages)) return { status: 'verified' }
+      if (messages.length < limit) break
+    }
+    return { status: 'unconfirmed' }
   } catch {
     // Older hosts may not support reading the original inbox. Keep the
     // original result and leave manual inspection available.

@@ -125,11 +125,13 @@ it.each([false, true])(
       expect(await act(row.key, 'verify')).toEqual({ status: 'unconfirmed' })
       expect(read(p).recovery![0]).toEqual(row)
     }
+    cli.mockResolvedValueOnce({ messages: Array.from({ length: 100 }, (_, i) => ({ id: 'new' + i })) })
     cli.mockResolvedValueOnce({ messages: [msg] })
     expect(await act(row.key, 'verify')).toEqual({ status: 'verified' })
-    expect(cli.mock.calls).toEqual(
-      Array(4).fill(['orchestration', 'inbox', '--run', n.run, '--full', '--limit', '100']),
-    )
+    expect(cli.mock.calls).toEqual([
+      ...Array(4).fill(['orchestration', 'inbox', '--run', n.run, '--full', '--limit', '100']),
+      ['orchestration', 'inbox', '--run', n.run, '--full', '--limit', '500'],
+    ])
     expect((await reload()).health).toEqual([{ role: qa, code: 'delivered' }])
     const fresh = worker(p)
     const delivered = (await fresh.reload()).recovery![0]

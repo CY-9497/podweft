@@ -1,3 +1,5 @@
+import { readInbox } from '../host/run-inbox'
+import { itemStatus } from '../host/item-status'
 import { LEAD } from '../engine/labels'
 import { address, nativeNumber, nativeOwner } from '../engine/native-address'
 import { botName, matchesBinding } from '../engine/role-binding'
@@ -212,11 +214,16 @@ export function preflightEvent(db: Connection, opt: Command, home: FilePath) {
       const t = parse<LedgerTask>(first.data)
       ensure(me.id === t.coordinatorChat && !me.home && t.run, '首次协作仅由原负责人核实回执')
       ensure(
-        ['in-progress', 'in_progress'].includes(native.status) && native.title === t.title,
+        itemStatus(native.status) === 'in-progress' && native.title === t.title,
         '首次协作原卡已停止或变更，请先核实回执',
       )
-      const box = coord.cli(opt.orca, 'orchestration', 'inbox', '--run', t.run, '--full', '--limit', 100)
-      sender.firstReceipt = firstReceipt(t, ev, box.messages)
+      const id = val(ev, 'receipt')
+      const messages = readInbox(
+        (...args) => coord.cli(opt.orca, ...args),
+        t.run,
+        (rows) => rows.some((m) => m.id === id),
+      )
+      sender.firstReceipt = firstReceipt(t, ev, messages)
     }
     if (op === 'new' && nonempty(projects.config(db).projects))
       ensure(nonempty(ev.projectId) || ev.nonProject === true, '新项目须经 coord.cjs init 受理')

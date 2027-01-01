@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { type Store, type Row, uid, canonicalJson } from './store'
 import { type State, type Config, inventory, Invalid } from './config'
 import type { Destination, NativeCard, QueueInput, QueueTicket, Request } from './model'
@@ -8,7 +9,11 @@ export type { Destination } from './model'
 export function mirror(db: Store, id: number): Row | undefined {
   if (!db.has('native')) return
   const row = db.one('SELECT data,version FROM native WHERE id=?', id)
-  if (row) return { ...JSON.parse(row.data), nativeVersion: row.version }
+  if (row) {
+    const card = JSON.parse(row.data)
+    if (typeof card.status === 'string') card.status = itemStatus(card.status)
+    return { ...card, nativeVersion: row.version }
+  }
 }
 
 // Build the alias table once per snapshot. Keep the policy pure and never

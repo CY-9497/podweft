@@ -278,6 +278,12 @@ The personal branch must be registered, have an existing remote baseline and all
 
 </details>
 
+### A Bot replied but the lead cannot verify it
+
+After upgrading the plugin, open **Skills → Scheduler versions → Review updates**. Sync the scheduler when idle. If an active assignment prevents a recognized engine update, select **Show review instructions** and copy the instructions to the **original coordinating lead chat**. That chat can use the bundled scheduler to verify the existing delivery. The panel sends no messages and leaves shared files and queued updates untouched. Review custom script conflicts separately.
+
+Do not resend the answer or recreate the item. Verification checks the original assignment, Run, chats and receipt. A structured `status` with `botAnswer` can be a final reply. Progress and unanswered notices cannot. Inbox reads start with 100 messages and expand to 500, 2,000 and 8,000 on a miss. Host limits, oversized responses or missing evidence leave the result unconfirmed.
+
 ## Shared Skills
 
 Engineering teams keep all 16 built-in Skills. General teams start with six team-specific guides for coordination, handoffs, approvals, resources, progress and recovery. Select **Browse engineering Skills** in the team matrix or role editor to add a specialist Skill. Collapsing the list keeps assigned, mounted, edited and workflow-referenced Skills visible. A workflow step can require a Skill assigned to its role.

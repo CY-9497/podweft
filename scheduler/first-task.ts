@@ -1,3 +1,4 @@
+import { matchesReply, type InboxMessage } from '../host/orchestration-reply'
 import { isDeepStrictEqual } from 'node:util'
 import { firstJob, firstKey, firstTaskKey, type FirstRequest } from '../engine/first-task'
 import type { TeamScope } from '../engine/role-binding'
@@ -78,40 +79,26 @@ export function checkFirstAction(t: LedgerTask, x: LedgerEvent) {
   ensure(!['build', 'revise', 'reopen'].includes(x.op), '首次协作不进入研发、变更或续办')
 }
 
-type Reply = {
-  id: string
-  run_id: string
-  thread_id: string
-  type: string
-  from_handle: string
-  to_handle: string
-  body?: string
-  delivered_at?: unknown
-  read?: number
-}
 // Read the inbox before the write transaction. A progress message, unrelated
 // turn or missing reply cannot release the specialist as successful.
-export function firstReceipt(t: LedgerTask, event: object, messages?: Reply[]) {
+export function firstReceipt(t: LedgerTask, event: object, messages?: InboxMessage[]) {
   const job = t.jobs[t.workflow?.business ? val(event, 'job') : firstJob]
   const id = val(event, 'receipt')
-  const matches =
-    Array.isArray(messages) &&
-    messages.filter(
-      (m) =>
-        job?.chat &&
-        job.ref &&
-        m.id === id &&
-        id !== job.ref &&
-        m.thread_id === job.ref &&
-        m.run_id === t.run &&
-        ['answer', 'reply'].includes(m.type) &&
-        m.from_handle === 'orca_session_id:' + job.chat &&
-        m.to_handle === 'orca_session_id:' + t.coordinatorChat &&
-        (m.delivered_at || m.read === 1) &&
-        typeof m.body === 'string' &&
-        m.body.trim(),
-    )
-  ensure(matches && matches.length === 1, '未核实原岗位本次派工的回复回执，请核对原消息，勿重发')
+  const candidates = Array.isArray(messages) ? messages.filter((m) => m.id === id) : []
+  const m = candidates[0]
+  ensure(
+    candidates.length === 1 &&
+      messages &&
+      job?.chat &&
+      job.ref &&
+      t.run &&
+      t.coordinatorChat &&
+      matchesReply(m, messages, t.run, job.ref, job.chat, t.coordinatorChat) &&
+      (m.delivered_at || m.read === 1) &&
+      typeof m.body === 'string' &&
+      m.body.trim(),
+    '未核实原岗位本次派工的回复回执，请核对原消息，勿重发',
+  )
   return id
 }
 

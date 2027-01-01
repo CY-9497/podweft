@@ -1,3 +1,4 @@
+import { itemStatus } from '../host/item-status'
 import { resolve } from 'node:path'
 import type { Destination, NativeCard, QueueInput, QueueTicket, Reservation } from './model'
 import { overlap, selectAccounts, slotCost } from './resource-policy'
@@ -14,21 +15,16 @@ function pathKey(path: string, aliases?: Aliases) {
 const compare = (a = '', b = '') => (a < b ? -1 : a > b ? 1 : 0)
 export function permits(t: QueueTicket, card?: NativeCard) {
   if (!card || !occupied(card)) return true
+  const status = itemStatus(card.status ?? '')
   if (card.chat && t.coordinatorChat && t.coordinatorChat !== card.chat) return false
-  if (
-    !card.status ||
-    card.title !== t.title ||
-    ['canceled', 'done', 'needs-you', 'paused'].includes(card.status ?? '')
-  )
+  if (!status || card.title !== t.title || ['canceled', 'done', 'needs-you', 'paused'].includes(status))
     return false
   if (
-    card.status === 'planned' &&
+    status === 'planned' &&
     (t.startedNative || (t.nativeVersion ?? card.nativeVersion ?? 0) < (card.nativeVersion ?? 0))
   )
     return false
-  return (
-    card.status !== 'waiting' || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied)
-  )
+  return status !== 'waiting' || [t.slotWait, t.accountWait, t.workspaceWait, t.waitingGrant].some(occupied)
 }
 export function unmet(t: QueueTicket, all: ReadonlyMap<number, QueueTicket>) {
   return (t.dependsOn ?? []).filter((id) => {

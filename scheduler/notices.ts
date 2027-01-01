@@ -1,3 +1,5 @@
+import { itemStatus } from '../host/item-status'
+import { matchesReply, type InboxMessage } from '../host/orchestration-reply'
 import { nativeNumber } from '../engine/native-address'
 import { hasReference } from '../host/cli-contract'
 import { decodeLedger, encodeLedger } from '../engine/codec'
@@ -11,19 +13,9 @@ type State = Notice['state'] | 'stale'
 type Send = (...args: string[]) => { messageId?: string }
 type Current = Parameters<typeof notify>[0] & Ticket & import('../engine/model').QueueTicket
 
-interface Message {
-  id: string
-  run_id: string
-  thread_id?: string
-  type: string
-  from_handle: string
-  to_handle: string
-  delivered_at?: number | string | null
-  body?: string
-}
 // Only positive evidence can resolve an ambiguous send. An absent message in
 // a paginated inbox never means delivery failed.
-export function inspectNotification(file: string, item: number, job: string, mail: readonly Message[]) {
+export function inspectNotification(file: string, item: number, job: string, mail: readonly InboxMessage[]) {
   return withDb(
     file,
     (db) => {
@@ -40,13 +32,12 @@ export function inspectNotification(file: string, item: number, job: string, mai
           m.run_id === n.run &&
           m.delivered_at &&
           m.from_handle === 'orca_session_id:' + n.from &&
-          m.to_handle === 'orca_session_id:' + n.to &&
           (n.messageId
             ? m.id === n.messageId
             : !!n.marker && typeof m.body === 'string' && m.body.endsWith(n.marker)) &&
           (n.kind === 'restart'
-            ? m.type === 'question'
-            : m.thread_id === (n.replyTo ?? n.question) && ['answer', 'reply'].includes(m.type)),
+            ? m.type === 'question' && m.to_handle === 'orca_session_id:' + n.to
+            : matchesReply(m, mail, n.run, n.replyTo ?? n.question, n.from, n.to)),
       )
       if (answers.length !== 1) return false
       n.state = 'delivered'
@@ -119,7 +110,7 @@ export function deliverNotice(
             live.chat?.id !== t.coordinatorChat ||
             !Number.isSafeInteger(live.version) ||
             live.version < Math.max(1, card?.nativeVersion ?? 0, t.nativeVersion ?? 0) ||
-            !['in-progress', 'in_progress', 'working'].includes(live.status))
+            itemStatus(live.status) !== 'in-progress')
         )
           return
         if (n.state !== (ack ? 'unknown' : 'pending')) return { state: n.state }

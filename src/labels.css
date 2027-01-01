@@ -187,23 +187,106 @@ body.dark .workflowStatus [role='status'] .pwLabels .pwLabel {
 .teamOption small {
   margin-left: auto;
 }
-.workflowStatus .tagRule {
+.wftop:has(.flowChoices) {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.flowChoices {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  align-items: center;
-  margin-top: 6px;
+  position: relative;
+  min-width: 0;
+  max-height: 76px;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 1px;
 }
+.wftop .flowChoices button {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: min(100%, 240px);
+}
+.wftop .add { flex: none; }
 .workflowStatus .controls {
   min-width: 0;
   max-width: 100%;
 }
-.workflowStatus .controls:has(#flowTag) {
-  flex: 1 1 260px;
-  gap: 8px;
+.workflowStatus.businessStatus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'heading rules' 'tags buttons' 'selection buttons';
+  gap: 5px 14px;
+  align-items: center;
+  padding-block: 12px;
 }
-#flowTag {
-  flex-basis: 100%;
+.businessHeading {
+  grid-area: heading;
+  display: flex;
+  gap: 2px 12px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.businessStatus #flowTag {
+  grid-area: tags;
+  max-height: 66px;
+  padding-inline-start: 1px;
+}
+.businessStatus .controls { grid-area: buttons; justify-content: flex-end; }
+.businessSelection { grid-area: selection; }
+.businessStatus + .bar .controls {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.businessStatus + .bar .controls > b {
+  min-width: 0;
+  white-space: normal;
+}
+.businessStatus .businessSelection[role='status'] span { display: inline; }
+.businessRules { grid-area: rules; min-width: 0; }
+.businessRules summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  text-align: right;
+}
+.businessStatus:has(.businessRules[open]) {
+  grid-template-areas: 'heading buttons' 'tags buttons' 'selection buttons' 'rules rules';
+}
+.businessRules[open] summary { text-align: left; }
+.businessRuleList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  max-height: min(28vh, 208px);
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-top: 6px;
+  gap: 4px;
+}
+.businessRuleList .tagRule {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  text-align: left;
+  gap: 8px;
+  align-items: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  padding: 6px 9px;
+}
+.businessRuleList .tagRule[aria-pressed=true] { border-color: var(--accent); }
+@media (max-width: 680px) {
+  .workflowStatus.businessStatus,
+  .workflowStatus.businessStatus:has(.businessRules[open]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'heading' 'tags' 'selection' 'buttons' 'rules';
+    padding: 10px;
+  }
+  .businessRules summary { text-align: left; }
+  .businessStatus .controls { justify-content: flex-start; }
 }
 .skillmenu button[data-a='newSkill'] {
   align-self: center;
