@@ -30,8 +30,8 @@ export const SchedulerDialog = defineComponent({
       }
       reviewNote.value =
         ui(
-          '仅为当前事项核验已有回执。请在原负责人会话中使用插件随附的 rd.cjs（路径见末行），先用 next 核对事项和在途岗位，再核对原消息及实际交付。仅在确认成果且岗位已停操后，沿用原 job、ref 和对应 receipt 执行一次 act review。已核验、证据不足或状态不符时停止并说明。不要重派、补发、替换共享文件或跳过人工确认。',
-          'Verify only the existing receipt for this item. In the original lead chat, use the bundled rd.cjs below. Check next, the assignment and the actual work. Only after verifying the result and that work has stopped, run act review once with the original job, ref and matching receipt. Stop if already reviewed, uncertain or stale. Do not resend, replace shared files or skip approvals.',
+          '仅为当前事项核验已有回执。请在原负责人会话中使用插件随附的 rd.cjs（路径见末行），先用 next 核对事项和在途岗位，再核对原消息及实际交付。仅在确认成果且岗位已停操后，沿用原 job、ref 和对应 receipt 执行一次 act review。通用业务审核单若明确打回，传 completed=true、confirmed=true、reviewed=true 和 result=FAIL，写明依据。已核验、证据不足或状态不符时停止并说明。不要重派、补发、替换共享文件或跳过人工确认。',
+          'Verify only the existing receipt for this item. In the original lead chat, use the bundled rd.cjs below. Check next, the assignment and the actual work. Only after verifying the result and that work has stopped, run act review once with the original job, ref and matching receipt. For a general workflow rejection, use completed=true, confirmed=true, reviewed=true and result=FAIL with the reason. Stop if already reviewed, uncertain or stale. Do not resend, replace shared files or skip approvals.',
         ) +
         '\n' +
         JSON.stringify(entry)
@@ -67,6 +67,16 @@ export const SchedulerDialog = defineComponent({
         plan.files.some((f) => f.name !== name && f.name.startsWith('scripts/'))
       return [
         h('div', { class: 'bar' }, [fileName(name), button(msg('返回'), () => (selection.value = null))]),
+        name === 'scripts/engine.cjs' && plan.conflicts.includes(name)
+          ? h(
+              'p',
+              { class: 'startWarn' },
+              ui(
+                '内置版本已支持业务打回和复审。若本机仅为此打过补丁，请核实差异后在空闲时恢复此文件。其他定制请先保留。',
+                'The bundled engine supports rejection and re-review. If this is the only local patch, compare and restore this file when idle. Preserve other changes first.',
+              ),
+            )
+          : null,
         h(SchedulerDiff, { content }),
         content.local === null
           ? null

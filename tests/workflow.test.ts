@@ -7,7 +7,16 @@ import { status } from '../scheduler/actions'
 import { Connection } from '../scheduler/runtime'
 import { withDb, type Row } from '../engine/store'
 import { readCards } from '../engine/ledger'
-import { recordStep, workflowSettings, pinStep, completePinned } from '../engine/workflow'
+import { applyFailurePolicy } from '../scheduler/workflow-failure'
+import { revisionRoles } from '../scheduler/workflow-guard'
+import {
+  workflowTask,
+  type Workflow,
+  recordStep,
+  workflowSettings,
+  pinStep,
+  completePinned,
+} from '../engine/workflow'
 afterEach(() => deactivate())
 const step = (label: string, owner: string, kind = 0) => ({
   label,
@@ -493,4 +502,82 @@ it('refuses to satisfy an ordinary development step with a read-only joint check
   pinStep(t.workflow, joint)
   completePinned(t.workflow, { op: 'release', completed: true, smokeStatus: 'PASS' }, joint)
   expect(t.workflow.current).toBe(1)
+})
+
+function editorialFlow(): Workflow {
+  const node = (role: string, fail: 0 | 1 | 2 = 0) => ({
+    role,
+    roleId: role,
+    kind: 0 as const,
+    label: role,
+    fail,
+    work: role,
+  })
+  return {
+    name: '内容',
+    team: '测试',
+    business: true,
+    mode: 'strict',
+    revision: 'f1',
+    current: 3,
+    completed: [],
+    stages: [
+      [node('custom:选题'), { ...node('custom:制作'), work: '旧版' }],
+      [node('custom:文案'), node('custom:跳过')],
+      [{ ...node('custom:制作'), work: '新版', skill: 'film' }, node('custom:核稿')],
+      [node('custom:核稿', 1), node('custom:审片', 2), node('custom:校对')],
+    ],
+    skipped: [{ stage: 1, role: 'custom:跳过', label: '选填', reason: '已确认' }],
+  }
+}
+it('keeps parallel business rejections separate and defers a hold until the last sibling reports', () => {
+  const workflow = editorialFlow()
+  const t = {
+    stage: 'plan' as const,
+    owner: 'editor',
+    next: 'check',
+    jobs: {} as Record<string, object>,
+    workflow,
+  }
+  const release = (role: string, result: 'FAIL' | 'PASS') => {
+    const event = { op: 'release', completed: true, result }
+    recordStep(workflow, event, role)
+    applyFailurePolicy(t, event)
+  }
+  t.jobs = { b: {}, c: {} }
+  release('custom:核稿', 'FAIL')
+  expect(workflow.failure?.action).toBe('decide')
+  expect(revisionRoles(workflow)).toEqual(['custom:制作', 'custom:文案', 'custom:选题'])
+  expect(workflowTask(workflow, 'custom:制作')).toMatchObject({ work: '新版', skill: 'film' })
+  t.jobs = { c: {} }
+  release('custom:审片', 'FAIL')
+  expect(t.stage).toBe('plan')
+  t.jobs = {}
+  release('custom:校对', 'PASS')
+  expect(t).toMatchObject({ stage: 'paused', previous: 'plan' })
+  expect(workflow).toMatchObject({
+    completed: [2],
+    failure: { action: 'hold' },
+    otherFailures: [{ action: 'decide' }],
+  })
+  t.stage = 'plan'
+  applyFailurePolicy(t, { op: 'release' })
+  expect(t.stage).toBe('plan')
+  release('custom:审片', 'PASS')
+  expect(workflow.failure?.role).toBe('custom:核稿')
+  expect(workflow.completed).toEqual([2, 1])
+  release('custom:核稿', 'PASS')
+  expect(workflow.current).toBe(4)
+  expect(workflow.failure).toBeUndefined()
+  expect(workflow.otherFailures).toBeUndefined()
+})
+it('does not treat interrupted work as a business decision or grant a first node upstream roles', () => {
+  const flow = editorialFlow()
+  flow.current = 0
+  recordStep(flow, { op: 'release', completed: false }, 'custom:选题')
+  expect(flow.failure).toBeUndefined()
+  expect(flow.completed).toEqual([])
+  recordStep(flow, { op: 'release', completed: true, result: 'FAIL' }, 'custom:选题')
+  expect(revisionRoles(flow)).toEqual([])
+  expect(flow.failure?.action).toBe('return')
 })

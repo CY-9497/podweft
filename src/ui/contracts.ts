@@ -44,6 +44,7 @@ export type TeamRole = Role & { delivery?: string; peers?: string[] }
 export type Group = { id: string; name: string; parent: string; color: string }
 export interface Step<Owner = string> {
   skill?: string
+  reviewOnly?: boolean
   acceptJoint?: boolean
   label: string
   owner: Owner

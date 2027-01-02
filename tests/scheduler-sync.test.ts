@@ -281,3 +281,17 @@ it('offers the bundled review entry only for the current verified update, even i
   expect(plan.blocked).toBe(true)
   expect(await api.reviewEntry(plan.rev)).toBeNull()
 })
+
+it('clears a local engine patch conflict only after explicit restoration and keeps other edits', async () => {
+  const { api, root, local } = fixture()
+  await api.recordInstall()
+  change(local, engine)
+  change(local, guide)
+  const plan = await api.preview()
+  expect(plan.conflicts).toEqual([engine])
+  expect(await api.apply({ rev: plan.rev, confirmed: true })).toBe('blocked')
+  expect(await api.resetFile({ rev: plan.rev, name: engine, confirmed: true })).toBe('updated')
+  expect(read(local, engine)).toBe(read(root, engine))
+  expect(read(local, guide)).not.toBe(read(root, guide))
+  expect((await api.preview()).conflicts).toEqual([])
+})

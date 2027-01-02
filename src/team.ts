@@ -180,6 +180,7 @@ function workflowPage(): WorkflowState {
       if (!state.draft) return
       if (title != null) state.draft.name = title
       if ('kind' in patch || 'owner' in patch) {
+        delete state.draft.steps[xRow][xCol].reviewOnly
         delete state.draft.steps[xRow][xCol].acceptJoint
         delete state.draft.steps[xRow][xCol].skill
       }

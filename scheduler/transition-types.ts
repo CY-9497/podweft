@@ -369,6 +369,7 @@ interface TransitionFields {
   escalation: { event: string; run: string; job: string; taskId: string; ref: string; stopReason: string }
   attach: { job: string; ref: string; chat?: string; taskId?: string; replacementReason?: string }
   release: Check & {
+    result?: 'PASS' | 'FAIL'
     confirmed: boolean
     accountStatus?: string
     source?: string

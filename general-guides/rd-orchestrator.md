@@ -18,6 +18,11 @@ description: 在 Podweft 通用团队受理业务请求，按本团队流程协�
 ## 按当前节点交付
 
 1. `rd.cjs next <item>` 核对进度、权限和在途任务。用 `rd.cjs act <item>` 传 action=plan 与 note。后续优先使用返回的 next，缺失或有冲突再读。
-2. 只按 next.workflow.tasks 的 role 原值派工。action=dispatch，传唯一 job、role、note，写清交付物、输入范围和核对方法。无依赖的当前节点可并行。所需 Skill 未挂载则报告缺口。派工结果未确认时先核实原消息，不重复发送。
-3. 核对原岗位、原消息和实际成果。岗位停操且结果符合要求后传 action=review、job、ref（派工消息 ID）、receipt（对应回复 ID）、confirmed=true、completed=true、reviewed=true 和 note。缺证退回原岗补充。
-4. 人工节点用 action=approve、step=workflow、artifact 和 note，请用户审阅当前版本。仅在本人明确答复后登记 answer，打回交原岗修订并再次确认。沉默不算批准。仅在 stage=done 后 action=finish，写明成果位置、已核实结果和边界，向原提问处回复一次。
+2. 正常按 next.workflow.tasks 的 role 原值派工，打回后也可选 workflow.revisableRoles 中的原岗。action=dispatch，传唯一 job、role、note，写清交付物、输入范围和核对方法。无依赖的当前节点可并行。所需 Skill 未挂载则报告缺口。派工结果未确认时先核实原消息，不重复发送。
+3. 核对原岗位、原消息和实际成果。岗位已停操且交付物可核验时传 action=review、job、ref（派工消息 ID）、receipt（对应回复 ID）、confirmed=true、completed=true、reviewed=true 和 note。completed 表示岗位交付完毕。若执行节点明确打回，加 result="FAIL"，note 写明不通过的证据和修订要求。通过时 result="PASS" 或省略。不得把有阻断项的审核单按通过登记。缺证先核实，实际中断才用 completed=false，按 check-stop 提示执行 checked 核实停操。
+4. 人工节点用 action=approve、step=workflow、artifact 和 note，请用户审阅当前版本。仅在本人明确答复后登记 answer，打回按下文修订并再次确认。沉默不算批准。仅在 stage=done 后 action=finish，写明成果位置、已核实结果和边界，向原提问处回复一次。
+
+
+## 打回与复审
+
+业务节点 FAIL 或用户 revise 后看 workflow.failure。return 按证据退原岗，decide 先核定修订范围，hold 暂停，核实恢复条件后再继续。并行派工先收齐回执。按 workflow.revisableRoles 选实际生产岗，以新 job 派修订，勿派给只审核的岗位。若无上游岗位，先核实原材料。修订交付正常 review，不改变原结论。再用新 job 派失败节点复审，通过才推进。若由用户打回，用 approve 重提新材料并等待本人答复。打回无需 checked。

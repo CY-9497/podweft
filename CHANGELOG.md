@@ -6,6 +6,15 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 
 ## [Unreleased] · 未发布
 
+## [0.3.6] · 2027-01-02
+
+- General teams can record a verified rejection with `review` and `result: "FAIL"`. Authors can revise without advancing the failed node. The original role or user reviews the new version.
+  通用团队支持执行节点打回、上游原岗修订和复审。交付审核单与内容通过分开登记，打回无需额外核实停操。
+- See eligible upstream roles after a rejection or user revision. Mark review-only nodes in the editor to exclude them from revisions. Parallel failures retain independent results.
+  执行岗或用户退回后可查看上游修订岗位。流程编辑器支持标记仅审核节点。并行打回分别保留结果。
+- Upgrade the shared scheduler in the Skills panel. If a local engine patch only handled this workaround, compare and restore that file when idle.
+  升级后请同步共享调度器。仅为此问题打过补丁的用户，可在空闲时核对差异并单独恢复引擎文件。
+
 ## [0.3.5] · 2027-01-01
 
 - Verify Orca Bot answers delivered to a Run, keep progress and unanswered notifications separate, and widen inbox reads on a miss. Renamed job chats can be verified from the original question.
@@ -110,7 +119,8 @@ This log covers user-visible changes. Entries under **Unreleased** are not part 
 - Configure teams, role bindings, workflows, decision authority, local resources and shared Skills. Optionally require independent code review and authorize a single push.
   支持配置团队、岗位绑定、流程、决策权限、本机资源和共享 Skill，可选独立代码审查和单次推送授权。
 
-[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.5...main
+[Unreleased]: https://github.com/CY-9497/podweft/compare/v0.3.6...main
+[0.3.6]: https://github.com/CY-9497/podweft/releases/tag/v0.3.6
 [0.3.5]: https://github.com/CY-9497/podweft/releases/tag/v0.3.5
 [0.3.4]: https://github.com/CY-9497/podweft/releases/tag/v0.3.4
 [0.3.3]: https://github.com/CY-9497/podweft/releases/tag/v0.3.3

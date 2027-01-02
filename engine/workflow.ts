@@ -22,6 +22,7 @@ import { policyRow, putPolicy } from './team-scope'
 export const activeKey = 'podweft:workflow'
 interface Node {
   skill?: string
+  reviewOnly?: boolean
   acceptJoint?: boolean
   label: string
   role: string
@@ -44,6 +45,8 @@ export interface Workflow extends Template {
   skipped?: { stage: number; role: string; label: string; reason: string; request?: string }[]
   current: number
   completed: number[]
+  otherFailures?: NonNullable<Workflow['failure']>[]
+  policyPending?: boolean
   failure?: { action: 'return' | 'decide' | 'hold'; role: string; label: string; index: number }
 }
 interface Config {
@@ -65,6 +68,7 @@ interface Activation {
 }
 interface Definition {
   skill?: string
+  reviewOnly?: boolean
   acceptJoint?: boolean
   owner: string
   label: string
@@ -93,7 +97,7 @@ function snapshot(input: Activation, saved: Configuration): Template {
   if (!valid(team) || !valid(flow?.name) || !flow.steps?.length) throw Error()
   const stages = flow.steps.map((row) => {
     if (!row.length) throw Error()
-    return row.map(({ owner, label, kind, work, fail, acceptJoint, skill }) => {
+    return row.map(({ owner, label, kind, work, fail, acceptJoint, skill, reviewOnly }) => {
       const role = config.roles.find((r) => r.id === owner)
       if (
         (skill && (!config.general || kind !== 0 || !role?.skills?.includes(skill) || !skillId(skill))) ||
@@ -113,6 +117,7 @@ function snapshot(input: Activation, saved: Configuration): Template {
       // A template describes the expected work. Only the existing role and
       // host checks may turn it into a real assignment or an approval.
       return {
+        ...(config.general && kind === 0 && reviewOnly === true ? { reviewOnly: true } : {}),
         ...(skill ? { skill } : {}),
         ...(acceptJoint === true && kind === 0 ? { acceptJoint: true } : {}),
         roleId: kind === 1 ? 'user' : owner,
@@ -319,12 +324,43 @@ export function workflowNext(flow?: Workflow) {
     step: tasks.map((t) => t.label).join(' / '),
     tasks,
     ...(flow.failure ? { failure: flow.failure } : {}),
+    ...(flow.business && flow.failure
+      ? {
+          revisableRoles: revisionTasks(flow).map((n) => n.role),
+          ...(flow.otherFailures?.length ? { otherFailures: flow.otherFailures } : {}),
+        }
+      : {}),
     ...(human ? { reviewStep: 'workflow' } : {}),
   }
 }
 // Approval stays on the current stage while the original contributors revise their work.
 // Reuse that stage's instructions and requirements without recording another completion.
 export function revisionTasks(flow?: Workflow): Node[] {
+  if (flow?.business && flow.failure) {
+    // A role may recur. Use its nearest eligible instructions and never
+    // confuse a revision with a pending (pinned) job on the current stage.
+    const blocked = new Set([
+      LEAD,
+      flow.failure.role,
+      ...(flow.stages[flow.current] ?? []).map((n) => n.role),
+    ])
+    const authors = new Map<string, Node>()
+    for (let i = flow.current - 1; i >= 0; i--) {
+      for (const n of flow.stages[i]) {
+        if (
+          n.kind !== 0 ||
+          n.reviewOnly ||
+          isCheck(n) ||
+          blocked.has(n.role) ||
+          authors.has(n.role) ||
+          flow.skipped?.some((s) => s.stage === i && s.role === n.role)
+        )
+          continue
+        authors.set(n.role, n)
+      }
+    }
+    return [...authors.values()]
+  }
   if (flow?.failure?.role !== '用户') return []
   for (let i = flow.current; i >= 0; i--) {
     const tasks = flow.stages[i].filter(
@@ -399,18 +435,30 @@ export function recordStep(flow: Workflow | undefined, event: StepResult, role?:
       ((n.kind === 1 && event.op === 'answer' && event.choice === 'revise') ||
         (n.role === role &&
           (review || event.op === 'release' || event.op === 'checked') &&
-          ((review && event.reviewStatus === 'blocked') ||
-            event.smokeStatus === 'FAIL' ||
-            Object.values(event.results ?? {}).some((r) => r.status === 'FAIL')))),
+          (flow.business
+            ? n.kind === 0 && event.op === 'release' && event.completed === true && event.result === 'FAIL'
+            : (review && event.reviewStatus === 'blocked') ||
+              event.smokeStatus === 'FAIL' ||
+              Object.values(event.results ?? {}).some((r) => r.status === 'FAIL')))),
   )
   if (failed >= 0) {
     const node = group[failed]
-    flow.failure = {
+    const failure = {
       action: (['return', 'decide', 'hold'] as const)[node.fail],
       role: node.role,
       label: node.label,
       index: failed,
     }
+    // Parallel reviewers can reject independently. A hold takes priority
+    // and each failure survives until its own pinned node succeeds.
+    if (flow.business && flow.failure) {
+      const others = [flow.failure, ...(flow.otherFailures ?? [])].filter((f) => f.index !== failed)
+      if (failure.action === 'hold') others.unshift(failure)
+      else others.push(failure)
+      flow.failure = others.shift()
+      if (others.length) flow.otherFailures = others
+      else delete flow.otherFailures
+    } else flow.failure = failure
     return
   }
   const idx = group.findIndex((n, i) => {
@@ -428,7 +476,13 @@ export function recordStep(flow: Workflow | undefined, event: StepResult, role?:
 }
 export function finishNode(flow: Workflow, idx: number) {
   const group = flow.stages[flow.current]
-  if (flow.failure?.index === idx) delete flow.failure
+  if (flow.failure?.index === idx) {
+    const next = flow.otherFailures?.shift()
+    if (next) flow.failure = next
+    else delete flow.failure
+  } else if (flow.otherFailures) flow.otherFailures = flow.otherFailures.filter((f) => f.index !== idx)
+  if (!flow.otherFailures?.length) delete flow.otherFailures
+  if (!flow.failure) delete flow.policyPending
   flow.completed.push(idx)
   if (flow.completed.length === group.length) {
     flow.current++

@@ -729,6 +729,7 @@ it.each([true, false])(
     const bots = [
       { id: 'm', name: '内容负责人' },
       { id: 'editor', name: '编辑 Bot' },
+      { id: 'audit', name: '复核 Bot' },
     ]
     const settings = {
       version: 1,
@@ -740,6 +741,7 @@ it.each([true, false])(
             teamId: 'e'.repeat(32),
             roles: [
               { id: 'r0', name: '总编', on: true, bot: 'm' },
+              { id: 'qc', name: '复核', roleKey: 'custom', on: true, bot: 'audit' },
               {
                 id: 'edit',
                 name: '文案',
@@ -764,6 +766,16 @@ it.each([true, false])(
                       fail: 0 as const,
                     },
                   ],
+                  [
+                    {
+                      label: '核对事实',
+                      kind: 0 as const,
+                      owner: 'qc',
+                      work: '只判不改',
+                      fail: 0 as const,
+                      reviewOnly: true,
+                    },
+                  ],
                   [{ label: '用户确认', kind: 1 as const, owner: 'user', work: '确认', fail: 1 as const }],
                 ],
               },
@@ -772,7 +784,7 @@ it.each([true, false])(
         ],
       },
     }
-    if (!tagged) settings.settings.templates[0].defs[0].steps.pop()
+    if (!tagged) settings.settings.templates[0].defs[0].steps.splice(1)
     const activation = { version: 1, revision: 0, team: 0, confirmed: true as const }
     expect(publishTeam(p.db, settings, activation, bots).revision).toBe(1)
     expect(
@@ -785,7 +797,9 @@ it.each([true, false])(
       }).error,
     ).toBeUndefined()
     const lead = randomUUID(),
-      editor = randomUUID()
+      editor = randomUUID(),
+      audit = randomUUID()
+    let sender = editor
     const c = { ...card, number: 1, owner: { botId: 'm' }, chat: { id: lead }, version: 1 }
     let subject = '',
       thread = 'other'
@@ -797,6 +811,8 @@ it.each([true, false])(
       if (cmd === 'bot list') return { bots }
       if (cmd === 'bot chats') {
         if (args[2] === 'open') return { opened: true }
+        if (arg('--bot') === '复核 Bot')
+          return { bot: '复核 Bot', chats: [{ id: audit, home: false, title: subject }] }
         if (arg('--bot') === '编辑 Bot')
           return {
             bot: '编辑 Bot',
@@ -816,8 +832,9 @@ it.each([true, false])(
       if (cmd === 'orchestration send') {
         sent.push(arg('--to'))
         subject = arg('--subject')
-        if (tagged) thread = sent.length === 1 ? 'msg_editor' : 'msg_fix'
-        return { messageId: sent.length === 1 ? 'msg_editor' : 'msg_fix' }
+        sender = arg('--to') === 'bot:复核 Bot' ? audit : editor
+        thread = sent.length === 1 ? 'msg_editor' : 'msg_job' + sent.length
+        return { messageId: thread }
       }
       if (cmd === 'orchestration inbox' && tagged && arg('--limit') === '100')
         return {
@@ -837,14 +854,14 @@ it.each([true, false])(
               type: 'question',
               thread_id: null,
               from_handle: 'orca_session_id:' + lead,
-              to_handle: 'orca_session_id:' + editor,
+              to_handle: 'orca_session_id:' + sender,
             },
             {
-              id: thread === 'msg_fix' ? 'msg_revised' : 'msg_done',
+              id: sent.length === 1 ? 'msg_done' : 'msg_reply' + sent.length,
               run_id: 'run_edit',
               thread_id: thread,
               type: 'answer',
-              from_handle: 'orca_session_id:' + editor,
+              from_handle: 'orca_session_id:' + sender,
               to_handle: 'orca_session_id:' + lead,
               delivered_at: Date.now(),
               body: '已交付',
@@ -861,7 +878,7 @@ it.each([true, false])(
                         ? {}
                         : {
                             botAnswer: {
-                              from: '编辑 Bot',
+                              from: sender === editor ? '编辑 Bot' : '复核 Bot',
                               answers: 'your question',
                               next: 'Finish the job with this answer.',
                             },
@@ -960,6 +977,50 @@ it.each([true, false])(
       expect(c.status).toBe('done')
       return
     }
+    const dispatch = (job: string, role = 'custom:复核') => {
+      act(opt, { action: 'dispatch', role, job, note: '核实稿件' }, execute)
+      return { ...receipt, job, ref: thread, receipt: 'msg_reply' + sent.length }
+    }
+    const audit1 = dispatch('audit1')
+    expect(act({ ...opt, action: 'next' }, {}, execute)).toMatchObject({
+      next: expect.stringContaining('result=FAIL'),
+    })
+    const reject = { ...audit1, result: 'FAIL', note: '事实错误，退回作者' }
+    for (const invalid of [
+      { completed: false },
+      { reviewed: false },
+      { receipt: '' },
+      { receipt: 'msg_done' },
+      { result: 'rejected' },
+      { result: undefined, outcome: 'rejected' },
+      { smokeStatus: 'PASS' },
+    ]) {
+      expect(() => act(opt, { ...reject, ...invalid }, execute)).toThrow()
+      expect(read().jobs?.audit1?.ref).toBe(audit1.ref)
+    }
+    const rejected = act(opt, reject, execute)
+    expect(read().workflow.current).toBe(1)
+    expect(read().checkStop?.audit1).toBeUndefined()
+    expect(rejected).toMatchObject({
+      workflow: {
+        revisableRoles: ['custom:文案'],
+        failure: { role: 'custom:复核', action: 'return', label: '核对事实', index: 0 },
+      },
+      suggestedRoles: ['custom:文案'],
+      next: expect.stringContaining('custom:文案'),
+    })
+    const fix = dispatch('correct', 'custom:文案')
+    expect(readLedger(Path(p.base), (db) => dispatch_context(db, fix.ref))).toMatchObject({
+      workflowTask: { work: '提交文字', requiredSkill: 'article-editor' },
+    })
+    expect(() => act(opt, { ...fix, result: 'FAIL' }, execute)).toThrow(/当前业务执行节点/)
+    expect(() => dispatch('tooSoon')).toThrow(/在途派工/)
+    act(opt, fix, execute)
+    expect(read().workflow.failure?.role).toBe('custom:复核')
+    expect(read().workflow.current).toBe(1)
+    act(opt, dispatch('audit2'), execute)
+    expect(read().workflow.failure).toBeUndefined()
+    expect(read().workflow.current).toBe(2)
     expect(() => act(opt, { action: 'finish', note: '尚未确认' }, execute)).toThrow()
     act(opt, { action: 'approve', step: 'workflow', artifact: '稿件', note: '请审阅' }, execute)
     const t = read()
@@ -981,16 +1042,12 @@ it.each([true, false])(
         note: '调整结尾',
       }),
     })
-    expect(
-      act(opt, { action: 'dispatch', role: 'custom:文案', job: 'polish', note: '调整结尾' }, execute),
-    ).toMatchObject({ delivery: { attached: true } })
-    expect(readLedger(Path(p.base), (db) => dispatch_context(db, 'msg_fix'))).toMatchObject({
-      team: '运营',
-      workflowTask: { work: '提交文字', requiredSkill: 'article-editor' },
-    })
-    thread = 'msg_fix'
-    act(opt, { ...receipt, receipt: 'msg_revised', job: 'polish', ref: thread, note: '已调整结尾' }, execute)
-    expect(read().workflow.current).toBe(1)
+    expect(act({ ...opt, action: 'next' }, {}, execute)).toMatchObject({ suggestedRoles: ['custom:文案'] })
+    expect(() => dispatch('editorial')).toThrow(/业务节点/)
+    const polish = dispatch('polish', 'custom:文案')
+    act(opt, polish, execute)
+    expect(read().workflow.failure?.role).toBe('用户')
+    expect(read().workflow.current).toBe(2)
     act(opt, { action: 'approve', step: 'workflow', artifact: '二稿', note: '请再次确认' }, execute)
     const second = read()
     execute({

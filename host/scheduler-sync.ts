@@ -16,11 +16,13 @@ const previous: Record<string, string[]> = {
     '99f342a910f5bebbb62ed7b9f80e0ccbb281bb44d0d8f1a9db027e8aca3961ac',
   ],
   'scripts/engine.cjs': [
+    'da4b83db3f93416f2fa137ec8967e295beb972684fd2c998eff9aab5887dc5d5', // v0.3.5
     'fb1ee5ceca6e94885c3460674c31490b19cfeaafd757ef7a1d255c54e5d811ba', // v0.3.2–v0.3.4
     '9841dcdb6eefe8ca369e911045c619a63e433f4f8df429a4b393885b44cf538b',
     '507316157f78be1918cb6f8fc2e1a8f14385ece9c95807d3d6713f1a1e562b3f',
     '1460821ba9609ada4f29f2410da1db7ce10ec496cb41601b9e39d3df7cafd1ba',
   ],
+  'references/events.md': ['07553aa7c997f32281857f39ced5b9b22e2a60a266afad4199cb3eed55b56af1'],
   'references/actions.md': [
     '6e15f63c9829deb853733a46423b78cacbc3d4216d0a01622286848cc2163ef1',
     '3840d2c18c2c753487db2e8baf46823553762227ba9068fcd342fc393409bc77',

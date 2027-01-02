@@ -1,5 +1,5 @@
 import { restartWorkflow } from './workflow-guard'
-import { applyFailurePolicy } from './workflow-failure'
+import { applyFailurePolicy, checkBusinessResult } from './workflow-failure'
 import { saveTransfer } from './transfer'
 import { enqueue } from './phases'
 import { Path, joinPath, casefold, parse, type Connection } from './runtime'
@@ -147,6 +147,7 @@ export function mutate(
     throw new ValueError('事项不存在或已变更，先重读 show，再判断回执归属', 'stale_request')
   }
   if (op === 'new' && !t.teamScope?.general) bindFirst(db, t)
+  if (op === 'release') checkBusinessResult(t.workflow, t.jobs[x.job.trim()], x)
   if (t.workflow?.business) {
     ensure(
       ![
@@ -340,7 +341,8 @@ export function mutate(
     t.evidence = val(x, 'note', 500)
     t.next = '业务流程已完成，请核实原卡并结单'
   }
-  if (t.workflow?.failure && ['verdict', 'answer', 'review-decision'].includes(op)) applyFailurePolicy(t, x)
+  if (t.workflow?.failure && ['verdict', 'answer', 'review-decision', 'release'].includes(op))
+    applyFailurePolicy(t, x)
   task_graph.record(t, x, tracked)
   ensure(['P0', 'P1', 'P2', 'P3'].includes(t.priority), '优先级要求 P0 至 P3')
   if (op === 'candidate' && !nonempty(t.verification)) {

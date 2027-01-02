@@ -46,6 +46,23 @@ export function requireWorkflow(t: TransitionTask, event: TransitionEvent) {
   if (event.op !== 'reserve') return
   const role = val(event, 'role')
   if (flow.business) {
+    if (flow.failure) {
+      const authors = revisionRoles(flow)
+      const revising = authors.includes(role)
+      const failed = [flow.failure, ...(flow.otherFailures ?? [])].map((f) => f.role)
+      const active = [
+        ...Object.values(t.jobs),
+        ...Object.values(waits(t)),
+        ...Object.values(t.checkStop ?? {}),
+      ]
+      ensure(
+        !(flow.policyPending && (revising || failed.includes(role))) &&
+          !active.some((job) =>
+            revising ? failed.includes(job.role) : failed.includes(role) && authors.includes(job.role),
+          ),
+        '先核实在途派工和修订回执，再派修订或复审',
+      )
+    }
     ensure(
       !event.restartFor &&
         !event.parentRef &&
@@ -146,6 +163,8 @@ export function restartWorkflow(flow: Workflow) {
   flow.current = 0
   flow.completed = []
   delete flow.failure
+  delete flow.otherFailures
+  delete flow.policyPending
   delete flow.skipped
   recordStep(flow, { op: 'plan' })
 }

@@ -2,6 +2,16 @@
 
 若 next 含 workflow，按冻结的 tasks 核对当前阶段、岗位和交付要求。与本单授权、原审批、实际角色或验收规则冲突时以原规则为准，不因模板扩大范围。并行步骤分别按本阶段派工，交接回执只认本次 job。验收失败、阻塞和未执行分别记录。优先核对 workflow.failure 和当前阶段，return 交原责任岗，decide 由本单负责人按授权裁决，hold 在确认失败或退回后保留进度并暂停。并行岗位先核实回执，不抢先暂停其他在途任务。恢复后只处理未通过项。reviewStep 为 workflow 时用 approve 传 step=workflow、artifact、note，经原生事项取得明确答复再推进，不能代批。
 
+**通用团队打回**。审核岗已交付审核单、内容未通过时，用 `rd.cjs act <item>` 一次登记，替换下列示例的原派工和对应答复 ID。
+
+```json
+{"action":"review","job":"audit1","ref":"msg_audit1","receipt":"msg_answer1","confirmed":true,"completed":true,"reviewed":true,"result":"FAIL","note":"数据来源缺失，交作者补证后复审"}
+```
+
+`completed` 表示岗位已经交付并停操，`result` 表示被审内容的结论。通过可传 PASS 或省略。FAIL 只用于当前执行节点，不能用于上游修订交付。不得用 smokeStatus、results 或 completed=false 表示打回。实际中断才用 completed=false，出现 check-stop 时按原 job、ref 执行 checked 核实停操。
+
+执行打回或用户 revise 后，看 workflow.failure 和 workflow.revisableRoles。待并行回执收齐、暂停解除并核实责任后，用 `{"action":"dispatch","role":"custom:作者","job":"revise1","note":"补齐数据来源"}` 派给列出的原岗。核实新 ref、receipt，正常 review 修订交付。原失败节点保持未通过。再用新 job（如 audit2）派原审核岗，核实新答复后 review 通过。用户退回则用 approve、step=workflow 重提新版本，等待本人答复。没有上游岗位时核实原材料，重新派当前节点。每次派工都用新 job。
+
 独立业务复验先列验收项和不可省略的基础 cases，分开可独立判定的功能和分支。测试岗收到任务后用 test-plan 补充并冻结完整用例，新增编号也须逐项验收，不用重复转派或再审批。用 next 查看 caseFile、reportFile、missing。先按变更影响选必要用例和相邻回归，补验只覆盖缺项及受影响路径。只在明确全验时列全本次功能基准，不能要求整个模块历史全跑。核对用户目标、设计分支和实际结果的对应关系，覆盖不全不能结单。
 
 Home 分流和原单接续沿用 coord.cjs open、init。进入本单协调子会话后使用以下入口，原生消息、版本、资源与权限仍由原调度器核实。不要查 SQLite、脚本实现、历史任务模板或全量会话。自然语言答复留在当前聊天。

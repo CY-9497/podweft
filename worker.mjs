@@ -2761,6 +2761,7 @@ var role = looseObject({
 });
 var step = looseObject({
   skill: optional(ref),
+  reviewOnly: optional(bool),
   acceptJoint: optional(bool),
   label: text2,
   owner: union([text2, index]),
@@ -4129,11 +4130,12 @@ function snapshot(input, saved) {
   if (!valid3(team2) || !valid3(flow?.name) || !flow.steps?.length) throw Error();
   const stages = flow.steps.map((row) => {
     if (!row.length) throw Error();
-    return row.map(({ owner, label: label2, kind, work, fail, acceptJoint, skill: skill2 }) => {
+    return row.map(({ owner, label: label2, kind, work, fail, acceptJoint, skill: skill2, reviewOnly }) => {
       const role3 = config3.roles.find((r) => r.id === owner);
       if (skill2 && (!config3.general || kind !== 0 || !role3?.skills?.includes(skill2) || !skillId(skill2)) || ![0, 1, 2].includes(kind) || ![0, 1, 2].includes(fail) || !valid3(label2) || typeof work !== "string" || kind !== 1 && (!role3?.on || !valid3(role3.name) || !(config3.general ? role3.roleKey === "custom" && customRole(assignmentKey(role3)) : ROLES.has(assignmentKey(role3)))) || kind === 2 && (!role3 || assignmentKey(role3) !== "测试工程师"))
         throw Error();
       return {
+        ...config3.general && kind === 0 && reviewOnly === true ? { reviewOnly: true } : {},
         ...skill2 ? { skill: skill2 } : {},
         ...acceptJoint === true && kind === 0 ? { acceptJoint: true } : {},
         roleId: kind === 1 ? "user" : owner,
@@ -4258,8 +4260,38 @@ function workflowNext(flow) {
     step: tasks.map((t) => t.label).join(" / "),
     tasks,
     ...flow.failure ? { failure: flow.failure } : {},
+    ...flow.business && flow.failure ? {
+      revisableRoles: revisionTasks(flow).map((n) => n.role),
+      ...flow.otherFailures?.length ? { otherFailures: flow.otherFailures } : {}
+    } : {},
     ...human ? { reviewStep: "workflow" } : {}
   };
+}
+function revisionTasks(flow) {
+  if (flow?.business && flow.failure) {
+    const blocked = /* @__PURE__ */ new Set([
+      LEAD,
+      flow.failure.role,
+      ...(flow.stages[flow.current] ?? []).map((n) => n.role)
+    ]);
+    const authors = /* @__PURE__ */ new Map();
+    for (let i = flow.current - 1; i >= 0; i--) {
+      for (const n of flow.stages[i]) {
+        if (n.kind !== 0 || n.reviewOnly || isCheck(n) || blocked.has(n.role) || authors.has(n.role) || flow.skipped?.some((s) => s.stage === i && s.role === n.role))
+          continue;
+        authors.set(n.role, n);
+      }
+    }
+    return [...authors.values()];
+  }
+  if (flow?.failure?.role !== "用户") return [];
+  for (let i = flow.current; i >= 0; i--) {
+    const tasks = flow.stages[i].filter(
+      (n) => n.kind === 0 && !isCheck(n) && n.role !== LEAD && !flow.skipped?.some((s) => s.stage === i && s.role === n.role)
+    );
+    if (tasks.length) return tasks;
+  }
+  return [];
 }
 
 // host/provision.ts
@@ -5417,12 +5449,15 @@ var previous = {
     "99f342a910f5bebbb62ed7b9f80e0ccbb281bb44d0d8f1a9db027e8aca3961ac"
   ],
   "scripts/engine.cjs": [
+    "da4b83db3f93416f2fa137ec8967e295beb972684fd2c998eff9aab5887dc5d5",
+    // v0.3.5
     "fb1ee5ceca6e94885c3460674c31490b19cfeaafd757ef7a1d255c54e5d811ba",
     // v0.3.2–v0.3.4
     "9841dcdb6eefe8ca369e911045c619a63e433f4f8df429a4b393885b44cf538b",
     "507316157f78be1918cb6f8fc2e1a8f14385ece9c95807d3d6713f1a1e562b3f",
     "1460821ba9609ada4f29f2410da1db7ce10ec496cb41601b9e39d3df7cafd1ba"
   ],
+  "references/events.md": ["07553aa7c997f32281857f39ced5b9b22e2a60a266afad4199cb3eed55b56af1"],
   "references/actions.md": [
     "6e15f63c9829deb853733a46423b78cacbc3d4216d0a01622286848cc2163ef1",
     "3840d2c18c2c753487db2e8baf46823553762227ba9068fcd342fc393409bc77"

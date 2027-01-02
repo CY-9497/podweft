@@ -1617,10 +1617,30 @@ function workflowNext(flow) {
     step: tasks.map((t) => t.label).join(" / "),
     tasks,
     ...flow.failure ? { failure: flow.failure } : {},
+    ...flow.business && flow.failure ? {
+      revisableRoles: revisionTasks(flow).map((n) => n.role),
+      ...flow.otherFailures?.length ? { otherFailures: flow.otherFailures } : {}
+    } : {},
     ...human ? { reviewStep: "workflow" } : {}
   };
 }
 function revisionTasks(flow) {
+  if (flow?.business && flow.failure) {
+    const blocked = /* @__PURE__ */ new Set([
+      LEAD,
+      flow.failure.role,
+      ...(flow.stages[flow.current] ?? []).map((n) => n.role)
+    ]);
+    const authors = /* @__PURE__ */ new Map();
+    for (let i = flow.current - 1; i >= 0; i--) {
+      for (const n of flow.stages[i]) {
+        if (n.kind !== 0 || n.reviewOnly || isCheck(n) || blocked.has(n.role) || authors.has(n.role) || flow.skipped?.some((s) => s.stage === i && s.role === n.role))
+          continue;
+        authors.set(n.role, n);
+      }
+    }
+    return [...authors.values()];
+  }
   if (flow?.failure?.role !== "用户") return [];
   for (let i = flow.current; i >= 0; i--) {
     const tasks = flow.stages[i].filter(
@@ -1653,16 +1673,24 @@ function recordStep(flow, event2, role2) {
   const review4 = role2 === "代码审查工程师" && ["release", "checked", "review-decision"].includes(event2.op);
   if (review4 && event2.reviewStatus !== "passed" && event2.reviewStatus !== "blocked") return;
   const failed2 = group.findIndex(
-    (n, i) => !flow.completed.includes(i) && (n.kind === 1 && event2.op === "answer" && event2.choice === "revise" || n.role === role2 && (review4 || event2.op === "release" || event2.op === "checked") && (review4 && event2.reviewStatus === "blocked" || event2.smokeStatus === "FAIL" || Object.values(event2.results ?? {}).some((r) => r.status === "FAIL")))
+    (n, i) => !flow.completed.includes(i) && (n.kind === 1 && event2.op === "answer" && event2.choice === "revise" || n.role === role2 && (review4 || event2.op === "release" || event2.op === "checked") && (flow.business ? n.kind === 0 && event2.op === "release" && event2.completed === true && event2.result === "FAIL" : review4 && event2.reviewStatus === "blocked" || event2.smokeStatus === "FAIL" || Object.values(event2.results ?? {}).some((r) => r.status === "FAIL")))
   );
   if (failed2 >= 0) {
     const node = group[failed2];
-    flow.failure = {
+    const failure3 = {
       action: ["return", "decide", "hold"][node.fail],
       role: node.role,
       label: node.label,
       index: failed2
     };
+    if (flow.business && flow.failure) {
+      const others = [flow.failure, ...flow.otherFailures ?? []].filter((f) => f.index !== failed2);
+      if (failure3.action === "hold") others.unshift(failure3);
+      else others.push(failure3);
+      flow.failure = others.shift();
+      if (others.length) flow.otherFailures = others;
+      else delete flow.otherFailures;
+    } else flow.failure = failure3;
     return;
   }
   const idx = group.findIndex((n, i) => {
@@ -1680,7 +1708,13 @@ function recordStep(flow, event2, role2) {
 }
 function finishNode(flow, idx) {
   const group = flow.stages[flow.current];
-  if (flow.failure?.index === idx) delete flow.failure;
+  if (flow.failure?.index === idx) {
+    const next2 = flow.otherFailures?.shift();
+    if (next2) flow.failure = next2;
+    else delete flow.failure;
+  } else if (flow.otherFailures) flow.otherFailures = flow.otherFailures.filter((f) => f.index !== idx);
+  if (!flow.otherFailures?.length) delete flow.otherFailures;
+  if (!flow.failure) delete flow.policyPending;
   flow.completed.push(idx);
   if (flow.completed.length === group.length) {
     flow.current++;
@@ -7109,6 +7143,22 @@ function requireWorkflow(t, event2) {
   if (event2.op !== "reserve") return;
   const role2 = val(event2, "role");
   if (flow.business) {
+    if (flow.failure) {
+      const authors = revisionRoles(flow);
+      const revising = authors.includes(role2);
+      const failed2 = [flow.failure, ...flow.otherFailures ?? []].map((f) => f.role);
+      const active2 = [
+        ...Object.values(t.jobs),
+        ...Object.values(waits(t)),
+        ...Object.values(t.checkStop ?? {})
+      ];
+      ensure(
+        !(flow.policyPending && (revising || failed2.includes(role2))) && !active2.some(
+          (job) => revising ? failed2.includes(job.role) : failed2.includes(role2) && authors.includes(job.role)
+        ),
+        "先核实在途派工和修订回执，再派修订或复审"
+      );
+    }
     ensure(
       !event2.restartFor && !event2.parentRef && !event2.jointCheck && (tasks.some((n) => n.kind === 0 && n.role === role2) || revisionRoles(flow).includes(role2)),
       "只能派给当前业务节点或原修订岗位"
@@ -7187,16 +7237,42 @@ function restartWorkflow(flow) {
   flow.current = 0;
   flow.completed = [];
   delete flow.failure;
+  delete flow.otherFailures;
+  delete flow.policyPending;
   delete flow.skipped;
   recordStep(flow, { op: "plan" });
 }
 
 // scheduler/workflow-failure.ts
+function checkBusinessResult(flow, job, event2) {
+  if (flow?.business)
+    ensure(
+      event2.outcome === void 0 && event2.smokeStatus === void 0 && event2.results === void 0,
+      "业务节点请用 result=PASS 或 FAIL，不能混用 outcome、smokeStatus 或 results"
+    );
+  if (event2.result === void 0) return;
+  ensure(
+    flow?.business && (event2.result === "PASS" || event2.result === "FAIL") && event2.completed === true && event2.confirmed === true && event2.reviewed === true && typeof event2.receipt === "string" && !!event2.receipt.trim(),
+    "业务结论须有完整交付、核实标记和原岗位 receipt"
+  );
+  if (event2.result === "FAIL")
+    ensure(
+      flow && job && job.flowStage === flow.current && job.flowRevision === flow.revision && flow.stages[flow.current]?.some(
+        (n, i) => n.kind === 0 && n.role === job.role && !flow.completed.includes(i)
+      ),
+      "仅当前业务执行节点可打回，修订交付不改变原结论"
+    );
+}
 function applyFailurePolicy(t, event2) {
   const f = t.workflow?.failure;
-  if (!f || Object.keys(t.jobs).length || CLOSED.has(t.stage) || HOLD.has(t.stage) || t.stage === "escalate")
+  if (!f || CLOSED.has(t.stage) || HOLD.has(t.stage) || t.stage === "escalate") return;
+  const business = t.workflow?.business && event2.op === "release" && (event2.result === "FAIL" || t.workflow.policyPending);
+  if (Object.keys(t.jobs).length) {
+    if (business && t.workflow) t.workflow.policyPending = true;
     return;
-  const confirmed = event2.op === "verdict" && event2.result === "FAIL" && f.role === QA || event2.op === "answer" && event2.choice === "revise" && f.role === "用户" || event2.op === "review-decision" && event2.decision === "fix" && f.role === REVIEWER;
+  }
+  if (business && t.workflow) delete t.workflow.policyPending;
+  const confirmed = business || event2.op === "verdict" && event2.result === "FAIL" && f.role === QA || event2.op === "answer" && event2.choice === "revise" && f.role === "用户" || event2.op === "review-decision" && event2.decision === "fix" && f.role === REVIEWER;
   if (!confirmed) return;
   const action2 = {
     return: "按证据退回原责任岗",
@@ -12400,6 +12476,7 @@ function mutate(db, x, actor = null, observedRef = null) {
     throw new ValueError("事项不存在或已变更，先重读 show，再判断回执归属", "stale_request");
   }
   if (op === "new" && !t.teamScope?.general) bindFirst(db, t);
+  if (op === "release") checkBusinessResult(t.workflow, t.jobs[x.job.trim()], x);
   if (t.workflow?.business) {
     ensure(
       ![
@@ -12555,7 +12632,8 @@ function mutate(db, x, actor = null, observedRef = null) {
     t.evidence = val(x, "note", 500);
     t.next = "业务流程已完成，请核实原卡并结单";
   }
-  if (t.workflow?.failure && ["verdict", "answer", "review-decision"].includes(op)) applyFailurePolicy(t, x);
+  if (t.workflow?.failure && ["verdict", "answer", "review-decision", "release"].includes(op))
+    applyFailurePolicy(t, x);
   record4(t, x, tracked);
   ensure(["P0", "P1", "P2", "P3"].includes(t.priority), "优先级要求 P0 至 P3");
   if (op === "candidate" && !nonempty(t.verification)) {
@@ -13451,7 +13529,8 @@ var actions = {
     job: text4,
     ref: text4,
     confirmed: boolean2(),
-    completed: boolean2()
+    completed: boolean2(),
+    result: optional(literal(["PASS", "FAIL"]))
   }),
   decide: looseObject({
     action: literal("decide"),
@@ -13481,7 +13560,8 @@ var events = {
     job: text4,
     ref: string2(),
     confirmed: boolean2(),
-    completed: bool
+    completed: bool,
+    result: optional(literal(["PASS", "FAIL"]))
   })
 };
 var result2 = looseObject({
@@ -16629,6 +16709,8 @@ function initialHint(t, n, current4) {
     return "本阶段已记录，保留失败或阻塞结论。已获放行才用 act reopen，criteria 取 phase.next，附 note，不重复追加队列。下阶段明确要求人工审批时同时传 requiredSteps。";
   if (step2 === "done" && t.synced !== t.rev) return "finish";
   if (n.nextAction === "phase-blocked") return blockHint;
+  if (t.workflow?.business && n.awaiting === "check-stop")
+    return "派工中断，按原 job、ref 用 checked 核实停操。打回请在核实正式审核单时用 review 和 result=FAIL。";
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction;
   if (jobs.length) {
     const pending5 = jobs.filter((j) => !j.ref);
@@ -16640,6 +16722,8 @@ function initialHint(t, n, current4) {
     }
     if (jobs.length === 1 && t.stage === "build" && !t.projectId && !t.verification && t.mode === "report" && jobs[0].role !== QA)
       return "收到原岗终态后核对候选和证据，齐全时 steps 合并 review → verify → dispatch，勿重复运行开发验证";
+    if (t.workflow?.business)
+      return "核对原派工及 receipt 后 review。岗位已交付传 completed=true、confirmed=true、reviewed=true。当前执行节点打回须加 result=FAIL，写明原因；修订岗正常交付不改变原结论。";
     return "收到终态回执后 review";
   }
   if (nonempty(waits(t))) return "已有排队，待资源通知";
@@ -16775,7 +16859,7 @@ function status3(t) {
   if (authority.delegatedStep && (n.nextAction === "prepare-review" || authority.delegatedStep === "repair") && !n.awaiting && n.reviewStep !== "workflow") {
     hint = authority.delegatedStep === "repair" ? "核实新方案后 act repair-review，仅自主追加一次，不重置返工计数" : "授权内自主裁决。核对材料后 act approve，传 step、artifact、note；明确要求人工确认时加 human=true";
   }
-  if (workflow?.failure && !nonempty(jobs) && !t.approval && !assist && !n.awaiting && !n.nextAction && !n.dispatch && !HOLD.has(t.stage) && !CLOSED.has(t.stage)) {
+  if (workflow?.failure && !t.workflow?.business && !nonempty(jobs) && !t.approval && !assist && !n.awaiting && !n.nextAction && !n.dispatch && !HOLD.has(t.stage) && !CLOSED.has(t.stage)) {
     const f = workflow.failure;
     hint = f.label + " · " + {
       return: "按失败证据退回原责任岗修正，保留已通过项",
@@ -16784,8 +16868,18 @@ function status3(t) {
     }[f.action];
     if (f.action !== "return") delete n.suggestedRoles;
   }
-  if (t.workflow?.business && t.stage === "plan" && workflow?.tasks.length && !workflow.reviewStep && !nonempty(t.jobs))
+  if (t.workflow?.business && t.stage === "plan" && !workflow?.failure && !n.awaiting && workflow?.tasks.length && !workflow.reviewStep && !nonempty(t.jobs))
     hint = "按 workflow.tasks 指定的 role 派工，核对原消息对应的 receipt 后 review，完成全部节点再 finish。";
+  if (workflow?.failure && workflow.revisableRoles) {
+    const roles = workflow.revisableRoles;
+    const f = workflow.failure;
+    const ready3 = t.stage === "plan" && !nonempty(t.jobs) && !n.awaiting && !t.approval && !n.queuedJobs && (!n.nextAction || n.nextAction === "prepare-review");
+    if (ready3) {
+      n.suggestedRoles = roles.length ? roles : workflow.tasks.filter((n2) => n2.kind === 0).map((n2) => n2.role);
+      hint = (f.action === "decide" ? "负责人先核定修订范围。" : "") + (roles.length ? "可派原岗修订 · " + roles.join("、") + "。" : "无可派上游岗位，核实原材料。") + (workflow.reviewStep ? "修订后用 approve 再请用户确认。" : "修订后用新 job 重新派失败节点复审。");
+    }
+    hint = f.label + " 未通过 · " + hint;
+  }
   return {
     ...t.teamScope ? { team: t.teamScope.team, roles: Object.keys(t.teamScope.bots) } : {},
     authority,
@@ -16887,6 +16981,7 @@ function build2(home2, t, x) {
 }
 function review3(t, x) {
   const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : void 0;
+  checkBusinessResult(t.workflow, job, x);
   if (job?.receipt && t.stage === "test")
     ensure(x.completed === true, "已登记回执，请按完成交付接收，验收结论另行裁决");
   if (job?.receipt && x.completed) {

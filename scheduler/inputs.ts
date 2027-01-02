@@ -44,6 +44,7 @@ const actions = {
     ref: text,
     confirmed: z.boolean(),
     completed: z.boolean(),
+    result: z.optional(z.literal(['PASS', 'FAIL'])),
   }),
   decide: z.looseObject({
     action: z.literal('decide'),
@@ -74,6 +75,7 @@ const events = {
     ref: z.string(),
     confirmed: z.boolean(),
     completed: bool,
+    result: z.optional(z.literal(['PASS', 'FAIL'])),
   }),
 }
 const result = z.looseObject({

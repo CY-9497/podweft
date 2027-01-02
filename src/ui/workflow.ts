@@ -369,6 +369,20 @@ function settings(s: WorkflowState) {
           ),
         )
       : null,
+    s.team.general && step.kind === 0 && owner
+      ? h('label', { class: 'row' }, [
+          h('input', {
+            type: 'checkbox',
+            id: 'nodeReviewOnly',
+            checked: !!step.reviewOnly,
+            disabled,
+            onChange: (e: Event) => {
+              if (e.target instanceof HTMLInputElement) s.update({ reviewOnly: e.target.checked })
+            },
+          }),
+          ui('仅审核，不承担上游修订', 'Review only · exclude from upstream revisions'),
+        ])
+      : null,
     step.kind === 0 && owner && ['前端工程师', '后端工程师'].includes(roleKey(owner))
       ? h('label', { class: 'row' }, [
           h('input', {

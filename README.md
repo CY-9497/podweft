@@ -239,6 +239,8 @@ Teams share the local ledger, accounts, workspaces and environment reservations.
 3. Edit the workflow. Choose the contributor, optionally require a specific Skill, and place each human approval in its own stage. Save, then publish a default workflow or an exact tag rule. Each tag selects one workflow within the team.
 4. The lead can inspect `businessTeams` with `coord.cjs mine`. Use `nonProject: true` at intake and `workflowTag: "weekly"` when explicitly requested. Untagged work uses the team default. An unknown tag or a missing required mount stops the assignment. The lead verifies the reply to the original message and records human approval before closing the item. These workflows do not run Git, QA or deployment steps.
 
+**Revisions.** In the editor, select **Review only** on a step that should never receive upstream edits. Publish the workflow again for new items. Older snapshots keep their original steps and offer eligible earlier roles, including unmarked reviewers. Choose the actual author. Once the review report is delivered, use `review` with `completed: true` and `result: "FAIL"` for a rejection. Check `workflow.revisableRoles`, assign revisions and request a fresh review or user approval. See [commands](skills/rd-orchestrator/references/actions.md).
+
 Each team has its own first handoff. Workspaces organize local records. The same OS user can still view all teams. The machine coordinates project, account, environment and concurrency reservations.
 
 ### Decision authority
@@ -280,7 +282,7 @@ The personal branch must be registered, have an existing remote baseline and all
 
 ### A Bot replied but the lead cannot verify it
 
-After upgrading the plugin, open **Skills → Scheduler versions → Review updates**. Sync the scheduler when idle. If an active assignment prevents a recognized engine update, select **Show review instructions** and copy the instructions to the **original coordinating lead chat**. That chat can use the bundled scheduler to verify the existing delivery. The panel sends no messages and leaves shared files and queued updates untouched. Review custom script conflicts separately.
+After upgrading the plugin, open **Skills → Scheduler versions → Review updates**. Sync the scheduler when idle. If an active assignment prevents a recognized engine update, select **Show review instructions** and copy the instructions to the **original coordinating lead chat**. That chat can use the bundled scheduler to verify the existing delivery. The panel sends no messages and leaves shared files and queued updates untouched. Review custom script conflicts separately. If your only change to `scripts/engine.cjs` was a workaround for business rejections, compare the versions when idle and restore **only that file** after confirming the differences. Sync the remaining updates and refresh the team's guide. Other custom edits need a manual merge.
 
 Do not resend the answer or recreate the item. Verification checks the original assignment, Run, chats and receipt. A structured `status` with `botAnswer` can be a final reply. Progress and unanswered notices cannot. Inbox reads start with 100 messages and expand to 500, 2,000 and 8,000 on a miss. Host limits, oversized responses or missing evidence leave the result unconfirmed.
 

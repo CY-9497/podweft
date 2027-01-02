@@ -34,6 +34,7 @@ export interface Fields extends Placement {
   accountPool?: string
   accountStatus?: string
   reviewed?: boolean
+  receipt?: string
   confirmed?: boolean
   completed?: boolean
   runtimeDigest?: string

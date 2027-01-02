@@ -35,6 +35,7 @@ const role = z.looseObject({
 })
 const step = z.looseObject({
   skill: z.optional(ref),
+  reviewOnly: z.optional(bool),
   acceptJoint: z.optional(bool),
   label: text,
   owner: z.union([text, index]),

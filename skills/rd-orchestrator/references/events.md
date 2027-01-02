@@ -54,6 +54,7 @@ $n 用已读取的原生事项编号，验收编号的具体条件写进原生 d
 | change | 当前版本增量。传 origin、criteria、affected、impact、note、artifact。在途 deferred 时先核实执行，到安全点合并重提。保留原进度与计数 |
 | repair-review | 三轮返工用尽后以 artifact、note 说明替代方案。批准后仅开放一次 ruling |
 | cancel / reopen | note，取消须用户明确要求。仅已完成事项可以重开，保留历史。由报告改为修复时带 mode=delivery 和 scopeReason，写明用户的新指示。已取消单按用户授权另建关联单 |
+| release | 对应 act review。通用团队当前执行节点已交审核单但内容被打回时，传原 job、ref、receipt、confirmed=true、completed=true、reviewed=true、result="FAIL" 和 note。通过可传 PASS 或省略 result。必须核实本次原岗回复。打回保留 workflow.failure，不完成该节点，不产生 check-stop。仅实际中断使用 completed=false |
 | checked | show 有 checkStop 时由负责人逐项核实，传 job、原 ref、note 记录实际副作用及后续可安全操作的范围。只在非暂停、非阻塞状态下找回同一派工、同一版本的完整交付证据时可加 completed=true，单岗补记附 evidence，须有原回执前后观测。仅核实停止不要填 true。随后按状态 resume 或仅补做未完成工作 |
 | checkpoint | 执行角色优先用下文的专用命令，只有在途 ref 可写当前任务。检查点不变更主卡 rev，不影响其他人的派工回执 |
 | unqueue | job、note，仅撤销对应的执行名额、资源或账号排队意向，不释放在途资源 |

@@ -6,7 +6,7 @@ import { applyFailurePolicy } from '../scheduler/workflow-failure'
 import { it, expect } from 'vitest'
 import { sandbox } from './fixture'
 import { publishTeam, teamSettings } from '../engine/team-scope'
-import { workflowSettings, recordStep, workflowNext } from '../engine/workflow'
+import { workflowSettings, recordStep, workflowNext, revisionTasks } from '../engine/workflow'
 import { teamAuthority } from '../engine/authority-store'
 import { preset } from '../engine/authority'
 import { mutate } from '../scheduler/mutation'
@@ -493,6 +493,8 @@ it.each([
       recordStep(flow, { op: 'release', completed: true }, role)
     }
     expect(workflowNext(flow)?.reviewStep).toBe('workflow')
+    recordStep(flow, { op: 'answer', choice: 'revise' }, '用户')
+    expect(revisionTasks(flow).map((n) => n.role)).toEqual(['custom:' + second, 'custom:' + first])
     recordStep(flow, { op: 'answer', choice: 'approve' }, '用户')
     expect(workflowNext(flow)?.tasks).toEqual([])
     expect(workflowNext(engineering.workflow)?.tasks).toMatchObject([{ role: qa, kind: 2 }])

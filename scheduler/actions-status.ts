@@ -119,6 +119,8 @@ function initialHint(t: ActionTask, n: Hints, current: boolean) {
     return '本阶段已记录，保留失败或阻塞结论。已获放行才用 act reopen，criteria 取 phase.next，附 note，不重复追加队列。下阶段明确要求人工审批时同时传 requiredSteps。'
   if (step === 'done' && t.synced !== t.rev) return 'finish'
   if (n.nextAction === 'phase-blocked') return blockHint
+  if (t.workflow?.business && n.awaiting === 'check-stop')
+    return '派工中断，按原 job、ref 用 checked 核实停操。打回请在核实正式审核单时用 review 和 result=FAIL。'
   if (n.awaiting || n.nextAction) return n.awaiting || n.nextAction!
   if (jobs.length) {
     const pending = jobs.filter((j) => !j.ref)
@@ -137,6 +139,8 @@ function initialHint(t: ActionTask, n: Hints, current: boolean) {
       jobs[0].role !== QA
     )
       return '收到原岗终态后核对候选和证据，齐全时 steps 合并 review → verify → dispatch，勿重复运行开发验证'
+    if (t.workflow?.business)
+      return '核对原派工及 receipt 后 review。岗位已交付传 completed=true、confirmed=true、reviewed=true。当前执行节点打回须加 result=FAIL，写明原因；修订岗正常交付不改变原结论。'
     return '收到终态回执后 review'
   }
   if (nonempty(waits(t))) return '已有排队，待资源通知'
@@ -343,6 +347,7 @@ export function status(t: Ticket | ActionTask) {
   }
   if (
     workflow?.failure &&
+    !t.workflow?.business &&
     !nonempty(jobs) &&
     !t.approval &&
     !assist &&
@@ -366,11 +371,32 @@ export function status(t: Ticket | ActionTask) {
   if (
     t.workflow?.business &&
     t.stage === 'plan' &&
+    !workflow?.failure &&
+    !n.awaiting &&
     workflow?.tasks.length &&
     !workflow.reviewStep &&
     !nonempty(t.jobs)
   )
     hint = '按 workflow.tasks 指定的 role 派工，核对原消息对应的 receipt 后 review，完成全部节点再 finish。'
+  if (workflow?.failure && workflow.revisableRoles) {
+    const roles = workflow.revisableRoles
+    const f = workflow.failure
+    const ready =
+      t.stage === 'plan' &&
+      !nonempty(t.jobs) &&
+      !n.awaiting &&
+      !t.approval &&
+      !n.queuedJobs &&
+      (!n.nextAction || n.nextAction === 'prepare-review')
+    if (ready) {
+      n.suggestedRoles = roles.length ? roles : workflow.tasks.filter((n) => n.kind === 0).map((n) => n.role)
+      hint =
+        (f.action === 'decide' ? '负责人先核定修订范围。' : '') +
+        (roles.length ? '可派原岗修订 · ' + roles.join('、') + '。' : '无可派上游岗位，核实原材料。') +
+        (workflow.reviewStep ? '修订后用 approve 再请用户确认。' : '修订后用新 job 重新派失败节点复审。')
+    }
+    hint = f.label + ' 未通过 · ' + hint
+  }
   return {
     ...(t.teamScope ? { team: t.teamScope.team, roles: Object.keys(t.teamScope.bots) } : {}),
     authority,

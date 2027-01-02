@@ -1,3 +1,4 @@
+import { checkBusinessResult } from './workflow-failure'
 import { itemStatus } from '../host/item-status'
 import { nativeNumber, nativeOwner, type Address } from '../engine/native-address'
 import { LEAD } from '../engine/labels'
@@ -49,6 +50,7 @@ export function build(home: FilePath, t: ActionTask, x: Fields) {
 
 export function review(t: ActionTask, x: Fields) {
   const job = x.job && Object.hasOwn(t.jobs, x.job) ? t.jobs[x.job] : undefined
+  checkBusinessResult(t.workflow, job, x)
   if (job?.receipt && t.stage === 'test')
     ensure(x.completed === true, '已登记回执，请按完成交付接收，验收结论另行裁决')
   if (job?.receipt && x.completed) {
